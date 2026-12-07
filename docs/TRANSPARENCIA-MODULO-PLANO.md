@@ -37,6 +37,10 @@ O protótipo, com dados reais, está em [`modules/transparencia/`](../modules/tr
 
 - **As 41 prefeituras em nível Elevado voltam a ter selo corrigindo só os essenciais:** 15 chegam ao Diamante, 17 ao Ouro e 9 à Prata. Em 23 delas, falta um único item.
 
+**Verificações refeitas em 07/12.**
+- **Siconfi**: consulta sem falhas; 71 prefeituras já entregaram o RREO do 5º bimestre de 2026, e duas não têm RREO nem RGF registrados em 2025 e 2026.
+- **Sonda dos portais**: 132 dos 139 responderam. Três não permitem a verificação pelo `robots.txt`, e quatro responderam com erro (403, 409, 503).
+
 **O que deixou de ser usado.** O aviso "resultado sem respostas publicadas" e a lista do Radar não são mais necessários. A ferramenta `tools/radar_ciclo.py` continua no módulo para o próximo ciclo.
 
 ## Atualização de 23/11/2026: resultado oficial do ciclo 2026
