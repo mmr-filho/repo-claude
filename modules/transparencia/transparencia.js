@@ -148,7 +148,10 @@
   // nesse caso o plano continua nas respostas de ciclo_respostas, e a tela avisa a diferença.
   const semRespostas = () => IDX.meta.ciclo_atual > IDX.meta.ciclo_respostas;
   const RADAR = 'https://radardatransparencia.atricon.org.br/';
-  const rotuloEstimativa = () => (semRespostas() ? `Estimativa pelas respostas de ${IDX.meta.ciclo_respostas}` : `Estimativa nas regras de ${CATMETA.ano}`);
+  // respostas e matriz do mesmo ciclo do resultado oficial: a "estimativa" é o recálculo do próprio índice oficial
+  const recalculo = () => IDX.meta.ciclo_respostas === IDX.meta.ciclo_atual && CATMETA.ano === IDX.meta.ciclo_atual;
+  const rotuloEstimativa = () => (semRespostas() ? `Estimativa pelas respostas de ${IDX.meta.ciclo_respostas}`
+    : recalculo() ? `Recalculado pelas respostas de ${IDX.meta.ciclo_respostas}` : `Estimativa nas regras de ${CATMETA.ano}`);
 
   /** Aviso sobre os essenciais quando o resultado oficial é mais novo que as respostas do plano (ou null). */
   function avisoEssenciais(m) {
@@ -251,7 +254,7 @@
       return frases.join(' ');
     }
     if (essPend.length) frases.push(`Pelas regras de ${CATMETA.ano}, ${plural(essPend.length, 'critério essencial está pendente', 'critérios essenciais estão pendentes')}: é a primeira providência.`);
-    if (base != null) {
+    if (base != null && !recalculo()) {
       frases.push(`Nas regras de ${CATMETA.ano}, a estimativa é de ${pct(base)}` + (incerto > 0.05 ? `, contando como pendentes ${pts(incerto)} de critérios novos ainda não avaliados.` : '.'));
       const piso = SELOS[o.n];
       if (piso && base < piso - 1e-9) {
@@ -593,9 +596,11 @@
       secao('Histórico', null, serie(m), tabelaCiclos(m.ciclos)),
       secao('Próximos passos', 'Calendário provável, com base no ciclo 2026. As correções feitas agora contam para o próximo ciclo.',
         h('ol', { class: 'tr-passos' },
-          IDX.meta.radar && IDX.meta.radar.ano === 2026
-            ? h('li', {}, h('strong', {}, '10 de novembro de 2026: '), 'a Atricon divulgou o resultado do ciclo 2026 no Radar da Transparência. A base aberta com as respostas critério a critério sai depois (a de 2025 saiu em fevereiro); o plano será refeito com ela.')
-            : h('li', {}, h('strong', {}, 'Novembro de 2026: '), 'a Atricon divulga o resultado do ciclo 2026, cuja autoavaliação já foi feita (abril e maio).'),
+          IDX.meta.ciclo_respostas >= 2026
+            ? h('li', {}, h('strong', {}, 'Novembro de 2026: '), 'a Atricon divulgou o resultado do ciclo 2026 (dia 10) e a base aberta com as respostas critério a critério (dia 30); este plano já usa as respostas validadas de 2026.')
+            : IDX.meta.radar && IDX.meta.radar.ano === 2026
+              ? h('li', {}, h('strong', {}, '10 de novembro de 2026: '), 'a Atricon divulgou o resultado do ciclo 2026 no Radar da Transparência. A base aberta com as respostas critério a critério sai depois (a de 2025 saiu em fevereiro); o plano será refeito com ela.')
+              : h('li', {}, h('strong', {}, 'Novembro de 2026: '), 'a Atricon divulga o resultado do ciclo 2026, cuja autoavaliação já foi feita (abril e maio).'),
           h('li', {}, h('strong', {}, 'Agora até março de 2027: '), 'corrigir o portal seguindo o plano de ação, começando pelos essenciais.'),
           h('li', {}, h('strong', {}, 'Por volta de março de 2027: '), 'sai a matriz do novo ciclo; conferir se algum critério mudou.'),
           h('li', {}, h('strong', {}, 'Abril e maio de 2027: '), 'o controle interno faz a autoavaliação no sistema Avalia, com link de evidência para cada item.'),
@@ -722,7 +727,7 @@
     mostraSalvo(ac.erro ? `Não foi possível carregar o acompanhamento salvo: ${ac.erro}` : `O acompanhamento fica salvo ${onde()}.` + (ac.onde === 'navegador' ? ' Para compartilhar com a equipe, exporte e envie o arquivo.' : ''), !!ac.erro);
     return h('div', {},
       cabecalho('Plano de ação · ' + m.nome, 'Plano de ação até o selo',
-        `Montado a partir da avaliação validada de ${IDX.meta.ciclo_respostas} e das regras da matriz ${CATMETA.ano}. Para cada ação: o que falta, a observação do tribunal, o que a Cartilha exige e o acompanhamento (situação, responsável, prazo e evidência).`),
+        `Montado a partir da avaliação validada de ${IDX.meta.ciclo_respostas} e das regras da matriz ${CATMETA.ano}. Para cada ação: o que falta, a página que o tribunal conferiu, o que a Cartilha exige e o acompanhamento (situação, responsável, prazo e evidência).`),
       semRespostas() ? h('div', { class: 'painel tr-aviso' },
         h('p', { class: 'kicker' }, `Resultado oficial de ${IDX.meta.ciclo_atual}: ${pct((m.ciclos[String(IDX.meta.ciclo_atual)] || {}).i)} (${(m.ciclos[String(IDX.meta.ciclo_atual)] || {}).n || 'sem avaliação'})`),
         h('p', {}, `As respostas critério a critério de ${IDX.meta.ciclo_atual} ainda não foram publicadas: este plano usa as de ${IDX.meta.ciclo_respostas}. Confira cada ação no portal antes de começar; o que já estiver resolvido, marque como concluído.`),
@@ -853,9 +858,11 @@
         h('ul', { class: 'tr-itens-def' }, Object.values(ITEM).map(([n, t]) => h('li', {}, h('strong', {}, n), ': ', t, '.')))),
       secao('De onde vem cada ação', null,
         h('ul', { class: 'lista-seca' },
-          h('li', {}, `A situação de cada critério vem das respostas validadas pelo TCE-TO em ${r} (base aberta da Atricon), incluindo a observação do avaliador e o link da página conferida.`),
+          h('li', {}, `A situação de cada critério vem das respostas validadas pelo TCE-TO em ${r} (base aberta da Atricon), com o link da página conferida. Até a base de 2025 vinham também a observação do avaliador e o print; a base republicada pela Atricon em novembro de 2026 deixou de trazê-los.`),
           semRespostas() ? h('li', {}, `O resultado oficial de ${IDX.meta.ciclo_atual} (índice, nível e percentual de essenciais) vem da lista exportada do Radar da Transparência; ela repete os ciclos anteriores, que conferem com a base aberta. As respostas critério a critério de ${IDX.meta.ciclo_atual} ainda não foram publicadas, por isso o plano parte das de ${r}.`) : null,
-          h('li', {}, `Os critérios de ${r} foram ligados aos de ${a} pelo texto, porque a numeração mudou (por exemplo, a lista de estagiários era o 6.3 e passou a 6.4). Critérios sem correspondente aparecem como novos, "a conferir".`),
+          r === a
+            ? h('li', {}, `As respostas e a matriz são do mesmo ciclo (${a}): cada critério corresponde a ele mesmo. Quando sair a matriz de um novo ciclo, os critérios serão ligados pelo texto, porque a numeração muda de um ciclo para outro (de 2025 para 2026, a lista de estagiários passou de 6.3 a 6.4).`)
+            : h('li', {}, `Os critérios de ${r} foram ligados aos de ${a} pelo texto, porque a numeração mudou (por exemplo, a lista de estagiários era o 6.3 e passou a 6.4). Critérios sem correspondente aparecem como novos, "a conferir".`),
           h('li', {}, `A estimativa usa os pesos de ${a} e conta como pendente o que não foi avaliado antes: é conservadora. Aplicada às respostas de ${r} com os pesos de ${r}, a mesma fórmula reproduz o índice oficial com erro médio de 0,01 ponto.`),
           h('li', {}, 'O plano põe primeiro os essenciais, depois os critérios de maior ganho até a meta, depois os novos a conferir e, por fim, o restante.'),
           h('li', {}, 'O setor responsável é uma sugestão por dimensão; ajuste à estrutura da prefeitura.'))),

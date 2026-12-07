@@ -6,6 +6,39 @@ Atualizado em 24/10/2026, depois de liberada parte da rede. A primeira versão d
 
 O protótipo, com dados reais, está em [`modules/transparencia/`](../modules/transparencia/README.md).
 
+## Atualização de 07/12/2026: base aberta do ciclo 2026
+
+**A base saiu em 30/11/2026.** Junto com ela, a Atricon republicou as bases de 2022 a 2025 num formato novo. O gerador (`build_dados.py`) passou a ler os dois formatos; o README do módulo detalha as diferenças. As principais:
+
+- não há mais o código IBGE: cada entidade é ligada pelo nome ao cadastro do Siconfi, e as 139 prefeituras e 139 câmaras casaram em todos os ciclos;
+- os acentos vêm corrompidos e o gerador os corrige;
+- o percentual final de essenciais de 2026 não veio: ele foi tirado da última etapa feita, regra que reproduz 100% dos valores finais de 2023 a 2025;
+- **as respostas não trazem mais a observação do avaliador nem o print**: cada ação mantém o que falta e o link da página conferida.
+
+**Conferências:**
+- A fórmula aplicada às respostas de 2026 reproduz o índice oficial com erro médio de 0,01 ponto. 137 das 139 prefeituras ficam a até 0,05 ponto; as exceções são São Valério (0,35) e São Salvador do Tocantins (0,15).
+- Respostas e matriz são do mesmo ciclo, e os 96 critérios ligaram um a um.
+- Os resultados de 2023 a 2026 batem com os dados anteriores e com a lista do Radar importada em 23/11.
+- Só mudou uma coisa: em 2024, Itacajá, Recursolândia e a Câmara de Luzinópolis estavam como "Não Avaliado" na base original e não aparecem na republicada.
+
+**O plano agora usa as respostas validadas de 2026.**
+- São 2.120 pendências, 15 por prefeitura em média.
+- As 55 prefeituras reprovadas em essencial têm o item no plano.
+- Os essenciais mais reprovados no Tocantins:
+
+| Critério | Prefeituras |
+|---|---:|
+| 11.6 RREO | 27 |
+| 4.2 despesas por classificação orçamentária | 22 |
+| 11.5 RGF | 16 |
+| 4.3 empenhos com o beneficiário | 11 |
+| 3.2 receita por natureza | 11 |
+| 4.1 despesas empenhadas, liquidadas e pagas | 11 |
+
+- **As 41 prefeituras em nível Elevado voltam a ter selo corrigindo só os essenciais:** 15 chegam ao Diamante, 17 ao Ouro e 9 à Prata. Em 23 delas, falta um único item.
+
+**O que deixou de ser usado.** O aviso "resultado sem respostas publicadas" e a lista do Radar não são mais necessários. A ferramenta `tools/radar_ciclo.py` continua no módulo para o próximo ciclo.
+
 ## Atualização de 23/11/2026: resultado oficial do ciclo 2026
 
 O resultado de 2026 saiu em 10/11/2026 no Radar da Transparência. A **base aberta** com as respostas critério a critério ainda não foi publicada: a de 2025 saiu em fevereiro de 2026.
@@ -174,7 +207,7 @@ Situação em 24/10/2026, depois da execução do que dependia só deste trabalh
 | Fase | Situação |
 |---|---|
 | 0. Destravar | **Parcial.** Feito: visual do site, base oficial, Cartilha e matriz 2026, Siconfi. Pendente (depende de você ou de terceiros): telas internas e stack do `mm.api.br`; contato com o TCE-TO e a ATM |
-| 1. Panorama e plano por prefeitura | **Protótipo pronto.** Pendente: integrar ao site; revisar o texto com uma ou duas prefeituras; atualizar com a base do ciclo 2026 (ainda não publicada em 24/10) |
+| 1. Panorama e plano por prefeitura | **Protótipo pronto, com a base de 2026.** Pendente: integrar ao site; revisar o texto com uma ou duas prefeituras |
 | 2. Verificações | **Executada**, com dois ajustes de escopo (abaixo) |
 | 3. Acompanhamento do plano | **Executada no protótipo.** Pendente: o endpoint no servidor do site (contrato pronto) |
 | 4. Operação contínua | Agenda das verificações definida (README); alertas e API aberta própria ficam para depois da integração |
@@ -193,7 +226,7 @@ Cada ação tem situação (pendente, em andamento, concluída), responsável, p
 
 1. **Integração ao `mm.api.br`**: acesso ao código ou à stack, para criar a rota `/transparencia` e o endpoint do acompanhamento (com o controle de quem edita cada prefeitura).
 2. **Agendar as verificações** no servidor do site (linhas de cron no README).
-3. **Base do ciclo 2026**: quando a Atricon publicar (o resultado sai em novembro), rodar `build_dados.py` com os novos arquivos e revisar a tabela de ligação entre ciclos que ele imprime.
+3. **Base do ciclo 2026**: feito em 07/12/2026 (base publicada em 30/11). No próximo ciclo, rodar `build_dados.py` com os arquivos novos e revisar a tabela de ligação entre ciclos que ele imprime.
 4. **Conversas**: TCE-TO e ATM (parceria e permissão para publicar) e uma ou duas prefeituras-piloto para revisar o texto.
 
 ### Calendário
@@ -201,7 +234,8 @@ Cada ação tem situação (pendente, em andamento, concluída), responsável, p
 | Quando | O que |
 |---|---|
 | **Nov/2026** | Resultado do ciclo 2026 saiu (10/11) e entrou no painel em 23/11 (lista do Radar); comparado com 2025 e com a estimativa |
-| Nov/2026 a jan/2027 | Integração ao site (rota e endpoint do acompanhamento); atualizar com a base do ciclo 2026 quando publicada |
+| Dez/2026 | Base aberta do ciclo 2026 publicada (30/11) e incorporada ao painel (07/12) |
+| Dez/2026 a jan/2027 | Integração ao site (rota e endpoint do acompanhamento) |
 | Fev a abr/2027 | Prefeituras executam o plano; verificações semanais (sonda) e mensais (Siconfi); a matriz do ciclo 2027 deve sair ~março |
 | Abr a mai/2027 | Autoavaliação 2027 (em 2026 foi de 20/04 a 29/05): o acompanhamento serve de lista de evidências |
 

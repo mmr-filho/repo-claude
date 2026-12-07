@@ -10,7 +10,7 @@ Pesquisa, regras do programa e fases: [`docs/TRANSPARENCIA-MODULO-PLANO.md`](../
 |---|---|
 | `#/` | Escolha do município (busca; lembra o último) |
 | `#/m/<ibge>` **Panorama** | Resultado oficial, diagnóstico em uma frase, estimativa nas regras do novo ciclo, alerta dos essenciais, o que muda para essa prefeitura, **verificações recentes** (portal e Siconfi), onde ela perde pontos, histórico, próximos passos, câmara |
-| `#/m/<ibge>/plano` **Plano de ação** | Meta (Diamante, Ouro, Prata) e etapas; cada ação com o que falta, dicas das verificações, observação do tribunal, links (página avaliada, print, Cartilha), o que a Cartilha exige, ganho e setor sugerido; **acompanhamento** (situação, responsável, prazo, evidência); agrupar por setor; CSV; exportar e importar o acompanhamento |
+| `#/m/<ibge>/plano` **Plano de ação** | Meta (Diamante, Ouro, Prata) e etapas; cada ação com o que falta, dicas das verificações, links (página avaliada, Cartilha; até a base de 2025, também a observação do tribunal e o print), o que a Cartilha exige, ganho e setor sugerido; **acompanhamento** (situação, responsável, prazo, evidência); agrupar por setor; CSV; exportar e importar o acompanhamento |
 | `#/m/<ibge>/checklist` **Checklist** | Os critérios da matriz com a situação de cada um: atende, pendente, a conferir |
 | `#/m/<ibge>/relatorio` **Relatório** | Versão para imprimir ou salvar em PDF |
 | `#/metodologia` | Regras, essenciais, cálculo, como o plano é montado, limites |
@@ -29,11 +29,10 @@ python3 -m http.server 8080      # abra http://localhost:8080/
 | Arquivo | Conteúdo |
 |---|---|
 | `dados/municipios.json` | As 139 prefeituras (para a escolha) e metadados dos ciclos |
-| `dados/criterios.json` | Os 96 critérios da matriz 2026 que valem para a prefeitura: classe, itens, pontos no índice, de qual critério de 2025 vieram, fundamentação, orientação e página da Cartilha |
-| `dados/m/<ibge>.json` | Por prefeitura: resultados oficiais 2023–2025 (prefeitura e câmara), estimativa nas regras de 2026, pontos por dimensão e cada pendência (itens que falham, ganho, observação do tribunal, link da página avaliada e do print) |
+| `dados/criterios.json` | Os 96 critérios da matriz 2026 que valem para a prefeitura: classe, itens, pontos no índice, critério correspondente nas respostas, fundamentação, orientação e página da Cartilha |
+| `dados/m/<ibge>.json` | Por prefeitura: resultados oficiais 2023–2026 (prefeitura e câmara), índice recalculado pelas respostas de 2026, pontos por dimensão e cada pendência (itens que falham, ganho, link da página avaliada) |
 | `dados/siconfi.json` | Entregas de RREO e RGF de cada prefeitura ao Tesouro (Siconfi), inclusive as versões simplificadas. Opcional |
 | `dados/sonda.json` | Última verificação automática da capa de cada portal. Opcional |
-| `dados/radar/lista-<ano>-TO.csv` | Lista do Radar usada para o resultado oficial de um ciclo cuja base aberta ainda não saiu (veja abaixo) |
 
 ### Atualizar
 
@@ -45,17 +44,27 @@ Tudo vem de arquivos públicos. Para um novo ciclo, baixe os pacotes e gere de n
 # entes (população, CNPJ):                https://apidatalake.tesouro.gov.br/ords/siconfi/tt/entes
 pip install pandas openpyxl
 pdftotext -layout Cartilha-PNTP-2026.pdf cartilha.txt          # poppler-utils
+# cada zip traz dados_AAAA/avaliacoes_pntp_AAAA.xlsx e dados_AAAA/respostas/respostas_TO_AAAA.xlsx
 python3 build_dados.py \
-  --ciclo 2023=avaliacoes_pntp_2023.xlsx --ciclo 2024=avaliacoes_pntp_2024.xlsx --ciclo 2025=avaliacoes_pntp_2025.xlsx \
-  --respostas 2025=respostas_pntp_2025_TO.xlsx \
+  --ciclo 2023=avaliacoes_pntp_2023.xlsx --ciclo 2024=avaliacoes_pntp_2024.xlsx \
+  --ciclo 2025=avaliacoes_pntp_2025.xlsx --ciclo 2026=avaliacoes_pntp_2026.xlsx \
+  --respostas 2026=respostas_TO_2026.xlsx \
   --matriz 2026="Matriz de Critérios 2026 (Final).xlsx" \
   --cartilha cartilha.txt --cartilha-url https://cdn.atricon.org.br/2026/08/Cartilha-PNTP-2026.pdf \
   --entes entes.json --saida dados
 ```
 
+Em novembro de 2026 a Atricon republicou as bases de todos os ciclos num formato novo, e o gerador lê os dois. As mudanças do formato novo:
+- não traz o código IBGE: o gerador liga cada entidade pelo nome ao cadastro do Siconfi e para se algum nome não casar;
+- a UF vem em sigla;
+- nomes e níveis vêm com acentos corrompidos ("Cuit√©"), que o gerador corrige;
+- as respostas não trazem a classe do critério, que vem da matriz, por isso a matriz tem de ser do mesmo ciclo das respostas;
+- as respostas não trazem a observação do avaliador nem o print;
+- a planilha de 2026 não traz o percentual final de essenciais. Ele é tirado da última etapa feita (revisão, validação ou autoavaliação), a mesma regra que reproduz 100% dos valores finais de 2023 a 2025.
+
 ### Resultado oficial antes da base aberta
 
-O resultado de um ciclo sai no Radar da Transparência antes da base aberta com as respostas critério a critério. Em 2026, o resultado saiu em 10/11 e a base aberta de 2025 só saiu em fevereiro. Nesse intervalo, o resultado entra pela lista do Radar.
+O resultado de um ciclo sai no Radar da Transparência antes da base aberta com as respostas critério a critério. Em 2026, o resultado saiu em 10/11 e a base aberta em 30/11. Nesse intervalo, o resultado entra pela lista do Radar.
 
 1. No navegador, abra o Radar, Painel 6 "Avaliações das entidades", com filtro UF = TO, e clique em "Baixar CSV".
 2. Rode:
@@ -87,14 +96,14 @@ Sugestão de agenda (cron do servidor): sonda toda segunda-feira, Siconfi no dia
 
 O gerador:
 
-- **confere a fórmula**: aplica a fórmula da Cartilha às respostas e compara com o índice oficial (hoje: erro médio de 0,01 ponto; 138 de 139 prefeituras idênticas, a exceção é Jaú do Tocantins, com 0,54 ponto de diferença);
-- **liga os critérios entre ciclos pelo texto**, porque a numeração muda, e imprime a tabela de ligações para revisão. Para 2025 → 2026 ela foi conferida à mão: desdobramentos (6.2 → 6.2 e 6.3; 17.1 → 17.1 e 17.2), deslocamentos (6.3–6.6 → 6.4–6.7; 17.2 → 17.3) e 3 critérios novos (18.6, 19.3, 19.4);
+- **confere a fórmula**: aplica a fórmula da Cartilha às respostas e compara com o índice oficial. Com as respostas de 2026, o erro médio é de 0,01 ponto e 137 de 139 prefeituras ficam a até 0,05 ponto; as exceções são São Valério (0,35 ponto) e São Salvador do Tocantins (0,15). Com as de 2025, a exceção era Jaú do Tocantins (0,54 ponto);
+- **liga os critérios entre ciclos pelo texto**, porque a numeração muda, e imprime a tabela de ligações para revisão. Com respostas e matriz do mesmo ciclo (2026), a ligação é direta. Para 2025 → 2026 ela foi conferida à mão: desdobramentos (6.2 → 6.2 e 6.3; 17.1 → 17.1 e 17.2), deslocamentos (6.3–6.6 → 6.4–6.7; 17.2 → 17.3) e 3 critérios novos (18.6, 19.3, 19.4);
 - falha com mensagem clara se o formato da base mudar (a Atricon avisa que o esquema muda entre ciclos).
 
 ## Como o plano é montado
 
-1. A situação de cada critério de 2026 vem das respostas **validadas** de 2025 (revisão da Atricon > validação do TCE-TO > autoavaliação).
-2. A estimativa usa os **pesos de 2026** e conta como pendente o que não foi avaliado em 2025: é conservadora.
+1. A situação de cada critério vem das respostas **validadas** do ciclo mais recente, hoje 2026 (revisão da Atricon > validação do TCE-TO > autoavaliação).
+2. O índice é recalculado com os **pesos da matriz mais recente** (2026); quando a matriz é mais nova que as respostas, o que não foi avaliado conta como pendente, e a estimativa fica conservadora.
 3. Etapas: **essenciais** (sem eles não há selo); o **menor caminho até a meta** (critérios de maior ganho); **critérios novos a conferir**; **demais pendências** (margem de segurança).
 4. O setor responsável é uma sugestão por dimensão (`SETOR` em `transparencia.js`).
 
@@ -151,10 +160,10 @@ O teste escolhe nos dados uma prefeitura com essencial pendente e simula o Sicon
 
 ## Limites
 
-- Com o resultado de 2026 vindo da lista do Radar, o plano ainda parte das respostas de 2025. Em 44 prefeituras reprovadas em essencial em 2026, o painel não sabe qual critério foi: ele avisa e aponta o Radar.
+- A base republicada em novembro de 2026 não traz mais a observação do avaliador nem o print: a ação mostra o que falta e o link da página conferida.
 
 - O resultado oficial é o do Radar da Transparência Pública. O módulo ajuda a preparar a autoavaliação; não a substitui.
-- Mostra o que o tribunal validou em 2025. Não confere se o portal mudou depois disso.
+- Mostra o que o tribunal validou em 2026. Não confere se o portal mudou depois disso.
 - Sem a API do site, o acompanhamento fica no navegador de quem preenche; a equipe compartilha exportando e importando o arquivo.
 - No tema Terminal, Diamante e Elevado têm a mesma cor (âmbar); o rótulo de texto distingue.
 - Em 2024, 20 prefeituras aparecem como "Inexistente" (índice 0%). Pela Cartilha, é o resultado de quem não tem sítio oficial próprio ou o tem fora do ar (critério 1.1); o motivo não foi verificado caso a caso.

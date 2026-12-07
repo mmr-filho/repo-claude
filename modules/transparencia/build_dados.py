@@ -9,7 +9,8 @@ Saída (pasta --saida):
 
 Entradas (veja o README):
   --ciclo ANO=avaliacoes_pntp_ANO.xlsx         uma por ciclo (índice, nível, link do portal de cada ente)
-  --respostas ANO=respostas_pntp_ANO_TO.xlsx   respostas critério a critério do ciclo mais recente
+  --respostas ANO=respostas_TO_ANO.xlsx        respostas critério a critério do ciclo mais recente
+                                               (até 2025 o arquivo se chamava respostas_pntp_ANO_TO.xlsx)
   --matriz ANO=matriz.xlsx                     matriz de critérios do ciclo-alvo (a mais recente publicada)
   --cartilha cartilha.txt                      Cartilha do ciclo-alvo convertida com `pdftotext -layout`
   --cartilha-url URL                           (opcional) endereço do PDF, para os links de página
@@ -17,6 +18,11 @@ Entradas (veja o README):
 
 A situação de cada critério da matriz-alvo vem das respostas validadas do ciclo mais recente, ligadas pelo
 texto do critério (a numeração muda de um ciclo para outro). Critérios sem correspondente ficam "a conferir".
+
+Lê os dois formatos da base: o original e o republicado pela Atricon em novembro de 2026 (colunas em minúsculas,
+UF em sigla, sem código IBGE, nomes com acentos corrompidos, sem a classe do critério nem a observação do avaliador
+nas respostas). No formato novo, o código IBGE vem do nome da entidade casado com o cadastro do Siconfi e a classe
+do critério vem da matriz, que então precisa ser do mesmo ciclo das respostas.
 
 Requer pandas e openpyxl.
 """
@@ -104,10 +110,90 @@ def numero(x):
 
 def resposta_final(r):
     """Revisão vale mais que validação, que vale mais que a autoavaliação (como no Avalia)."""
+    if 'resposta_final' in r:  # formato de 2026-11: a base já traz a resposta final
+        return r['resposta_final'].astype(bool)
     a = r['resposta_revisao']
     a = a.where(a.notna(), r['resposta_validacao'])
     a = a.where(a.notna(), r['resposta_avaliacao'])
     return a.astype(bool)
+
+
+# ---- formato republicado em 2026-11 ------------------------------------------------------------------------------
+def conserta(s):
+    """Texto UTF-8 que foi lido como Mac Roman ("Cuit√©", "B√°sico") volta ao normal; o resto fica como está."""
+    if not isinstance(s, str) or not re.search('[√¬]|‚Ä', s):
+        return s
+    try:
+        return s.encode('mac_roman').decode('utf-8')
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return s
+
+
+def chave_nome(s):
+    return re.sub(r'[^a-z0-9]', '', sem_acento(s))
+
+
+def ibge_por_nome(ent):
+    """'Prefeitura Municipal de X' e 'Câmara Municipal de X' → código IBGE, pelo nome do ente no Siconfi."""
+    por = {chave_nome(e['ente']): i for i, e in ent.items()}
+
+    def busca(nome):
+        n = re.sub(r'^(prefeitura|camara) municipal d[eoa]s?\s+', '', sem_acento(conserta(nome)))
+        return por.get(chave_nome(n))
+    return busca
+
+
+ETAPAS = (('revisao', 'revisao'), ('validacao', 'validacao'), ('autoavaliacao', 'avaliacao'))
+
+
+def valor_final(linha, campo):
+    """Valor da última etapa feita (revisão > validação > autoavaliação): é a regra que produz o '_final' da base."""
+    for flag, suf in ETAPAS:
+        if linha.get(flag) is True or linha.get(flag) == 1:
+            return linha.get(f'{campo}_{suf}')
+    return None
+
+
+def normaliza_avaliacoes(df, ibge_de):
+    """Formato novo → colunas do formato original (índice e percentuais como fração, como na base original)."""
+    if 'indice_final' not in df.columns:
+        return df
+    df = df[df['uf'] == UF_SIGLA].copy()
+    for c in ('nome', 'poder', 'esfera', 'nivel_final'):
+        df[c] = df[c].map(conserta)
+    ess = df['essenciais_final'] if 'essenciais_final' in df.columns else df.apply(lambda l: valor_final(l, 'essenciais'), axis=1)
+    out = pd.DataFrame({
+        'UF': UF_NOME, 'Esfera': df['esfera'], 'Poder': df['poder'], 'ibge': df['nome'].map(ibge_de),
+        'Índice de Transparência': df['indice_final'] / 100, 'Nível de Transparência': df['nivel_final'],
+        '% das Essenciais': pd.to_numeric(ess, errors='coerce') / 100, 'Link Site Principal': df['site'], 'nome': df['nome'],
+    })
+    sem = out[(out['Esfera'] == 'Municipal') & out['ibge'].isna()]['nome'].tolist()
+    if sem:
+        raise SystemExit(f'entidades sem código IBGE pelo nome: {sem}; acrescente o nome em ibge_por_nome')
+    return out
+
+
+def normaliza_respostas(r, ibge_de, classes):
+    """Formato novo das respostas → colunas que o resto do gerador usa."""
+    if 'entidade_nome' in r.columns:
+        return r
+    r = r.copy()
+    r['entidade_nome'] = r['nome'].map(conserta)
+    r['ibge'] = r['entidade_nome'].map(ibge_de)
+    for etapa in ('avaliacao', 'validacao', 'revisao'):
+        if f'links_{etapa}' in r.columns:
+            r[f'link_{etapa}'] = r[f'links_{etapa}']
+    if 'exigibilidade' not in r.columns:
+        if classes is None:
+            raise SystemExit('as respostas não trazem a classe do critério: use a matriz do mesmo ciclo das respostas')
+        crit = r['criterio_texto'].astype(str).str.extract(r'^\s*(\d+\.\d+)')[0]
+        r['exigibilidade'] = crit.map(classes)
+        faltam = sorted(set(crit[r['exigibilidade'].isna()].dropna()))
+        if faltam and r['entidade_nome'].str.startswith('Prefeitura').any():
+            pref = r['entidade_nome'].str.startswith('Prefeitura') & r['exigibilidade'].isna()
+            if pref.any():
+                raise SystemExit(f'critérios das respostas que não estão na matriz: {sorted(set(crit[pref]))}')
+    return r
 
 
 def pontos(criterios):
@@ -261,6 +347,8 @@ def nota_do_tribunal(rows):
     """A justificativa mais informativa do avaliador (revisão ou validação) para os itens que não atendem."""
     textos = []
     for col in ('justificativa_revisao', 'justificativa_validacao'):
+        if col not in rows:  # a base republicada em 2026-11 não traz as justificativas
+            continue
         for t in rows[col].dropna():
             t = re.sub(r'\s+', ' ', str(t)).strip()
             if len(t) >= 25 and sem_acento(t).rstrip('. ') not in VAZIAS and t not in textos:
@@ -273,6 +361,8 @@ def nota_do_tribunal(rows):
 
 def primeiro_link(rows, cols):
     for col in cols:
+        if col not in rows:
+            continue
         for u in rows[col].dropna():
             u = str(u).strip()
             if re.match(r'^https?://', u):
@@ -286,10 +376,11 @@ def principal(a):
     if len(ent) != 139:
         print(f'aviso: {len(ent)} municípios no Siconfi (esperado 139 para o {UF_SIGLA})', file=sys.stderr)
 
+    ibge_de = ibge_por_nome(ent)
     ciclos = sorted(dict(a.ciclo))
     oficiais = {}
     for ano, caminho in sorted(a.ciclo):
-        df = pd.read_excel(caminho)
+        df = normaliza_avaliacoes(pd.read_excel(caminho), ibge_de)
         df = df[(df['UF'] == UF_NOME) & (df['Esfera'] == 'Municipal')]
         for k, poder in (('pref', 'Executivo'), ('cam', 'Legislativo')):
             t = df[df['Poder'] == poder].set_index('ibge')
@@ -300,8 +391,11 @@ def principal(a):
     ano_resp, arq_resp = a.respostas
     ano_alvo, arq_matriz = a.matriz
 
+    alvo = le_matriz(arq_matriz)
+
     # ---- respostas do ciclo mais recente (só prefeituras)
-    r = pd.read_excel(arq_resp)
+    classes = {c: x['classe'] for c, x in alvo.items()} if ano_resp == ano_alvo else None
+    r = normaliza_respostas(pd.read_excel(arq_resp), ibge_de, classes)
     r = r[r['entidade_nome'].astype(str).str.startswith('Prefeitura')].copy()
     r['ok'] = resposta_final(r)
     r['cod'] = r['item_avaliacao'].map(COD_ITEM)
@@ -331,7 +425,6 @@ def principal(a):
             print(f'  {nome}: diferença de {d:.2f} ponto')
 
     # ---- matriz-alvo, ligação com o ciclo anterior e orientação da Cartilha
-    alvo = le_matriz(arq_matriz)
     mapa = mapeia(alvo, antigos)
     cartilha = le_cartilha(a.cartilha, set(alvo)) if a.cartilha else {}
     sem_orient = sorted(set(alvo) - set(cartilha), key=chave_crit)
@@ -384,7 +477,7 @@ def principal(a):
                 situacao.append({
                     'id': cid, 'ganho': round(p - obtido, 2), 'itens': itens,
                     'nota': nota_do_tribunal(f) if f is not None else None,
-                    'link': primeiro_link(f, ('link_revisao', 'link_validacao', 'link_avaliacao')) if f is not None else None,
+                    'link': primeiro_link(f, ('link_revisao', 'link_validacao', 'link_avaliacao', 'links_final')) if f is not None else None,
                     'print': primeiro_link(f, ('imagem_revisao', 'imagem_validacao')) if f is not None else None,
                 })
 
