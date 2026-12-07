@@ -1,0 +1,43 @@
+# Backlog da Fase 2
+
+Tudo o que está aqui fica **congelado** enquanto durar a Fase 1 (o OmniSaúde no lugar do módulo "Gestão da Saúde" do
+Assessor Público na Fundação UNIRG; ver [`FASE-1.md`](FASE-1.md)). Nada daqui é desenvolvido até o fim da Fase 1.
+Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquivo.
+
+## Cronograma interrompido
+
+- Semana 28 (VIG-3b): ovitrampas, laboratório de entomologia e pontos estratégicos, com envio ao Conta Ovos.
+- Semana 29 (VIG-4a): raiva, observação do animal, rumores e epizootias.
+- Semana 30 (VIG-2a): vigilância sanitária orientada a risco.
+- Ondas 5 e 6 do [`ROADMAP.md`](ROADMAP.md) (hospital e faturamento completo; diagnóstico, farmácia estendida e gestão)
+  e os itens contínuos (certificação SBIS/CFM, LGPD, modo offline, APIs públicas, operação).
+- NUC-2/3b: ler o arquivo "XML e-SUS AB" do CNES (profissionais e equipes oficiais).
+
+## Pendências técnicas que ficaram da semana 27
+
+- Recriar a demonstração publicada com os dados de exemplo da semana 27 (apaga o que foi feito na demonstração atual;
+  precisa de autorização).
+- Defeito antigo da APS-2: o fim do puerpério é calculado com a data em UTC, e o teste dos indicadores falha das 21h à
+  meia-noite de Brasília.
+- A carga da demonstração feita das 21h às 5h de Brasília grava algumas datas um dia adiantadas (`daysAgo` em UTC).
+- Riscos da semana 27 a validar com a vigilância: o agravo fora dos que sustentam o estágio não segura a descida do plano
+  de contingência (regra "k−1 de n" proposta); demais limites em [`PENDENCIAS.md`](PENDENCIAS.md) e na seção da semana 27
+  de [`VIGILANCIA.md`](VIGILANCIA.md).
+- Telas que tratam qualquer 409 como conflito do domínio: `servico-social/page.tsx` e `surto-sugestoes.tsx`.
+- Nomes acessíveis repetidos no cadastro de unidades quando há unidades de mesmo nome (`units-admin.tsx`).
+- Regra da família na unificação de cadastros: quem fica vira responsável da família do duplicado sem ser membro dela
+  (NUC-1; decisão do usuário). Entra na Fase 1 só se a migração do legado exigir.
+- Fixar a versão do prettier no `package.json`.
+- `fileParallelism: false` do projeto api é ignorado pelo Vitest 3.2.7.
+- Apagar o branch de backup `claude/busy-cray-f9aqxw-semana27` quando não servir mais.
+
+## Fora do escopo da Fase 1, apontado no inventário
+
+- App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e
+  celular são atendidos pela web responsiva.
+- IA das outras frentes: auditoria das chamadas de OCR, ditado e assistente na trilha; cache do prompt do assistente do
+  WhatsApp (a data e a hora no início do prompt impedem o cache); limites de uso por pessoa e por instituição.
+- Ditado no navegador pela Web Speech API (no Chrome, o reconhecimento roda em servidor do Google): registrar na tabela
+  LGPD ou trocar por reconhecimento local.
+- Perfis configuráveis por instituição (hoje os papéis são fixos no código).
+- Credenciamento real na RNDS (CADSUS de verdade), que depende do e-CNPJ e do IP de saída da instituição.
