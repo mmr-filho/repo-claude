@@ -146,3 +146,19 @@ export function ibge7(code: string): string {
   }
   return digits + String((10 - (sum % 10)) % 10);
 }
+
+/**
+ * Número do CNES: 7 dígitos, sem ser todos iguais (como confere a montagem dos documentos de regulação da RNDS). O
+ * número não tem dígito verificador público: a conferência de que existe é a consulta ao CNES.
+ */
+export function isValidCnes(value: string | null | undefined): boolean {
+  const cnes = String(value ?? '').replace(/\D/g, '');
+  return /^\d{7}$/.test(cnes) && !/^(\d)\1{6}$/.test(cnes);
+}
+
+/**
+ * CNES da unidade cadastrada sem o número (a unidade inicial da instituição criada pela plataforma sem o CNES): a
+ * coluna é obrigatória, e este valor, que não passa em isValidCnes, marca a pendência até a Administração informar o
+ * número oficial, antes de qualquer produção (BPA, e-SUS, RNDS).
+ */
+export const CNES_PENDENTE = '0000000';

@@ -20,7 +20,10 @@ const INTENT_LABEL: Record<VoiceCommand['intent'], string> = {
   DESCONHECIDO: 'Não entendi',
 };
 
-/** Comando de voz curto ("prescrever dipirona 500 mg de 6 em 6 horas", "emitir atestado de 2 dias"). */
+/**
+ * Comando de voz curto ("prescrever dipirona 500 mg de 6 em 6 horas", "emitir atestado de 2 dias"). Só aparece com o
+ * ditado ligado na instituição e o reconhecimento de voz no aparelho.
+ */
 export function VoiceCommandButton({ onCommand }: { onCommand: (c: VoiceCommand) => void }) {
   const toast = useToast();
   const dictation = useDictation((m) => toast.error(m));
@@ -54,7 +57,11 @@ export function VoiceCommandButton({ onCommand }: { onCommand: (c: VoiceCommand)
         {dictation.active ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
         {dictation.active ? 'Concluir comando' : 'Comando de voz'}
       </Button>
-      {dictation.active && <span className="text-sm text-slate-600">{dictation.text} {dictation.partial}</span>}
+      {dictation.active && (
+        <span className="text-sm text-slate-600">
+          {dictation.text} {dictation.partial}
+        </span>
+      )}
       {last && !dictation.active && (
         <Badge tone={last.intent === 'DESCONHECIDO' ? 'amber' : 'violet'}>
           {INTENT_LABEL[last.intent]}: “{last.raw}”

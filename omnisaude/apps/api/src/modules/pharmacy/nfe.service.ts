@@ -1,9 +1,9 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { AuditService } from '../../core/audit.service';
-import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { TenantsService } from '../../core/database';
 import { conflict, DomainError } from '../../core/errors';
+import { IntegrationConfigService } from '../integrations/integration-config.service';
 import { PharmacyClock } from './clock';
 import { InventoryService } from './inventory.service';
 import { NfeParseError, parseNfe, type ParsedNfe, type ParsedNfeItem } from './nfe';
@@ -22,7 +22,7 @@ export class NfeService {
     private readonly tenants: TenantsService,
     private readonly inventory: InventoryService,
     private readonly clock: PharmacyClock,
-    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly integrations: IntegrationConfigService,
   ) {}
 
   private async tenantCnpj(ctx: RequestContext): Promise<string> {
@@ -161,28 +161,27 @@ export class NfeService {
       .map((p) => ({ productId: p.id, description: p.description }));
   }
 
-  private sefazBase(): string {
-    const base = this.config.SEFAZ_URL ?? (this.config.MOCKS_URL ? `${this.config.MOCKS_URL.replace(/\/$/, '')}/sefaz` : undefined);
-    if (!base) throw new DomainError('SEFAZ_NAO_CONFIGURADA', 'Consulta à SEFAZ não configurada: use o upload do XML (contingência)', HttpStatus.SERVICE_UNAVAILABLE);
-    return base.replace(/\/$/, '');
+  /** Endereço da SEFAZ da instituição (o simulador só na que tem o indicador ligado, como a demonstração). */
+  private async sefazBase(ctx: RequestContext): Promise<string> {
+    const base = await this.integrations.sefazUrl(ctx.tenant.id);
+    if (!base) throw new DomainError('SEFAZ_NAO_CONFIGURADA', 'A consulta à SEFAZ não está configurada para esta instituição: use o upload do XML (contingência)', HttpStatus.SERVICE_UNAVAILABLE);
+    return base;
   }
 
-  /** Notas destinadas ao CNPJ do tenant disponíveis na SEFAZ (no desenvolvimento, o mock). */
+  /** Notas destinadas ao CNPJ do tenant disponíveis na SEFAZ (na demonstração, o simulador). */
   async pendingFromSefaz(ctx: RequestContext) {
-    const base = this.sefazBase();
+    const base = await this.sefazBase(ctx);
     const cnpj = await this.tenantCnpj(ctx);
     const res = await fetch(`${base}/nfe?cnpj=${cnpj}`);
     if (!res.ok) throw new DomainError('SEFAZ_INDISPONIVEL', `SEFAZ respondeu ${res.status}`, HttpStatus.BAD_GATEWAY);
     const body = (await res.json()) as { documentos: { chave: string; emitente: { cnpj: string; nome: string }; dataEmissao: string; valor: string }[] };
-    const imported = new Set(
-      (await ctx.db.invoice.findMany({ where: { accessKey: { in: body.documentos.map((d) => d.chave) } }, select: { accessKey: true } })).map((i) => i.accessKey),
-    );
+    const imported = new Set((await ctx.db.invoice.findMany({ where: { accessKey: { in: body.documentos.map((d) => d.chave) } }, select: { accessKey: true } })).map((i) => i.accessKey));
     return body.documentos.map((d) => ({ accessKey: d.chave, supplier: d.emitente, issuedAt: d.dataEmissao, total: Number(d.valor), imported: imported.has(d.chave) }));
   }
 
   async importFromSefaz(ctx: RequestContext, accessKey: string, locationId: string) {
     if (!/^\d{44}$/.test(accessKey)) throw new DomainError('CHAVE_INVALIDA', 'Chave de acesso inválida', HttpStatus.BAD_REQUEST);
-    const res = await fetch(`${this.sefazBase()}/nfe/${accessKey}`);
+    const res = await fetch(`${await this.sefazBase(ctx)}/nfe/${accessKey}`);
     if (!res.ok) throw new DomainError('SEFAZ_INDISPONIVEL', `SEFAZ respondeu ${res.status}`, HttpStatus.BAD_GATEWAY);
     return this.import(ctx, await res.text(), locationId, 'SEFAZ');
   }

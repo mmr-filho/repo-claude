@@ -13,6 +13,13 @@ para não repetir a pergunta em outra sessão. Escopo e plano em [`FASE-1.md`](F
 | Ambiente | Instituição própria da UNIRG na publicação atual (mm.api.br) | Separada da demonstração e sem simulador; cada entrega fica disponível no mesmo dia. Dados reais só entram depois de definido o encarregado de dados (LGPD) |
 | IA de relatórios | Claude (Anthropic), enviando só o esquema dos relatórios e o texto do pedido, com CPF e CNS mascarados; nunca registros de pacientes | A IA de relatórios ganha interruptor e chave próprios; OCR, ditado e assistente do WhatsApp seguem desligados para a UNIRG |
 
+## Rodada 2 (07/12/2026, criação da instituição UNIRG)
+
+| Assunto | Decisão | Efeito |
+|---|---|---|
+| Primeiro gestor da UNIRG | O próprio usuário, com o CPF já usado na demonstração | O gestor nasce com o nome do cadastro da demonstração ("Administrador Geral") e uma senha provisória, trocada no primeiro acesso |
+| CNES do Ambulatório de Saúde Comunitária UNIRG | Buscar o CNES oficial no DATASUS. Como a base aberta do CNES recusa as conexões do ambiente de desenvolvimento, a unidade nasce sem CNES e recebe número, tipo e endereço oficiais pela importação do CNES da Administração, que roda no servidor publicado | Até a importação, a produção em BPA da unidade fica bloqueada |
+
 ## Decisões de execução (baixo impacto, reversíveis)
 
 - Os documentos da fase ficam em `omnisaude/docs/` (`FASE-1.md`, `DECISOES-FASE-1.md`, `BACKLOG-FASE-2.md`), ao lado do
@@ -23,3 +30,170 @@ para não repetir a pergunta em outra sessão. Escopo e plano em [`FASE-1.md`](F
   especificação validada.
 - Cada entrega passa por uma revisão adversarial focada e uma rodada de correções (e não pelas várias rodadas da
   semana 27), para ganhar tempo sem abrir mão da verificação.
+
+### Entrega 0 (base para uso real, 08/12/2026)
+
+- Sem CNES na criação, a unidade recebe a sentinela `CNES_PENDENTE` (0000000), porque `units.cnes` é obrigatório e
+  único; ela não passa em `isValidCnes` (7 dígitos, não todos iguais, a mesma regra da montagem FHIR da regulação) e é
+  trocada em Administração > Unidades.
+- Repetir a criação com a mesma sigla e o mesmo CNPJ completa a criação interrompida; antes de qualquer acesso e com o
+  mesmo CPF de gestor, refaz a senha provisória; depois do primeiro acesso, 409. As conferências de sigla e CNPJ valem
+  só na criação (plataforma e linha de comando), não na carga da demonstração, para não arriscar a partida.
+- O provisionamento só passa a ATIVO a instituição que estava PROVISIONANDO (antes, repetir, ou a carga da
+  demonstração na partida, reativava a instituição suspensa).
+- O corpo novo da API é em português (`unidade`, `gestor`, `modulos`), como as chaves das preferências; as opções novas
+  da linha de comando seguem o inglês das existentes (`--unit-*`, `--manager-*`, `--modules`). O CBO padrão do
+  primeiro gestor é 131205. O gerador da senha provisória foi para `packages/database` (a linha de comando precisa
+  dele), e a Administração o reexporta: uma regra só.
+- Auditoria da plataforma com o IP na criação e no PATCH, com o CPF do gestor mascarado; o registro completo vai para a
+  trilha encadeada da instituição.
+- Módulos: um por item do menu, com os grupos óbvios (vigilância com 3 itens, endemias e APS com 2, administração com a
+  auditoria, pessoas com `/pessoas` e `/pacientes`); POPs virou módulo, e o botão do cabeçalho segue o mesmo indicador;
+  Início, Validar documento e Minha conta ficam sempre. A API expõe `me.modulos` (a lista resolvida), não as
+  preferências; na web o campo é opcional, e a cópia guardada de uma versão anterior conta como "todos".
+- A guarda genérica de módulo (`core/modulo.guard.ts`) só foi aplicada ao BI conversacional (aceita SQL) e roda depois
+  da guarda global: a falta de permissão continua dando `PROIBIDO`, e o módulo desligado dá `MODULO_DESLIGADO`.
+- Nenhuma migração do mestre: `modulos` e `simulador` são chaves de `tenants.settings` (JSONB). A demonstração que já
+  existe ganha `simulador: true` pela carga na partida, só se não tiver a chave.
+- Simulador ligado exclui os padrões reais do container (URLs e credenciais), mantendo o solicitante da RNDS, o CNES
+  regulador e o segredo e o token de verificação do WhatsApp: a demonstração nunca manda dado fictício a um serviço
+  real quando o container tiver a configuração da UNIRG. A consulta da NF-e passou a usar a configuração por
+  instituição, e o webhook do WhatsApp sem configuração responde 404, em vez de processar eventos sem conferir a
+  assinatura.
+
+### Entrega 1, Pessoa (08/12/2026)
+
+- Rotas novas em português, como os módulos recentes (`/patients/lista`, `/:id/obito`, `/:id/obito/desfazer`,
+  `/:id/situacao`); `GET /patients?q=` continua com a lista simples de até 20, para os clientes que já a usam. A lista
+  paginada exige o mesmo critério do item Pessoas do menu (`paciente.cadastrar`, `paciente.unificar` ou
+  `prontuario.ler`), e não só `paciente.ler`, para que não se percorra a população inteira.
+- As chaves de busca do nome social e da mãe são calculadas por gatilho no banco, e valem para qualquer gravação (tela,
+  app do ACS, carga da demonstração e migração); o acento sai por substituição de texto, para dar o mesmo resultado em
+  UTF8 e no cluster de testes (SQL_ASCII).
+- Nacionalidade: o código de 3 dígitos da coluna que já existia (010 = brasileira), com "Brasileira" ou "Estrangeira"
+  na tela. A etnia (4 dígitos) só é guardada com raça/cor 05, como no BPA e no e-SUS. NIS conferido só pelo tamanho.
+  Telefone com DDD que existe, 10 ou 11 dígitos e o celular começando com 9; o 55 e o 0 saem antes de gravar.
+- Na edição, a validação nova só confere os campos enviados; o valor que não cabe na coluna para com 400 no serviço (o
+  caminho do app do ACS).
+- Na busca, letras com números são código do sistema anterior (nome não tem número).
+- Óbito: os efeitos valem a partir do início do dia do óbito, no fuso da instituição; a resposta da ouvidoria e a
+  conversa do assistente não são suspensas (a manifestação pode ter sido aberta pela família). O cadastro inativo não
+  bloqueia nada até virem as regras do legado. Registrar e desfazer o óbito e mudar a situação usam
+  `paciente.cadastrar`, sem permissão nova.
+- "Nova pessoa" é uma página (`/pessoas/nova`), não um diálogo: o formulário é longo e o celular está no escopo.
+- Os diálogos (`ui/dialog.tsx`) passaram a devolver o foco a quem os abriu, em todo o sistema.
+
+### Entrega 1, migração do legado (08/12/2026)
+
+- Formato padrão CSV ou XLSX, reconhecido pelo conteúdo; a leitura passa pela interface `TabelaLida`, para que outra
+  fonte seja só um leitor novo. Nenhuma dependência nova (`fflate` e `fast-xml-parser` já estavam na API).
+- O arquivo fica no banco (gzip, em fatias, como o envio da vigilância) da recepção até a aplicação: o mapeamento é
+  ajustado sem reenviar, e a aplicação interrompida continua do próprio arquivo. Ele é apagado ao aplicar, descartar ou
+  expirar (7 dias).
+- A linha só é recusada quando a pessoa entraria errada (identidade, documento, nascimento, sexo, óbito ou conflito de
+  documento); o campo secundário inválido (telefone, CEP, NIS, e-mail, UF, códigos) entra vazio, com aviso, para não
+  perder a pessoa inteira por um telefone.
+- No arquivo, a primeira linha de uma pessoa vale. CPF ou CNS repetidos só são a mesma pessoa com o mesmo nome ou o
+  mesmo nascimento; senão, a linha é recusada (o CNS da mãe no bebê). Nome, nascimento e mãe são a chave
+  determinística; sem a mãe, é só possível duplicidade.
+- O cadastro que já existia no OmniSaúde é vinculado (sem criar outro) e só recebe os campos vazios, o código e o óbito;
+  a situação, a raça/cor (fora a 99) e a nacionalidade dele ficam. O registro alterado no legado atualiza só os campos
+  que mudaram lá desde a última importação (comparando com os valores guardados no vínculo); a coluna nova vazia não
+  conta como alteração.
+- O óbito vindo do legado é gravado com a fonte `OUTRA` e a observação de onde veio. Num cadastro existente, tem os
+  efeitos do registro na ficha, repetidos no importador para não mexer no `PatientsService`.
+- Aplicação em lotes de 250 linhas, cada um numa transação com o cursor e o resultado acumulado: retomável e
+  idempotente pelos vínculos. Uma APLICANDO por entidade e sistema (índice único parcial) e um trabalho em segundo plano
+  por instituição. O INSERT dos cadastros é SQL com um parâmetro JSON por lote (o Prisma 7 retém os argumentos das
+  últimas chamadas), e a trilha tem uma entrada por pessoa, além das da importação.
+- O mapeamento é guardado por cabeçalho normalizado, no banco da instituição; o "nenhuma coluna" guardado só vale se o
+  cabeçalho já estava no arquivo em que foi guardado.
+- Conferência: o destino conta as pessoas pelos vínculos da importação, seguindo a unificação, e não o total da base
+  (que vai à parte, em `pessoasNaBase`); cada categoria é explicada por recusados, duplicados, unificados e mudança de
+  categoria; a data de referência da idade é a do começo da aplicação, a mesma ao refazer.
+- Permissão `migracao.importar` só para o GESTOR; a tela é uma aba da Administração (como "Importar do CNES"), e o item
+  Administração do menu passou a aceitar a permissão.
+
+### Integração das entregas 0 e 1 (08/12/2026)
+
+- CNES pendente: a importação do CNES casa as unidades pelo número, então a unidade criada com o 0000000 não recebe o
+  número oficial por ela (a importação criaria outra unidade). Até isso mudar (a decidir), o número oficial entra à mão
+  em Administração > Unidades antes da importação, que então completa os dados do estabelecimento. A geração do BPA,
+  do e-SUS e da RNDS não barra o CNES pendente: para a UNIRG, o Faturamento e o e-SUS ficam fora do menu
+  (`MODULOS_FASE_1`), mas a API ainda os atende a quem tem a permissão. *Mudou na rodada de correção (abaixo): a
+  importação completa a unidade pendente, e o BPA, o e-SUS e a RNDS recusam o CNES pendente.*
+- A busca global mostra pessoas a quem tem `paciente.ler`, mesmo com o módulo Pessoas desligado (a busca de pessoa
+  serve à recepção, à agenda e às outras telas); o "Ver todas" só aparece com o item Pessoas no menu.
+
+### Lacunas da integração, decididas na rodada de correção (08/12/2026)
+
+- CNES pendente: a importação do CNES passa a completar a unidade pendente. Na prévia, quem importa escolhe qual
+  estabelecimento do CNES é a unidade sem número (com sugestões pelo nome); essa linha atualiza a unidade que já existe
+  (o gestor e tudo que aponta para ela continuam), em vez de criar outra. Sem escolha, a importação segue como antes.
+  Digitar o número em Administração > Unidades continua valendo.
+- O BPA, o e-SUS e a RNDS recusam a unidade com CNES pendente, com a mensagem de onde informar o número: cumpre a
+  rodada 2 ("até lá, a produção em BPA fica bloqueada").
+- Ditado clínico: chave própria `ditadoEnabled` nas preferências, desligada nas instituições novas e ligada na
+  demonstração. Sem ela o botão some e a estruturação do ditado recusa, porque o reconhecimento de voz do navegador
+  envia o áudio a terceiros (no Chrome, ao Google). Não depende de `aiEnabled`: ligar a IA de relatórios na entrega 6
+  não liga o ditado.
+- Recuperação de acesso: a plataforma pode gerar uma nova senha provisória para um gestor da instituição (troca
+  obrigatória no acesso seguinte), com registro na trilha da plataforma e na da instituição. Sem isso, a instituição
+  que perde a senha do único gestor fica sem administração.
+- Ambiente de testes: o Postgres de testes foi recriado em UTF8, como o de produção; as 7 falhas por SQL_ASCII da
+  integração eram do ambiente.
+
+Decisões de execução da correção (detalhes em [`ARQUITETURA.md`](ARQUITETURA.md)):
+- CNES pendente na RNDS: o documento da unidade pendente não é recusado na criação nem descartado; espera na fila de
+  envio, em ERRO com o motivo, e é tentado de novo a cada hora sem gastar tentativa, saindo quando o número chega. No
+  e-SUS, além de gerar e enviar, também o reprocessamento e o zip do lote recusam; na RNDS, também o teste da conexão.
+- Importação do CNES: a sugestão compara palavras de 3+ letras sem as partículas (DAS, DOS, NAS, NOS, COM e PARA),
+  só entre os estabelecimentos ativos que não são de outra unidade, e não vem marcada para virar unidade nova; a
+  unidade pendente sai da lista "não constam no CNES" (tem o aviso próprio).
+- Sessões encerradas na recuperação do gestor: coluna nova `users.sessions_valid_from` (migração 0034, só a coluna
+  nula), conferida a cada requisição; o token emitido no mesmo segundo da recuperação continua valendo (o `iat` é em
+  segundos). A migração da segunda frente, prevista como 0034, passa a 0035 na integração (regra da rodada 3).
+
+## Rodada 3 (08/12/2026): acelerar
+
+| Pergunta | Resposta | Efeito |
+| --- | --- | --- |
+| Retomada quando o limite de uso acaba | Sim, retomar sozinho | Tarefa agendada de hora em hora (minuto 24) nesta conversa: retoma o trabalho parado pelo limite e segue o plano. Sai no fim da fase ou a pedido. |
+| Segunda frente em paralelo | Amplio o limite; abra a 2ª frente | O motor de relatórios (base dos relatórios fixos, do construtor e da IA) começa já, em paralelo com as entregas 0 e 1 e a 2. |
+| Material do legado | Mando tudo agora | Prints de todas as telas e PDFs dos relatórios AG02 a AG09 de uma vez; cada entrega já sai com os campos do legado. |
+
+Decisões de execução:
+- A segunda frente trabalha numa cópia separada do código (worktree em `.wt/relatorios`, fora do controle de versão),
+  a partir do backup das entregas 0 e 1, e entra no código principal depois que elas forem publicadas. A migração dela
+  é a 0034 (renumerada na integração, se outra entrega publicar antes).
+- Etapas mais enxutas em cada entrega: a integração (tipos, formatação, suítes completas) vai junto com a verificação,
+  e a reprodução dos achados graves vai junto com a correção (sem juiz separado): cerca de uma hora a menos por entrega.
+- O material do legado fica fora do repositório, que é público.
+
+### Relatórios do legado (08/12/2026)
+
+- O usuário mandou os PDFs dos sete AG, com dados de 2026. A estrutura (filtros, grupos, colunas e totais) foi tirada
+  para fora do repositório, sem dados de pessoas; os PDFs não entram no repositório nem vão aos agentes.
+- AG08 (Reagendamento de Pacientes): o legado não tem dados em nenhum período. O usuário liberou desenhá-lo ("pode usar
+  a criatividade para fazer o relatório, podemos organizar depois com o sistema em produção, de acordo com a
+  preferência do usuário"): filtros de período, unidade, profissional e especialidade; colunas data do reagendamento,
+  paciente, data e hora anteriores, nova data e hora, motivo, canal e usuário; totais por profissional e geral. A
+  entrega 2 passa a guardar motivo, canal e autor da remarcação.
+- O motor de relatórios (segunda frente) tem de expressar os sete AG (até 4 níveis de grupo, totais com os rótulos
+  do legado, contagens condicionais, restante de cotas, quebra de página por grupo); os AG entram na entrega 4.
+- Para perguntar na entrega 4: o AG02 e o AG03 de 01/01 a 08/12 trouxeram só o dia 08/12 (e o AG03, só uma parte
+  dele), o que sugere uma regra implícita (só os ainda não atendidos?); e, no AG07, "Não Executados" é zero em tudo
+  no legado (ninguém registra a falta): repetir o zero ou mostrar as faltas reais.
+
+### Publicação das entregas 0 e 1 (08/12/2026)
+
+- Quatro achados menores da verificação, baratos e no caminho do uso imediato, foram corrigidos antes de publicar: o
+  fuso horário é conferido (`fusoHorarioValido`, em shared) no corpo da criação e no provisionamento, o que cobre a
+  linha de comando; a busca por telefone usa a mesma regra do cadastro (`normalizarTelefone`: sai o +55 e o 0 da
+  discagem); os valores guardados no vínculo do legado juntam os de antes com os da linha (a coluna que não veio
+  guarda o valor anterior); e o corte de texto da migração não parte um emoji (`cortarTexto`).
+- A chave do nome com letras fora do português e do espanhol (ś, š, ć) não mudou a 0032 na véspera da publicação: o
+  ganho é pequeno para os nomes da região e um erro numa migração travada custa uma migração de correção. Se aparecer
+  caso real, vai numa migração nova.
+- Os demais menores ficaram em `PENDENCIAS.md` (Publicação, riscos conhecidos e pendências nossas). O prazo de guarda
+  dos exemplos e da prévia das importações depende do encarregado de dados.

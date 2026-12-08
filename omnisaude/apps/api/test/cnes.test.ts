@@ -1,6 +1,7 @@
 import { demoFixtures } from '@omnisaude/database';
-import { completeCpf } from '@omnisaude/shared';
+import { CNES_PENDENTE, completeCpf } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TenantsService } from '../src/core/database';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 import { startMocks } from './mocks';
 
@@ -41,6 +42,9 @@ describe.runIf(enabled)('importação do CNES', () => {
     expect(rows.find((r) => r.cnes === '9695214')).toMatchObject({ isPublic: false, preselected: false });
     expect(rows.find((r) => r.cnes === '2546523')?.action).toBe('inativo');
     expect(res.body.missing.map((m: { cnes: string }) => m.cnes)).not.toContain('9000011');
+    // Sem unidade sem CNES, nada a completar nem a sugerir.
+    expect(res.body.pendente).toBeNull();
+    expect(rows.some((r) => r.sugestao)).toBe(false);
     importId = res.body.importId;
     await t.http().post('/api/admin/cnes/estabelecimentos/previa').set(auth(gestora)).send({ ibgeCode: '9999999' }).expect(404);
   });
@@ -140,6 +144,116 @@ describe.runIf(enabled)('importação do CNES', () => {
     expect((await t.http().get('/api/admin/cnes/pre-cadastro?q=Descartado').set(auth(gestora)).expect(200)).body).toHaveLength(0);
     const modelo = await t.http().get('/api/admin/cnes/modelos/profissionais').set(auth(gestora)).expect(200);
     expect(modelo.body.content.split('\n')[0]).toBe('cpf;cns;nome;cbo;cnes;ine;papel;conselho;email;telefone');
+  });
+
+  describe('a unidade sem CNES (criada pela plataforma sem o número)', () => {
+    let db: Awaited<ReturnType<TenantsService['client']>>;
+    let pendente: { id: string; name: string };
+    let previaId = '';
+    const unidades = async () => (await t.http().get('/api/admin/units?includeInactive=true').set(auth(gestora)).expect(200)).body as Record<string, unknown>[];
+
+    beforeAll(async () => {
+      const tenants = t.app.get(TenantsService);
+      db = await tenants.client((await tenants.resolve(t.slug)).id);
+      // Com telefone e sem endereço: a importação só preenche o que está vazio. O tipo é o escolhido na criação.
+      pendente = await db.unit.create({ data: { name: 'Policlínica Ulisses do Centro', type: 'POLICLINICA', cnes: CNES_PENDENTE, ibgeCode: '1709500', phone: '6333159999' } });
+      const cpf = demoFixtures.STAFF.find((s) => s.key === 'gestora')!.cpf;
+      const user = await db.user.findFirstOrThrow({ where: { cpf } });
+      await db.userAssignment.create({ data: { userId: user.id, unitId: pendente.id, role: 'GESTOR', cbo: '131205' } });
+    });
+
+    it('a prévia pergunta qual estabelecimento do CNES é ela e sugere os de nome parecido', async () => {
+      const res = await t.http().post('/api/admin/cnes/estabelecimentos/previa').set(auth(gestora)).send({ ibgeCode: '1709500' }).expect(200);
+      expect(res.body.pendente).toEqual({ id: pendente.id, nome: 'Policlínica Ulisses do Centro', tipo: 'POLICLINICA' });
+      const rows = res.body.rows as (Row & { sugestao: boolean })[];
+      // "Ulisses" e "Centro" em comum; a UBS Centro também tem "Centro", mas o CNES dela já é de uma unidade.
+      expect(
+        rows
+          .filter((r) => r.sugestao)
+          .map((r) => r.cnes)
+          .sort(),
+      ).toEqual(['2546434', '9695214']);
+      expect(rows.find((r) => r.cnes === '9000011')).toMatchObject({ sugestao: false, existing: { name: 'UBS Centro' } });
+      // A sugestão pode ser a própria unidade: não vem marcada para virar unidade nova (o público continuaria).
+      expect(rows.find((r) => r.cnes === '2546434')).toMatchObject({ isPublic: true, action: 'novo', preselected: false });
+      expect(rows.find((r) => r.cnes === '8395594')).toMatchObject({ isPublic: true, action: 'novo', preselected: true, sugestao: false });
+      // Ela tem o aviso próprio: não entra na lista das unidades que não constam no CNES.
+      expect(res.body.missing.map((m: { id: string }) => m.id)).not.toContain(pendente.id);
+      expect(res.body.summary.foraDoCnes).toBe(res.body.missing.length);
+      previaId = res.body.importId;
+    });
+
+    it('recusa o CNES de outra unidade, o estabelecimento fora da prévia e a unidade que deixou de estar sem CNES, sem aplicar nada', async () => {
+      const antes = (await unidades()).length;
+      const outra = await apply(previaId, { cnes: ['2546434'], completarPendente: '3331326' }).expect(409);
+      expect(outra.body).toMatchObject({
+        code: 'CNES_EM_USO',
+        message: 'O CNES 3331326 já é da unidade UPA Dra. Márcia Mucky: escolha outro estabelecimento para completar a unidade Policlínica Ulisses do Centro.',
+      });
+      expect((await apply(previaId, { completarPendente: '2546523' }).expect(422)).body.code).toBe('ESTABELECIMENTO_INVALIDO');
+      expect((await apply(previaId, { completarPendente: '1234567' }).expect(422)).body.code).toBe('ESTABELECIMENTO_INVALIDO');
+      // Alguém informou o número em Unidades depois da prévia.
+      await t.http().patch(`/api/admin/units/${pendente.id}`).set(auth(gestora)).send({ cnes: '9000990' }).expect(200);
+      const ja = await apply(previaId, { completarPendente: '2546434' }).expect(409);
+      expect(ja.body).toMatchObject({ code: 'UNIDADE_NAO_PENDENTE', message: 'A unidade Policlínica Ulisses do Centro não está mais sem CNES (já tem o 9000990): busque no CNES de novo.' });
+      await db.unit.update({ where: { id: pendente.id }, data: { cnes: CNES_PENDENTE } });
+      // Nada mudou e a prévia continua aberta.
+      expect((await unidades()).length).toBe(antes);
+      expect((await db.cnesImport.findUniqueOrThrow({ where: { id: previaId } })).status).toBe('PREVIA');
+      expect((await db.unit.findUniqueOrThrow({ where: { id: pendente.id } })).cnes).toBe(CNES_PENDENTE);
+    });
+
+    it('com a escolha, a linha completa a unidade sem CNES: mesmo id, gestor lotado, tipo e nome mantidos, só o vazio preenchido', async () => {
+      const res = await apply(previaId, { cnes: [], completarPendente: '2546434' }).expect(200);
+      expect(res.body).toMatchObject({ created: [], updated: [], completada: { id: pendente.id, nome: 'Policlínica Ulisses do Centro', cnes: '2546434' } });
+      const todas = await unidades();
+      expect(todas.filter((u) => u.cnes === '2546434').map((u) => u.id)).toEqual([pendente.id]);
+      expect(todas.find((u) => u.id === pendente.id)).toMatchObject({
+        name: 'Policlínica Ulisses do Centro',
+        type: 'POLICLINICA',
+        phone: '6333159999',
+        address: expect.stringContaining('Rua 12'),
+        openingHours: 'Manhã, tarde e noite',
+        cnesTypeCode: '02',
+        latitude: -11.73,
+        active: true,
+      });
+      // O gestor continua lotado: entra na unidade, agora com o número do CNES.
+      const token = await t.login('gestora', 'Policlínica Ulisses do Centro', 'GESTOR');
+      expect((await t.http().get('/api/auth/me').set(auth(token)).expect(200)).body.context.unitId).toBe(pendente.id);
+      // A trilha da importação guarda a unidade completada.
+      const hist = (await t.http().get('/api/admin/cnes/imports').set(auth(gestora)).expect(200)).body as { id: string; summary: Record<string, unknown> }[];
+      expect(hist.find((i) => i.id === previaId)!.summary).toMatchObject({
+        aplicado: { criadas: 0, atualizadas: 0, completadas: 1 },
+        unidadeCompletada: { id: pendente.id, nome: 'Policlínica Ulisses do Centro', cnes: '2546434' },
+      });
+      // Na próxima busca, ela é uma unidade como as outras.
+      const nova = await t.http().post('/api/admin/cnes/estabelecimentos/previa').set(auth(gestora)).send({ ibgeCode: '1709500' }).expect(200);
+      expect(nova.body.pendente).toBeNull();
+      expect(nova.body.rows.find((r: Row) => r.cnes === '2546434')).toMatchObject({ existing: { id: pendente.id }, sugestao: false });
+      // A prévia sem unidade sem CNES não completa nada.
+      expect((await apply(nova.body.importId, { completarPendente: '9695214' }).expect(422)).body.code).toBe('SEM_UNIDADE_PENDENTE');
+    });
+
+    it('com a escolha e o nome do CNES marcado, renomeia; sem a escolha, cria outra unidade e a sem CNES continua esperando (como hoje)', async () => {
+      const farmacia = await db.unit.create({ data: { name: 'Farmácia Provisória', type: 'FARMACIA_CENTRAL', cnes: CNES_PENDENTE, ibgeCode: '1709500' } });
+      const prev = await t.http().post('/api/admin/cnes/estabelecimentos/previa').set(auth(gestora)).send({ ibgeCode: '1709500' }).expect(200);
+      expect(prev.body.pendente).toMatchObject({ id: farmacia.id, nome: 'Farmácia Provisória' });
+      expect(prev.body.rows.filter((r: { sugestao: boolean }) => r.sugestao).map((r: Row) => r.cnes)).toEqual(['8395594']);
+      const res = await apply(prev.body.importId, { cnes: ['8395594'], types: { '8395594': 'FARMACIA_CENTRAL' } }).expect(200);
+      expect(res.body).toMatchObject({ created: ['Farmácia Central'], completada: null });
+      expect((await db.unit.findUniqueOrThrow({ where: { id: farmacia.id } })).cnes).toBe(CNES_PENDENTE);
+      expect((await db.unit.findUniqueOrThrow({ where: { cnes: '8395594' } })).id).not.toBe(farmacia.id);
+      // Agora o estabelecimento da farmácia já é de outra unidade: escolhê-lo para a provisória é recusado.
+      const outra = await t.http().post('/api/admin/cnes/estabelecimentos/previa').set(auth(gestora)).send({ ibgeCode: '1709500' }).expect(200);
+      expect((await apply(outra.body.importId, { completarPendente: '8395594' }).expect(409)).body.code).toBe('CNES_EM_USO');
+      // O privado que sobrou completa a provisória, com o nome do CNES.
+      const ok = await apply(outra.body.importId, { completarPendente: '9695214', updateNames: true }).expect(200);
+      const noCnes = outra.body.rows.find((r: Row) => r.cnes === '9695214').name as string;
+      expect(noCnes).toMatch(/^Reavitta Centro de Saúde/);
+      expect(ok.body.completada).toEqual({ id: farmacia.id, nome: noCnes, cnes: '9695214' });
+      expect(await db.unit.findUniqueOrThrow({ where: { id: farmacia.id } })).toMatchObject({ type: 'FARMACIA_CENTRAL', cnes: '9695214' });
+    });
   });
 
   it('é exclusivo dos papéis de cadastro', async () => {

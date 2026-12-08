@@ -1,4 +1,5 @@
 import { demoFixtures } from '@omnisaude/database';
+import { MODULOS } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totpCode } from '../src/core/totp';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
@@ -27,6 +28,8 @@ describe.runIf(enabled)('autenticação e contexto', () => {
     expect(me.body.context).toMatchObject({ unitName: 'UPA 24h Norte', role: 'MEDICO', cbo: '225125' });
     expect(me.body.permissions).toContain('prescricao.emitir');
     expect(me.body.assignments.length).toBe(3);
+    // A demonstração não tem a lista de módulos: todos ligados (o menu da web filtra por eles).
+    expect(me.body.modulos).toEqual([...MODULOS]);
   });
 
   it('não permite assumir papel que o usuário não tem', async () => {
@@ -40,12 +43,22 @@ describe.runIf(enabled)('autenticação e contexto', () => {
   it('ativa 2FA e exige o código no login seguinte', async () => {
     const token = await t.login('gestora');
     const setup = await t.http().post('/api/auth/mfa/setup').set('authorization', `Bearer ${token}`).expect(201);
-    await t.http().post('/api/auth/mfa/enable').set('authorization', `Bearer ${token}`).send({ code: totpCode(setup.body.secret), setupToken: setup.body.setupToken }).expect(200);
+    await t
+      .http()
+      .post('/api/auth/mfa/enable')
+      .set('authorization', `Bearer ${token}`)
+      .send({ code: totpCode(setup.body.secret), setupToken: setup.body.setupToken })
+      .expect(200);
     const gestora = demoFixtures.STAFF.find((s) => s.key === 'gestora')!;
     const step1 = await t.http().post('/api/auth/login').send({ tenant: t.slug, cpf: gestora.cpf, password: demoFixtures.DEMO_PASSWORD }).expect(200);
     expect(step1.body.stage).toBe('mfa');
     await t.http().post('/api/auth/mfa').set('authorization', `Bearer ${step1.body.token}`).send({ code: '000000' }).expect(401);
-    const step2 = await t.http().post('/api/auth/mfa').set('authorization', `Bearer ${step1.body.token}`).send({ code: totpCode(setup.body.secret) }).expect(200);
+    const step2 = await t
+      .http()
+      .post('/api/auth/mfa')
+      .set('authorization', `Bearer ${step1.body.token}`)
+      .send({ code: totpCode(setup.body.secret) })
+      .expect(200);
     expect(step2.body.stage).toBe('context');
     const ctx = await t.http().post('/api/auth/context').set('authorization', `Bearer ${step2.body.token}`).send({ unitId: step2.body.assignments[0].unitId, role: 'GESTOR' }).expect(200);
     const me = await t.http().get('/api/auth/me').set('authorization', `Bearer ${ctx.body.token}`).expect(200);

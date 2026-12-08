@@ -1,11 +1,11 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import type { TenantClient } from '@omnisaude/database';
-import { ageInYears, competencia as competenciaOf, localDateString } from '@omnisaude/shared';
+import { ageInYears, CNES_PENDENTE, competencia as competenciaOf, localDateString } from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { TenantsService } from '../../core/database';
-import { DomainError, notFound } from '../../core/errors';
+import { cnesPendente, DomainError, notFound } from '../../core/errors';
 import { BPA_C_LINE, BPA_I_LINE, controlField, renderHeader, renderLine, sheetPosition, validateBpaFile, type BpaValidation } from './bpa-layout';
 import { competenciaRange } from './calendar';
 import { evaluateRecord, type ProcedureRules } from './pre-glosa';
@@ -282,6 +282,8 @@ export class BillingService {
     const tz = ctx.tenant.timeZone;
     const unit = await db.unit.findUnique({ where: { id: input.unitId } });
     if (!unit) throw notFound('Unidade');
+    // Sem o número do CNES, o BPA não sai (o SIA recusaria o arquivo inteiro).
+    if (unit.cnes === CNES_PENDENTE) throw cnesPendente(unit);
     const records = await db.productionRecord.findMany({
       where: { unitId: unit.id, competencia: input.competencia, instrument: input.instrument, status: 'VALIDADO' },
       orderBy: [{ performedAt: 'asc' }, { createdAt: 'asc' }],

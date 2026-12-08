@@ -15,6 +15,7 @@ import { api, errorMessage } from '@/lib/api';
 import { fmtDateTime, formatCpf } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useSession } from '@/lib/session';
+import { AvisoDaPendente, corpoDaAplicacao, SituacaoDoEstabelecimento, unidadeCompletadaNoResumo, type UnidadePendente } from './cnes-previa';
 import type { AdminUnit } from './types';
 
 interface EstablishmentRow {
@@ -33,6 +34,7 @@ interface EstablishmentRow {
   action: 'novo' | 'atualizar' | 'igual' | 'inativo';
   changes: string[];
   preselected: boolean;
+  sugestao?: boolean;
 }
 interface EstablishmentPreview {
   importId: string;
@@ -40,6 +42,8 @@ interface EstablishmentPreview {
   summary: { total: number; publicos: number; privadosSus: number; novos: number; atualizar: number; iguais: number; inativos: number; foraDoCnes: number };
   rows: EstablishmentRow[];
   missing: { id: string; cnes: string; name: string }[];
+  /** A unidade ativa sem CNES, que um dos estabelecimentos pode completar. */
+  pendente?: UnidadePendente | null;
 }
 interface ProfessionalRow {
   line: number;
@@ -99,12 +103,6 @@ interface ImportLog {
   summary: Record<string, unknown>;
 }
 
-const ACTION: Record<EstablishmentRow['action'], { label: string; tone: 'green' | 'blue' | 'slate' | 'amber' }> = {
-  novo: { label: 'Nova', tone: 'green' },
-  atualizar: { label: 'Completar', tone: 'blue' },
-  igual: { label: 'Já cadastrada', tone: 'slate' },
-  inativo: { label: 'Desativada no CNES', tone: 'amber' },
-};
 const PROF_STATUS: Record<ProfessionalRow['status'], { label: string; tone: 'green' | 'blue' | 'amber' | 'red' }> = {
   acesso: { label: 'Criar acesso', tone: 'green' },
   existente: { label: 'Já tem acesso: inclui lotação', tone: 'blue' },
@@ -146,6 +144,8 @@ function EstablishmentsImport() {
   const [types, setTypes] = useState<Record<string, UnitType>>({});
   const [filter, setFilter] = useState<'publicos' | 'sus' | 'todos'>('publicos');
   const [updateNames, setUpdateNames] = useState(false);
+  // CNES do estabelecimento que completa a unidade sem CNES ('' = nenhum: ela continua sem CNES).
+  const [escolhido, setEscolhido] = useState('');
   const [busy, setBusy] = useState(false);
   // Município da unidade em que a gestora está trabalhando (num consórcio, as unidades são de vários municípios).
   const ibgeValue = ibge || units.data?.find((u) => u.id === session.me?.context.unitId)?.ibgeCode || '';
@@ -159,6 +159,7 @@ function EstablishmentsImport() {
       setPreview(res);
       setSelected(new Set(res.rows.filter((r) => r.preselected).map((r) => r.cnes)));
       setTypes({});
+      setEscolhido('');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -170,8 +171,12 @@ function EstablishmentsImport() {
     if (!preview) return;
     setBusy(true);
     try {
-      const res = await api.post<{ created: string[]; updated: string[]; unchanged: string[] }>(`/admin/cnes/imports/${preview.importId}/aplicar`, { cnes: [...selected], types, updateNames });
-      toast.success(`${res.created.length} unidade(s) criada(s), ${res.updated.length} completada(s)`);
+      const res = await api.post<{ created: string[]; updated: string[]; unchanged: string[]; completada?: { nome: string; cnes: string } | null }>(
+        `/admin/cnes/imports/${preview.importId}/aplicar`,
+        corpoDaAplicacao({ selecionados: selected, tipos: types, substituirNomes: updateNames, escolhido: preview.pendente ? escolhido : '' }),
+      );
+      const completada = res.completada ? `; a unidade ${res.completada.nome} agora tem o CNES ${res.completada.cnes}` : '';
+      toast.success(`${res.created.length} unidade(s) criada(s), ${res.updated.length} completada(s)${completada}`);
       setPreview(null);
       await units.reload();
     } catch (err) {
@@ -181,7 +186,10 @@ function EstablishmentsImport() {
     }
   }
 
-  const visible = preview?.rows.filter((r) => (filter === 'publicos' ? r.isPublic : filter === 'sus' ? r.isPublic || r.susAmbulatory : true)) ?? [];
+  const pendente = preview?.pendente ?? null;
+  const escolha = pendente ? escolhido : '';
+  // A linha escolhida para a unidade sem CNES aparece em qualquer filtro.
+  const visible = preview?.rows.filter((r) => r.cnes === escolha || (filter === 'publicos' ? r.isPublic : filter === 'sus' ? r.isPublic || r.susAmbulatory : true)) ?? [];
   const toggle = (cnes: string, on: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -190,10 +198,12 @@ function EstablishmentsImport() {
       return n;
     });
   const typeOf = (r: EstablishmentRow) => types[r.cnes] ?? r.suggestedType ?? '';
+  // A escolhida não cria unidade: fica o tipo da unidade sem CNES.
   const needsType = [...selected].some((c) => {
     const r = preview?.rows.find((x) => x.cnes === c);
-    return r && !r.existing && !typeOf(r);
+    return r && c !== escolha && !r.existing && !typeOf(r);
   });
+  const toApply = [...selected].filter((c) => c !== escolha).length + (escolha ? 1 : 0);
 
   return (
     <Card>
@@ -214,6 +224,7 @@ function EstablishmentsImport() {
         {error && <Alert tone="error">{error}</Alert>}
         {preview && (
           <>
+            {pendente && <AvisoDaPendente pendente={pendente} rows={preview.rows} escolhido={escolha} onEscolher={setEscolhido} />}
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Badge tone="slate">{preview.summary.total} no CNES</Badge>
               <Badge tone="green">{preview.summary.novos} novas</Badge>
@@ -235,7 +246,7 @@ function EstablishmentsImport() {
                       <input
                         type="checkbox"
                         aria-label="Selecionar visíveis"
-                        checked={visible.filter((r) => r.action === 'novo' || r.action === 'atualizar').every((r) => selected.has(r.cnes)) && visible.length > 0}
+                        checked={visible.filter((r) => r.action === 'novo' || r.action === 'atualizar').every((r) => r.cnes === escolha || selected.has(r.cnes)) && visible.length > 0}
                         onChange={(e) => setSelected(new Set(e.target.checked ? visible.filter((r) => r.action === 'novo' || r.action === 'atualizar').map((r) => r.cnes) : []))}
                       />
                     </TH>
@@ -249,10 +260,11 @@ function EstablishmentsImport() {
                 <TBody>
                   {visible.map((r) => {
                     const selectable = r.action === 'novo' || r.action === 'atualizar';
+                    const completa = !!escolha && r.cnes === escolha;
                     return (
-                      <TR key={r.cnes} className={!r.isPublic ? 'text-slate-500' : undefined}>
+                      <TR key={r.cnes} className={!r.isPublic && !completa ? 'text-slate-500' : undefined}>
                         <TD>
-                          <input type="checkbox" aria-label={`Selecionar ${r.name}`} disabled={!selectable} checked={selected.has(r.cnes)} onChange={(e) => toggle(r.cnes, e.target.checked)} />
+                          <input type="checkbox" aria-label={`Selecionar ${r.name}`} disabled={!selectable || completa} checked={completa || selected.has(r.cnes)} onChange={(e) => toggle(r.cnes, e.target.checked)} />
                         </TD>
                         <TD className="font-mono text-xs">{r.cnes}</TD>
                         <TD>
@@ -266,7 +278,9 @@ function EstablishmentsImport() {
                         </TD>
                         <TD className="text-sm">{r.typeLabel}</TD>
                         <TD>
-                          {r.existing ? (
+                          {completa && pendente ? (
+                            <span className="text-sm">{UNIT_TYPE_LABELS[pendente.tipo] ?? pendente.tipo}</span>
+                          ) : r.existing ? (
                             <span className="text-sm">{UNIT_TYPE_LABELS[r.existing.type as UnitType] ?? r.existing.type}</span>
                           ) : selectable ? (
                             <Select
@@ -287,8 +301,7 @@ function EstablishmentsImport() {
                           )}
                         </TD>
                         <TD>
-                          <Badge tone={ACTION[r.action].tone}>{ACTION[r.action].label}</Badge>
-                          {r.action === 'atualizar' && <p className="mt-1 text-xs text-slate-500">Preenche: {r.changes.join(', ')}</p>}
+                          <SituacaoDoEstabelecimento row={r} pendente={pendente} escolhido={escolha} />
                         </TD>
                       </TR>
                     );
@@ -307,8 +320,8 @@ function EstablishmentsImport() {
               </label>
               <div className="flex items-center gap-3">
                 {needsType && <span className="text-sm text-amber-700">Escolha o tipo das unidades marcadas em laranja.</span>}
-                <Button loading={busy} disabled={selected.size === 0 || needsType} onClick={applyAll}>
-                  Aplicar {selected.size} selecionada(s)
+                <Button loading={busy} disabled={toApply === 0 || needsType} onClick={applyAll}>
+                  Aplicar {toApply} selecionada(s)
                 </Button>
               </div>
             </div>
@@ -769,6 +782,7 @@ function ImportsHistory() {
                     .filter(([, v]) => typeof v === 'number')
                     .map(([k, v]) => `${k}: ${String(v)}`)
                     .join(' · ')}
+                  {unidadeCompletadaNoResumo(i.summary) && <p className="mt-1 font-medium text-slate-700">{unidadeCompletadaNoResumo(i.summary)}</p>}
                 </TD>
               </TR>
             ))}

@@ -1,6 +1,6 @@
 'use client';
 
-import { UNIT_TYPE_LABELS, UNIT_TYPES, type UnitType } from '@omnisaude/shared';
+import { CNES_PENDENTE, UNIT_TYPE_LABELS, UNIT_TYPES, type UnitType } from '@omnisaude/shared';
 import { Building2, Pencil, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -175,7 +175,15 @@ export function UnitsAdmin() {
                     {u.openingHours && <p className="text-xs text-slate-500">{u.openingHours}</p>}
                   </TD>
                   <TD>{UNIT_TYPE_LABELS[u.type] ?? u.type}</TD>
-                  <TD className="font-mono">{u.cnes}</TD>
+                  <TD className="font-mono">
+                    {u.cnes === CNES_PENDENTE ? (
+                      <Badge tone="amber" title="Unidade criada sem o número do CNES: informe aqui ou pela importação do CNES">
+                        Pendente
+                      </Badge>
+                    ) : (
+                      u.cnes
+                    )}
+                  </TD>
                   <TD className="text-sm text-slate-600">
                     {u.phone && <p>{u.phone}</p>}
                     {u.email && <p>{u.email}</p>}
@@ -238,7 +246,7 @@ export function UnitsAdmin() {
                 ))}
               </Select>
             </Field>
-            <Field label="CNES" htmlFor="u-cnes" hint="7 dígitos">
+            <Field label="CNES" htmlFor="u-cnes" hint={f.cnes === CNES_PENDENTE ? 'Pendente (0000000): informe os 7 dígitos quando o número chegar' : '7 dígitos'}>
               <Input id="u-cnes" inputMode="numeric" maxLength={7} value={f.cnes} onChange={(e) => set({ cnes: e.target.value.replace(/\D/g, '') })} />
             </Field>
             <Field label="Código IBGE do município" htmlFor="u-ibge" hint="6 ou 7 dígitos">

@@ -19,6 +19,16 @@ export interface TokenClaims {
   unit?: string;
   role?: Role;
   cbo?: string;
+  /** Emissão do token (segundos), lida na verificação: o assinado de novo ganha a hora nova. */
+  iat?: number;
+}
+
+/**
+ * A sessão foi encerrada (users.sessions_valid_from): o token foi emitido num segundo anterior ao do encerramento. O
+ * token emitido no mesmo segundo vale (o `iat` não tem fração).
+ */
+export function sessaoEncerrada(claims: Pick<TokenClaims, 'iat'>, validaDesde: Date | null | undefined): boolean {
+  return !!validaDesde && (claims.iat ?? 0) * 1000 < validaDesde.getTime();
 }
 
 @Injectable()
@@ -31,7 +41,7 @@ export class TokenService {
 
   async sign(claims: TokenClaims): Promise<string> {
     const ttl = claims.stage === 'access' ? `${this.config.SESSION_HOURS}h` : claims.stage === 'panel' ? '30d' : claims.stage === 'citizen' ? '12h' : '10m';
-    const { sub, ...rest } = claims;
+    const { sub, iat: _emitido, ...rest } = claims;
     return new SignJWT({ ...rest }).setProtectedHeader({ alg: 'HS256' }).setSubject(sub).setIssuer('omnisaude').setIssuedAt().setExpirationTime(ttl).sign(this.key);
   }
 
@@ -47,6 +57,7 @@ export class TokenService {
         tslug: String(payload.tslug ?? ''),
         sub: payload.sub,
         mfa: payload.mfa === true,
+        ...(typeof payload.iat === 'number' ? { iat: payload.iat } : {}),
       };
       if (stage === 'access') {
         if (typeof payload.unit !== 'string' || !isRole(payload.role)) return null;

@@ -6,8 +6,7 @@ import { pgAvailable, startTestApp, type TestApp } from './harness';
 
 const enabled = await pgAvailable();
 
-const QUESTION =
-  'Gerar relação de pacientes hipertensos entre 40 e 65 anos que retiraram Hidroclorotiazida na Farmácia Central entre 01/01/2026 e 30/03/2026 e não tiveram consulta médica nos últimos 6 meses.';
+const QUESTION = 'Gerar relação de pacientes hipertensos entre 40 e 65 anos que retiraram Hidroclorotiazida na Farmácia Central entre 01/01/2026 e 30/03/2026 e não tiveram consulta médica nos últimos 6 meses.';
 
 const EXAMPLE_SQL = `SELECT p.nome AS "Paciente", p.idade AS "Idade", p.cns AS "CNS"
 FROM bi.pacientes p
@@ -89,7 +88,7 @@ describe.runIf(enabled)('BI conversacional e Text-to-SQL blindado', () => {
   });
 
   it('tenta de novo quando a IA gera SQL inválido e registra tudo', async () => {
-    const llm = new FakeLlmClient([answer('SELECT * FROM users'), answer('SELECT count(*) AS total FROM bi.leitos WHERE situacao = \'OCUPADO\'')]);
+    const llm = new FakeLlmClient([answer('SELECT * FROM users'), answer("SELECT count(*) AS total FROM bi.leitos WHERE situacao = 'OCUPADO'")]);
     bi.setLlmClient(llm);
     const res = await t.http().post('/api/bi/ask').set(auth(gestora)).send({ question: 'Quantos leitos estão ocupados?' }).expect(200);
     expect(res.body.rows).toEqual([{ total: 1 }]); // só o leito do Francisco (CM-03)
@@ -132,5 +131,25 @@ describe.runIf(enabled)('BI conversacional e Text-to-SQL blindado', () => {
   it('é exclusivo da gestão', async () => {
     const medica = await t.login('medica', 'UBS Centro', 'MEDICO');
     await t.http().post('/api/bi/run').set(auth(medica)).send({ sql: 'SELECT nome FROM bi.unidades' }).expect(403);
+  });
+
+  it('com o módulo "bi" fora da lista da instituição, recusa as rotas com 403 MODULO_DESLIGADO, inclusive o SQL já validado', async () => {
+    const tenants = t.app.get(TenantsService);
+    const comModulos = async (modulos: string[] | null) => {
+      await tenants.master.tenant.update({ where: { slug: t.slug }, data: { settings: { aiEnabled: true, modulos } } });
+      tenants.connections.invalidate();
+    };
+    await comModulos(['pessoas', 'agenda', 'administracao']);
+    for (const req of [t.http().get('/api/bi/catalog'), t.http().get('/api/bi/history'), t.http().post('/api/bi/run').send({ sql: 'SELECT nome FROM bi.unidades' })]) {
+      const res = await req.set(auth(gestora)).expect(403);
+      expect(res.body.code).toBe('MODULO_DESLIGADO');
+    }
+    // A permissão do papel vem antes: quem não a tem recebe a recusa de sempre.
+    const medica = await t.login('medica', 'UBS Centro', 'MEDICO');
+    expect((await t.http().get('/api/bi/catalog').set(auth(medica)).expect(403)).body.code).toBe('PROIBIDO');
+    await comModulos(['bi']);
+    await t.http().post('/api/bi/run').set(auth(gestora)).send({ sql: 'SELECT nome FROM bi.unidades' }).expect(200);
+    await comModulos(null);
+    await t.http().get('/api/bi/catalog').set(auth(gestora)).expect(200);
   });
 });

@@ -1,4 +1,4 @@
-import type { RegraSurto, RiskColor, Role } from '@omnisaude/shared';
+import { modulosAtivos, type Modulo, type RegraSurto, type RiskColor, type Role } from '@omnisaude/shared';
 
 /** Preferências institucionais guardadas em tenants.settings (master_auth_db). */
 export interface TenantSettings {
@@ -26,6 +26,23 @@ export interface TenantSettings {
   territorio: TerritorioSettings;
   /** Endemias (VIG-3a): ordem de bloqueio de transmissão aberta pelas notificações. */
   endemias: EndemiasSettings;
+  /**
+   * Módulos ligados (chaves de MODULOS em @omnisaude/shared), definidos pela plataforma. Nulo (ou ausente no que está
+   * gravado) = todos: a demonstração e as instituições anteriores à Fase 1 não mudam. Leia com modulosAtivos().
+   */
+  modulos: Modulo[] | null;
+  /**
+   * Integrações no simulador do container (MOCKS_URL): RNDS e CADSUS, WhatsApp, PEC do e-SUS e SEFAZ. Só a demonstração
+   * liga (a semeadura grava). Desligado, a integração sem configuração responde que não está configurada, sem nunca
+   * chamar o simulador; ligado, as URLs e credenciais reais do container não valem para a instituição.
+   */
+  simulador: boolean;
+  /**
+   * Ditado clínico (fala → texto → blocos SOAP) e comando de voz. O reconhecimento de voz do navegador envia o áudio a
+   * terceiros (no Chrome, ao Google): desligado, os botões de voz somem da web e a estruturação do ditado recusa (403
+   * FUNCAO_DESLIGADA). Não depende de `aiEnabled`. A instituição nova nasce sem; a demonstração (a semeadura) liga.
+   */
+  ditadoEnabled: boolean;
 }
 
 export interface EndemiasSettings {
@@ -131,6 +148,9 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   },
   territorio: { numeracaoQuarteirao: 'LOCALIDADE', raioBloqueioM: 150 },
   endemias: { bloqueioAutomatico: true, janelaAgrupamentoDias: 7, gruposBloqueio: ['dengue', 'chikungunya', 'zika'], alertaSemInicioDias: 3 },
+  modulos: null,
+  simulador: false,
+  ditadoEnabled: false,
 };
 
 /**
@@ -170,5 +190,9 @@ export function tenantSettings(raw: unknown): TenantSettings {
     },
     territorio: { ...DEFAULT_TENANT_SETTINGS.territorio, ...(value.territorio ?? {}) },
     endemias: { ...DEFAULT_TENANT_SETTINGS.endemias, ...(value.endemias ?? {}) },
+    // Lista gravada: só as chaves conhecidas, sem repetição; sem lista, nulo (todos os módulos).
+    modulos: Array.isArray(value.modulos) ? modulosAtivos(value.modulos) : null,
+    simulador: value.simulador === true,
+    ditadoEnabled: value.ditadoEnabled === true,
   };
 }

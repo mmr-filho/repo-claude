@@ -1,5 +1,6 @@
 import { FakeLlmClient } from '@omnisaude/ai-engine';
 import { MOCK_CITIZENS } from '@omnisaude/mocks';
+import { CNES_PENDENTE } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
 import { AiService } from '../src/modules/integrations/ai.service';
@@ -9,6 +10,8 @@ import { startMocks } from './mocks';
 
 const enabled = await pgAvailable();
 const JOBS_SECRET = 'segredo-dos-jobs-com-32-caracteres';
+/** Os CNES citados no documento enviado à RNDS (identificadores do estabelecimento). */
+const cnesDoDocumento = (bundle: unknown) => [...new Set([...JSON.stringify(bundle).matchAll(/NamingSystem\/cnes","value":"(\d+)"/g)].map((m) => m[1]))];
 
 describe.runIf(enabled)('integrações: CADSUS, OCR e RNDS', () => {
   let t: TestApp;
@@ -86,5 +89,59 @@ describe.runIf(enabled)('integrações: CADSUS, OCR e RNDS', () => {
     const res = await t.http().post('/api/jobs/tick?tasks=whatsapp,rnds,desconhecido').set('x-omni-jobs', JOBS_SECRET).expect(200);
     expect(Object.keys(res.body).sort()).toEqual(['rnds', 'whatsapp']);
     expect(res.body.rnds[t.slug]).toMatchObject({ failed: 0 });
+  });
+
+  it('a unidade com o CNES pendente não vai à RNDS: o documento dela espera, com o motivo à vista, e sai quando o número chega', async () => {
+    const tenants = t.app.get(TenantsService);
+    const tenant = await tenants.resolve(t.slug);
+    const db = await tenants.client(tenant.id);
+    const rnds = t.app.get(RndsService);
+    const gestora = await t.login('gestora', 'UBS Centro', 'GESTOR');
+    const centro = await db.unit.findFirstOrThrow({ where: { name: 'UBS Centro' } });
+    const jardim = await db.unit.findFirstOrThrow({ where: { name: 'UBS Jardim das Flores' } });
+    const assinada = { status: 'ASSINADO' as const, codes: { isEmpty: false } };
+    const doCentro = await db.clinicalNote.findFirstOrThrow({ where: { ...assinada, encounter: { unitId: centro.id } } });
+    const doJardim = await db.clinicalNote.findFirstOrThrow({ where: { ...assinada, encounter: { unitId: jardim.id } } });
+    const mensagem = 'A unidade UBS Centro está sem CNES: informe o número em Administração > Unidades ou importe do CNES.';
+    const hora = 60 * 60_000;
+    let agora = new Date();
+    let pendente = '';
+    await db.unit.update({ where: { id: centro.id }, data: { cnes: CNES_PENDENTE } });
+    try {
+      // O teste da conexão consulta o CNES da unidade da sessão: sem o número, recusa dizendo onde informar.
+      const teste = await t.http().post('/api/integrations/rnds/test').set(auth(gestora)).expect(422);
+      expect(teste.body).toMatchObject({ code: 'CNES_PENDENTE', message: mensagem });
+
+      pendente = (await db.outboxMessage.create({ data: { kind: 'RNDS_RAC', aggregateId: doCentro.id, payload: {} } })).id;
+      const outra = await db.outboxMessage.create({ data: { kind: 'RNDS_RAC', aggregateId: doJardim.id, payload: {} } });
+      // A rodada do envio logo depois de os dois entrarem na fila (notBefore = hora da criação).
+      agora = new Date(Date.now() + 1_000);
+      const antes = mocks.state.bundles.length;
+      // No envio em lote, o documento da outra unidade sai; o da unidade pendente fica, sem gastar tentativa.
+      expect(await rnds.dispatchDue({ tenant, db }, agora)).toEqual({ sent: 1, failed: 1, discarded: 0 });
+      expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outra.id } })).status).toBe('ENVIADO');
+      const enviados = mocks.state.bundles.slice(antes).map((b) => cnesDoDocumento(b.bundle));
+      expect(enviados).toEqual([[jardim.cnes]]);
+      const parada = await db.outboxMessage.findUniqueOrThrow({ where: { id: pendente } });
+      expect(parada).toMatchObject({ status: 'ERRO', attempts: 0, lastError: mensagem, externalId: null });
+      expect(parada.notBefore.getTime()).toBe(agora.getTime() + hora);
+      // O motivo aparece onde aparecem os outros erros de envio.
+      const fila = (await t.http().get('/api/integrations/outbox?status=ERRO').set(auth(gestora)).expect(200)).body as { id: string; attempts: number; lastError: string | null }[];
+      expect(fila.find((m) => m.id === pendente)).toMatchObject({ attempts: 0, lastError: mensagem });
+      // Antes da espera nem tenta; depois, enquanto o número não chega, continua esperando e nunca é descartado (mais
+      // vezes que o limite de tentativas).
+      expect(await rnds.dispatchDue({ tenant, db }, new Date(agora.getTime() + hora / 2))).toEqual({ sent: 0, failed: 0, discarded: 0 });
+      for (let i = 1; i <= 9; i++) {
+        expect(await rnds.dispatchDue({ tenant, db }, new Date(agora.getTime() + i * (hora + 60_000)))).toEqual({ sent: 0, failed: 1, discarded: 0 });
+      }
+      expect(await db.outboxMessage.findUniqueOrThrow({ where: { id: pendente } })).toMatchObject({ status: 'ERRO', attempts: 0, lastError: mensagem });
+    } finally {
+      await db.unit.update({ where: { id: centro.id }, data: { cnes: centro.cnes } });
+    }
+    // Com o número informado, o documento sai na próxima rodada depois da espera.
+    const antes = mocks.state.bundles.length;
+    expect(await rnds.dispatchDue({ tenant, db }, new Date(agora.getTime() + 12 * hora))).toEqual({ sent: 1, failed: 0, discarded: 0 });
+    expect(await db.outboxMessage.findUniqueOrThrow({ where: { id: pendente } })).toMatchObject({ status: 'ENVIADO', attempts: 1, lastError: null });
+    expect(cnesDoDocumento(mocks.state.bundles[antes]!.bundle)).toEqual([centro.cnes]);
   });
 });

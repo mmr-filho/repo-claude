@@ -202,8 +202,64 @@ configurar o banco; sem os segredos, só o login falha, com uma mensagem dizendo
 - **Mais fôlego:** em `wrangler.jsonc`, `instance_type` `"standard-1"` dobra a CPU e quadruplica a memória.
 - **Backup:** o PlanetScale faz backups automáticos do cluster; cada instituição tem um banco próprio, o que
   permite restaurar ou exportar uma sem tocar nas outras.
-- **Nova instituição:** `POST /omnisaude/api/platform/tenants` com o login da plataforma
-  (`POST /omnisaude/api/platform/login`, com `PLATFORM_ADMIN_EMAIL` e `PLATFORM_ADMIN_PASSWORD`).
+- **Nova instituição e acesso do gestor:** pela plataforma, na seção seguinte.
+
+## Nova instituição e recuperação do acesso do gestor
+
+As rotas da plataforma usam o login da plataforma: `POST /omnisaude/api/platform/login` com
+`{"email": "<PLATFORM_ADMIN_EMAIL>", "password": "<PLATFORM_ADMIN_PASSWORD>"}` devolve o `token`, que vai no cabeçalho
+`Authorization: Bearer <token>` das chamadas abaixo.
+
+**Criar a instituição:** `POST /omnisaude/api/platform/tenants`. A instituição já nasce com a unidade inicial e o
+primeiro gestor (papel Gestor, lotado nela): `unidade` e `gestor` são obrigatórios.
+
+```json
+{
+  "slug": "sigla-da-instituicao",
+  "name": "Nome oficial da instituição",
+  "kind": "PREFEITURA",
+  "cnpj": "<CNPJ, 14 dígitos>",
+  "ibgeCode": "<código IBGE do município, 7 dígitos>",
+  "uf": "TO",
+  "timeZone": "America/Araguaina",
+  "unidade": { "nome": "Nome da unidade", "tipo": "POLICLINICA", "cnes": "<CNES, 7 dígitos, ou null>" },
+  "gestor": { "nome": "Nome completo do gestor", "cpf": "<CPF>", "email": "<e-mail, opcional>" },
+  "modulos": ["pessoas", "recepcao", "agenda", "atendimento", "regulacao", "relatorios", "administracao"]
+}
+```
+
+- `timeZone` (opcional): o fuso IANA da instituição; sem ele, `America/Sao_Paulo`. No Tocantins, `America/Araguaina`.
+  Um nome que não existe (com acento, por exemplo) é recusado com 400 no campo.
+- `kind`: `PREFEITURA`, `CONSORCIO`, `ESTADO` ou `OUTRO`. `unidade.tipo`: `UBS`, `UPA`, `POLICLINICA`, `HOSPITAL`,
+  `CEO`, `SAMU`, `CAPS`, `FARMACIA_CENTRAL`, `ALMOXARIFADO`, `LABORATORIO` ou `VIGILANCIA_SAUDE`.
+- Sem o `cnes`, a unidade nasce com o CNES pendente (0000000). Até o número chegar, ela não gera BPA nem fichas do
+  e-SUS e não envia à RNDS (422 `CNES_PENDENTE`, com a mensagem de onde informar). O número entra em Administração >
+  Unidades ou pela importação do CNES: na prévia, a tela pergunta qual estabelecimento do CNES é a unidade sem CNES (os de
+  nome parecido primeiro), e o escolhido completa a unidade em vez de criar outra.
+- `modulos` (opcional): os módulos ligados; sem a lista, todos. A lista acima é o conjunto da Fase 1. A instituição nova
+  nasce com a IA, o assistente, o simulador e o ditado clínico desligados; a plataforma liga depois, em
+  `PATCH /omnisaude/api/platform/tenants/<id>` (`{"settings": {"modulos": [...], "ditadoEnabled": true}}`, por
+  exemplo).
+- A resposta traz `tenantId`, a `unidade`, o `gestor` e a **`senhaProvisoria`, mostrada uma única vez**: ela não fica
+  guardada nem vai para trilha nenhuma. Entregue-a ao gestor por um canal seguro; no primeiro acesso ele troca a senha.
+- Repetir a mesma chamada (mesma sigla e mesmo CNPJ) completa uma criação interrompida e, enquanto ninguém entrou,
+  gera outra senha provisória para o mesmo gestor (`situacao: "senha_refeita"`). Depois do primeiro acesso, a
+  repetição é recusada (409 `INSTITUICAO_EM_USO`): o acesso dos profissionais passa a ser feito pela Administração da
+  instituição.
+
+**Recuperar o acesso do gestor** (por exemplo, a instituição perdeu a senha do único gestor):
+`POST /omnisaude/api/platform/tenants/<sigla>/gestores/senha` com `{"cpf": "<CPF do gestor>"}`.
+
+- O usuário ativo com papel Gestor (lotação ativa) e esse CPF recebe uma nova senha provisória, que vem só na
+  resposta (`senhaProvisoria`). No acesso seguinte ele troca a senha.
+- As sessões abertas dele são encerradas (inclusive nos outros aparelhos) e o bloqueio por senhas erradas é zerado.
+- 404 `NAO_ENCONTRADO` ("Instituição ou gestor não encontrado") quando a sigla não existe ou o CPF não é de um gestor
+  ativo dela, sem dizer qual dos dois; 400 para CPF inválido; 401 sem o login da plataforma; 403 `TENANT_INDISPONIVEL`
+  para a instituição suspensa ou encerrada.
+- Fica registrado na trilha da plataforma (`tenant.gestor_senha`, e `tenant.gestor_senha_recusada` nas recusas, com o
+  IP e o CPF mascarado) e na trilha encadeada da instituição (`plataforma.gestor_senha`). A senha não vai para trilha
+  nenhuma.
+- Os demais profissionais recuperam o acesso pela Administração da instituição.
 
 ## Sair do modo demonstração
 

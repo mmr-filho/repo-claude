@@ -1,6 +1,7 @@
 import { decodeLedi, readZipEntries, TIPO_DADO, type LediObject } from '@omnisaude/esus';
-import { cnsFromBase, completeCpf } from '@omnisaude/shared';
+import { CNES_PENDENTE, cnsFromBase, completeCpf } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TenantsService } from '../src/core/database';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 import { startMocks } from './mocks';
 
@@ -244,5 +245,41 @@ describe.runIf(enabled)('e-SUS APS: fichas LEDI, lote, zip e envio ao PEC', () =
     const after = (await t.http().get(`/api/esus/batches/${batch.id}`).set(auth(gestora)).expect(200)).body;
     expect(after.records.find((r: { id: string }) => r.id === fcd.id).status).toBe('INVALIDA');
     expect(after.counts.ACEITA).toBeGreaterThan(0);
+  });
+
+  it('a unidade com o CNES pendente não gera, não reprocessa, não baixa nem envia as fichas (422 CNES_PENDENTE)', async () => {
+    const tenants = t.app.get(TenantsService);
+    const db = await tenants.client((await tenants.resolve(t.slug)).id);
+    const ubs = await db.unit.findUniqueOrThrow({ where: { id: ubsId } });
+    const lotes = (await t.http().get(`/api/esus/batches?unitId=${ubsId}`).set(auth(gestora)).expect(200)).body as { id: string; number: number; status: string }[];
+    // O último lote tem a ficha inválida (família sem documento): dá para reprocessar.
+    const lote = lotes[0]!;
+    await fetch(`${mocks.url}/pec/_received`, { method: 'DELETE' });
+    const mensagem = 'A unidade UBS Centro está sem CNES: informe o número em Administração > Unidades ou importe do CNES.';
+    await db.unit.update({ where: { id: ubsId }, data: { cnes: CNES_PENDENTE } });
+    try {
+      const recusas = [
+        await t
+          .http()
+          .post('/api/esus/batches')
+          .set(auth(gestora))
+          .send({ unitId: ubsId, from: day(-1), to: day(0) }),
+        await t.http().post(`/api/esus/batches/${lote.id}/reprocess`).set(auth(gestora)),
+        await t.http().get(`/api/esus/batches/${lote.id}/zip`).set(auth(gestora)),
+        await t.http().post(`/api/esus/batches/${lote.id}/send`).set(auth(gestora)),
+      ];
+      for (const r of recusas) {
+        expect(r.status).toBe(422);
+        expect(r.body).toMatchObject({ code: 'CNES_PENDENTE', message: mensagem });
+      }
+      // Nada foi gravado nem saiu para o PEC.
+      expect(await db.esusBatch.count({ where: { unitId: ubsId } })).toBe(lotes.length);
+      expect((await db.esusBatch.findUniqueOrThrow({ where: { id: lote.id } })).status).toBe(lote.status);
+      expect(await fetch(`${mocks.url}/pec/_received`).then((r) => r.json() as Promise<unknown[]>)).toEqual([]);
+    } finally {
+      await db.unit.update({ where: { id: ubsId }, data: { cnes: ubs.cnes } });
+    }
+    // Com o número de volta, o lote sai de novo.
+    await t.http().get(`/api/esus/batches/${lote.id}/zip`).set(auth(gestora)).buffer(true).parse(binary).expect(200);
   });
 });

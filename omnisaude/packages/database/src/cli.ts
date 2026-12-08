@@ -5,7 +5,7 @@ import type { PrismaClient as MasterClient } from './generated/master/client';
 import { applyMigrations } from './migrate';
 import { hashPassword, passwordProblems } from './passwords';
 import { registrarFalhaDePartida } from './partida';
-import { migrateAllTenants, provisionTenant } from './provision';
+import { lerModulos, migrateAllTenants, preferenciasDaInstituicaoNova, provisionTenant, ProvisionamentoRecusado } from './provision';
 import { completarDemoNoBanco } from './seed/completar';
 import { DEMO_PLATFORM_EMAIL, seedDemo } from './seed/demo';
 import { connectionUrl, createMasterClient, envCredentials } from './tenancy';
@@ -13,7 +13,8 @@ import { connectionUrl, createMasterClient, envCredentials } from './tenancy';
 /**
  * Operação da base de dados:
  *   migrate                aplica migrações no master_auth_db e em todos os tenants
- *   tenant:create          provisiona um novo tenant (banco dedicado + roteamento)
+ *   tenant:create          provisiona um novo tenant (banco dedicado + roteamento) com a unidade inicial e o primeiro
+ *                          gestor, que recebe uma senha provisória (mostrada uma única vez)
  *   seed                   cria o tenant de demonstração "demo" (somente desenvolvimento)
  *   bootstrap              cria papéis e o banco master num PostgreSQL gerenciado (usa TENANT_ADMIN_*)
  *   boot                   partida do container: bootstrap (BOOTSTRAP=true), demo (SEED_DEMO=true) e migrate
@@ -106,10 +107,20 @@ async function main() {
         ibge: { type: 'string' },
         uf: { type: 'string' },
         tz: { type: 'string', default: 'America/Sao_Paulo' },
+        'unit-name': { type: 'string' },
+        'unit-type': { type: 'string' },
+        'unit-cnes': { type: 'string' },
+        'manager-name': { type: 'string' },
+        'manager-cpf': { type: 'string' },
+        'manager-email': { type: 'string' },
+        modules: { type: 'string' },
       },
     });
-    if (!values.slug || !values.name || !values.cnpj || !values.ibge || !values.uf) {
-      throw new Error('Uso: tenant:create --slug <slug> --name <nome> --cnpj <cnpj> --ibge <código IBGE> --uf <UF> [--kind CONSORCIO] [--tz America/Manaus]');
+    if (!values.slug || !values.name || !values.cnpj || !values.ibge || !values.uf || !values['unit-name'] || !values['unit-type'] || !values['manager-name'] || !values['manager-cpf']) {
+      throw new Error(
+        'Uso: tenant:create --slug <slug> --name <nome> --cnpj <cnpj> --ibge <código IBGE> --uf <UF> --unit-name <unidade inicial> --unit-type <UBS|POLICLINICA|...> ' +
+          '--manager-name <nome do gestor> --manager-cpf <CPF> [--unit-cnes <CNES>] [--manager-email <e-mail>] [--modules fase1 | pessoas,agenda,...] [--kind CONSORCIO] [--tz America/Manaus]',
+      );
     }
     await applyMigrations(masterUrl, 'master');
     const master = createMasterClient(masterUrl);
@@ -122,12 +133,25 @@ async function main() {
         ibgeCode: values.ibge,
         uf: values.uf.toUpperCase(),
         timeZone: values.tz,
+        settings: preferenciasDaInstituicaoNova(values.modules ? lerModulos(values.modules) : null),
         primaryHost: host,
         primaryPort: port,
         replicaHost,
         replicaPort,
+        acessoInicial: {
+          unidade: { nome: values['unit-name'], tipo: values['unit-type'].toUpperCase() as 'UBS', cnes: values['unit-cnes'] ?? null },
+          gestor: { nome: values['manager-name'], cpf: values['manager-cpf'], email: values['manager-email'] ?? null },
+        },
       });
       console.log(`Tenant provisionado: ${result.dbName} (${result.tenantId})`);
+      const a = result.acessoInicial!;
+      console.log(`Unidade inicial: ${a.unidade.nome} (CNES ${a.unidade.cnesPendente ? 'pendente: informe em Administração > Unidades' : a.unidade.cnes})`);
+      console.log(`Gestor: ${a.gestor.nome} (CPF ${a.gestor.cpf})${a.situacao === 'senha_refeita' ? ', criado antes: nova senha provisória' : ''}`);
+      // A senha não fica guardada em lugar nenhum: some quando este terminal for fechado.
+      console.log(`Senha provisória (aparece só agora; a troca é obrigatória no primeiro acesso): ${a.senhaProvisoria}`);
+    } catch (err) {
+      if (err instanceof ProvisionamentoRecusado) throw new Error(`Criação recusada (${err.code}): ${err.message}`);
+      throw err;
     } finally {
       await master.$disconnect();
     }

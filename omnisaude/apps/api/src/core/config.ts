@@ -44,6 +44,11 @@ const schema = z.object({
   OMNI_AI_MODEL: z.string().optional(),
   WHISPER_ASR_URL: z.string().optional(),
   // Integrações padrão (podem ser sobrescritas por tenant em tenant_integrations)
+  /**
+   * Simulador do container (RNDS e CADSUS, WhatsApp, PEC do e-SUS, SEFAZ). Vale só para a instituição com o indicador
+   * `simulador` ligado nas preferências (a demonstração); para as demais, nunca é chamado. As variáveis reais abaixo
+   * valem para as instituições sem o simulador.
+   */
   MOCKS_URL: z.string().optional(),
   WHATSAPP_BASE_URL: z.string().optional(),
   WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),

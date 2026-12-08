@@ -115,6 +115,7 @@ export class SchedulingService implements OnModuleInit {
   }
 
   async book(sys: Sys, input: { scheduleId: string; patientId: string; startsAt: string | Date; kind: 'PRIMEIRA_CONSULTA' | 'RETORNO'; notes?: string; rescheduledFromId?: string }, createdBy: string, now = new Date()) {
+    await this.semObito(sys, input.patientId);
     const s = await this.schedule(sys, input.scheduleId);
     const startsAt = new Date(input.startsAt);
     const date = localDateString(startsAt, sys.tenant.timeZone);
@@ -171,6 +172,16 @@ export class SchedulingService implements OnModuleInit {
     });
   }
 
+  /** A pessoa com óbito registrado não recebe agendamento (marcação, remarcação, WhatsApp, regulação) nem entra na lista de espera. */
+  private async semObito(sys: Pick<SystemContext, 'db'>, patientId: string) {
+    const p = await sys.db.patient.findUnique({ where: { id: patientId }, select: { deceasedAt: true } });
+    if (!p) throw notFound('Paciente');
+    if (p.deceasedAt) {
+      const data = p.deceasedAt.toISOString().slice(0, 10).split('-').reverse().join('/');
+      throw new DomainError('PACIENTE_FALECIDO', `Óbito registrado em ${data}: a pessoa não recebe agendamento`);
+    }
+  }
+
   private async appointment(sys: SystemContext, id: string) {
     const a = await sys.db.appointment.findUnique({ where: { id } });
     if (!a) throw notFound('Agendamento');
@@ -190,10 +201,15 @@ export class SchedulingService implements OnModuleInit {
     const updated = await sys.db.appointment.update({ where: { id }, data: { status: 'CANCELADO', cancelledAt: new Date(), cancelReason: reason } });
     await this.messaging.cancelScheduled(sys, id);
     const schedule = await sys.db.schedule.findUniqueOrThrow({ where: { id: a.scheduleId } });
-    const next = await sys.db.waitlistEntry.findFirst({
+    // A vaga vai para o primeiro da fila que não tenha óbito registrado (o registro do óbito já tira a pessoa da fila;
+    // aqui cobre o óbito que chegou pela unificação de cadastros).
+    const fila = await sys.db.waitlistEntry.findMany({
       where: { unitId: a.unitId, cbo: schedule.cbo, status: 'AGUARDANDO' },
       orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+      take: 20,
     });
+    const falecidos = new Set(fila.length ? (await sys.db.patient.findMany({ where: { id: { in: fila.map((e) => e.patientId) }, deceasedAt: { not: null } }, select: { id: true } })).map((p) => p.id) : []);
+    const next = fila.find((e) => !falecidos.has(e.patientId)) ?? null;
     if (next) {
       await sys.db.waitlistEntry.update({ where: { id: next.id }, data: { status: 'OFERTADO', offeredAppointmentId: id } });
       this.realtime.emitToUnit(sys.tenant.id, a.unitId, 'agenda.vaga_liberada', { appointmentId: id, startsAt: a.startsAt, waitlistEntryId: next.id });
@@ -271,7 +287,8 @@ export class SchedulingService implements OnModuleInit {
     });
   }
 
-  addToWaitlist(ctx: RequestContext, input: { patientId: string; cbo: string; priority?: number; reason?: string }) {
+  async addToWaitlist(ctx: RequestContext, input: { patientId: string; cbo: string; priority?: number; reason?: string }) {
+    await this.semObito(ctx, input.patientId);
     return ctx.db.waitlistEntry.create({ data: { unitId: ctx.session.unitId, patientId: input.patientId, cbo: input.cbo, priority: input.priority ?? 0, reason: input.reason } });
   }
 

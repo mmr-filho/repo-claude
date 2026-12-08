@@ -1,5 +1,6 @@
-import { caraterMira, modalidadeMira, statusMiraAmbulatorial, statusMiraLeito, type FonteRegulacao, type StatusMira } from '@omnisaude/shared';
+import { caraterMira, CNES_PENDENTE, modalidadeMira, statusMiraAmbulatorial, statusMiraLeito, type FonteRegulacao, type StatusMira } from '@omnisaude/shared';
 import { buildRegulationBundle, type FhirBundle, type ProblemInput, type RegulationDocumentInput } from '@omnisaude/fhir';
+import { cnesPendente } from '../../core/errors';
 import type { SystemContext } from './messaging.service';
 
 /** Carga gravada no outbox a cada mudança de situação da solicitação (o documento é montado na hora do envio). */
@@ -38,6 +39,8 @@ export async function montarRegulacaoRnds(
   const unit = (id: string | null | undefined) => {
     const u = id ? units.get(id) : undefined;
     if (!u) throw new RegulacaoIncompleta('Unidade da solicitação não encontrada');
+    // A unidade com o CNES pendente não vai à RNDS: o documento espera o número.
+    if (u.cnes === CNES_PENDENTE) throw cnesPendente(u);
     return { cnes: u.cnes, name: u.name };
   };
   const changedBy = unit(payload.unitId);

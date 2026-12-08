@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Res, StreamableFile } from '@nes
 import type { Response } from 'express';
 import { z } from 'zod';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
+import { ModuloAtivo } from '../../core/modulo.guard';
 import { zv } from '../../core/zod';
 import { BiService } from './bi.service';
 
@@ -9,8 +10,13 @@ const askSchema = z.object({ question: z.string().trim().min(5).max(2000), page:
 const runSchema = z.object({ sql: z.string().min(8).max(20_000), page: z.number().int().min(0).default(0) });
 const exportSchema = z.object({ sql: z.string().min(8).max(20_000), format: z.literal('csv').default('csv') });
 
-/** O PDF é gerado no navegador (impressão da página de resultados); aqui só CSV. */
+/**
+ * O PDF é gerado no navegador (impressão da página de resultados); aqui só CSV. Todas as rotas exigem o módulo "bi"
+ * ligado na instituição (403 MODULO_DESLIGADO): o BI aceita SQL vindo do navegador (run e export), e as instituições da
+ * Fase 1 não o terão até a troca pela especificação validada.
+ */
 @Controller('bi')
+@ModuloAtivo('bi')
 export class BiController {
   constructor(private readonly bi: BiService) {}
 

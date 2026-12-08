@@ -4,14 +4,14 @@ import { ExternalLink, IdCard, LogIn, MonitorPlay, Printer, Ticket as TicketIcon
 import Link from 'next/link';
 import { useState } from 'react';
 import { PrintPortal, printSoon } from '@/components/patients/print-portal';
-import { PatientSearch } from '@/components/patients/patient-search';
+import { PatientSearch, PersonStatusBadges } from '@/components/patients/patient-search';
 import type { Wristband } from '@/components/patients/types';
 import { WristbandLabel } from '@/components/patients/wristband';
 import { NewPatientForm } from '@/components/reception/patient-form';
 import { TicketsPanel, type Ticket } from '@/components/reception/tickets-panel';
 import { AppointmentsList, type Appointment } from '@/components/scheduling/appointments-list';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Card, CardBody, CardHeader, PageHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
@@ -97,14 +97,17 @@ export default function ReceptionPage() {
         >
           <TabPanel value="atendimento" className="flex flex-col gap-4">
             <Card>
-              <CardHeader title="Paciente" description="Busque pelo nome (sem acento), CPF ou CNS. Não encontrou? Use “Novo cadastro”." />
+              <CardHeader title="Paciente" description="Busque pelo nome (sem acento), CPF, CNS, data de nascimento, telefone ou código do sistema anterior. Não encontrou? Use “Novo cadastro”." />
               <CardBody className="flex flex-col gap-4">
-                <PatientSearch onSelect={setPatient} autoFocus />
+                <PatientSearch onSelect={setPatient} autoFocus label="Buscar paciente" />
                 {patient && (
                   <div className="flex flex-col gap-4 rounded-lg border border-slate-200 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <p className="text-lg font-semibold">{patient.name}</p>
+                        <p className="flex flex-wrap items-center gap-2 text-lg font-semibold">
+                          {patient.name}
+                          <PersonStatusBadges person={patient} />
+                        </p>
                         <p className="text-sm text-slate-600">
                           {fmtDate(patient.birthDate)} · {patient.age} anos · {patient.sex === 'F' ? 'Feminino' : 'Masculino'}
                           {patient.cns ? ` · CNS ${formatCns(patient.cns)}` : ' · sem CNS'}
@@ -147,11 +150,9 @@ export default function ReceptionPage() {
                           <Printer className="h-4 w-4" /> Imprimir pulseira
                         </Button>
                       )}
-                      {session.can('prontuario.ler') && (
-                        <Link href={`/paciente?id=${patient.id}`}>
-                          <Button variant="ghost">
-                            <IdCard className="h-4 w-4" /> Cadastro completo
-                          </Button>
+                      {session.can('paciente.ler') && (
+                        <Link href={`/paciente?id=${patient.id}`} className={buttonClass({ variant: 'ghost' })}>
+                          <IdCard className="h-4 w-4" aria-hidden /> Cadastro completo
                         </Link>
                       )}
                     </div>
@@ -194,7 +195,12 @@ export default function ReceptionPage() {
           <WristbandLabel data={band} />
         </PrintPortal>
       )}
-      <Dialog open={!!panelUrl} onOpenChange={(o) => !o && setPanelUrl(null)} title="Painel de chamada (TV)" description="Abra este endereço na TV da sala de espera. O acesso vale por 30 dias e só mostra as chamadas desta unidade.">
+      <Dialog
+        open={!!panelUrl}
+        onOpenChange={(o) => !o && setPanelUrl(null)}
+        title="Painel de chamada (TV)"
+        description="Abra este endereço na TV da sala de espera. O acesso vale por 30 dias e só mostra as chamadas desta unidade."
+      >
         {panelUrl && (
           <div className="flex flex-col gap-3">
             <Input readOnly value={panelUrl} onFocus={(e) => e.currentTarget.select()} aria-label="Endereço do painel" />

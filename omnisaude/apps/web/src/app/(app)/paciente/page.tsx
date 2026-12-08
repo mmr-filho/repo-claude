@@ -1,6 +1,7 @@
 'use client';
 
-import { AlertTriangle, Pencil, Plus, Printer, Smartphone } from 'lucide-react';
+import { FONTE_OBITO, mascaraCep, mascaraCns, mascaraCpf, mascaraNis, mascaraTelefone, NACIONALIDADE_BRASILEIRA, RACA_COR, SISTEMA_LEGADO, VINCULO_RESPONSAVEL } from '@omnisaude/shared';
+import { AlertTriangle, CircleSlash, Pencil, Plus, Printer, RotateCcw, Smartphone, UserX } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { FamilyCard } from '@/components/patients/family-card';
@@ -10,7 +11,9 @@ import { PrintPortal, printSoon } from '@/components/patients/print-portal';
 import { Timeline } from '@/components/patients/timeline';
 import type { PatientDetail, TimelineEvent, Wristband } from '@/components/patients/types';
 import { WristbandLabel } from '@/components/patients/wristband';
-import { EMPTY_PATIENT, PatientFields, toPatientPayload, type PatientFormValues } from '@/components/reception/patient-form';
+import { PersonStatusBadges } from '@/components/patients/patient-search';
+import { DesfazerObitoDialog, RegistrarObitoDialog, SituacaoDialog } from '@/components/patients/situacao-obito';
+import { EditPatientDialog, EMPTY_PATIENT, type PatientFormValues } from '@/components/reception/patient-form';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -19,7 +22,7 @@ import { Field, Input, Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
-import { fmtDate, formatCns, formatCpf, todayIso } from '@/lib/format';
+import { fmtDate, fmtDateTime, formatCns, formatCpf, todayIso } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useSession } from '@/lib/session';
 import { NotificacoesDoPaciente } from '@/components/vigilancia/do-paciente';
@@ -42,6 +45,7 @@ const LINES = [
   ['HANSENIASE', 'Hanseníase'],
 ] as const;
 
+/** Valores do formulário de edição a partir da ficha (com as máscaras de documento, telefone e CEP). */
 function toForm(p: PatientDetail): PatientFormValues {
   return {
     ...EMPTY_PATIENT,
@@ -49,15 +53,20 @@ function toForm(p: PatientDetail): PatientFormValues {
     socialName: p.name !== p.civilName ? p.name : '',
     birthDate: p.birthDate,
     sex: p.sex,
-    cpf: p.cpf ?? '',
-    cns: p.cns ?? '',
+    cpf: p.cpf ? mascaraCpf(p.cpf) : '',
+    cns: p.cns ? mascaraCns(p.cns) : '',
     motherName: p.motherName ?? '',
     fatherName: p.fatherName ?? '',
     racaCor: p.racaCor,
-    phone: p.phone ?? '',
+    etnia: p.etnia ?? '',
+    nationality: p.nationality ?? NACIONALIDADE_BRASILEIRA,
+    phone: p.phone ? mascaraTelefone(p.phone) : '',
+    landlinePhone: p.landlinePhone ? mascaraTelefone(p.landlinePhone) : '',
+    messagePhone: p.messagePhone ? mascaraTelefone(p.messagePhone) : '',
+    messageContact: p.messageContact ?? '',
     whatsappOptIn: p.whatsappOptIn,
     email: p.email ?? '',
-    cep: p.address.cep ?? '',
+    cep: p.address.cep ? mascaraCep(p.address.cep) : '',
     street: p.address.street ?? '',
     number: p.address.number ?? '',
     complement: p.address.complement ?? '',
@@ -65,18 +74,26 @@ function toForm(p: PatientDetail): PatientFormValues {
     city: p.address.city ?? '',
     uf: p.address.uf ?? '',
     ibgeCode: p.address.ibgeCode ?? '',
+    referencePoint: p.address.referencePoint ?? '',
     rg: p.rg ?? '',
     rgIssuer: p.rgIssuer ?? '',
     rgUf: p.rgUf ?? '',
-    nis: p.nis ?? '',
+    nis: p.nis ? mascaraNis(p.nis.trim()) : '',
     birthIbgeCode: p.birthIbgeCode ?? '',
     education: p.education ?? '',
     workSituation: p.workSituation ?? '',
     occupationCbo: p.occupationCbo ?? '',
     homeless: p.homeless,
     bolsaFamilia: p.bolsaFamilia,
+    guardianName: p.guardian?.name ?? '',
+    guardianCpf: p.guardian?.cpf ? mascaraCpf(p.guardian.cpf) : '',
+    guardianRelationship: p.guardian?.relationship ?? '',
+    legacyCode: p.legacyCode ?? '',
+    legacySource: p.legacySource ?? 'ASSESSOR_PUBLICO',
   };
 }
+
+const fone = (d: string | null) => (d ? mascaraTelefone(d) : null);
 
 function PatientRecord() {
   const id = useSearchParams().get('id');
@@ -86,7 +103,7 @@ function PatientRecord() {
   const patient = useApi<PatientDetail>(id ? `/patients/${id}` : null);
   const timeline = useApi<{ events: TimelineEvent[] }>(id && canChart ? `/patients/${id}/timeline` : null);
   const [editing, setEditing] = useState<PatientFormValues | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [dialogo, setDialogo] = useState<'obito' | 'desfazer' | 'situacao' | null>(null);
   const [allergy, setAllergy] = useState({ open: false, substance: '', reaction: '' });
   const [condition, setCondition] = useState({ open: false, system: 'CID10', code: '', description: '', lineOfCare: '', onsetAt: '' });
   const [resolve, setResolve] = useState<{ open: boolean; id: string; code: string; description: string; resolvedAt: string }>({ open: false, id: '', code: '', description: '', resolvedAt: todayIso() });
@@ -121,16 +138,32 @@ function PatientRecord() {
               {p.cns ? ` · CNS ${formatCns(p.cns)}` : ''}
               {p.cpf ? ` · CPF ${formatCpf(p.cpf)}` : ''}
             </p>
-            {p.motherName && <p className="text-sm text-slate-500">Mãe: {p.motherName}</p>}
+            {p.motherName && <p className="text-sm text-slate-600">Mãe: {p.motherName}</p>}
             <div className="mt-2 flex flex-wrap gap-1.5">
+              <PersonStatusBadges person={p} />
               {p.cadsusSyncedAt ? <Badge tone="green">Conferido no CADSUS {fmtDate(p.cadsusSyncedAt)}</Badge> : <Badge tone="slate">Não conferido no CADSUS</Badge>}
-              {p.whatsappOptIn && <Badge tone="green">WhatsApp</Badge>}
+              {p.whatsappOptIn && !p.deceased && <Badge tone="green">WhatsApp</Badge>}
+              {p.legacyCode && (
+                <Badge tone="slate">
+                  {SISTEMA_LEGADO[p.legacySource as keyof typeof SISTEMA_LEGADO] ?? 'Sistema anterior'}: {p.legacyCode}
+                </Badge>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {session.can('paciente.cadastrar') && (
               <Button variant="secondary" onClick={() => setEditing(toForm(p))}>
                 <Pencil className="h-4 w-4" /> Editar cadastro
+              </Button>
+            )}
+            {session.can('paciente.cadastrar') && (
+              <Button variant="secondary" onClick={() => setDialogo('situacao')}>
+                {p.status === 'INATIVO' ? <RotateCcw className="h-4 w-4" /> : <CircleSlash className="h-4 w-4" />} {p.status === 'INATIVO' ? 'Reativar cadastro' : 'Inativar cadastro'}
+              </Button>
+            )}
+            {session.can('paciente.cadastrar') && !p.deceased && (
+              <Button variant="secondary" onClick={() => setDialogo('obito')}>
+                <UserX className="h-4 w-4" /> Registrar óbito
               </Button>
             )}
             {session.can('paciente.cadastrar') && (
@@ -166,6 +199,30 @@ function PatientRecord() {
           </div>
         </div>
       </Card>
+
+      {p.deceased && (
+        <Alert tone="error" title={`Óbito registrado em ${fmtDate(p.deceased.date)}`}>
+          <p>
+            Fonte: {FONTE_OBITO[p.deceased.source as keyof typeof FONTE_OBITO] ?? 'não informada'}
+            {p.deceased.notes ? ` · ${p.deceased.notes}` : ''}
+            {p.deceased.recordedBy?.name ? ` · registrado por ${p.deceased.recordedBy.name}` : ''}
+            {p.deceased.recordedAt ? ` em ${fmtDateTime(p.deceased.recordedAt)}` : ''}.
+          </p>
+          <p>A pessoa não recebe novo agendamento, lembretes nem ofertas de vaga.</p>
+          {session.can('paciente.cadastrar') && (
+            <Button size="sm" variant="secondary" className="mt-2" onClick={() => setDialogo('desfazer')}>
+              Desfazer registro de óbito
+            </Button>
+          )}
+        </Alert>
+      )}
+      {p.status === 'INATIVO' && (
+        <Alert tone="warn" title="Cadastro inativo">
+          {p.statusReason ?? 'Sem motivo informado'}
+          {p.statusChangedBy?.name ? ` · por ${p.statusChangedBy.name}` : ''}
+          {p.statusChangedAt ? ` em ${fmtDateTime(p.statusChangedAt)}` : ''}.
+        </Alert>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
@@ -230,18 +287,58 @@ function PatientRecord() {
           <MeuSusDigitalCard patientId={p.id} />
           <Card>
             <CardHeader title="Contato" />
-            <CardBody className="text-sm text-slate-700">
-              <p>{p.phone ?? 'Sem telefone'}</p>
-              <p>{p.email ?? ''}</p>
-              <p>{[p.address.street, p.address.number, p.address.complement, p.address.district].filter(Boolean).join(', ') || 'Sem endereço'}</p>
-              {(p.address.city || p.address.cep) && (
-                <p className="text-slate-500">
-                  {[p.address.city && p.address.uf ? `${p.address.city}/${p.address.uf}` : p.address.city, p.address.cep ? `CEP ${p.address.cep.replace(/(\d{5})(\d{3})/, '$1-$2')}` : null].filter(Boolean).join(' · ')}
+            <CardBody className="flex flex-col gap-0.5 text-sm text-slate-700">
+              {!p.phone && !p.landlinePhone && !p.messagePhone && <p>Sem telefone</p>}
+              {p.phone && <p>Celular: {fone(p.phone)}</p>}
+              {p.landlinePhone && <p>Fixo: {fone(p.landlinePhone)}</p>}
+              {p.messagePhone && (
+                <p>
+                  Recado: {fone(p.messagePhone)}
+                  {p.messageContact ? ` (falar com ${p.messageContact})` : ''}
                 </p>
               )}
+              {p.email && <p>{p.email}</p>}
+              <p className="mt-1">{[p.address.street, p.address.number, p.address.complement, p.address.district].filter(Boolean).join(', ') || 'Sem endereço'}</p>
+              {(p.address.city || p.address.cep) && (
+                <p className="text-slate-600">
+                  {[p.address.city && p.address.uf ? `${p.address.city}/${p.address.uf}` : p.address.city, p.address.cep ? `CEP ${mascaraCep(p.address.cep)}` : null].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              {p.address.referencePoint && <p className="text-slate-600">Referência: {p.address.referencePoint}</p>}
               {p.homeless && (
                 <p className="mt-1">
                   <Badge tone="amber">Situação de rua</Badge>
+                </p>
+              )}
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader title="Documentos e vínculos" />
+            <CardBody className="flex flex-col gap-1 text-sm text-slate-700">
+              <p>
+                Nacionalidade: {p.nationality === NACIONALIDADE_BRASILEIRA ? 'brasileira' : `estrangeira (código ${p.nationality})`}
+                {' · '}raça/cor: {RACA_COR[p.racaCor as keyof typeof RACA_COR] ?? p.racaCor}
+                {p.etnia ? ` (etnia ${p.etnia})` : ''}
+              </p>
+              {p.nis && <p>NIS: {mascaraNis(p.nis.trim())}</p>}
+              {p.rg && (
+                <p>
+                  RG: {p.rg}
+                  {p.rgIssuer ? ` ${p.rgIssuer}` : ''}
+                  {p.rgUf ? `/${p.rgUf}` : ''}
+                </p>
+              )}
+              <p>
+                Responsável legal:{' '}
+                {p.guardian
+                  ? `${p.guardian.name}${p.guardian.relationship ? ` (${VINCULO_RESPONSAVEL[p.guardian.relationship as keyof typeof VINCULO_RESPONSAVEL] ?? p.guardian.relationship})` : ''}${p.guardian.cpf ? ` · CPF ${formatCpf(p.guardian.cpf)}` : ''}`
+                  : p.age < 18
+                    ? 'não informado (menor de idade)'
+                    : 'não informado'}
+              </p>
+              {p.legacyCode && (
+                <p>
+                  Sistema anterior: {SISTEMA_LEGADO[p.legacySource as keyof typeof SISTEMA_LEGADO] ?? p.legacySource}, código {p.legacyCode}
                 </p>
               )}
             </CardBody>
@@ -263,27 +360,19 @@ function PatientRecord() {
         </Card>
       </div>
 
-      <Dialog
+      <EditPatientDialog
         open={!!editing}
         onOpenChange={(o) => !o && setEditing(null)}
-        title="Editar cadastro"
-        size="xl"
-        footer={
-          <Button
-            loading={saving}
-            onClick={async () => {
-              setSaving(true);
-              await run(() => api.patch(`/patients/${p.id}`, toPatientPayload(editing!)), 'Cadastro atualizado');
-              setSaving(false);
-              setEditing(null);
-            }}
-          >
-            Salvar
-          </Button>
-        }
-      >
-        {editing && <PatientFields values={editing} onChange={setEditing} />}
-      </Dialog>
+        patientId={p.id}
+        initial={editing ?? toForm(p)}
+        onSaved={() => {
+          setEditing(null);
+          void patient.reload();
+        }}
+      />
+      <RegistrarObitoDialog patient={p} open={dialogo === 'obito'} onOpenChange={(o) => setDialogo(o ? 'obito' : null)} onDone={() => void patient.reload()} />
+      <DesfazerObitoDialog patient={p} open={dialogo === 'desfazer'} onOpenChange={(o) => setDialogo(o ? 'desfazer' : null)} onDone={() => void patient.reload()} />
+      <SituacaoDialog patient={p} open={dialogo === 'situacao'} onOpenChange={(o) => setDialogo(o ? 'situacao' : null)} onDone={() => void patient.reload()} />
       <Dialog
         open={allergy.open}
         onOpenChange={(o) => setAllergy((a) => ({ ...a, open: o }))}

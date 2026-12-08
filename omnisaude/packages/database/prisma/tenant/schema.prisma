@@ -119,6 +119,8 @@ model User {
   /// Senha provisória (cadastro ou redefinição pela administração): só a troca de senha libera o sistema.
   mustChangePassword Boolean   @default(false) @map("must_change_password")
   passwordChangedAt  DateTime? @map("password_changed_at")
+  /// Sessões encerradas: os tokens emitidos antes deste instante não valem (recuperação do acesso pela plataforma).
+  sessionsValidFrom  DateTime? @map("sessions_valid_from")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   assignments UserAssignment[]
@@ -412,6 +414,12 @@ enum Sex {
   F
 }
 
+/// Situação do cadastro da pessoa (Fase 1). O inativo tem motivo; o que ele impede espera a regra do legado.
+enum PatientStatus {
+  ATIVO
+  INATIVO
+}
+
 model Patient {
   id             String    @id @default(uuid(7)) @db.Uuid
   cns            String?   @unique @db.Char(15)
@@ -461,6 +469,31 @@ model Patient {
   mergedAt       DateTime? @map("merged_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
+  /// Situação do cadastro (migração 0032): o motivo é obrigatório no inativo; quem mudou e quando, na última mudança.
+  status          PatientStatus @default(ATIVO)
+  statusReason    String?   @map("status_reason")
+  statusChangedAt DateTime? @map("status_changed_at")
+  statusChangedBy String?   @map("status_changed_by") @db.Uuid
+  /// Óbito: a data fica em deceasedAt; a fonte (FONTE_OBITO), a observação e quem registrou, aqui.
+  deceasedSource     String?   @map("deceased_source") @db.VarChar(20)
+  deceasedNotes      String?   @map("deceased_notes")
+  deceasedRecordedAt DateTime? @map("deceased_recorded_at")
+  deceasedRecordedBy String?   @map("deceased_recorded_by") @db.Uuid
+  /// Responsável legal de menor de idade ou de pessoa incapaz (vínculo em VINCULO_RESPONSAVEL).
+  guardianName         String? @map("guardian_name")
+  guardianCpf          String? @map("guardian_cpf") @db.Char(11)
+  guardianRelationship String? @map("guardian_relationship") @db.VarChar(20)
+  /// Código da pessoa no sistema anterior e o sistema (SISTEMA_LEGADO): migração sem duplicar e busca pelo código antigo.
+  legacySource String? @map("legacy_source") @db.VarChar(20)
+  legacyCode   String? @map("legacy_code") @db.VarChar(40)
+  /// Telefones além do celular (só dígitos, com DDD), com quem falar no recado, e o ponto de referência do endereço.
+  landlinePhone  String? @map("landline_phone") @db.VarChar(11)
+  messagePhone   String? @map("message_phone") @db.VarChar(11)
+  messageContact String? @map("message_contact")
+  referencePoint String? @map("reference_point")
+  /// Chaves de busca do nome social e do nome da mãe, calculadas pelo banco (gatilho patients_chaves_de_nome).
+  socialNameKey String? @map("social_name_key")
+  motherNameKey String? @map("mother_name_key")
 
   family        Family?   @relation("FamilyMembers", fields: [familyId], references: [id])
   responsibleOf Family[]  @relation("FamilyResponsible")
@@ -490,8 +523,10 @@ model Patient {
   surveys                SatisfactionSurvey[]
   notifications          Notification[]
 
+  @@unique([legacySource, legacyCode])
   @@index([nameKey, birthDate])
   @@index([familyId])
+  @@index([birthDate])
   @@map("patients")
 }
 
@@ -4047,4 +4082,116 @@ model NegativeReport {
 
   @@index([epiWeek])
   @@map("negative_reports")
+}
+
+// ─── Migração do legado (Fase 1, entrega 1; migração 0033) ────────────────────
+
+/// RECEBIDA (arquivo guardado, à espera do mapeamento) → PROCESSANDO (prévia em segundo plano) → PREVIA → APLICANDO
+/// (em lotes; a interrompida continua daqui) → APLICADA. RECEBIDA e PREVIA podem ser descartadas (ou expiram).
+enum LegacyImportStatus {
+  RECEBIDA
+  PROCESSANDO
+  PREVIA
+  APLICANDO
+  APLICADA
+  DESCARTADA
+}
+
+/// Importação de um arquivo do sistema anterior (uma entidade por arquivo). Coerência entre status, etapa, arquivo,
+/// prévia e aplicação nos CHECK legacy_imports_*; uma APLICANDO por entidade e sistema (legacy_imports_uma_aplicando,
+/// índice parcial): tudo só no SQL.
+model LegacyImport {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  /// ENTIDADES_MIGRACAO (@omnisaude/shared): PESSOAS nesta entrega.
+  entity         String             @db.VarChar(20)
+  /// SISTEMA_LEGADO: ASSESSOR_PUBLICO ou OUTRO.
+  source         String             @db.VarChar(20)
+  status         LegacyImportStatus @default(RECEBIDA)
+  fileName       String             @map("file_name")
+  /// CSV ou XLSX.
+  fileFormat     String             @map("file_format") @db.VarChar(10)
+  sha256         String             @db.Char(64)
+  sizeBytes      Int                @map("size_bytes")
+  /// O arquivo com gzip; nulo depois de aplicar, descartar ou expirar.
+  file           Bytes?
+  /// Codificação escolhida no envio (null: detectada).
+  encoding       String?            @db.VarChar(10)
+  /// EstruturaArquivo.
+  structure      Json
+  /// MapeamentoColunas usado na prévia e de onde veio (OrigemMapeamento).
+  mapping        Json?
+  mappingOrigin  String?            @map("mapping_origin") @db.VarChar(12)
+  /// ContagensMigracao e PreviaMigracao.
+  counts         Json?
+  preview        Json?
+  /// string[]
+  warnings       Json               @default("[]")
+  createdBy      String             @map("created_by") @db.Uuid
+  createdAt      DateTime           @default(now()) @map("created_at")
+  previewedAt    DateTime?          @map("previewed_at")
+  applyStartedBy String?            @map("apply_started_by") @db.Uuid
+  applyStartedAt DateTime?          @map("apply_started_at")
+  finishedAt     DateTime?          @map("finished_at")
+  discardedBy    String?            @map("discarded_by") @db.Uuid
+  discardedAt    DateTime?          @map("discarded_at")
+  /// Trabalho em segundo plano: PREVIA (status PROCESSANDO) ou APLICANDO, com o sinal de vida em workingAt.
+  workingStep    String?            @map("working_step") @db.VarChar(10)
+  workingSince   DateTime?          @map("working_since")
+  workingAt      DateTime?          @map("working_at")
+  /// {processados, total}: linhas válidas já gravadas (a aplicação retomada pula estas).
+  progress       Json?
+  /// {codigo, mensagem}
+  error          Json?
+  /// ResultadoMigracao, acumulado lote a lote.
+  applyResult    Json?              @map("apply_result")
+  /// ConferenciaMigracao.
+  conference     Json?
+
+  firstLinks LegacyLink[] @relation("LegacyLinkFirstImport")
+  lastLinks  LegacyLink[] @relation("LegacyLinkLastImport")
+
+  @@index([entity, createdAt])
+  @@index([sha256])
+  @@map("legacy_imports")
+}
+
+/// Vínculo origem → destino: o registro do legado (entidade, sistema, código) e o registro do OmniSaúde (targetId; para
+/// PESSOAS, patients.id). `data` guarda os valores normalizados da última importação, para atualizar só o que mudou no
+/// legado. origin: CRIADO, EXISTENTE ou DUPLICADO (com duplicateOf; CHECK legacy_links_*, só no SQL).
+model LegacyLink {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  entity        String   @db.VarChar(20)
+  source        String   @db.VarChar(20)
+  legacyCode    String   @map("legacy_code") @db.VarChar(60)
+  targetId      String   @map("target_id") @db.Uuid
+  contentHash   String   @map("content_hash") @db.Char(64)
+  data          Json
+  origin        String   @db.VarChar(10)
+  duplicateOf   String?  @map("duplicate_of") @db.VarChar(60)
+  firstImportId String   @map("first_import_id") @db.Uuid
+  lastImportId  String   @map("last_import_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  firstImport LegacyImport @relation("LegacyLinkFirstImport", fields: [firstImportId], references: [id])
+  lastImport  LegacyImport @relation("LegacyLinkLastImport", fields: [lastImportId], references: [id])
+
+  @@unique([entity, source, legacyCode])
+  @@index([entity, targetId])
+  @@index([lastImportId])
+  @@map("legacy_links")
+}
+
+/// Mapeamento de colunas guardado pela instituição: campo → cabeçalho normalizado (MapeamentoSalvo).
+model LegacyImportMapping {
+  entity    String   @db.VarChar(20)
+  source    String   @db.VarChar(20)
+  mapping   Json
+  /// Cabeçalhos do arquivo em que foi salvo.
+  headers   Json
+  updatedBy String   @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@id([entity, source])
+  @@map("legacy_import_mappings")
 }

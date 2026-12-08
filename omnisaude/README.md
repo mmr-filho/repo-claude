@@ -103,7 +103,7 @@ npm run build:libs
 npx tsc -b apps/api infra/mocks
 set -a && . apps/api/.env && set +a
 node packages/database/dist/cli.js seed  # migrações + tenant "demo"
-node infra/mocks/dist/index.js &         # RNDS/CADSUS, SEFAZ, WhatsApp simulados (:4010)
+node infra/mocks/dist/index.js &         # simulador (:4010, MOCKS_URL): só a instituição com o simulador ligado (a demo) o usa
 node apps/api/dist/main.js &             # API (:3001)
 npm run dev -w @omnisaude/web            # web (:3000)
 ```
@@ -169,7 +169,7 @@ Os testes da API criam bancos próprios por arquivo e exigem os papéis de `dock
 | `RNDS_*` | ambiente (`homologacao`/`producao`) e UF, ou URLs manuais; certificado e-CNPJ (PFX: caminho ou `r2:<chave>`) e CNS do solicitante (`docs/RNDS.md`) |
 | `WHATSAPP_*` | Cloud API (número, token, segredo do app, token de verificação) |
 | `SIGTAP_ZIP_URL` | origem do pacote mensal da SIGTAP (`{competencia}` é substituído) |
-| `MOCKS_URL` | aponta RNDS, SEFAZ e WhatsApp para os mocks em desenvolvimento |
+| `MOCKS_URL` | endereço do simulador (`infra/mocks`: RNDS/CADSUS, PEC do e-SUS, SEFAZ e WhatsApp) em desenvolvimento e na demonstração. Vale só para a instituição com o simulador ligado (`simulador` nas preferências, definido pela plataforma; a demonstração nasce com ele ligado, as instituições novas sem): para ela, as URLs e credenciais reais do container não valem; as demais nunca chamam o simulador e usam a configuração real ou respondem que a integração não está configurada |
 
 Integrações também podem ser configuradas por tenant em `tenant_integrations` (master), com o segredo
 referenciado pelo nome da variável de ambiente.

@@ -1,14 +1,47 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import { ageInYears, isValidCns, isValidCpf, normalizePersonName, onlyDigits, personNameKey, STATUS_SOLICITACAO, STATUS_TFD, STATUS_SOLICITACAO_LEITO, TIPO_LEITO } from '@omnisaude/shared';
+import type { TenantPrisma } from '@omnisaude/database';
+import {
+  ageInYears,
+  fromZonedParts,
+  interpretarBusca,
+  isValidCns,
+  isValidCpf,
+  lerDataCivil,
+  localDateString,
+  MSG_PESSOA,
+  NACIONALIDADE_BRASILEIRA,
+  normalizarTelefone,
+  normalizePersonName,
+  onlyDigits,
+  personNameKey,
+  SISTEMA_LEGADO,
+  STATUS_SOLICITACAO,
+  STATUS_TFD,
+  STATUS_SOLICITACAO_LEITO,
+  TIPO_LEITO,
+  type SituacaoCadastro,
+} from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
-import { conflict, DomainError, notFound } from '../../core/errors';
+import { DomainError, notFound } from '../../core/errors';
 import { ehConflitoPassageiro } from '../endemias/erros-banco';
+import { suspenderMensagensDeFalecidos } from '../integrations/mensagens-falecido';
 import { TerritorioService } from '../territorio/territorio.service';
-import type { PatientInput } from './patients.schemas';
+import type { DuplicatesInput, ListaInput, ObitoInput, PatientInput, SituacaoInput } from './patients.schemas';
 
-export function patientSummary(p: { id: string; name: string; socialName: string | null; cns: string | null; cpf: string | null; birthDate: Date; sex: string; motherName: string | null }) {
+export function patientSummary(p: {
+  id: string;
+  name: string;
+  socialName: string | null;
+  cns: string | null;
+  cpf: string | null;
+  birthDate: Date;
+  sex: string;
+  motherName: string | null;
+  deceasedAt?: Date | null;
+  status?: string;
+}) {
   return {
     id: p.id,
     name: p.socialName ?? p.name,
@@ -19,8 +52,27 @@ export function patientSummary(p: { id: string; name: string; socialName: string
     age: ageInYears(p.birthDate),
     sex: p.sex,
     motherName: p.motherName,
+    /** Data do óbito (AAAA-MM-DD), para as listas marcarem a pessoa falecida. */
+    deceasedAt: p.deceasedAt ? p.deceasedAt.toISOString().slice(0, 10) : null,
+    /** Situação do cadastro (ativo ou inativo). */
+    status: (p.status ?? 'ATIVO') as SituacaoCadastro,
   };
 }
+
+/** Item da lista de pessoas: o resumo mais o que a recepção confere na lista (telefone, código antigo, motivo). */
+function pessoaItem(p: Parameters<typeof patientSummary>[0] & { phone: string | null; legacyCode: string | null; legacySource: string | null; statusReason: string | null }) {
+  return { ...patientSummary(p), phone: p.phone, legacyCode: p.legacyCode, legacySource: p.legacySource, statusReason: p.status === 'INATIVO' ? p.statusReason : null };
+}
+
+/** Erro de formato num campo, no mesmo corpo do 400 da validação (a tela mostra a mensagem no próprio campo). */
+const campoInvalido = (path: string, message: string) => new DomainError('VALIDACAO', 'Dados inválidos', HttpStatus.BAD_REQUEST, [{ path, message }]);
+
+/** Data civil (AAAA-MM-DD) como a coluna date a grava: meia-noite UTC. */
+const dataCivil = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const fmtData = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/');
+
+/** Motivo gravado nos agendamentos cancelados pelo registro do óbito. */
+const MOTIVO_OBITO = 'Óbito registrado no cadastro';
 
 /** Repetições da unificação que o banco desfez por impasse com outra unificação simultânea. */
 const NOVAS_TENTATIVAS_UNIFICACAO = 3;
@@ -52,11 +104,80 @@ export class PatientsService {
     private readonly territorio: TerritorioService,
   ) {}
 
+  /**
+   * Busca rápida (campo de busca da recepção, da agenda e do cabeçalho): até 20 pessoas pelo nome civil ou social sem
+   * acento (cada palavra, em qualquer ordem), CPF, CNS, nascimento (dd/mm/aaaa), telefone ou código do sistema anterior.
+   * As falecidas vêm por último, marcadas.
+   */
   async search(ctx: RequestContext, q: string, limit = 20) {
-    const digits = onlyDigits(q);
-    const where = digits.length === 11 ? { cpf: digits } : digits.length === 15 ? { cns: digits } : { nameKey: { contains: personNameKey(q) } };
-    const rows = await ctx.db.patient.findMany({ where: { ...where, mergedIntoId: null }, take: limit, orderBy: { name: 'asc' } });
-    return rows.map(patientSummary);
+    const busca = this.ondeBusca(q);
+    if (!busca) return [];
+    const rows = await ctx.db.patient.findMany({ where: { AND: [busca, { mergedIntoId: null }] }, take: limit, orderBy: [{ deceasedAt: { sort: 'asc', nulls: 'first' } }, { name: 'asc' }, { id: 'asc' }] });
+    return rows.map((r) => ({ ...patientSummary(r), legacyCode: r.legacyCode }));
+  }
+
+  /** Lista paginada do módulo Pessoas: a busca livre, os filtros da busca avançada e os atalhos de situação e óbito. */
+  async lista(ctx: RequestContext, f: ListaInput) {
+    const and: TenantPrisma.PatientWhereInput[] = [{ mergedIntoId: null }];
+    if (f.busca) {
+      const busca = this.ondeBusca(f.busca);
+      if (busca) and.push(busca);
+    }
+    if (f.mae) {
+      const palavras = personNameKey(f.mae).split(' ').filter(Boolean);
+      if (palavras.length) and.push({ AND: palavras.map((w) => ({ motherNameKey: { contains: w } })) });
+    }
+    const nascimento = f.nascimento ? lerDataCivil(f.nascimento) : null;
+    if (nascimento) and.push({ birthDate: dataCivil(nascimento) });
+    if (f.telefone) and.push({ OR: this.ondeTelefone(onlyDigits(f.telefone)) });
+    if (f.codigoLegado) and.push({ legacyCode: { equals: f.codigoLegado, mode: 'insensitive' } });
+    if (f.situacao) and.push({ status: f.situacao });
+    if (f.falecidos === 'excluir') and.push({ deceasedAt: null });
+    if (f.falecidos === 'somente') and.push({ deceasedAt: { not: null } });
+    const where = { AND: and };
+    const orderBy: TenantPrisma.PatientOrderByWithRelationInput[] = f.ordem === 'recentes' ? [{ createdAt: 'desc' }, { id: 'desc' }] : [{ name: 'asc' }, { id: 'asc' }];
+    const [total, rows] = await Promise.all([ctx.db.patient.count({ where }), ctx.db.patient.findMany({ where, orderBy, skip: (f.pagina - 1) * f.porPagina, take: f.porPagina })]);
+    return { total, pagina: f.pagina, porPagina: f.porPagina, itens: rows.map(pessoaItem) };
+  }
+
+  /** Filtro do texto da busca (null quando não há o que buscar). */
+  private ondeBusca(q: string): TenantPrisma.PatientWhereInput | null {
+    const b = interpretarBusca(q);
+    switch (b.tipo) {
+      case 'VAZIA':
+        return null;
+      case 'NASCIMENTO':
+        return { birthDate: dataCivil(b.nascimento) };
+      case 'DOCUMENTO': {
+        const or: TenantPrisma.PatientWhereInput[] = [{ legacyCode: { equals: b.texto, mode: 'insensitive' } }];
+        if (b.digitos !== b.texto) or.push({ legacyCode: b.digitos });
+        if (b.digitos.length === 11) or.push({ cpf: b.digitos });
+        if (b.digitos.length === 15) or.push({ cns: b.digitos });
+        if (b.digitos.length >= 8 && b.digitos.length <= 13) or.push(...this.ondeTelefone(b.digitos));
+        return { OR: or };
+      }
+      case 'CODIGO':
+        return { legacyCode: { equals: b.texto, mode: 'insensitive' } };
+      case 'NOME': {
+        // Cada palavra em qualquer posição ("maria silva" acha "Maria da Silva"); as de uma letra só contam sozinhas.
+        const todas = b.chave.split(' ');
+        const palavras = todas.length > 1 ? todas.filter((w) => w.length > 1) : todas;
+        const nome: TenantPrisma.PatientWhereInput = {
+          OR: [{ AND: palavras.map((w) => ({ nameKey: { contains: w } })) }, { AND: palavras.map((w) => ({ socialNameKey: { contains: w } })) }, { legacyCode: { equals: b.texto, mode: 'insensitive' } }],
+        };
+        return b.nascimento ? { AND: [nome, { birthDate: dataCivil(b.nascimento) }] } : nome;
+      }
+    }
+  }
+
+  /**
+   * Celular, fixo ou recado terminados nos dígitos (com ou sem o DDD). O +55 e o 0 da discagem saem, como no cadastro
+   * (normalizarTelefone): "+55 63 99876-0201" e "063 99876-0201" acham o 63998760201 gravado.
+   */
+  private ondeTelefone(digitos: string): TenantPrisma.PatientWhereInput[] {
+    const fins = [...new Set([digitos, normalizarTelefone(digitos) ?? ''])].filter((d) => d.length >= 8 && d.length <= 11);
+    if (!fins.length) return [{ id: { in: [] } }];
+    return fins.flatMap((d) => [{ phone: { endsWith: d } }, { landlinePhone: { endsWith: d } }, { messagePhone: { endsWith: d } }]);
   }
 
   /** Endereço a partir do CEP (ViaCEP). */
@@ -90,13 +211,37 @@ export class PatientsService {
       if (!p) throw notFound('Paciente');
     }
     const h = p.family?.household;
+    // Nomes de quem registrou o óbito e de quem mudou a situação (usuários do próprio banco da instituição).
+    const autores = [p.deceasedRecordedBy, p.statusChangedBy].filter((x): x is string => !!x);
+    const nomes = new Map(autores.length ? (await ctx.db.user.findMany({ where: { id: { in: autores } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]) : []);
+    const autor = (userId: string | null) => (userId ? { id: userId, name: nomes.get(userId) ?? null } : null);
     return {
       ...patientSummary(p),
       fatherName: p.fatherName,
       racaCor: p.racaCor,
+      etnia: p.etnia,
+      nationality: p.nationality,
       phone: p.phone,
+      landlinePhone: p.landlinePhone,
+      messagePhone: p.messagePhone,
+      messageContact: p.messageContact,
       whatsappOptIn: p.whatsappOptIn,
       email: p.email,
+      guardian: p.guardianName ? { name: p.guardianName, cpf: p.guardianCpf, relationship: p.guardianRelationship } : null,
+      legacyCode: p.legacyCode,
+      legacySource: p.legacySource,
+      statusReason: p.statusReason,
+      statusChangedAt: p.statusChangedAt,
+      statusChangedBy: autor(p.statusChangedBy),
+      deceased: p.deceasedAt
+        ? {
+            date: p.deceasedAt.toISOString().slice(0, 10),
+            source: p.deceasedSource,
+            notes: p.deceasedNotes,
+            recordedAt: p.deceasedRecordedAt,
+            recordedBy: autor(p.deceasedRecordedBy),
+          }
+        : null,
       rg: p.rg,
       rgIssuer: p.rgIssuer,
       rgUf: p.rgUf,
@@ -108,7 +253,7 @@ export class PatientsService {
       homeless: p.homeless,
       bolsaFamilia: p.bolsaFamilia,
       kinship: p.kinship,
-      address: { cep: p.cep, street: p.street, number: p.number, complement: p.complement, district: p.district, city: p.city, uf: p.uf, ibgeCode: p.ibgeCode },
+      address: { cep: p.cep, street: p.street, number: p.number, complement: p.complement, district: p.district, city: p.city, uf: p.uf, ibgeCode: p.ibgeCode, referencePoint: p.referencePoint },
       cadsusSyncedAt: p.cadsusSyncedAt,
       redirectedFromId,
       family: p.family
@@ -146,16 +291,38 @@ export class PatientsService {
     };
   }
 
-  /** Possíveis duplicidades: mesmo CPF/CNS, ou mesmo nome + data de nascimento (+ mãe, quando informada). */
-  async findDuplicates(ctx: RequestContext, input: { cpf?: string | null; cns?: string | null; name: string; birthDate: string; motherName?: string | null }, excludeId?: string) {
-    const or: object[] = [{ nameKey: personNameKey(input.name), birthDate: new Date(input.birthDate) }];
-    if (input.cpf) or.push({ cpf: onlyDigits(input.cpf) });
-    if (input.cns) or.push({ cns: onlyDigits(input.cns) });
-    const rows = await ctx.db.patient.findMany({ where: { OR: or, mergedIntoId: null, ...(excludeId ? { id: { not: excludeId } } : {}) }, take: 10 });
-    return rows.map((r) => ({
-      ...patientSummary(r),
-      reason: input.cpf && r.cpf === onlyDigits(input.cpf) ? 'CPF' : input.cns && r.cns === onlyDigits(input.cns) ? 'CNS' : 'NOME_NASCIMENTO',
-    }));
+  /**
+   * Possíveis duplicidades: mesmo CPF ou CNS, ou mesmo nome e data de nascimento. Vale com o que houver (a recepção
+   * confere enquanto digita): CPF ou CNS só entram completos e válidos, e o nome só com o nascimento.
+   */
+  async findDuplicates(ctx: RequestContext, input: Omit<DuplicatesInput, 'excludeId'>, excludeId?: string | null) {
+    const cpf = input.cpf ? onlyDigits(input.cpf) : '';
+    const cns = input.cns ? onlyDigits(input.cns) : '';
+    const or: TenantPrisma.PatientWhereInput[] = [];
+    const nascimento = input.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(input.birthDate) ? dataCivil(input.birthDate) : null;
+    const chave = input.name ? personNameKey(input.name) : '';
+    if (chave.length >= 3 && nascimento && !Number.isNaN(nascimento.getTime())) or.push({ nameKey: chave, birthDate: nascimento });
+    if (isValidCpf(cpf)) or.push({ cpf });
+    if (isValidCns(cns)) or.push({ cns });
+    if (!or.length) return [];
+    const rows = await ctx.db.patient.findMany({ where: { OR: or, mergedIntoId: null, ...(excludeId ? { id: { not: excludeId } } : {}) }, take: 10, orderBy: { name: 'asc' } });
+    const motivo = (r: (typeof rows)[number]) => (cpf && r.cpf === cpf ? 'CPF' : cns && r.cns === cns ? 'CNS' : 'NOME_NASCIMENTO');
+    // CPF e CNS (impedem o cadastro) primeiro.
+    return rows.map((r) => ({ ...patientSummary(r), reason: motivo(r) as 'CPF' | 'CNS' | 'NOME_NASCIMENTO' })).sort((a, b) => Number(a.reason === 'NOME_NASCIMENTO') - Number(b.reason === 'NOME_NASCIMENTO'));
+  }
+
+  /**
+   * Valores que não cabem na coluna (NIS em char(11), CEP em char(8), telefones extras em 11 dígitos) param aqui com
+   * 400 e a mensagem do campo, e não com o erro 500 do banco. A rota já confere o formato; aqui passa também o que vem
+   * do app do ACS. Só os campos enviados: o que já está gravado não impede mudar outro campo.
+   */
+  private conferirTamanhos(input: Partial<PatientInput>) {
+    if (input.nis && onlyDigits(input.nis).length > 11) throw campoInvalido('nis', MSG_PESSOA.nis);
+    if (input.address?.cep && onlyDigits(input.address.cep).length > 8) throw campoInvalido('address.cep', MSG_PESSOA.cep);
+    for (const campo of ['landlinePhone', 'messagePhone'] as const) {
+      const v = input[campo];
+      if (v && !normalizarTelefone(v) && onlyDigits(v).length > 11) throw campoInvalido(campo, MSG_PESSOA.telefone);
+    }
   }
 
   private normalize(input: PatientInput) {
@@ -166,6 +333,14 @@ export class PatientsService {
     const birth = new Date(input.birthDate);
     if (Number.isNaN(birth.getTime()) || birth > new Date()) throw new DomainError('NASCIMENTO_INVALIDO', 'Data de nascimento inválida');
     const name = normalizePersonName(input.name);
+    // Telefone: só dígitos, com DDD e sem o 55; o que não for telefone válido (gravado antes da regra) fica como estava.
+    const fone = (v: string | null | undefined) => (v?.trim() ? (normalizarTelefone(v) ?? onlyDigits(v)) || null : null);
+    const g = input.guardian;
+    const guardianCpf = g?.cpf ? onlyDigits(g.cpf) || null : null;
+    if (guardianCpf && !isValidCpf(guardianCpf)) throw campoInvalido('guardian.cpf', MSG_PESSOA.responsavelCpf);
+    if (guardianCpf && guardianCpf === cpf) throw campoInvalido('guardian.cpf', MSG_PESSOA.responsavelMesmoCpf);
+    const racaCor = input.racaCor ?? '99';
+    const legacyCode = input.legacyCode?.trim() || null;
     return {
       cpf,
       cns,
@@ -176,18 +351,25 @@ export class PatientsService {
       fatherName: input.fatherName ? normalizePersonName(input.fatherName) : null,
       birthDate: birth,
       sex: input.sex,
-      racaCor: input.racaCor ?? '99',
-      phone: input.phone ? onlyDigits(input.phone) : null,
+      racaCor,
+      // A etnia só vale para raça/cor indígena (05): com outra raça/cor, fica vazia (o BPA e o e-SUS fazem o mesmo).
+      etnia: racaCor === '05' ? input.etnia?.trim() || null : null,
+      nationality: input.nationality?.trim() || NACIONALIDADE_BRASILEIRA,
+      phone: fone(input.phone),
+      landlinePhone: fone(input.landlinePhone),
+      messagePhone: fone(input.messagePhone),
+      messageContact: input.messageContact?.trim() || null,
       whatsappOptIn: input.whatsappOptIn ?? false,
-      email: input.email ?? null,
-      cep: input.address?.cep ? onlyDigits(input.address.cep) : null,
-      street: input.address?.street ?? null,
-      number: input.address?.number ?? null,
-      complement: input.address?.complement ?? null,
-      district: input.address?.district ?? null,
-      city: input.address?.city ?? null,
+      email: input.email?.trim() || null,
+      cep: input.address?.cep ? onlyDigits(input.address.cep) || null : null,
+      street: input.address?.street?.trim() || null,
+      number: input.address?.number?.trim() || null,
+      complement: input.address?.complement?.trim() || null,
+      district: input.address?.district?.trim() || null,
+      city: input.address?.city?.trim() || null,
       uf: input.address?.uf ?? null,
-      ibgeCode: input.address?.ibgeCode ? onlyDigits(input.address.ibgeCode) : null,
+      ibgeCode: input.address?.ibgeCode ? onlyDigits(input.address.ibgeCode) || null : null,
+      referencePoint: input.address?.referencePoint?.trim() || null,
       rg: input.rg?.trim() || null,
       rgIssuer: input.rgIssuer?.trim().toUpperCase() || null,
       rgUf: input.rgUf ?? null,
@@ -198,17 +380,35 @@ export class PatientsService {
       occupationCbo: input.occupationCbo ?? null,
       homeless: input.homeless ?? false,
       bolsaFamilia: input.bolsaFamilia ?? false,
+      guardianName: g?.name ? normalizePersonName(g.name) : null,
+      guardianCpf: g?.name ? guardianCpf : null,
+      guardianRelationship: g?.name ? g.relationship : null,
+      // O código antigo vem com o sistema de origem; sem a origem, é o Assessor Público (o legado da Fase 1).
+      legacyCode,
+      legacySource: legacyCode ? (input.legacySource ?? 'ASSESSOR_PUBLICO') : null,
     };
   }
 
+  /** O código do sistema anterior é de uma pessoa só (por sistema de origem). */
+  private async conferirCodigoLegado(ctx: RequestContext, data: { legacyCode: string | null; legacySource: string | null }, excludeId?: string) {
+    if (!data.legacyCode || !data.legacySource) return;
+    const outro = await ctx.db.patient.findFirst({ where: { legacySource: data.legacySource, legacyCode: data.legacyCode, ...(excludeId ? { id: { not: excludeId } } : {}) } });
+    if (!outro) return;
+    const sistema = SISTEMA_LEGADO[data.legacySource as keyof typeof SISTEMA_LEGADO] ?? data.legacySource;
+    throw new DomainError('CODIGO_LEGADO_EM_USO', `O código ${data.legacyCode} (${sistema}) já está no cadastro de ${outro.socialName ?? outro.name}`, HttpStatus.CONFLICT, { patient: patientSummary(outro) });
+  }
+
   async create(ctx: RequestContext, input: PatientInput) {
+    this.conferirTamanhos(input);
     const data = this.normalize(input);
     const duplicates = await this.findDuplicates(ctx, { ...data, birthDate: input.birthDate });
     const hard = duplicates.filter((d) => d.reason !== 'NOME_NASCIMENTO');
-    if (hard.length) throw conflict('Já existe paciente com este CPF/CNS', { duplicates: hard });
+    // Códigos próprios: a tela separa a duplicidade (mostra os cadastros) dos outros conflitos.
+    if (hard.length) throw new DomainError('PACIENTE_DUPLICADO', 'Já existe cadastro com este CPF ou CNS', HttpStatus.CONFLICT, { duplicates: hard });
     if (duplicates.length && !input.confirmNotDuplicate) {
-      throw conflict('Possível duplicidade: confirme que é outra pessoa', { duplicates, needsConfirmation: true });
+      throw new DomainError('POSSIVEL_DUPLICIDADE', 'Possível duplicidade: confirme que é outra pessoa', HttpStatus.CONFLICT, { duplicates, needsConfirmation: true });
     }
+    await this.conferirCodigoLegado(ctx, data);
     return ctx.db.$transaction(async (tx) => {
       const p = await tx.patient.create({ data: { ...data, cadsusSyncedAt: input.cadsusValidated ? new Date() : null } });
       await this.audit.record(ctx, tx, { action: 'paciente.cadastrar', entityType: 'Patient', entityId: p.id, payload: data });
@@ -219,6 +419,18 @@ export class PatientsService {
   async update(ctx: RequestContext, id: string, input: Partial<PatientInput>) {
     const current = await ctx.db.patient.findUnique({ where: { id } });
     if (!current) throw notFound('Paciente');
+    this.conferirTamanhos(input);
+    const address = {
+      cep: current.cep,
+      street: current.street,
+      number: current.number,
+      complement: current.complement,
+      district: current.district,
+      city: current.city,
+      uf: current.uf as PatientInput['rgUf'],
+      ibgeCode: current.ibgeCode,
+      referencePoint: current.referencePoint,
+    };
     const merged = this.normalize({
       ...{
         name: current.name,
@@ -229,13 +441,18 @@ export class PatientsService {
         motherName: current.motherName,
         fatherName: current.fatherName,
         socialName: current.socialName,
-        racaCor: current.racaCor,
+        racaCor: current.racaCor as PatientInput['racaCor'],
+        etnia: current.etnia,
+        nationality: current.nationality,
         phone: current.phone,
+        landlinePhone: current.landlinePhone,
+        messagePhone: current.messagePhone,
+        messageContact: current.messageContact,
         whatsappOptIn: current.whatsappOptIn,
         email: current.email,
         rg: current.rg,
         rgIssuer: current.rgIssuer,
-        rgUf: current.rgUf,
+        rgUf: current.rgUf as PatientInput['rgUf'],
         nis: current.nis,
         birthIbgeCode: current.birthIbgeCode,
         education: current.education,
@@ -243,32 +460,99 @@ export class PatientsService {
         occupationCbo: current.occupationCbo,
         homeless: current.homeless,
         bolsaFamilia: current.bolsaFamilia,
-        address: { cep: current.cep, street: current.street, number: current.number, complement: current.complement, district: current.district, city: current.city, uf: current.uf, ibgeCode: current.ibgeCode },
+        guardian: current.guardianName ? { name: current.guardianName, cpf: current.guardianCpf, relationship: current.guardianRelationship as NonNullable<PatientInput['guardian']>['relationship'] } : null,
+        legacyCode: current.legacyCode,
+        legacySource: current.legacySource as PatientInput['legacySource'],
+        address,
       },
       ...input,
-      ...(input.address
-        ? {
-            address: {
-              cep: current.cep,
-              street: current.street,
-              number: current.number,
-              complement: current.complement,
-              district: current.district,
-              city: current.city,
-              uf: current.uf,
-              ibgeCode: current.ibgeCode,
-              ...input.address,
-            },
-          }
-        : {}),
+      ...(input.address ? { address: { ...address, ...input.address } } : {}),
     } as PatientInput);
     const dupes = (await this.findDuplicates(ctx, { ...merged, birthDate: merged.birthDate.toISOString().slice(0, 10) }, id)).filter((d) => d.reason !== 'NOME_NASCIMENTO');
-    if (dupes.length) throw conflict('CPF/CNS já pertence a outro paciente', { duplicates: dupes });
+    if (dupes.length) throw new DomainError('PACIENTE_DUPLICADO', 'O CPF ou o CNS já pertence a outro cadastro', HttpStatus.CONFLICT, { duplicates: dupes });
+    await this.conferirCodigoLegado(ctx, merged, id);
     return ctx.db.$transaction(async (tx) => {
       const p = await tx.patient.update({ where: { id }, data: merged });
       await this.audit.record(ctx, tx, { action: 'paciente.atualizar', entityType: 'Patient', entityId: id, payload: merged });
       return patientSummary(p);
     });
+  }
+
+  /**
+   * Registra o óbito (data, fonte, observação e quem registrou). A pessoa deixa de receber agendamento (a agenda
+   * recusa), os agendamentos dela a partir da data do óbito são cancelados, as mensagens agendadas do WhatsApp
+   * (confirmações, lembretes, avisos e o convite da pesquisa de satisfação; a resposta da ouvidoria continua) são
+   * suspensas e ela sai da lista de espera (ofertas de vaga). Tudo numa transação, com a trilha de auditoria.
+   */
+  async registrarObito(ctx: RequestContext, id: string, input: ObitoInput) {
+    await this.ensure(ctx, id);
+    const atual = await ctx.db.patient.findUniqueOrThrow({ where: { id }, select: { birthDate: true, deceasedAt: true } });
+    if (atual.deceasedAt) throw new DomainError('OBITO_JA_REGISTRADO', `O óbito já está registrado (${fmtData(atual.deceasedAt)}). Para corrigir, desfaça o registro e registre de novo.`, HttpStatus.CONFLICT);
+    if (input.data > localDateString(new Date(), ctx.tenant.timeZone)) throw new DomainError('DATA_OBITO_FUTURA', 'A data do óbito não pode ser depois de hoje');
+    const data = dataCivil(input.data);
+    if (data < atual.birthDate) throw new DomainError('DATA_OBITO_ANTES_DO_NASCIMENTO', `A data do óbito é anterior ao nascimento (${fmtData(atual.birthDate)})`);
+    const [y, m, d] = input.data.split('-').map(Number) as [number, number, number];
+    const inicioDoDia = fromZonedParts({ year: y, month: m, day: d, hour: 0, minute: 0, second: 0 }, ctx.tenant.timeZone);
+    const agora = new Date();
+    const efeitos = await ctx.db.$transaction(async (tx) => {
+      // Só grava se ninguém registrou o óbito (ou unificou o cadastro) entre a leitura e aqui.
+      const gravado = await tx.patient.updateMany({
+        where: { id, deceasedAt: null, mergedIntoId: null },
+        data: { deceasedAt: data, deceasedSource: input.fonte, deceasedNotes: input.observacao?.trim() || null, deceasedRecordedAt: agora, deceasedRecordedBy: ctx.session.userId },
+      });
+      if (!gravado.count) throw new DomainError('OBITO_JA_REGISTRADO', 'O cadastro acabou de mudar (óbito registrado ou unificação): abra de novo', HttpStatus.CONFLICT);
+      const agendamentos = await tx.appointment.findMany({ where: { patientId: id, status: { in: ['AGENDADO', 'CONFIRMADO'] }, startsAt: { gte: inicioDoDia } }, select: { id: true } });
+      if (agendamentos.length) {
+        await tx.appointment.updateMany({ where: { id: { in: agendamentos.map((a) => a.id) } }, data: { status: 'CANCELADO', cancelledAt: agora, cancelReason: MOTIVO_OBITO } });
+      }
+      const mensagens = await suspenderMensagensDeFalecidos(tx, [id]);
+      const espera = await tx.waitlistEntry.updateMany({ where: { patientId: id, status: { in: ['AGUARDANDO', 'OFERTADO'] } }, data: { status: 'DESISTIU' } });
+      const resultado = { agendamentosCancelados: agendamentos.length, mensagensSuspensas: mensagens.length, saiuDaListaDeEspera: espera.count };
+      await this.audit.record(ctx, tx, {
+        action: 'paciente.obito.registrar',
+        entityType: 'Patient',
+        entityId: id,
+        payload: { data: input.data, fonte: input.fonte, observacao: input.observacao ?? null, ...resultado, agendamentos: agendamentos.map((a) => a.id) },
+      });
+      return resultado;
+    });
+    return { patient: await this.get(ctx, id), ...efeitos };
+  }
+
+  /** Desfaz o registro do óbito feito por engano (com o motivo na trilha). Agendamentos e mensagens canceladas não voltam. */
+  async desfazerObito(ctx: RequestContext, id: string, motivo: string) {
+    await this.ensure(ctx, id);
+    const atual = await ctx.db.patient.findUniqueOrThrow({ where: { id }, select: { deceasedAt: true, deceasedSource: true, deceasedNotes: true, deceasedRecordedAt: true, deceasedRecordedBy: true } });
+    if (!atual.deceasedAt) throw new DomainError('SEM_OBITO', 'Não há óbito registrado neste cadastro', HttpStatus.CONFLICT);
+    await ctx.db.$transaction(async (tx) => {
+      const desfeito = await tx.patient.updateMany({
+        where: { id, deceasedAt: atual.deceasedAt },
+        data: { deceasedAt: null, deceasedSource: null, deceasedNotes: null, deceasedRecordedAt: null, deceasedRecordedBy: null },
+      });
+      if (!desfeito.count) throw new DomainError('SEM_OBITO', 'O cadastro acabou de mudar: abra de novo', HttpStatus.CONFLICT);
+      await this.audit.record(ctx, tx, {
+        action: 'paciente.obito.desfazer',
+        entityType: 'Patient',
+        entityId: id,
+        payload: {
+          motivo,
+          anterior: { data: atual.deceasedAt!.toISOString().slice(0, 10), fonte: atual.deceasedSource, observacao: atual.deceasedNotes, registradoEm: atual.deceasedRecordedAt, registradoPor: atual.deceasedRecordedBy },
+        },
+      });
+    });
+    return this.get(ctx, id);
+  }
+
+  /** Situação do cadastro (ativo ou inativo, com motivo), com quem mudou e quando. */
+  async mudarSituacao(ctx: RequestContext, id: string, input: SituacaoInput) {
+    await this.ensure(ctx, id);
+    const atual = await ctx.db.patient.findUniqueOrThrow({ where: { id }, select: { status: true, statusReason: true } });
+    const motivo = input.motivo?.trim() || null;
+    await ctx.db.$transaction(async (tx) => {
+      await tx.patient.update({ where: { id }, data: { status: input.situacao, statusReason: motivo, statusChangedAt: new Date(), statusChangedBy: ctx.session.userId } });
+      await this.audit.record(ctx, tx, { action: 'paciente.situacao', entityType: 'Patient', entityId: id, payload: { de: atual.status, para: input.situacao, motivo, motivoAnterior: atual.statusReason } });
+    });
+    return this.get(ctx, id);
   }
 
   async addAllergy(ctx: RequestContext, patientId: string, input: { substance: string; reaction?: string; severity?: string }) {
@@ -535,6 +819,15 @@ export class PatientsService {
       'workSituation',
       'occupationCbo',
       'etnia',
+      'landlinePhone',
+      'messagePhone',
+      'messageContact',
+      'referencePoint',
+    ] as const;
+    // Campos que só fazem sentido juntos: passam em grupo, quando o que fica não tem o primeiro deles.
+    const grupos = [
+      ['guardianName', 'guardianCpf', 'guardianRelationship'],
+      ['deceasedAt', 'deceasedSource', 'deceasedNotes', 'deceasedRecordedAt', 'deceasedRecordedBy'],
     ] as const;
     const { r, familias } = await ctx.db.$transaction(async (tx) => {
       // Os dois cadastros e os já unificados no duplicado (que passam ao que fica logo abaixo) travados num comando só, na
@@ -553,9 +846,21 @@ export class PatientsService {
       const d = await tx.patient.findUniqueOrThrow({ where: { id: sai.id } });
       const fill: Record<string, unknown> = {};
       for (const f of fillable) if (s[f] == null && d[f] != null) fill[f] = d[f];
+      // O óbito registrado no duplicado vale para a pessoa (é a mesma); o responsável legal, se o que fica não tem um.
+      for (const g of grupos) if (s[g[0]] == null && d[g[0]] != null) for (const f of g) fill[f] = d[f];
+      // O código do sistema anterior é único por sistema: sai do duplicado antes de ir para o que fica (como o CPF e o
+      // CNS). Se o que fica já tem o seu, o do duplicado continua no cadastro unificado, que redireciona.
+      const levaCodigo = s.legacyCode == null && d.legacyCode != null;
+      if (levaCodigo) {
+        fill.legacyCode = d.legacyCode;
+        fill.legacySource = d.legacySource;
+      }
       if (s.racaCor === '99' && d.racaCor !== '99') fill.racaCor = d.racaCor;
       // CPF e CNS são únicos: saem do duplicado antes de irem para o que fica.
-      await tx.patient.update({ where: { id: d.id }, data: { cpf: null, cns: null, familyId: null, kinship: null, mergedIntoId: s.id, mergedAt: new Date() } });
+      await tx.patient.update({
+        where: { id: d.id },
+        data: { cpf: null, cns: null, familyId: null, kinship: null, mergedIntoId: s.id, mergedAt: new Date(), ...(levaCodigo ? { legacyCode: null, legacySource: null } : {}) },
+      });
       const moved: Record<string, number> = {};
       // Os cadastros já unificados no duplicado passam a apontar para o que fica: a unificação é sempre de um salto só,
       // como a seguem os joins do bloqueio, a varredura e o redirecionamento do cadastro.

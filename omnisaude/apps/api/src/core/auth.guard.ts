@@ -4,7 +4,7 @@ import { roleHasPermission, type Permission } from '@omnisaude/shared';
 import { AUTHENTICATED_KEY, CITIZEN_KEY, clientIp, PERMISSION_KEY, PROVISIONAL_OK_KEY, PUBLIC_KEY, type ContextRequest } from './context';
 import { TenantsService } from './database';
 import { DomainError, forbidden } from './errors';
-import { TokenService } from './tokens';
+import { sessaoEncerrada, TokenService } from './tokens';
 
 /**
  * Guarda global. Negação por padrão: toda rota precisa declarar @Public, @Authenticated ou @RequirePermission.
@@ -44,10 +44,11 @@ export class AuthGuard implements CanActivate {
 
     const tenant = await this.tenants.resolve(claims.tid);
     const db = await this.tenants.client(tenant.id);
-    // Conferido a cada requisição: desativar um profissional ou redefinir sua senha vale na hora, mesmo com
-    // um token ainda válido.
-    const user = await db.user.findUnique({ where: { id: claims.sub }, select: { active: true, mustChangePassword: true } });
+    // Conferido a cada requisição: desativar um profissional, redefinir sua senha ou encerrar suas sessões (nova
+    // senha do gestor pela plataforma) vale na hora, mesmo com um token ainda válido.
+    const user = await db.user.findUnique({ where: { id: claims.sub }, select: { active: true, mustChangePassword: true, sessionsValidFrom: true } });
     if (!user || !user.active) throw new UnauthorizedException('Conta desativada');
+    if (sessaoEncerrada(claims, user.sessionsValidFrom)) throw new UnauthorizedException('Sessão encerrada: entre de novo');
     if (user.mustChangePassword && !this.reflector.getAllAndOverride<boolean>(PROVISIONAL_OK_KEY, targets)) {
       throw new DomainError('SENHA_PROVISORIA', 'Troque a senha provisória antes de continuar', HttpStatus.FORBIDDEN);
     }

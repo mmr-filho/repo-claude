@@ -1001,8 +1001,14 @@ export async function seedDemo(opts: SeedOptions) {
     primaryPort: opts.primaryPort,
     replicaHost: opts.replicaHost,
     replicaPort: opts.replicaPort,
-    settings: { aiEnabled: true, whatsappEnabled: true, rndsEnabled: true, assistantEnabled: true, assistantName: 'Vida', ...opts.settings },
+    // A demonstração tem todos os módulos (sem a lista), usa o simulador do container (RNDS e CADSUS, WhatsApp, PEC, SEFAZ)
+    // e mostra o ditado clínico.
+    settings: { aiEnabled: true, whatsappEnabled: true, rndsEnabled: true, assistantEnabled: true, assistantName: 'Vida', simulador: true, ditadoEnabled: true, ...opts.settings },
   });
+  // A demonstração criada antes do indicador do simulador ou da chave do ditado (sem a chave) passa a tê-los ligados; o
+  // valor gravado (inclusive o desligado pela plataforma) fica como está.
+  await opts.master
+    .$executeRaw`UPDATE tenants SET settings = '{"simulador": true, "ditadoEnabled": true}'::jsonb || settings WHERE id = ${tenantId}::uuid AND (settings -> 'simulador' IS NULL OR settings -> 'ditadoEnabled' IS NULL)`;
 
   await opts.master.license.deleteMany({ where: { tenantId } });
   await opts.master.license.create({

@@ -21,15 +21,13 @@ export class DocumentsService {
   /** Consulta síncrona ao CADSUS (via RNDS) e indica se a pessoa já está cadastrada no tenant. */
   async cadsusLookup(ctx: RequestContext, query: { cpf?: string; cns?: string }) {
     const client = await this.rnds.cadsus(ctx.tenant.id);
-    if (!client) throw new DomainError('CADSUS_INDISPONIVEL', 'Integração com o CADSUS não configurada', 503);
+    if (!client) throw new DomainError('CADSUS_INDISPONIVEL', 'O CADSUS não está configurado para esta instituição', 503);
     let citizen: CadsusCitizen | null = null;
     if (query.cpf) citizen = await client.findByCpf(query.cpf);
     else if (query.cns) citizen = await client.findByCns(query.cns);
     else throw new DomainError('CADSUS_CONSULTA', 'Informe CPF ou CNS');
     if (!citizen) return { found: false as const };
-    const local = citizen.name && citizen.birthDate
-      ? await this.patients.findDuplicates(ctx, { cpf: citizen.cpf, cns: citizen.cns[0], name: citizen.name, birthDate: citizen.birthDate })
-      : [];
+    const local = citizen.name && citizen.birthDate ? await this.patients.findDuplicates(ctx, { cpf: citizen.cpf, cns: citizen.cns[0], name: citizen.name, birthDate: citizen.birthDate }) : [];
     return { found: true as const, citizen, localMatches: local };
   }
 
@@ -64,10 +62,7 @@ export class DocumentsService {
         cadsus = { error: (err as Error).message };
       }
     }
-    const localMatches =
-      data.fullName && data.birthDate
-        ? await this.patients.findDuplicates(ctx, { cpf, cns, name: data.fullName, birthDate: data.birthDate, motherName: data.motherName })
-        : [];
+    const localMatches = data.fullName && data.birthDate ? await this.patients.findDuplicates(ctx, { cpf, cns, name: data.fullName, birthDate: data.birthDate, motherName: data.motherName }) : [];
     const divergences: string[] = [];
     if (cadsus && 'found' in cadsus && cadsus.found) {
       const c = cadsus.citizen;

@@ -13,9 +13,9 @@ const PASSWORD = 'OmniSaude2026';
 mkdirSync(OUT, { recursive: true });
 
 const journeys = [
-  { cpf: '100.000.001-08', unit: 'UBS Centro', role: 'Recepção', pages: ['/recepcao', '/agenda'] },
+  { cpf: '100.000.001-08', unit: 'UBS Centro', role: 'Recepção', pages: ['/recepcao', '/agenda', '/pessoas', '/pessoas/nova'] },
   { cpf: '100.000.002-80', unit: 'UPA 24h Norte', role: 'Enfermagem', pages: ['/triagem'] },
-  { cpf: '100.000.003-61', unit: 'UPA 24h Norte', role: 'Médico', pages: ['/atendimentos', '/pacientes'] },
+  { cpf: '100.000.003-61', unit: 'UPA 24h Norte', role: 'Médico', pages: ['/atendimentos', '/pessoas'] },
   { cpf: '100.000.007-95', unit: 'Hospital Municipal São Lucas', role: 'Farmácia', pages: ['/farmacia'] },
   { cpf: '100.000.006-04', unit: null, role: 'NIR', pages: ['/leitos'] },
   { cpf: '100.000.008-76', unit: 'UPA 24h Norte', role: 'Faturamento', pages: ['/faturamento'] },

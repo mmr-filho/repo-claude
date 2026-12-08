@@ -1,4 +1,4 @@
-import type { Permission } from '@omnisaude/shared';
+import { MODULOS, moduloDoMenu, type Modulo, type Permission } from '@omnisaude/shared';
 import {
   Activity,
   BarChart3,
@@ -37,6 +37,7 @@ import {
   UserRoundSearch,
   Users,
 } from 'lucide-react';
+import type { Me } from './types';
 
 export interface NavItem {
   href: string;
@@ -52,7 +53,9 @@ export const NAV: NavItem[] = [
   { href: '/agenda', label: 'Agenda', icon: CalendarDays, any: ['agenda.ler'] },
   { href: '/triagem', label: 'Classificação de risco', icon: HeartPulse, any: ['triagem.registrar'] },
   { href: '/atendimentos', label: 'Atendimentos', icon: Stethoscope, any: ['prontuario.evoluir'] },
-  { href: '/pacientes', label: 'Pacientes', icon: UserRoundSearch, any: ['prontuario.ler'] },
+  // Pessoas (Fase 1): lista, busca e cadastro para quem cadastra (recepção, ACS) ou lê o prontuário; a ficha só mostra
+  // o prontuário a quem tem prontuario.ler. O endereço antigo /pacientes leva para cá.
+  { href: '/pessoas', label: 'Pessoas', icon: UserRoundSearch, any: ['paciente.cadastrar', 'paciente.unificar', 'prontuario.ler'] },
   { href: '/farmacia', label: 'Farmácia', icon: Pill, any: ['estoque.ler', 'dispensacao.registrar'] },
   { href: '/beira-leito', label: 'Beira-leito', icon: ScanLine, any: ['administracao.registrar'] },
   { href: '/leitos', label: 'Leitos (NIR)', icon: BedDouble, any: ['leitos.ler'] },
@@ -79,7 +82,27 @@ export const NAV: NavItem[] = [
   { href: '/servico-social', label: 'Busca ativa', icon: MessagesSquare, any: ['busca_ativa.gerir'] },
   { href: '/pops', label: 'POPs', icon: BookOpenCheck, any: ['pop.consultar'] },
   { href: '/auditoria', label: 'Auditoria', icon: ClipboardList, any: ['auditoria.ler'] },
-  { href: '/administracao', label: 'Administração', icon: Building2, any: ['cadastros.unidades', 'cadastros.profissionais', 'seguranca.gerir'] },
+  // Administração, com a aba "Migração do legado" (migracao.importar, só a gestão).
+  { href: '/administracao', label: 'Administração', icon: Building2, any: ['cadastros.unidades', 'cadastros.profissionais', 'seguranca.gerir', 'migracao.importar'] },
   { href: '/validar', label: 'Validar documento', icon: FileSearch, any: [] },
   { href: '/configuracoes', label: 'Minha conta', icon: Settings, any: [] },
 ];
+
+/** O módulo está ligado na instituição da sessão (sem a lista, na cópia guardada de uma versão anterior: todos estão). */
+export function moduloLigado(me: Pick<Me, 'modulos'>, modulo: Modulo): boolean {
+  return (me.modulos ?? MODULOS).includes(modulo);
+}
+
+/**
+ * Itens do menu da sessão: a permissão do papel e o módulo do item ligado na instituição (MODULO_INFO, em
+ * @omnisaude/shared, diz que itens cada módulo cobre; o item fora de qualquer módulo, como Início e Minha conta,
+ * depende só da permissão). Com a senha provisória, só "Minha conta", onde ela é trocada.
+ */
+export function itensDoMenu(me: Pick<Me, 'permissions' | 'modulos'>, opcoes: { provisoria?: boolean } = {}): NavItem[] {
+  if (opcoes.provisoria) return NAV.filter((n) => n.href === '/configuracoes');
+  return NAV.filter((n) => {
+    if (n.any.length > 0 && !n.any.some((p) => me.permissions.includes(p))) return false;
+    const modulo = moduloDoMenu(n.href);
+    return !modulo || moduloLigado(me, modulo);
+  });
+}

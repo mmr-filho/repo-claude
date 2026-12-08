@@ -30,7 +30,7 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   (configuração + referência ao segredo) e o **catálogo de roteamento** (`tenant_databases`: host do
   primário, host da réplica, nome do banco, conjunto de credenciais). Senhas de banco não ficam no
   catálogo: `credentialsRef` aponta para variáveis do cofre/ambiente.
-- **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 130 tabelas): todos os dados assistenciais,
+- **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 133 tabelas): todos os dados assistenciais,
   operacionais e de faturamento do contratante. Cada banco tem backup, restauração e expurgo próprios.
 - **Réplica de leitura** (`tenant_db_<slug>_readonly` no catálogo): a mesma base replicada por streaming.
   O BI e o Text-to-SQL só usam a réplica, com o papel `omni_bi_reader` (grupo `omni_bi`), que enxerga
@@ -49,13 +49,67 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   do mestre, com a linha do tenant travada (`SELECT … FOR UPDATE`); a auditoria da plataforma vai na mesma
   transação. A política de MFA grava só a chave dela, num UPDATE atômico (`jsonb_set`). Salvamentos simultâneos
   entram em fila e não se perdem; depois da gravação, o cache do catálogo é invalidado pelo slug e pelo id.
+- **Criação da instituição** (`packages/database/src/provision.ts`, pela plataforma em `POST /platform/tenants` ou por
+  `cli.js tenant:create`): numa só operação, cria o banco, aplica as migrações e, numa transação do banco novo com
+  trava consultiva, a **unidade inicial** (com o IBGE da instituição; sem CNES, nasce com `CNES_PENDENTE` = 0000000) e
+  o **primeiro gestor** (papel GESTOR lotado nela, CBO 131205 por padrão) com uma senha provisória de troca obrigatória
+  no primeiro acesso. A instituição só passa a ATIVO depois disso, e o provisionamento só libera a que estava
+  PROVISIONANDO (não reativa a suspensa ou encerrada). A senha aparece só na resposta (ou na saída da CLI) e não fica
+  guardada. Repetir com a mesma sigla e o mesmo CNPJ completa a criação interrompida e, enquanto ninguém entrou e o
+  gestor é o mesmo CPF, gera outra senha (`situacao: "senha_refeita"`); as recusas são 409 `SIGLA_EM_USO`,
+  `CNPJ_EM_USO`, `INSTITUICAO_EM_USO` (alguém já entrou) e `GESTOR_DIFERENTE`. Trilhas: `tenant.criar` e
+  `tenant.criar_recusado` na auditoria da plataforma (com o IP e o CPF do gestor mascarado, nunca a senha) e
+  `plataforma.unidade_inicial`, `plataforma.gestor_inicial` e `plataforma.gestor_inicial_senha` na trilha encadeada da
+  instituição. A instituição nova nasce com a IA (`aiEnabled`, `assistantEnabled`), o simulador e o ditado clínico
+  (`ditadoEnabled`) desligados.
+- **Unidade com o CNES pendente** (`CNES_PENDENTE` = 0000000; no máximo uma, porque `units.cnes` é único): não produz.
+  A geração do BPA, a exportação do e-SUS (gerar, reprocessar, baixar e enviar o lote) e o envio à RNDS (inclusive o
+  teste da conexão, que consulta o CNES da unidade da sessão) recusam com 422 `CNES_PENDENTE` e a mensagem "A unidade
+  <nome> está sem CNES: informe o número em Administração > Unidades ou importe do CNES." (`cnesPendente` em
+  `core/errors.ts`). No envio em lote da RNDS (outbox), o documento da unidade pendente não sai: fica em ERRO com o
+  motivo em `lastError` (visível em `GET /integrations/outbox` e na aba Envio à RNDS da regulação), volta a ser tentado
+  depois de uma hora sem contar tentativa nem ser descartado, e sai na primeira rodada depois que o número chega; os das
+  outras unidades seguem. O número entra em Administração > Unidades ou pela importação do CNES
+  (`modules/admin/cnes.service.ts`): a prévia dos estabelecimentos devolve `pendente` (`{id, nome, tipo}` da unidade
+  ativa sem CNES) e marca `sugestao` nas linhas ativas e sem unidade cujo nome, sem acento e em maiúsculas, tem uma
+  palavra de 3+ letras em comum com o dela (sem as partículas DAS, DOS, NAS, NOS, COM e PARA); a sugestão não vem
+  pré-marcada para virar unidade nova, e a unidade pendente sai da lista das que não constam no CNES. Na aplicação,
+  `completarPendente` (o CNES de uma linha ativa da prévia) faz essa linha completar a unidade em vez de criar outra:
+  número e dados do CNES; endereço, telefone, e-mail e horário só onde estão vazios; o nome só com `updateNames`; o tipo
+  fica; o id é o mesmo, então gestor, lotações e agendas continuam. A unidade é presa (`FOR UPDATE`) e conferida na
+  transação: 409 `UNIDADE_NAO_PENDENTE` se não estiver mais ativa e sem CNES, 409 `CNES_EM_USO` se o CNES escolhido já
+  for de outra unidade (nada é aplicado e a prévia continua aberta); 422 para a escolha fora das linhas ativas da prévia
+  ou na prévia sem unidade pendente. A unidade completada fica no resumo da importação (`unidadeCompletada`,
+  `aplicado.completadas`) e na trilha (`cnes.estabelecimentos`, com `completada`). Sem `completarPendente`, a aplicação
+  é a de antes.
+- **Recuperação do acesso do gestor** (`POST /platform/tenants/:slug/gestores/senha`, com o token da plataforma e
+  `{cpf}`): o usuário ativo com papel GESTOR (lotação ativa) e esse CPF recebe uma nova senha provisória (o mesmo
+  gerador da criação, troca obrigatória), o bloqueio por senhas erradas é zerado e as sessões abertas dele são
+  encerradas (`users.sessions_valid_from`, abaixo). A senha vem só na resposta. 404 `NAO_ENCONTRADO` quando a instituição
+  ou o gestor não existe, sem dizer qual; 400 para CPF inválido; 403 `TENANT_INDISPONIVEL` para a instituição suspensa
+  ou encerrada. Trilhas: `tenant.gestor_senha` e `tenant.gestor_senha_recusada` na auditoria da plataforma (IP e CPF
+  mascarado, sem a senha) e `plataforma.gestor_senha` na trilha encadeada da instituição.
+- **Módulos por instituição** (`tenants.settings.modulos`; chaves estáveis em `packages/shared/src/modulos.ts`): a
+  lista dos módulos ligados; ausente ou nula quer dizer todos (a demonstração e as instituições anteriores à Fase 1).
+  `MODULO_INFO` diz que itens do menu cada módulo cobre; Início, Validar documento e Minha conta ficam sempre (só pela
+  permissão). `GET /auth/me` devolve `modulos` (a lista resolvida) e a web mostra o item do menu, o cartão do Início e
+  o botão de POPs só com a permissão do papel e o módulo ligado (`itensDoMenu` em `apps/web/src/lib/nav.ts`; um teste
+  confere que todo item do menu está num módulo ou na lista dos sempre visíveis). Na API, só o BI conversacional
+  recusa com o módulo desligado (`core/modulo.guard.ts`, 403 `MODULO_DESLIGADO`, depois da conferência da permissão),
+  porque aceita SQL; os demais módulos só saem do menu. O conjunto da Fase 1 (`MODULOS_FASE_1`, ou `--modules fase1`)
+  é pessoas, recepção, agenda, atendimento, regulação, relatórios e administração. A plataforma define a lista na
+  criação e no `PATCH /platform/tenants/:id` (`{"settings": {"modulos": [...]}}`; null volta a todos).
+- **Simulador por instituição** (`tenants.settings.simulador`, padrão false): só a instituição com o indicador ligado
+  usa o simulador do container (`MOCKS_URL`) nas integrações sem configuração própria. Ver *Integrações*.
 - **Prontuário único na rede**: unidades (UBS, UPA, hospital, policlínica, CEO, farmácia central,
   almoxarifado) são linhas do mesmo banco; a linha do tempo do paciente (`GET /patients/:id/timeline`)
   junta atendimentos, prescrições, dispensações, exames, vacinas e agendamentos de todas as unidades.
 - **Migrações**: SQL versionado gerado pelo Prisma (`0001_init`) mais scripts manuais
   (`0002_bi_e_auditoria`). O executor próprio (`src/migrate.ts`) aplica o pendente em cada banco com
   advisory lock e confere o checksum (migração aplicada não pode mudar). `cli.js migrate` percorre todos os
-  tenants; `tenant:create` provisiona um banco novo.
+  tenants; `tenant:create` provisiona um banco novo, com a unidade inicial e o primeiro gestor (`--unit-name`,
+  `--unit-type`, `--manager-name` e `--manager-cpf` obrigatórios; `--unit-cnes`, `--manager-email` e `--modules`
+  opcionais).
 
 ## Segurança, acesso e auditoria
 
@@ -63,7 +117,12 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   opcional (segredo cifrado com AES-256-GCM), e escolha do **contexto ativo** (unidade + papel). O token de
   acesso carrega `tid`, unidade, papel e CBO; o banco aberto vem sempre do token, nunca do cliente. Conta
   bloqueada por 15 min após 5 senhas erradas.
-- **RBAC híbrido** (`packages/shared/src/roles.ts`): 15 papéis × 87 permissões. A guarda global nega por
+- **Sessões encerradas** (`users.sessions_valid_from`, migração 0034, nula por padrão): o token guarda o segundo da
+  emissão (`iat`), e o token emitido antes desse instante é recusado pela guarda (401), pela troca de contexto
+  (`/auth/context`, 401 `SESSAO_ENCERRADA`), pela conferência do 2FA e pelo cadastro do 2FA pendente. Hoje só a
+  recuperação do acesso do gestor pela plataforma grava o instante (truncado no segundo, como o `iat`). O WebSocket do
+  tempo real não confere o usuário (como antes).
+- **RBAC híbrido** (`packages/shared/src/roles.ts`): 15 papéis × 93 permissões. A guarda global nega por
   padrão: toda rota declara `@Public`, `@Authenticated` ou `@RequirePermission`. A troca de unidade/papel
   emite um novo token sem novo login.
 - **Trilha de auditoria imutável** (`packages/database/src/audit.ts`): cada registro clínico ou ação
@@ -73,7 +132,12 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   `GET /audit/verify` recalcula a cadeia e aponta a primeira entrada adulterada.
 - **LGPD**: visualização de prontuário, de documentos e consultas de BI ficam registradas; o BI não expõe
   CPF, telefone nem endereço; recursos que enviam dados pessoais a um provedor de IA (OCR de documento,
-  ditado estruturado) só funcionam com `aiEnabled` no tenant.
+  ditado estruturado) só funcionam com `aiEnabled` no tenant. O ditado clínico e o comando de voz têm chave própria
+  (`ditadoEnabled`, padrão false; a carga da demonstração grava true e liga a demonstração existente sem a chave),
+  porque o reconhecimento de voz do navegador envia o áudio a terceiros: `GET /auth/me` devolve
+  `features.ditadoEnabled`; sem a chave, a web não mostra o botão, a dica de voz nem o aviso de indisponível (editor
+  SOAP, comando de voz e o texto do Início) e `POST /clinical/soap-from-transcript` responde 403 `FUNCAO_DESLIGADA`. A
+  plataforma liga no `PATCH /platform/tenants/:id`; não depende de `aiEnabled`.
 - **POPs** (`modules/pops`): *hard gates* com checklist obrigatório e dupla checagem por credencial de outro
   profissional (alta vigilância, hemoderivados, antimicrobianos restritos), consumidos uma única vez pela
   administração; *soft gates* com leitura auditada.
@@ -107,13 +171,25 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
 
 ## Integrações
 
+**Simulador por instituição** (`modules/integrations/integration-config.service.ts`): a configuração de cada
+integração vem de `tenant_integrations` (no mestre, com o segredo referenciado por nome de variável) e, sem ela, dos
+padrões do container. Com `tenants.settings.simulador` ligado (só a demonstração: a carga grava `true` ao criá-la e liga
+a demonstração já existente que não tem a chave), os padrões são o simulador do container (`MOCKS_URL`) para RNDS e
+CADSUS, WhatsApp, PEC do e-SUS e SEFAZ, e as URLs e credenciais reais do container não valem para ela: a demonstração
+nunca fala com o serviço real. Com o indicador desligado (as instituições novas), valem a configuração própria ou as
+variáveis reais do container, e o simulador nunca é chamado; sem nenhuma, a integração diz que não está configurada
+(CADSUS 503 `CADSUS_INDISPONIVEL`, consulta à SEFAZ 503 `SEFAZ_NAO_CONFIGURADA` com o upload do XML como
+contingência, RNDS e PEC com `configured: false`, webhook do WhatsApp 404 `WEBHOOK_NAO_CONFIGURADO`). A troca pela
+plataforma (`PATCH /platform/tenants/:id` com `{"settings": {"simulador": true|false}}`) vale sem reiniciar a API: na
+mesma instância na hora, nas outras em até 60 s (cache do catálogo).
+
 | Integração | Onde | Como |
 |---|---|---|
-| RNDS (HL7 FHIR R4) | `packages/fhir`, `modules/integrations/rnds.service.ts` | Outbox transacional; o job monta o Bundle (RAC, imunização, dispensação, sumário de alta), valida e envia com mTLS (certificado e-CNPJ do estabelecimento), backoff exponencial e descarte de erros permanentes. Token em `GET /api/token`, cabeçalhos `X-Authorization-Server` (token) e `Authorization` (CNS do solicitante), endereços oficiais por ambiente e UF (`rndsEndpoints`); teste de conexão e situação em Administração > Integrações (`docs/RNDS.md`) |
+| RNDS (HL7 FHIR R4) | `packages/fhir`, `modules/integrations/rnds.service.ts` | Outbox transacional; o job monta o Bundle (RAC, imunização, dispensação, sumário de alta), valida e envia com mTLS (certificado e-CNPJ do estabelecimento), backoff exponencial e descarte de erros permanentes; o documento da unidade com o CNES pendente espera o número, com o motivo no erro do envio (ver *Unidade com o CNES pendente*). Token em `GET /api/token`, cabeçalhos `X-Authorization-Server` (token) e `Authorization` (CNS do solicitante), endereços oficiais por ambiente e UF (`rndsEndpoints`); teste de conexão e situação em Administração > Integrações (`docs/RNDS.md`) |
 | CADSUS | `packages/fhir/src/cadsus.ts` | Consulta `Patient` na RNDS por CPF/CNS |
 | WhatsApp Business (Cloud API) | `packages/messaging`, `modules/integrations/messaging.service.ts` | Confirmação 48h antes com botões; lembretes de adesão; janela de silêncio 22h–06h (adiado para 06h01); webhook com HMAC |
 | SEFAZ (NF-e) | `modules/pharmacy` | Consulta de notas destinadas (mock REST em desenvolvimento) e upload de XML como contingência |
-| e-SUS APS (LEDI 8.7.0, Thrift) | `packages/esus`, `modules/esus` | Esquema gerado dos `.thrift` oficiais, TBinaryProtocol próprio (sem dependência em produção), montagem das fichas a partir dos registros, validação prévia com as regras do dicionário, lotes com `.esus` em zip e envio pela API do PEC (`docs/ESUS.md`) |
+| e-SUS APS (LEDI 8.7.0, Thrift) | `packages/esus`, `modules/esus` | Esquema gerado dos `.thrift` oficiais, TBinaryProtocol próprio (sem dependência em produção), montagem das fichas a partir dos registros, validação prévia com as regras do dicionário, lotes com `.esus` em zip e envio pela API do PEC; a unidade com o CNES pendente não gera, não reprocessa, não baixa nem envia (`docs/ESUS.md`) |
 | Indicadores da APS (componente de qualidade) | `packages/shared/src/aps-indicadores.ts`, `modules/indicators` | Fichas dos 15 indicadores, pesos, faixas e valores em código compartilhado; apuração mensal por equipe a partir de registros assinados, classificação de risco, exames, vacinas, produção e condições; lista nominal auditada; projeção do repasse (`docs/INDICADORES-APS.md`) |
 | Programas da APS e estratificações | `packages/shared/src/aps-programas.ts`, `modules/programs` | Programas com ações programáticas, calendário vacinal e agenda de puericultura, intervalos do pré-natal, vigências do Bolsa Família, previsão de alta de TB/hanseníase; instrumentos (risco gestacional, pé diabético, M-CHAT-R) com pontuação em código compartilhado; listas auditadas ligadas à busca ativa (`docs/PROGRAMAS-APS.md`) |
 | Vacinas | `packages/shared/src/vacinas.ts`, `modules/vaccines` | Calendário Nacional por grupo e estratégia com aprazamento em código compartilhado; sala de vacina com baixa do lote (estoque da farmácia), RIA para a RNDS com os códigos do e-SUS, certificado em PDF (assinável pelo módulo de assinaturas), faltosos e agenda (`docs/VACINAS.md`) |
@@ -130,10 +206,12 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
 | Território georreferenciado | `packages/shared/src/territorio/{geo,regras}.ts`, `modules/territorio`, `modules/vigilancia/mapa.service.ts`, `components/territorio` | Geometria em TypeScript (ponto no polígono com buracos, distância à borda em metros pela latitude local, área, sobreposição) porque o PostGIS exige superusuário no PlanetScale; contorno GeoJSON normalizado em `jsonb` com caixa envolvente e centro indexados para a busca por caixa; vínculo imóvel → quarteirão com tolerância de 15 m e índice em grade no lote; leitura de shapefile com `shapefile` + `fflate` e reprojeção com `proj4` (SIRGAS 2000 graus e UTM; SAD69 recusado); prévia guardada no armazenamento e aplicada com estado (`PREVIA` → `APLICANDO` → `APLICADA`); geocodificação só local pelo CNEFE com precisão ordenada que nunca piora; configuração (numeração, raio) nas configurações do tenant; mapa de casos com escopo e sigilo da notificação e auditoria (`docs/TERRITORIO.md`) |
 | Endemias: ACE em campo e bloqueio | `packages/shared/src/endemias.ts`, `modules/endemias`, `lib/ace-store.ts`, `components/endemias`, `app/(app)/campo-ace` | A notificação avisa um ouvinte depois do commit (`NotificacaoService.aoMudarNotificacao`, sem dependência circular; as mudanças que não mexem na ordem não avisam) e o `BloqueioService` compara o retrato do caso e só então decide sob trava consultiva (`pg_try_advisory_xact_lock` com poucas tentativas curtas fora da transação; ocupada, desiste e a varredura liga depois), relendo a notificação dentro da trava: o caso entra numa ordem ativa (até 2× o raio e 7 dias, sem cadeia) ou abre outra, e ordens que passam a agrupar são unidas inteiras (`mergedIntoId`). O recálculo trava a linha da ordem (`FOR UPDATE`) e só muda a situação entre aguardando e aberta. O território expõe um registro de ouvintes de posição (`TerritorioService.aoMudarPosicaoImovel`/`imoveisPosicionados`), chamado ao posicionar, geocodificar, religar a malha e no GPS das visitas do ACS e do ACE, que reavalia os casos na hora; varredura a cada 5 min (job `endemias`) recupera falhas. O evento `endemias:ordem` vai só para a sala das endemias no WebSocket. O app do ACE tem banco próprio no IndexedDB (`omnisaude-campo-ace`: fila presa ao usuário e à lotação, pacote, histórico, tubitos), em que ler e regravar a fila, o histórico e o pacote é sempre uma transação só (`BancoLocal.atualizarVarios`); cada registro da fila tem a versão (sobe a cada correção) e a versão enviada sem resposta (`semResposta`, posta antes do POST), para que a DUPLICADA de outra versão seja tomada como da que o servidor gravou; a sincronização valida cada operação sozinha (`campo.schema.ts`), grava a entidade, o `field_sync_ops` e a baixa do larvicida numa transação (saldos travados na ordem dos lotes, `client_id` único e índice parcial único no movimento de estoque, então o reenvio simultâneo volta como DUPLICADA), repete no servidor as falhas passageiras (`erros-banco.ts`) e devolve TENTAR_DE_NOVO se continuarem; a baixa sem saldo não aborta a transação (`tryDebit`) e fica pendente. Produção e pendências são somadas no banco. A visita vira a ficha de visita do e-SUS (tipo 8) por agente, CBO e dia, e `esus_record_items` registra em que ficha foi cada registro para nenhum sair em dois lotes (`docs/ENDEMIAS.md`, `docs/ESUS.md`) |
 | Vigilância: consolidação e detecção de surto | `packages/shared/src/vigilancia/{agravos-sinan,diagrama,contingencia,surto,negativa,api-*}.ts`, `modules/vigilancia/{importacao,conciliacao,consolidado,diagrama,populacao,contingencia,surto,negativa}.*`, `modules/vigilancia/importacao/`, `components/consolidacao` | Migração 0031 (SQL à mão) com 17 tabelas. Importação: `official_imports` (o envio: situação PROCESSANDO, PREVIA, APLICADA, DESCARTADA, FALHOU ou SUBSTITUIDA, com CHECKs de coerência; arquivos detectados, com o CNES do arquivo do e-SUS de um estabelecimento só (o mesmo critério da cobertura dos ausentes, arquivo por arquivo), contagens, prévia e payload normalizado em linhas com gzip, gravado em fatias, que some ao aplicar, descartar ou expirar; etapa e sinal de vida do trabalho em segundo plano, erro e resultado da aplicação, com a cobertura dos ausentes que ela usou (`apply_result.cobertura`, uma entrada por arquivo, com o tipo do arquivo: a substituição do mesmo arquivo a consulta para saber se outra aplicação confirma um ausente, e a base consolidada e a conciliação leem dela o que cada arquivo cobre, com `files[]` só na aplicação gravada sem ela; a API não a mostra); índice único parcial no SHA-256 e no período declarado, só na APLICADA: o mesmo arquivo aplicado de novo com outro período substitui a aplicação anterior, que vira SUBSTITUIDA, com `superseded_by` apontando a nova), `official_records` (registro oficial único por sistema, tipo e chave natural; mescla campo a campo guiada por `data._fontes`; ausente marcado com `absent_since` e a importação que o marcou (`absent_import_id`, com índice parcial; a CHECK `official_records_ausencia` exige os dois juntos), em vez de apagar; uma notificação casa com um registro só, por índice único parcial; índices na última importação, em sistema + tipo + data e no número sem zeros, com a mesma expressão da conciliação) e `official_record_rejections` ("não é o mesmo caso"). Diagrama: `population_estimates` (ano, nível, território, fonte e versão; chave única com COALESCE no território), `diagram_settings` (receita por agravo como dado) e `control_channels` (canal congelado com versão; um ativo por agravo, território e ano). Contingência: `contingency_plans` (definição em jsonb; um vigente por escopo; versão única no escopo; a mesma trava consultiva do escopo na criação, na edição e na vigência; CHECK de vigência), `contingency_activations` (um aberto por plano e território; CHECK de vigência), `contingency_inputs` e `contingency_action_items`. Surto: `outbreaks` (numeração AAAA/NNNN com trava do ano), `outbreak_cases`, `outbreak_events` e `outbreak_dismissals`. Negativa: `notifying_units` (um período aberto por unidade; semeado na migração; `next_removed_at` marca o último período quando a desativação apagou o planejado), `notifying_unit_responsibles` e `negative_reports` (um ATESTADA por unidade e semana; o prazo usado no atesto em `deadline_at`, obrigatório). Regras puras em código compartilhado (funções do Excel em precisão total, avaliação do plano, aglomerados, grade); leitura em fluxo (zip pelo diretório central, com teto de 1.000 entradas conferido antes de montar a lista e tamanho real e CRC conferidos; uma parte por tipo de arquivo em cada registro; CSV e DBF em pedaços, com o código de página do DBF pelo byte 29 e o caractere de controle das células, dos campos e dos nomes do zip trocado por espaço, com aviso; registros normalizados num arquivo temporário; tetos de 150 MB descompactados e 400 mil registros por envio); detecção do tipo pelo conteúdo; uma prévia ou aplicação por vez no processo, em segundo plano depois de 20 s (202 e acompanhamento sem a prévia nominal, sinal de vida a cada 15 s com `FOR NO KEY UPDATE SKIP LOCKED`, que não espera a trava das chaves estrangeiras dos registros gravados, trabalho interrompido reconhecido pelo sinal parado); antes de ler o corpo cru (abaixo), 409 IMPORTACAO_OCUPADA quando o tenant tem outra importação viva e IMPORTACAO_SERVIDOR_OCUPADO quando a vez do processo está com a importação de outro tenant (conferida de novo depois do corpo), o tenant já tem um arquivo na memória ou o processo já tem 2 (as cargas do processo, abaixo); gravação por SQL com parâmetro JSON (inserção e UPDATE em lote por `jsonb_to_recordset`), porque o runtime do Prisma 7 guarda os argumentos das últimas 100 chamadas; conciliação, listas e resumo em SQL paginado; base consolidada agregada no banco (GROUP BY) com a cobertura por SE e os quarteirões localizados em lote (`LocalizadorService.quarteiroesDosPontos`: duas consultas e ponto no polígono em memória, com os mesmos 200 candidatos, na mesma ordem, e o mesmo resultado da consulta de um ponto, `docs/TERRITORIO.md`); aplicação numa transação com as travas consultivas da importação e da conciliação, nessa ordem (a cadeia completa está abaixo); a confirmação da notificação e a tarefa `vigilancia` reconciliam os atestos e expiram as prévias, e a tarefa roda a conciliação automática (trava tentada, sem espera) (`ModuleRef`, sem dependência circular) (`docs/VIGILANCIA.md`) |
-| DATASUS SIGTAP / BPA | `modules/billing` | Leitura do pacote oficial (zip + layouts), sincronização no primeiro dia útil, crítica pré-glosa, BPA-I/BPA-C no layout oficial de exportação (`bpa-layout.ts`, com CPF do indivíduo e situação de rua) e conferência de arquivos BPA (`validateBpaFile`) |
+| DATASUS SIGTAP / BPA | `modules/billing` | Leitura do pacote oficial (zip + layouts), sincronização no primeiro dia útil, crítica pré-glosa, BPA-I/BPA-C no layout oficial de exportação (`bpa-layout.ts`, com CPF do indivíduo e situação de rua; recusa a unidade com o CNES pendente) e conferência de arquivos BPA (`validateBpaFile`) |
 | Claude (Anthropic) | `packages/ai-engine/src/llm` | Saídas estruturadas (zod), fallback em recusas, modelo configurável |
 | Cloudflare R2 | `apps/api/src/core/storage.service.ts` | API S3; SHA-256 conferido na leitura |
 | VLibras / WebRTC | `packages/accessibility`, `modules/accessibility` | Widget oficial; central de intérpretes e sinalização WebRTC por Socket.IO |
+| Pessoas: cadastro, busca, óbito e situação (Fase 1) | `packages/shared/src/pessoa.ts`, `modules/patients`, `app/(app)/pessoas`, `components/patients`, `components/shell/busca-global.tsx` | Migração 0032 (SQL à mão, só colunas novas em `patients`): situação com motivo, óbito com fonte e autor, responsável legal, código do sistema anterior único por origem, telefones fixo e de recado, ponto de referência e as chaves de busca do nome social e da mãe calculadas por gatilho (`omni_chave_nome`, o mesmo resultado em UTF8 e SQL_ASCII). Regras e mensagens em código compartilhado (as mesmas na API, 400 com o campo, e na tela); busca rápida de até 20 e lista paginada; o registro do óbito cancela agendamentos, mensagens agendadas e lista de espera na mesma transação, e a agenda recusa a pessoa falecida (`PACIENTE_FALECIDO`) (`docs/PESSOA.md`) |
+| Migração do legado (Fase 1) | `packages/shared/src/migracao.ts`, `modules/migracao`, `components/migracao` | Migração 0033 (SQL à mão): `legacy_imports` (arquivo com gzip em fatias até a aplicação, estrutura, mapeamento, contagens, prévia, progresso, resultado e conferência, com CHECKs de coerência e uma APLICANDO por entidade e sistema por índice único parcial), `legacy_links` (vínculo origem → destino com o hash e os valores da última importação) e `legacy_import_mappings`. Leitura de CSV e XLSX pela interface `TabelaLida`; prévia e aplicação em segundo plano depois de 15 s, com sinal de vida; lotes de 250 linhas numa transação cada, com cursor (retomável) e INSERT por parâmetro JSON; conferência origem × destino; permissão `migracao.importar` (`docs/MIGRACAO.md`) |
 
 - **Corpo cru dos envios** (`apps/api/src/core/raw-body.ts`): o zip da SIGTAP enviado cru (até 60 MB) e as
   exportações oficiais da vigilância (até 95 MB) são lidos fora dos parsers JSON e texto do `main.ts`. Com
@@ -221,6 +299,9 @@ contra PostgreSQL real (`apps/api/test/harness.ts`). O `fileParallelism: false` 
   empacotado pelo Capacitor no Android.
 - `src/lib/native.ts` escolhe entre plugin nativo (ML Kit para Datamatrix/QR, câmera, reconhecimento de fala
   do Android, TTS) e a API do navegador (BarcodeDetector, `getUserMedia`, Web Speech, `speechSynthesis`).
+- Menu (`src/lib/nav.ts`): cada item aparece pela permissão do papel e pelo módulo ligado na instituição
+  (`itensDoMenu`); com a senha provisória, só "Minha conta". A busca global do cabeçalho (Ctrl+K,
+  `components/shell/busca-global.tsx`) procura pessoas e as telas desse mesmo menu ([`PESSOA.md`](PESSOA.md)).
 
 ## Publicação
 

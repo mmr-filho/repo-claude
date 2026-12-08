@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { RequestContext } from '../../core/context';
-import { DomainError } from '../../core/errors';
+import { cnesPendente, DomainError } from '../../core/errors';
 import {
   buildDischargeSummaryBundle,
   buildDispensationBundle,
@@ -16,15 +16,23 @@ import {
   type PatientIdentity,
   type ProblemInput,
 } from '@omnisaude/fhir';
-import { exameVigilancia, resultadoRel, type ResultadoQualitativo } from '@omnisaude/shared';
+import { CNES_PENDENTE, exameVigilancia, resultadoRel, type ResultadoQualitativo } from '@omnisaude/shared';
 import { IntegrationConfigService, type RndsConfig } from './integration-config.service';
 import { montarRegulacaoRnds, RegulacaoIncompleta, type RegulacaoOutboxPayload } from './rnds-regulacao';
 import type { SystemContext } from './messaging.service';
 
 const MAX_ATTEMPTS = 8;
+/** A mensagem da unidade com o CNES pendente volta a ser tentada depois deste intervalo (sem contar tentativa). */
+const ESPERA_CNES_PENDENTE_MS = 60 * 60_000;
 
 /** Erro que não se resolve com nova tentativa (dado clínico incompleto ou rejeitado pela validação). */
 class PermanentError extends Error {}
+
+/** O estabelecimento do documento: a unidade com o CNES pendente não vai à RNDS (422 CNES_PENDENTE). */
+function estabelecimento(unit: { cnes: string; name: string }) {
+  if (unit.cnes === CNES_PENDENTE) throw cnesPendente(unit);
+  return { cnes: unit.cnes, name: unit.name };
+}
 
 /** Códigos guardados como "CID10:I10" ou "CIAP2:K86" (o mesmo código pode existir nos dois sistemas). */
 export function parseCode(code: string): ProblemInput {
@@ -35,16 +43,22 @@ export function parseCode(code: string): ProblemInput {
 @Injectable()
 export class RndsService {
   private readonly logger = new Logger('RNDS');
-  private readonly clients = new Map<string, { client: RndsClient; cfg: RndsConfig }>();
+  private readonly clients = new Map<string, { client: RndsClient; cfg: RndsConfig; simulador: boolean }>();
 
   constructor(private readonly integrations: IntegrationConfigService) {}
 
+  /**
+   * Cliente da RNDS da instituição, guardado (com o token) enquanto o indicador do simulador não muda: a plataforma que
+   * desliga o simulador corta o acesso a ele sem reiniciar a API.
+   */
   private async client(tenantId: string) {
+    const simulador = await this.integrations.simulador(tenantId);
     const hit = this.clients.get(tenantId);
-    if (hit) return hit;
+    if (hit && hit.simulador === simulador) return hit;
+    this.clients.delete(tenantId);
     const cfg = await this.integrations.rnds(tenantId);
     if (!cfg) return null;
-    const entry = { client: new RndsClient({ authUrl: cfg.authUrl, ehrUrl: cfg.ehrUrl, requesterCns: cfg.requesterCns, requesterCpf: cfg.requesterCpf, tls: cfg.tls }), cfg };
+    const entry = { client: new RndsClient({ authUrl: cfg.authUrl, ehrUrl: cfg.ehrUrl, requesterCns: cfg.requesterCns, requesterCpf: cfg.requesterCpf, tls: cfg.tls }), cfg, simulador };
     this.clients.set(tenantId, entry);
     return entry;
   }
@@ -78,6 +92,7 @@ export class RndsService {
     const rnds = await this.client(ctx.tenant.id);
     if (!rnds) throw new DomainError('RNDS_NAO_CONFIGURADA', 'A RNDS não está configurada para esta instituição (ambiente, certificado e CNS do solicitante)');
     const unit = await ctx.db.unit.findUniqueOrThrow({ where: { id: ctx.session.unitId }, select: { cnes: true, name: true } });
+    if (unit.cnes === CNES_PENDENTE) throw cnesPendente(unit);
     const started = Date.now();
     try {
       rnds.client.invalidateToken();
@@ -110,6 +125,13 @@ export class RndsService {
         await sys.db.outboxMessage.update({ where: { id: msg.id }, data: { status: 'ENVIADO', externalId: sent.id, sentAt: new Date(), attempts: { increment: 1 }, lastError: null } });
         result.sent++;
       } catch (err) {
+        // A unidade com o CNES pendente: o documento não sai e espera o número, sem contar tentativa nem ser descartado;
+        // o motivo fica no erro do envio, onde ficam os demais.
+        if (err instanceof DomainError && err.code === 'CNES_PENDENTE') {
+          await sys.db.outboxMessage.update({ where: { id: msg.id }, data: { status: 'ERRO', lastError: err.message, notBefore: new Date(now.getTime() + ESPERA_CNES_PENDENTE_MS) } });
+          result.failed++;
+          continue;
+        }
         const permanent =
           err instanceof PermanentError ||
           err instanceof FhirInputError ||
@@ -166,7 +188,7 @@ export class RndsService {
         ...meta,
         patient: await this.patientIdentity(sys, enc.patientId),
         practitioner: await this.practitioner(sys, note.authorId, note.cbo),
-        establishment: { cnes: enc.unit.cnes, name: enc.unit.name },
+        establishment: estabelecimento(enc.unit),
         careLevel: enc.unit.type === 'UBS' ? 'ATENCAO_BASICA' : 'ATENCAO_ESPECIALIZADA',
         encounter: { start: enc.startedAt, end: enc.endedAt ?? note.signedAt ?? undefined, modality: enc.kind === 'DOMICILIAR' ? 'DOMICILIAR' : 'PRESENCIAL' },
         problems,
@@ -200,7 +222,7 @@ export class RndsService {
         ...meta,
         patient: await this.patientIdentity(sys, d.patientId),
         dispenser: await this.practitioner(sys, d.dispensedBy, assignment?.cbo ?? '223405'),
-        establishment: { cnes: unit.cnes, name: unit.name },
+        establishment: estabelecimento(unit),
         items,
         dispensedAt: d.dispensedAt,
         ...(d.prescriptionId ? { prescription: { identifier: d.prescriptionId } } : {}),
@@ -214,7 +236,7 @@ export class RndsService {
         ...meta,
         patient: await this.patientIdentity(sys, v.patientId),
         practitioner: await this.practitioner(sys, v.professionalId, assignment?.cbo ?? '223505'),
-        establishment: { cnes: unit.cnes, name: unit.name },
+        establishment: estabelecimento(unit),
         vaccine: { code: v.vaccineCode, display: v.vaccineName },
         lot: v.lot,
         ...(v.expiry ? { expirationDate: v.expiry.toISOString().slice(0, 10) } : {}),
@@ -236,7 +258,7 @@ export class RndsService {
         ...meta,
         patient: await this.patientIdentity(sys, a.patientId),
         practitioner: await this.practitioner(sys, responsible, assignment?.cbo ?? '225125'),
-        establishment: { cnes: a.encounter.unit.cnes, name: a.encounter.unit.name },
+        establishment: estabelecimento(a.encounter.unit),
         admission: a.admittedAt,
         discharge: a.dischargedAt,
         dischargeDisposition: (payload.disposition as string) ?? 'home',
@@ -253,6 +275,9 @@ export class RndsService {
       if (!x.collectedAt || !x.resultAt) throw new PermanentError('Exame sem data da coleta ou do resultado');
       const unitId = (payload.unitId as string | undefined) ?? x.encounter?.unitId;
       const unit = x.labCnes ? null : unitId ? await sys.db.unit.findUnique({ where: { id: unitId } }) : null;
+      // O laboratório externo tem o CNES dele; a unidade da rede, o da unidade (que não pode estar pendente).
+      const daRede = x.labCnes ? null : (unit ?? x.encounter?.unit ?? null);
+      if (daRede) estabelecimento(daRede);
       const cnes = x.labCnes ?? unit?.cnes ?? x.encounter?.unit.cnes;
       if (!cnes) throw new PermanentError('Estabelecimento executor (CNES) não identificado');
       const info = cat.relInfo;

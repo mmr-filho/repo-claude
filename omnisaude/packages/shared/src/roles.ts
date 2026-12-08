@@ -152,6 +152,8 @@ export const PERMISSIONS = [
   'endemias.supervisionar',
   /** Coordenação de endemias: parâmetros do bloqueio, cadastro e entrada de larvicidas, cancelamento de ordens. */
   'endemias.coordenar',
+  /** Migração do legado (Fase 1): importar os dados do sistema anterior (prévia, aplicação e conferência). Só a gestão. */
+  'migracao.importar',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -352,6 +354,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'seguranca.gerir',
     'esus.ler',
     'esus.gerir',
+    'migracao.importar',
   ],
   ACS: ['acs.campo', 'acs.territorio', 'territorio.ler', 'vacinas.ler', 'aps.programas', ...COMMON, 'paciente.cadastrar', 'cadsus.consultar'],
   VIGILANCIA_EPIDEMIOLOGICA: [

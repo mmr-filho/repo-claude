@@ -31,6 +31,20 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
   return f;
 }
 
+/**
+ * Fuso IANA conhecido (ex.: America/Araguaina). O fuso da instituição entra em toda data (agenda do dia, painéis,
+ * óbito): um nome que não existe, como "America/Araguaína" com acento, derrubaria essas telas com erro 500.
+ */
+export function fusoHorarioValido(timeZone: string): boolean {
+  if (typeof timeZone !== 'string' || !timeZone.trim() || timeZone.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Data e hora "de parede" de um instante em um fuso. */
 export function zonedParts(date: Date, timeZone: string = DEFAULT_TIME_ZONE): ZonedParts {
   const parts: Record<string, number> = {};

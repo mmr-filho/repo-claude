@@ -34,6 +34,9 @@
     "0028_endemias_ajustes": "45a6b9c4035e2164bc7d19ddc8aafc1daf15344bb612f615166cb4fc934a9a39",
     "0029_inicio_do_campo_e_cadeia_de_unificacao": "918f8482b799dddaafc1aa9b92499f4ee8beb1c79da9b3c6635d2be137c79860",
     "0030_cadeia_de_unificacao_sem_limite": "72099b781234a73ac61a7ead20ca8ebf20b4cc138e84cf1cb917e67e3033376c",
-    "0031_consolidacao_surto_negativa": "87905fc0124126877d0cade96df31f3a61b53c56b898f5990b56987c42c3b9c7"
+    "0031_consolidacao_surto_negativa": "87905fc0124126877d0cade96df31f3a61b53c56b898f5990b56987c42c3b9c7",
+    "0032_pessoa_cadastro": "3d87e46a4e8482756ed4923a5be3d826a6e71a6fda7cfffc0668b493173ddde8",
+    "0033_migracao_legado": "b85421cc963a3ae59ad55820e94272b21b9dfbe45390fdf850c7c52d6f8d932f",
+    "0034_sessoes_encerradas": "6ef514865a4ff665c854c57cc5a668790c239c1481b40c4ec1d59920785d4fe5"
   }
 }

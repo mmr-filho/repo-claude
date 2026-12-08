@@ -18,6 +18,15 @@ export const notFound = (what: string) => new DomainError('NAO_ENCONTRADO', `${w
 export const forbidden = (message: string) => new DomainError('PROIBIDO', message, HttpStatus.FORBIDDEN);
 export const conflict = (message: string, details?: unknown) => new DomainError('CONFLITO', message, HttpStatus.CONFLICT, details);
 
+/**
+ * A unidade com o CNES pendente (CNES_PENDENTE, criada sem o número) não produz: a geração do BPA, a exportação do e-SUS
+ * e o envio à RNDS recusam com 422 CNES_PENDENTE, dizendo onde informar o número.
+ */
+export const cnesPendente = (unidade: { name: string }) =>
+  new DomainError('CNES_PENDENTE', `A unidade ${unidade.name} está sem CNES: informe o número em Administração > Unidades ou importe do CNES.`, HttpStatus.UNPROCESSABLE_ENTITY, {
+    unidade: unidade.name,
+  });
+
 /** Resposta do impasse e da falha de serialização: a transação que perdeu foi desfeita, e repetir resolve. */
 export const MSG_OPERACAO_SIMULTANEA = 'Outra operação alterou os mesmos dados ao mesmo tempo. Tente de novo em instantes.';
 /** Resposta do texto que o Postgres recusa (o NUL num text ou num jsonb). */

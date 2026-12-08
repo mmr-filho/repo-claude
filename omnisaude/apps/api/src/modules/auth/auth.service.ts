@@ -1,13 +1,13 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { hashPassword, passwordProblems, verifyPassword, type TenantClient } from '@omnisaude/database';
-import { isValidCpf, onlyDigits, ROLE_LABELS, ROLE_PERMISSIONS, type Role } from '@omnisaude/shared';
+import { isValidCpf, modulosAtivos, onlyDigits, ROLE_LABELS, ROLE_PERMISSIONS, type Role } from '@omnisaude/shared';
 import { appendAudit } from '@omnisaude/database';
 import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { decryptSecret, encryptSecret } from '../../core/crypto';
 import { TenantsService } from '../../core/database';
 import { DomainError } from '../../core/errors';
-import { TokenService, type TokenClaims } from '../../core/tokens';
+import { sessaoEncerrada, TokenService, type TokenClaims } from '../../core/tokens';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from '../../core/totp';
 
 const MAX_FAILURES = 5;
@@ -67,6 +67,7 @@ export class AuthService {
     if (claims.stage !== 'mfa') throw invalidLogin();
     const db = await this.tenants.client(claims.tid);
     const user = await db.user.findUniqueOrThrow({ where: { id: claims.sub } });
+    if (sessaoEncerrada(claims, user.sessionsValidFrom)) throw invalidLogin();
     if (!user.totpSecret || !verifyTotp(decryptSecret(user.totpSecret, this.config.DATA_KEY), code)) {
       await this.auditLogin(db, user.id, ip, 'auth.mfa_falha', {});
       throw new DomainError('MFA_INVALIDO', 'Código de verificação inválido', HttpStatus.UNAUTHORIZED);
@@ -103,16 +104,17 @@ export class AuthService {
     const db = await this.tenants.client(tenant.id);
     const assignment = await db.userAssignment.findFirst({
       where: { userId: claims.sub, unitId, role, active: true, user: { active: true }, unit: { active: true } },
+      include: { user: { select: { sessionsValidFrom: true } } },
     });
+    // O token de uma sessão encerrada não troca de contexto (não ganha um token novo).
+    if (assignment && sessaoEncerrada(claims, assignment.user.sessionsValidFrom)) throw new DomainError('SESSAO_ENCERRADA', 'Sessão encerrada: entre de novo', HttpStatus.UNAUTHORIZED);
     if (!assignment) throw new DomainError('CONTEXTO_INVALIDO', 'Você não tem este papel nesta unidade', HttpStatus.FORBIDDEN);
     // Papéis sensíveis (definidos pela gestão em Administração > Segurança) exigem o segundo fator na sessão.
     if (tenant.settings.mfaRequiredRoles.includes(role) && !claims.mfa) {
       const user = await db.user.findUniqueOrThrow({ where: { id: claims.sub }, select: { mfaEnabled: true } });
       throw new DomainError(
         'MFA_OBRIGATORIO',
-        user.mfaEnabled
-          ? 'Este papel exige o segundo fator: entre de novo com o código do autenticador'
-          : 'Este papel exige verificação em duas etapas: configure o autenticador para continuar',
+        user.mfaEnabled ? 'Este papel exige o segundo fator: entre de novo com o código do autenticador' : 'Este papel exige verificação em duas etapas: configure o autenticador para continuar',
         HttpStatus.FORBIDDEN,
         { mfaEnabled: user.mfaEnabled, role },
       );
@@ -124,13 +126,15 @@ export class AuthService {
   async me(ctx: RequestContext) {
     const user = await ctx.db.user.findUniqueOrThrow({ where: { id: ctx.session.userId } });
     const unit = await ctx.db.unit.findUniqueOrThrow({ where: { id: ctx.session.unitId } });
-    const { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled } = ctx.tenant.settings;
+    const { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled, ditadoEnabled } = ctx.tenant.settings;
     return {
       user: { id: user.id, name: user.socialName ?? user.name, cpf: user.cpf, cns: user.cns, mfaEnabled: user.mfaEnabled, mustChangePassword: user.mustChangePassword },
       tenant: { id: ctx.tenant.id, slug: ctx.tenant.slug, name: ctx.tenant.name, timeZone: ctx.tenant.timeZone },
       context: { unitId: unit.id, unitName: unit.name, unitType: unit.type, role: ctx.session.role, roleLabel: ROLE_LABELS[ctx.session.role], cbo: ctx.cbo, mfa: ctx.session.mfa },
       permissions: ROLE_PERMISSIONS[ctx.session.role],
-      features: { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled },
+      features: { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled, ditadoEnabled },
+      // Módulos ligados na instituição (todos, sem a lista): o menu da web esconde os demais.
+      modulos: modulosAtivos(ctx.tenant.settings.modulos),
       assignments: await this.assignments(ctx.db, user.id),
     };
   }
@@ -155,13 +159,15 @@ export class AuthService {
     const tenant = await this.tenants.resolve(claims.tid);
     const db = await this.tenants.client(tenant.id);
     const user = await db.user.findUniqueOrThrow({ where: { id: claims.sub } });
-    if (!user.active) throw invalidLogin();
+    if (!user.active || sessaoEncerrada(claims, user.sessionsValidFrom)) throw invalidLogin();
     return this.newMfaSetup(tenant.slug, user, claims.mfa);
   }
 
   async confirmPendingMfaSetup(claims: TokenClaims, code: string, setupToken: string, ip: string) {
     if (claims.stage !== 'context') throw invalidLogin();
     const db = await this.tenants.client(claims.tid);
+    const user = await db.user.findUniqueOrThrow({ where: { id: claims.sub }, select: { sessionsValidFrom: true } });
+    if (sessaoEncerrada(claims, user.sessionsValidFrom)) throw invalidLogin();
     await this.enableMfa(db, { userId: claims.sub, ip, mfa: claims.mfa }, code, setupToken);
     // O código confirmado prova a posse do autenticador: a sessão passa a contar com o segundo fator.
     return { mfaEnabled: true, token: await this.tokens.sign({ ...claims, mfa: true }) };

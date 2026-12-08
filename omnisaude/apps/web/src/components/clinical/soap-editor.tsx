@@ -30,7 +30,7 @@ interface SoapResult {
 const FIELDS: (keyof SoapNote)[] = ['subjective', 'objective', 'assessment', 'plan'];
 const VITAL_LABEL: Record<string, string> = { systolic: 'PAS', diastolic: 'PAD', heartRate: 'FC', respiratoryRate: 'FR', temperature: 'Temp.', spo2: 'SpO₂', glucose: 'Glicemia', painScore: 'Dor' };
 
-/** Evolução SOAP com ditado estruturado (fala → S/O/A/P), códigos e assinatura. */
+/** Evolução SOAP com ditado estruturado (fala → S/O/A/P, com o ditado ligado na instituição), códigos e assinatura. */
 export function SoapEditor({ encounter, onChanged }: { encounter: EncounterDetail; onChanged: () => void }) {
   const session = useSession();
   const toast = useToast();
@@ -147,16 +147,18 @@ export function SoapEditor({ encounter, onChanged }: { encounter: EncounterDetai
       {!closed && session.can('prontuario.evoluir') && (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2">
-            {dictation.available ? (
-              <Button variant={dictation.active ? 'danger' : 'secondary'} onClick={toggleDictation} loading={busy === 'ai'} aria-pressed={dictation.active}>
-                {dictation.active ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                {dictation.active ? 'Parar ditado e estruturar' : 'Ditado clínico'}
-              </Button>
-            ) : (
-              <Badge tone="slate">Ditado indisponível neste navegador</Badge>
-            )}
+            {/* Voz só com o ditado ligado na instituição (o reconhecimento do navegador envia o áudio a terceiros). */}
+            {dictation.ligado &&
+              (dictation.available ? (
+                <Button variant={dictation.active ? 'danger' : 'secondary'} onClick={toggleDictation} loading={busy === 'ai'} aria-pressed={dictation.active}>
+                  {dictation.active ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  {dictation.active ? 'Parar ditado e estruturar' : 'Ditado clínico'}
+                </Button>
+              ) : (
+                <Badge tone="slate">Ditado indisponível neste navegador</Badge>
+              ))}
             {noteId && <Badge tone="amber">Rascunho</Badge>}
-            <span className="text-xs text-slate-500">Diga “subjetivo”, “objetivo”, “avaliação” ou “plano” para trocar de bloco.</span>
+            {dictation.ligado && <span className="text-xs text-slate-500">Diga “subjetivo”, “objetivo”, “avaliação” ou “plano” para trocar de bloco.</span>}
           </div>
           {dictation.active && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm" aria-live="polite">

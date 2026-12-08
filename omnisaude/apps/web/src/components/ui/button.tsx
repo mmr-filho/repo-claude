@@ -26,6 +26,9 @@ const button = cva(
   },
 );
 
+/** Classes do botão para o link que navega com cara de botão (sem botão dentro do link). */
+export const buttonClass = (opts: VariantProps<typeof button> = {}) => button(opts);
+
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof button> {
   loading?: boolean;
 }

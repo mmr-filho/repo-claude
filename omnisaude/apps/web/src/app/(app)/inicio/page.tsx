@@ -4,15 +4,16 @@ import Link from 'next/link';
 import { Card } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { NAV } from '@/lib/nav';
+import { itensDoMenu } from '@/lib/nav';
 import { useSession } from '@/lib/session';
+import { ditadoLigado } from '@/components/clinical/use-dictation';
 
 const DESCRIPTIONS: Record<string, string> = {
   '/recepcao': 'Cadastro com leitura de documentos, CADSUS, senhas e acolhimento.',
   '/agenda': 'Agendas eletivas, cotas, faltas, lista de espera e confirmações por WhatsApp.',
   '/triagem': 'Acolhimento com classificação de risco, sinais vitais e mapa da dor.',
   '/atendimentos': 'Fila por gravidade, prontuário SOAP com ditado e prescrição com copiloto.',
-  '/pacientes': 'Linha do tempo única do paciente em toda a rede.',
+  '/pessoas': 'Cadastro e busca de pessoas (nome, CPF, CNS, nascimento, mãe, telefone e código antigo), óbito, situação e a ficha com a linha do tempo na rede.',
   '/farmacia': 'NF-e, estoque, transferências, unitarização e dispensação.',
   '/beira-leito': 'Administração com leitura da pulseira e da dose (5 certos).',
   '/leitos': 'Censo de leitos em tempo real, internações e altas.',
@@ -42,10 +43,14 @@ const DESCRIPTIONS: Record<string, string> = {
   '/configuracoes': 'Senha e verificação em duas etapas.',
 };
 
+/** Os atendimentos na instituição sem o ditado clínico (a chave `ditadoEnabled` desligada). */
+const SEM_DITADO = 'Fila por gravidade, prontuário SOAP e prescrição com copiloto.';
+
 export default function HomePage() {
   const { me } = useSession();
   if (!me) return null;
-  const items = NAV.filter((n) => n.href !== '/inicio' && (n.any.length === 0 || n.any.some((p) => me.permissions.includes(p))));
+  // Os mesmos itens do menu (permissão e módulos ligados), menos o próprio Início.
+  const items = itensDoMenu(me).filter((n) => n.href !== '/inicio');
   return (
     <>
       <PageHeader title={`Olá, ${me.user.name.split(' ')[0]}`} description={`${me.context.roleLabel} em ${me.context.unitName}`} />
@@ -64,7 +69,7 @@ export default function HomePage() {
               </div>
               <div>
                 <p className="font-semibold">{item.label}</p>
-                <p className="mt-1 text-sm text-slate-600">{DESCRIPTIONS[item.href] ?? ''}</p>
+                <p className="mt-1 text-sm text-slate-600">{(item.href === '/atendimentos' && !ditadoLigado(me) ? SEM_DITADO : DESCRIPTIONS[item.href]) ?? ''}</p>
               </div>
             </Card>
           </Link>

@@ -1,10 +1,11 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { TenantClient, TenantPrisma } from '@omnisaude/database';
 import { buildDadoTransporte, buildZip, CBO_POR_MODELO, encodeLedi, PecClient, PecError, structForTipo, TIPO_DADO_LABEL, validateFicha, type Instalacao, type LediIssue, type Lotacao } from '@omnisaude/esus';
+import { CNES_PENDENTE } from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { TenantsService } from '../../core/database';
-import { conflict, DomainError, notFound } from '../../core/errors';
+import { cnesPendente, conflict, DomainError, notFound } from '../../core/errors';
 import { IntegrationConfigService } from '../integrations/integration-config.service';
 import {
   emLotes,
@@ -114,6 +115,8 @@ export class EsusService {
   private async contexto(ctx: RequestContext, unitId: string, period: { from: Date; to: Date }, reprocesso?: FonteContexto['reprocesso']): Promise<FonteContexto & { lotacaoNome: string }> {
     const unit = await ctx.db.unit.findUnique({ where: { id: unitId } });
     if (!unit) throw notFound('Unidade');
+    // Sem o número do CNES, as fichas não saem (geração e reprocessamento): o PEC recusaria todas.
+    if (unit.cnes === CNES_PENDENTE) throw cnesPendente(unit);
     const codigoIbge = unit.ibgeCode.replace(/\D/g, '');
     const lot = await this.cadastroLotacao(ctx, unit.id, unit.cnes);
     const previous = await this.previousUuids(ctx.db, unit.id);
@@ -290,9 +293,10 @@ export class EsusService {
   async zip(ctx: RequestContext, id: string): Promise<{ data: Buffer; fileName: string; fichas: number }> {
     const b = await ctx.db.esusBatch.findUnique({
       where: { id },
-      include: { unit: { select: { cnes: true } }, records: { where: { status: { not: 'INVALIDA' }, payload: { not: null } }, select: { uuid: true, payload: true, createdAt: true } } },
+      include: { unit: { select: { cnes: true, name: true } }, records: { where: { status: { not: 'INVALIDA' }, payload: { not: null } }, select: { uuid: true, payload: true, createdAt: true } } },
     });
     if (!b) throw notFound('Lote');
+    if (b.unit.cnes === CNES_PENDENTE) throw cnesPendente(b.unit);
     if (!b.records.length) throw new DomainError('SEM_FICHAS_VALIDAS', 'O lote não tem fichas válidas para exportar');
     const data = buildZip(b.records.map((r) => ({ name: `${r.uuid}.esus`, data: r.payload!, modified: r.createdAt })));
     await this.audit.recordStandalone(ctx, { action: 'esus.lote.baixar', entityType: 'EsusBatch', entityId: b.id, payload: { fichas: b.records.length } });
@@ -313,8 +317,9 @@ export class EsusService {
 
   /** Envia ao PEC as fichas geradas (e as reprocessadas) do lote, uma a uma; recusas viram REJEITADA com a mensagem. */
   async send(ctx: RequestContext, id: string) {
-    const b = await ctx.db.esusBatch.findUnique({ where: { id } });
+    const b = await ctx.db.esusBatch.findUnique({ where: { id }, include: { unit: { select: { cnes: true, name: true } } } });
     if (!b) throw notFound('Lote');
+    if (b.unit.cnes === CNES_PENDENTE) throw cnesPendente(b.unit);
     const pec = await this.integrations.pec(ctx.tenant.id);
     if (!pec) throw new DomainError('PEC_NAO_CONFIGURADO', 'Informe o endereço do PEC e a credencial de integração (PEC_URL, PEC_USUARIO e PEC_SENHA)');
     const pending = await ctx.db.esusRecord.findMany({ where: { batchId: id, status: { in: ['GERADA', 'REJEITADA'] }, payload: { not: null } }, orderBy: { createdAt: 'asc' } });

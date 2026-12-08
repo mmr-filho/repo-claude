@@ -109,6 +109,9 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 |---|---|---|
 | Login em etapas, troca de unidade/papel, menu por permissão | ✅ | |
 | Administração: unidades, profissionais e lotações, senha provisória, 2FA obrigatório por papel | ✅ | NUC-6 do roadmap; cadastro pela tela sem depender da carga de demonstração; desativar vale na hora |
+| Criação da instituição já com a unidade inicial e o primeiro gestor (senha provisória), módulos por instituição, simulador só na demonstração e recuperação do acesso do gestor pela plataforma | ✅ | Fase 1 da UNIRG, entrega 0 ([`FASE-1.md`](FASE-1.md), [`PUBLICACAO.md`](PUBLICACAO.md)) |
+| Pessoas (`/pessoas`): lista com busca, atalhos e busca avançada, cadastro com o erro no próprio campo, situação, óbito com os efeitos, responsável legal, código do sistema anterior e busca global (Ctrl+K) | ✅ | Fase 1 da UNIRG, entrega 1 ([`PESSOA.md`](PESSOA.md)) |
+| Migração do legado (Administração > Migração do legado): pessoas por CSV ou XLSX, mapeamento guardado, prévia, aplicação idempotente e retomável, conferência de totais | ✅ | Fase 1 da UNIRG, entrega 1 ([`MIGRACAO.md`](MIGRACAO.md)); só arquivos sintéticos até definido o encarregado de dados |
 | Importação do CNES: estabelecimentos (API do DATASUS, conciliação e aplicação seletiva), equipes INE e profissionais por planilha, pré-cadastro e acessos em lote | 🟡 | NUC-2/3; falta o arquivo "XML e-SUS AB" do CNES (profissionais e equipes oficiais): layout não publicado, precisa de um exemplo do município |
 | Assinatura digital ICP-Brasil (A1 no servidor): certificado em Minha conta, "Assinar com certificado" no registro do prontuário, na receita e no atestado, PDF/PAdES para baixar, página "Validar documento" para qualquer usuário conferir um PDF | 🟡 | ATD-4; testado com certificado de teste no formato e-CPF (CPF no campo 2.16.76.1.3.1) e com o OpenSSL (`cms -verify -cades`); falta um A1 real para conferir no validador do ITI; A3/nuvem depois |
 | Faturamento: conferência de arquivos BPA (gerados aqui ou de fora) contra o layout oficial, com erros por linha e campo | ✅ | FAT-1; a tela de Arquivos BPA mostra o laudo da conferência |
@@ -148,6 +151,10 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 
 ## Verificação feita
 
+- Fase 1 da UNIRG, entregas 0 e 1 (08/12/2026, cluster de testes UTF8): 1.858 testes em 213 arquivos (bibliotecas 511,
+  web 527, API 820), todos passando, salvo o envio de 60 mil linhas da vigilância, que estoura a espera quando roda
+  junto com os outros e passa sozinho; teste de fumaça na exportação estática (25 telas de 13 papéis) e o caminho da
+  criação da UNIRG no navegador, com dados sintéticos ([`FASE-1.md`](FASE-1.md)).
 - 1.685 testes automatizados em 197 arquivos (bibliotecas, simulador, Worker da Cloudflare, API contra PostgreSQL
   real e a lógica da web com o IndexedDB simulado), na rodada de 18/11/2026 às 5h22 UTC (2h22 em Brasília), em cerca
   de 5 minutos: todos passando (API 742, bibliotecas 477, web 466). Alguns dependem da hora do relógio: o teste dos
@@ -226,6 +233,9 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
   configuração. O build da imagem pela Cloudflare e o PlanetScale real não foram exercitados aqui.
 
 ## Próximos passos
+
+Em andamento: a Fase 1 da UNIRG, que substitui o módulo "Gestão da Saúde" do Assessor Público (plano, andamento e o
+que já pode ser usado em [`FASE-1.md`](FASE-1.md); decisões em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)).
 
 O plano completo, comparado com Celk, Inovadora e MV e organizado em ondas, está em [`ROADMAP.md`](ROADMAP.md).
 Em resumo, a onda 0 (pré-requisitos para uso real) é: telas de administração de unidades e profissionais,

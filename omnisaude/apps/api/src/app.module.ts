@@ -14,6 +14,7 @@ import { ProgramsModule } from './modules/programs/programs.module';
 import { VaccinesModule } from './modules/vaccines/vaccines.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { ManagementModule } from './modules/management/management.module';
+import { MigracaoModule } from './modules/migracao/migracao.module';
 import { PatientsModule } from './modules/patients/patients.module';
 import { PharmacyModule } from './modules/pharmacy/pharmacy.module';
 import { PlatformModule } from './modules/platform/platform.module';
@@ -70,6 +71,7 @@ import { TriageModule } from './modules/triage/triage.module';
     SocialModule,
     AccessibilityModule,
     PlatformModule,
+    MigracaoModule,
   ],
 })
 export class AppModule {}

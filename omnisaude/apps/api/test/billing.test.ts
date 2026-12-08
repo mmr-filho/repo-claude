@@ -1,8 +1,9 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { competencia as competenciaOf } from '@omnisaude/shared';
+import { CNES_PENDENTE, competencia as competenciaOf } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TenantsService } from '../src/core/database';
 import { BPA_C_LINE, BPA_HEADER, BPA_I_LINE, controlField, lineWidth } from '../src/modules/billing/bpa-layout';
 import { isFirstBusinessDay } from '../src/modules/billing/calendar';
 import { readZip } from '../src/modules/billing/zip';
@@ -234,5 +235,24 @@ describe.runIf(enabled)('faturamento SUS', () => {
     // Com a nova tabela, procedimentos que saíram dela viram glosa prevista.
     const res = await t.http().post('/api/billing/critique').set(auth(faturamento)).send({ competencia: comp }).expect(200);
     expect(res.body.byRule.PROCEDIMENTO_INEXISTENTE).toBeGreaterThan(0);
+  });
+
+  it('a unidade com o CNES pendente não gera o BPA (422 CNES_PENDENTE) até o número ser informado', async () => {
+    const tenants = t.app.get(TenantsService);
+    const db = await tenants.client((await tenants.resolve(t.slug)).id);
+    // A unidade inicial da instituição criada sem o número do CNES.
+    const pendente = await db.unit.create({ data: { name: 'UPA Provisória do Sul', type: 'UPA', cnes: CNES_PENDENTE, ibgeCode: '1709500' } });
+    for (const instrument of ['BPA_I', 'BPA_C'] as const) {
+      const res = await t.http().post('/api/billing/export/bpa').set(auth(faturamento)).send({ competencia: comp, unitId: pendente.id, instrument }).expect(422);
+      expect(res.body).toMatchObject({
+        code: 'CNES_PENDENTE',
+        message: 'A unidade UPA Provisória do Sul está sem CNES: informe o número em Administração > Unidades ou importe do CNES.',
+      });
+    }
+    expect(await db.billingExport.count({ where: { unitId: pendente.id } })).toBe(0);
+    // Com o número informado, a trava sai: o que falta agora é a produção validada.
+    await db.unit.update({ where: { id: pendente.id }, data: { cnes: '9000990' } });
+    const depois = await t.http().post('/api/billing/export/bpa').set(auth(faturamento)).send({ competencia: comp, unitId: pendente.id, instrument: 'BPA_I' }).expect(422);
+    expect(depois.body.code).toBe('SEM_PRODUCAO_VALIDADA');
   });
 });

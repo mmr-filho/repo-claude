@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { analyzePrescription, parseVoiceCommand, structureSoap, suggestCarePathway, WhisperAsrProvider, type MedicationItem } from '@omnisaude/ai-engine';
 import { ageInYears, exameVigilancia, RESULTADOS_DA_TECNICA, roleHasPermission, type ResultadoQualitativo } from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
@@ -407,8 +407,12 @@ export class ClinicalService {
 
   // ───────────── Voz e IA ─────────────
 
-  /** Ditado clínico estruturado: com IA ativada usa o modelo; senão, a segmentação heurística local. */
+  /**
+   * Ditado clínico estruturado: com IA ativada usa o modelo; senão, a segmentação heurística local. Só com o ditado
+   * ligado na instituição (`ditadoEnabled`): o reconhecimento de voz do navegador envia o áudio a terceiros.
+   */
   async soapFromTranscript(ctx: RequestContext, transcript: string, useAi = true) {
+    if (!ctx.tenant.settings.ditadoEnabled) throw new DomainError('FUNCAO_DESLIGADA', 'O ditado clínico está desligado para esta instituição', HttpStatus.FORBIDDEN);
     const llm = useAi && this.ai.enabledFor(ctx) ? this.ai.client! : undefined;
     return structureSoap(transcript, { llm });
   }

@@ -29,12 +29,32 @@ export interface PatientFamily {
   household: PatientHousehold | null;
 }
 
+/** Quem registrou o óbito ou mudou a situação do cadastro. */
+export interface PersonAuthor {
+  id: string;
+  name: string | null;
+}
+
 export interface PatientDetail extends PatientSummary {
   fatherName: string | null;
   racaCor: string;
+  /** Código da etnia (raça/cor indígena) e da nacionalidade (010 = brasileira). */
+  etnia: string | null;
+  nationality: string;
   phone: string | null;
+  landlinePhone: string | null;
+  messagePhone: string | null;
+  messageContact: string | null;
   whatsappOptIn: boolean;
   email: string | null;
+  guardian: { name: string; cpf: string | null; relationship: string | null } | null;
+  legacyCode: string | null;
+  legacySource: string | null;
+  status: 'ATIVO' | 'INATIVO';
+  statusReason: string | null;
+  statusChangedAt: string | null;
+  statusChangedBy: PersonAuthor | null;
+  deceased: { date: string; source: string | null; notes: string | null; recordedAt: string | null; recordedBy: PersonAuthor | null } | null;
   rg: string | null;
   rgIssuer: string | null;
   rgUf: string | null;
@@ -46,7 +66,17 @@ export interface PatientDetail extends PatientSummary {
   homeless: boolean;
   bolsaFamilia: boolean;
   kinship: string | null;
-  address: { cep: string | null; street: string | null; number: string | null; complement: string | null; district: string | null; city: string | null; uf: string | null; ibgeCode: string | null };
+  address: {
+    cep: string | null;
+    street: string | null;
+    number: string | null;
+    complement: string | null;
+    district: string | null;
+    city: string | null;
+    uf: string | null;
+    ibgeCode: string | null;
+    referencePoint: string | null;
+  };
   cadsusSyncedAt: string | null;
   /** Preenchido quando o id consultado foi unificado neste cadastro. */
   redirectedFromId: string | null;

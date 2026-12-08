@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { MasterClient } from '@omnisaude/database';
 import { readFileSync } from 'node:fs';
 import { APP_CONFIG, type AppConfig } from '../../core/config';
-import { MASTER_DB } from '../../core/database';
+import { MASTER_DB, TenantsService } from '../../core/database';
 import { rndsEndpoints } from '@omnisaude/fhir';
 import { StorageService } from '../../core/storage.service';
 
@@ -36,8 +36,10 @@ type Kind = 'WHATSAPP' | 'RNDS' | 'SEFAZ' | 'ESUS_PEC';
 
 /**
  * Configuração das integrações por tenant: tenant_integrations (master) com o segredo referenciado por nome
- * de variável de ambiente (secretRef), e as variáveis globais como padrão. Em desenvolvimento, MOCKS_URL
- * aponta tudo para o servidor simulado.
+ * de variável de ambiente (secretRef), e as variáveis globais como padrão. O simulador do container (MOCKS_URL) vale
+ * só para a instituição com o indicador `simulador` ligado (a demonstração); para ela, as URLs e credenciais reais do
+ * container não valem, e para as demais o simulador nunca é chamado. Sem configuração, cada integração devolve null,
+ * e quem a usa responde que ela não está configurada para a instituição.
  */
 @Injectable()
 export class IntegrationConfigService {
@@ -47,7 +49,23 @@ export class IntegrationConfigService {
     @Inject(MASTER_DB) private readonly master: MasterClient,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly storage: StorageService,
+    private readonly tenants: TenantsService,
   ) {}
+
+  /** Indicador do simulador nas preferências da instituição (catálogo em cache, invalidado quando a plataforma salva). */
+  async simulador(tenantId: string): Promise<boolean> {
+    return (await this.tenants.resolve(tenantId)).settings.simulador;
+  }
+
+  /**
+   * De onde vêm os padrões da instituição: `simulador` diz se ela usa o simulador; `mocks` é o endereço dele, só quando
+   * ligado e com MOCKS_URL no container; `reais` diz se valem as variáveis reais do container (só fora do simulador).
+   */
+  private async origem(tenantId: string): Promise<{ simulador: boolean; mocks: string | null; reais: boolean }> {
+    const simulador = await this.simulador(tenantId);
+    const mocks = simulador && this.config.MOCKS_URL ? this.config.MOCKS_URL.replace(/\/+$/, '') : null;
+    return { simulador, mocks, reais: !simulador };
+  }
 
   private async row(tenantId: string, kind: Kind) {
     const key = `${tenantId}:${kind}`;
@@ -67,9 +85,10 @@ export class IntegrationConfigService {
     const row = await this.row(tenantId, 'WHATSAPP');
     if (row && !row.enabled) return null;
     const c = row?.config ?? {};
-    const baseUrl = (c.baseUrl as string) ?? this.config.WHATSAPP_BASE_URL ?? (this.config.MOCKS_URL ? `${this.config.MOCKS_URL}/whatsapp` : undefined);
-    const phoneNumberId = (c.phoneNumberId as string) ?? this.config.WHATSAPP_PHONE_NUMBER_ID ?? (this.config.MOCKS_URL ? '000000000000000' : undefined);
-    const accessToken = this.secret(row?.secretRef) ?? this.config.WHATSAPP_ACCESS_TOKEN ?? (this.config.MOCKS_URL ? 'token-de-desenvolvimento' : undefined);
+    const { mocks, reais } = await this.origem(tenantId);
+    const baseUrl = (c.baseUrl as string) ?? (reais ? this.config.WHATSAPP_BASE_URL : undefined) ?? (mocks ? `${mocks}/whatsapp` : undefined);
+    const phoneNumberId = (c.phoneNumberId as string) ?? (reais ? this.config.WHATSAPP_PHONE_NUMBER_ID : undefined) ?? (mocks ? '000000000000000' : undefined);
+    const accessToken = this.secret(row?.secretRef) ?? (reais ? this.config.WHATSAPP_ACCESS_TOKEN : undefined) ?? (mocks ? 'token-de-desenvolvimento' : undefined);
     if (!baseUrl || !phoneNumberId || !accessToken) return null;
     return {
       baseUrl,
@@ -85,12 +104,12 @@ export class IntegrationConfigService {
     const row = await this.row(tenantId, 'RNDS');
     if (row && !row.enabled) return null;
     const c = row?.config ?? {};
-    const mocks = this.config.MOCKS_URL;
-    const environment = ((c.environment as string) ?? this.config.RNDS_ENVIRONMENT) as 'homologacao' | 'producao' | undefined;
+    const { mocks, reais } = await this.origem(tenantId);
+    const environment = ((c.environment as string) ?? (reais ? this.config.RNDS_ENVIRONMENT : undefined)) as 'homologacao' | 'producao' | undefined;
     const uf = ((c.uf as string) ?? this.config.RNDS_UF)?.toLowerCase();
     const official = environment ? safeEndpoints(environment, uf) : null;
-    let authUrl = (c.authUrl as string) ?? this.config.RNDS_AUTH_URL ?? official?.authUrl;
-    let ehrUrl = (c.ehrUrl as string) ?? this.config.RNDS_EHR_URL ?? official?.ehrUrl;
+    let authUrl = (c.authUrl as string) ?? (reais ? this.config.RNDS_AUTH_URL : undefined) ?? official?.authUrl;
+    let ehrUrl = (c.ehrUrl as string) ?? (reais ? this.config.RNDS_EHR_URL : undefined) ?? official?.ehrUrl;
     let kind: RndsConfig['environment'] = environment ?? 'personalizado';
     if (!authUrl || !ehrUrl) {
       if (!mocks) return null;
@@ -98,12 +117,13 @@ export class IntegrationConfigService {
       ehrUrl = `${mocks}/rnds/ehr`;
       kind = 'simulado';
     }
+    // O solicitante (CNS ou CPF do profissional) também serve ao simulador; o certificado do container, só fora dele.
     const requesterCns = (c.requesterCns as string) ?? this.config.RNDS_REQUESTER_CNS;
     const requesterCpf = (c.requesterCpf as string) ?? this.config.RNDS_REQUESTER_CPF;
     if (!requesterCns && !requesterCpf) return null;
-    const pfxPath = (c.certPfxPath as string) ?? this.config.RNDS_CERT_PFX;
+    const pfxPath = (c.certPfxPath as string) ?? (reais ? this.config.RNDS_CERT_PFX : undefined);
     const pfx = pfxPath ? await this.certificate(pfxPath) : undefined;
-    const passphrase = this.secret(c.certPassphraseRef as string) ?? this.config.RNDS_CERT_PASSPHRASE;
+    const passphrase = this.secret(c.certPassphraseRef as string) ?? (reais ? this.config.RNDS_CERT_PASSPHRASE : undefined);
     return {
       authUrl,
       ehrUrl,
@@ -130,18 +150,21 @@ export class IntegrationConfigService {
     const row = await this.row(tenantId, 'ESUS_PEC');
     if (row && !row.enabled) return null;
     const c = row?.config ?? {};
-    const mocks = this.config.MOCKS_URL;
-    const url = (c.url as string) ?? this.config.PEC_URL ?? (mocks ? `${mocks}/pec` : undefined);
-    const usuario = (c.usuario as string) ?? this.config.PEC_USUARIO ?? (mocks ? 'integracao' : undefined);
-    const senha = this.secret(row?.secretRef) ?? this.config.PEC_SENHA ?? (mocks ? 'integracao' : undefined);
+    const { mocks, reais } = await this.origem(tenantId);
+    const url = (c.url as string) ?? (reais ? this.config.PEC_URL : undefined) ?? (mocks ? `${mocks}/pec` : undefined);
+    const usuario = (c.usuario as string) ?? (reais ? this.config.PEC_USUARIO : undefined) ?? (mocks ? 'integracao' : undefined);
+    const senha = this.secret(row?.secretRef) ?? (reais ? this.config.PEC_SENHA : undefined) ?? (mocks ? 'integracao' : undefined);
     if (!url || !usuario || !senha) return null;
-    return { url, usuario, senha, simulado: !(c.url as string | undefined) && !this.config.PEC_URL };
+    return { url, usuario, senha, simulado: !!mocks && url === `${mocks}/pec` };
   }
 
+  /** Endereço da consulta de NF-e destinadas (SEFAZ), sem a barra final; null sem configuração. */
   async sefazUrl(tenantId: string): Promise<string | null> {
     const row = await this.row(tenantId, 'SEFAZ');
     if (row && !row.enabled) return null;
-    return (row?.config.url as string) ?? this.config.SEFAZ_URL ?? (this.config.MOCKS_URL ? `${this.config.MOCKS_URL}/sefaz` : null);
+    const { mocks, reais } = await this.origem(tenantId);
+    const url = (row?.config.url as string | undefined) ?? (reais ? this.config.SEFAZ_URL : undefined) ?? (mocks ? `${mocks}/sefaz` : undefined);
+    return url ? url.replace(/\/+$/, '') : null;
   }
 }
 

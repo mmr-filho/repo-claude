@@ -20,6 +20,7 @@ import {
 import { TenantsService } from '../../core/database';
 import { DomainError } from '../../core/errors';
 import { IntegrationConfigService } from './integration-config.service';
+import { suspenderMensagensDeFalecidos } from './mensagens-falecido';
 
 /** Contexto mínimo para trabalho fora de uma requisição (jobs, webhooks). */
 export interface SystemContext {
@@ -171,9 +172,24 @@ export class MessagingService {
 
   /** Envia o que já venceu. Rotina: a janela de silêncio é reaplicada no momento do envio. */
   async dispatchDue(sys: SystemContext, now = new Date(), limit = 100): Promise<{ sent: number; failed: number; postponed: number }> {
-    const due = await sys.db.messageLog.findMany({ where: { status: 'AGENDADA', scheduledFor: { lte: now } }, orderBy: { scheduledFor: 'asc' }, take: limit });
+    let due = await sys.db.messageLog.findMany({ where: { status: 'AGENDADA', scheduledFor: { lte: now } }, orderBy: { scheduledFor: 'asc' }, take: limit });
     const result = { sent: 0, failed: 0, postponed: 0 };
     if (due.length === 0) return result;
+    // Pessoa com óbito registrado não recebe lembrete, confirmação nem convite: a mensagem que ainda estava na fila (o
+    // registro do óbito já suspende as agendadas; aqui cobre a que entrou depois) é cancelada, sem envio.
+    const pacientes = [...new Set(due.map((d) => d.patientId).filter((id): id is string => !!id))];
+    const falecidos = pacientes.length ? (await sys.db.patient.findMany({ where: { id: { in: pacientes }, deceasedAt: { not: null } }, select: { id: true } })).map((p) => p.id) : [];
+    if (falecidos.length) {
+      const suspensas = new Set(
+        await suspenderMensagensDeFalecidos(
+          sys.db,
+          falecidos,
+          due.map((d) => d.id),
+        ),
+      );
+      due = due.filter((d) => !suspensas.has(d.id));
+      if (due.length === 0) return result;
+    }
     const allowedAt = applyQuietHours(now, { timeZone: sys.tenant.timeZone, priority: 'ROTINA' });
     if (allowedAt.getTime() > now.getTime()) {
       await sys.db.messageLog.updateMany({ where: { id: { in: due.map((d) => d.id) } }, data: { scheduledFor: allowedAt } });
@@ -260,7 +276,9 @@ export class MessagingService {
   async handleWebhook(tenantSlug: string, rawBody: Buffer | undefined, signature: string | undefined, body: unknown) {
     const tenant = await this.tenants.resolve(tenantSlug);
     const cfg = await this.integrations.whatsapp(tenant.id);
-    if (cfg?.appSecret) {
+    // Sem WhatsApp configurado (nem real, nem o simulador), a instituição não recebe eventos: nada a conferir nem tratar.
+    if (!cfg) throw new DomainError('WEBHOOK_NAO_CONFIGURADO', 'O WhatsApp não está configurado para esta instituição', 404);
+    if (cfg.appSecret) {
       if (!rawBody || !verifyWebhookSignature(rawBody, signature ?? '', cfg.appSecret)) {
         throw new DomainError('ASSINATURA_INVALIDA', 'Assinatura do webhook inválida', 401);
       }

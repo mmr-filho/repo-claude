@@ -57,7 +57,7 @@ Nenhum existe hoje. Os dados dos agendamentos existem; o esforço supõe o motor
 - Duas chegadas simultâneas podem abrir dois atendimentos para o mesmo agendamento.
 - Os totais de pessoas do BI contam cadastros unificados.
 - A instituição nova nasce sem unidade e sem gestor; o simulador (CADSUS, RNDS) vale para o container inteiro enquanto a
-  demonstração estiver ligada.
+  demonstração estiver ligada. **Resolvido na entrega 0** (seção 3).
 
 ## 2. Plano em ordem de entrega
 
@@ -67,8 +67,8 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 
 | Entrega | Conteúdo | O que passa a ser usado |
 |---|---|---|
-| 0. Base para uso real | Instituição UNIRG criada com a unidade e o primeiro gestor; menu da UNIRG só com os módulos da fase; modo real sem simulador por instituição; atualização de segurança do Next.js | Acesso da UNIRG em produção |
-| 1. Pessoa | Campos que faltarem (pelos prints), óbito, situação, responsável legal e código do legado; busca global (Ctrl+K); busca de pessoa pelo teclado e por nascimento, mãe, telefone e código; lista com filtros; duplicidade ao digitar; validação no campo. Motor de importação do legado (prévia, aplicação idempotente, de-para e conferência de totais), começando pelas pessoas | Cadastro e busca de pessoas; base de pessoas do legado importada e conferida |
+| 0. Base para uso real (**feita** em 08/12/2026; falta publicar e criar a UNIRG, seção 3) | Instituição UNIRG criada com a unidade e o primeiro gestor; menu da UNIRG só com os módulos da fase; modo real sem simulador por instituição; atualização de segurança do Next.js | Acesso da UNIRG em produção |
+| 1. Pessoa (**feita** em 08/12/2026, sem os campos que dependem dos prints; falta publicar) | Campos que faltarem (pelos prints), óbito, situação, responsável legal e código do legado; busca global (Ctrl+K); busca de pessoa pelo teclado e por nascimento, mãe, telefone e código; lista com filtros; duplicidade ao digitar; validação no campo. Motor de importação do legado (prévia, aplicação idempotente, de-para e conferência de totais), começando pelas pessoas | Cadastro e busca de pessoas; base de pessoas do legado importada e conferida |
 | 2. Agenda | Gerar Agenda com vigência, versões, vagas por horário, tipos de vaga, cópia, prévia e feriados; Manutenção da Agenda com bloqueios editáveis, ausências, remanejamento e cancelamento em lote, encaixe; Agendamentos com trava de marcação dupla, autoria e canal, motivo da remarcação, agendar a partir do paciente e próximo horário livre, visão semanal e comprovante. Importação das agendas e dos agendamentos | Montar e manter agendas e marcar pacientes |
 | 3. Atendimento e encaminhamentos | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
 | 4. Relatórios fixos | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
@@ -83,3 +83,92 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 | 2 | Prints de Gerar Agenda, Manutenção da Agenda e Agendamentos |
 | 3 | Prints de Atendimento, Gerar Atendimentos e Encaminhamentos |
 | 4 | Um PDF de cada relatório (AG02, AG03, AG04, AG05, AG07, AG08 e AG09) do mesmo período, com os filtros visíveis; prints das abas Relatórios e Relatórios Personalizados |
+
+## 3. Andamento
+
+### Entregas 0 e 1 (feitas em 08/12/2026)
+
+Implementadas em três frentes (base, pessoa e migração), integradas, verificadas e publicadas em 08/12/2026, com as
+migrações `0032_pessoa_cadastro`, `0033_migracao_legado` e `0034_sessoes_encerradas` (travadas em
+`packages/database/prisma/migracoes-publicadas.json`).
+
+**O que já pode ser usado (entrega 0, base para uso real):**
+
+- Criar a instituição pela plataforma (`POST /api/platform/tenants`) ou pela linha de comando (`tenant:create`) já com a
+  **unidade inicial** e o **primeiro gestor**, com senha provisória trocada no primeiro acesso; a repetição antes do
+  primeiro acesso refaz a senha (o caminho quando a resposta se perdeu). Detalhes em
+  [`ARQUITETURA.md`](ARQUITETURA.md) (Criação da instituição).
+- **Módulos por instituição**: o menu, os cartões do Início e o botão de POPs mostram só os módulos ligados; a
+  instituição da Fase 1 é criada com o conjunto `MODULOS_FASE_1` (`--modules fase1` ou a lista no corpo da criação:
+  Pessoas, Recepção, Agenda, Atendimento, Encaminhamentos e regulação, Relatórios, que ainda virão, e Administração). O
+  BI conversacional responde 403 com o módulo desligado; os outros módulos desligados só saem do menu.
+- **Simulador só na demonstração**: a instituição nova não usa o simulador do container; sem configuração, a
+  integração diz que não está configurada (CADSUS, SEFAZ, RNDS, PEC e WhatsApp).
+- A IA (OCR, organização do ditado, BI conversacional e assistente do WhatsApp) nasce desligada.
+- Next.js 16.4.6 (atualização de segurança).
+
+**O que já pode ser usado (entrega 1, Pessoa e importador):**
+
+- Módulo **Pessoas** ([`PESSOA.md`](PESSOA.md)): lista com busca, atalhos (ativos, inativos, falecidos, todos), busca
+  avançada (nascimento, mãe, telefone e código anterior), paginação e possíveis duplicidades; cadastro com o erro no
+  próprio campo, máscaras, duplicidade avisada enquanto se digita e os campos novos (etnia, nacionalidade, telefones
+  fixo e de recado, ponto de referência, responsável legal e código do sistema anterior); ficha com registro e
+  desfazer do óbito (com os efeitos na agenda, nas mensagens e na lista de espera) e a situação do cadastro.
+- **Busca global** (Ctrl+K) de pessoas e telas e a busca de pessoa operável pelo teclado em todas as telas que a usam.
+- Acessibilidade: "Pular para o conteúdo", menu do celular com o foco preso, foco devolvido ao fechar os diálogos e o
+  contraste dos selos e do placeholder.
+- **Migração do legado**, começando pelas pessoas ([`MIGRACAO.md`](MIGRACAO.md)): Administração > Migração do
+  legado, com modelo, leitura de CSV e XLSX, mapeamento guardado, prévia, aplicação idempotente e retomável e
+  conferência de totais. Só com arquivos sintéticos até definido o encarregado de dados (LGPD).
+
+**Correção das entregas 0 e 1 (08/12/2026, lacunas da integração e achados da verificação):**
+
+- **Unidade sem CNES**: a importação do CNES aponta a unidade sem o número, sugere os estabelecimentos de nome parecido e
+  completa a unidade escolhida (mesma unidade: gestor, lotações e agendas continuam); até o número chegar, o BPA, o
+  e-SUS e a RNDS recusam a unidade, e o documento dela para a RNDS espera na fila com o motivo à vista.
+- **Ditado clínico com chave própria** (`ditadoEnabled`): desligado nas instituições novas (a UNIRG nasce sem ele) e
+  ligado na demonstração; sem a chave, o botão e a dica de voz somem e a estruturação do ditado é recusada.
+- **Recuperação do acesso do gestor** pela plataforma: nova senha provisória, sessões abertas encerradas, com trilha
+  na plataforma e na instituição ([`PUBLICACAO.md`](PUBLICACAO.md)).
+- Busca de pessoa: as setas e o Enter só valem para a lista do que está digitado (antes, o Enter logo depois de digitar
+  podia escolher a pessoa da busca anterior).
+- Migração do legado: o código repetido de uma linha duplicada, o código no cadastro unificado, a coluna de data com o
+  formato "Geral" do Excel e o código que entrou como duplicado, que numa importação seguinte não altera mais o
+  cadastro da outra pessoa; a aplicação parada no meio pode ser encerrada ([`MIGRACAO.md`](MIGRACAO.md)).
+- Na publicação, mais quatro achados menores: o fuso horário que não existe é recusado na criação da instituição
+  (antes, ela nascia e a agenda, os painéis e o óbito respondiam 500); a busca acha o telefone digitado com o +55 ou o
+  0 da discagem; a importação sem uma coluna guarda o valor anterior dela, e a seguinte, com a coluna, não passa por
+  cima do que a recepção corrigiu; o texto cortado no meio de um emoji não derruba o envio nem trava a aplicação. Os
+  menores que ficaram estão em [`PENDENCIAS.md`](PENDENCIAS.md) (Publicação, riscos conhecidos e pendências nossas).
+
+**O que falta para o uso real:**
+
+- Criar a instituição UNIRG em produção (sigla, nome oficial, CNPJ e o tipo da unidade; o gestor é o da rodada 2 de
+  [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)), com `MODULOS_FASE_1` e o fuso `America/Araguaina`: roteiro em
+  [`PUBLICACAO.md`](PUBLICACAO.md) (Nova instituição e recuperação do acesso do gestor).
+- CNES da unidade: criada sem CNES, ela nasce com o 0000000 (pendente) e não produz: o BPA, o e-SUS e a RNDS recusam
+  com a mensagem de onde informar o número. O número oficial entra em Administração > Unidades ou pela importação do
+  CNES, que pergunta qual estabelecimento do CNES é a unidade sem CNES e a completa, sem criar outra.
+- Os prints da tela Pessoa e um exemplo de exportação (ou o dicionário de dados) do legado: campos exatos, campos
+  obrigatórios, o que o cadastro inativo impede, tabelas de nacionalidade e etnia e o mapeamento do importador.
+- O encarregado de dados, antes de qualquer dado real.
+
+**Verificação da integração (08/12/2026, das 10h56 às 11h25 de Brasília, fora das janelas dos testes que dependem da
+hora):** tipos dos pacotes, da API e da web sem erro; formatação conferida nos arquivos alterados; a cadeia de migrações
+aplicada do zero (tenant 0001 a 0033 e mestre 0001 e 0002) em banco SQL_ASCII e UTF8, e a atualização de 0031 para 0033
+num banco com cadastros; suítes completas: bibliotecas 61 arquivos e 510 testes, web 43 arquivos e 513 testes, API 105
+arquivos e 798 testes. No cluster de testes (SQL_ASCII), 8 arquivos da API falham sem relação com as entregas: 7 da
+vigilância e da demonstração usam `normalize()` no SQL, que exige banco UTF8, e passam num cluster UTF8; o de 60 mil
+linhas (`vigilancia-importacao-banco`) estoura a espera quando roda junto com outros arquivos e passa sozinho. No
+cluster UTF8, 104 dos 105 arquivos passam, e o 105º é esse mesmo.
+
+**Verificação da publicação (08/12/2026, das 17h às 17h20 de Brasília, cluster de testes UTF8):** tipos dos pacotes, da
+API e da web sem erro; formatação conferida nos arquivos alterados; suítes completas: bibliotecas 61 arquivos e 511
+testes, web 45 arquivos e 527 testes, API 107 arquivos e 820 testes, com uma falha só, a do envio de 60 mil linhas
+(`vigilancia-importacao-banco`), que estoura a espera quando roda junto com os outros e passou sozinho. A exportação
+estática da web (a mesma da Cloudflare) foi gerada, e o teste de fumaça passou nela: 25 telas de 13 papéis. No
+navegador, o caminho da UNIRG com dados sintéticos: a criação recusa o fuso com acento, cria com o fuso
+`America/Araguaina` e a unidade com o CNES pendente; com a senha provisória, o menu só tem "Minha conta"; depois da
+troca pela tela, o menu mostra só os módulos da Fase 1 que o papel alcança (Início, Recepção, Agenda, Pessoas,
+Regulação, Auditoria e Administração) e as telas de Pessoas, Agenda, Recepção e Administração (com a aba Migração do
+legado) abrem sem erro. A lista de unidades passou a mostrar "Pendente" no lugar do 0000000.

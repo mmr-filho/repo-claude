@@ -3,16 +3,18 @@
 import { ArrowLeftRight, BookOpenCheck, HeartPulse, LogOut, Menu, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { Dialog as D } from 'radix-ui';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { BASE_PATH, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { NAV } from '@/lib/nav';
+import { itensDoMenu, moduloLigado } from '@/lib/nav';
 import { avisarServiceWorker, registrarServiceWorker } from '@/lib/offline';
 import { useSession } from '@/lib/session';
+import { BuscaGlobal } from './busca-global';
 import { LibrasCallButton } from './libras-call';
 import { PopsPanel } from './pops-panel';
 import { VLibrasToggle } from './vlibras-toggle';
@@ -24,6 +26,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const toast = useToast();
   const [drawer, setDrawer] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [switcher, setSwitcher] = useState(false);
   const [pops, setPops] = useState(false);
 
@@ -31,6 +34,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!session.loading && !session.me) router.replace('/login');
   }, [session.loading, session.me, router]);
   useEffect(() => setDrawer(false), [pathname]);
+  // A gaveta é só do tablet e do celular: na tela larga ela some, e o foco não pode ficar preso nela.
+  useEffect(() => {
+    const largo = window.matchMedia?.('(min-width: 1024px)');
+    const fechar = (e: MediaQueryListEvent) => e.matches && setDrawer(false);
+    largo?.addEventListener?.('change', fechar);
+    return () => largo?.removeEventListener?.('change', fechar);
+  }, []);
   // Service worker das telas de campo: registrado em qualquer tela autenticada (o agente abre o app pelo início e vai
   // a campo), e avisado do que cada tela carregou, inclusive na navegação pelo menu, que não baixa o documento.
   const logado = !!session.me;
@@ -50,7 +60,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (session.loading || !session.me) return <Spinner className="min-h-dvh" />;
   const me = session.me;
-  const items = NAV.filter((n) => (provisional ? n.href === '/configuracoes' : n.any.length === 0 || n.any.some((p) => me.permissions.includes(p))));
+  // Permissão do papel e módulos ligados na instituição (o módulo desligado sai do menu).
+  const items = itensDoMenu(me, { provisoria: provisional });
   // Só o item mais específico fica ativo (/vigilancia/consolidacao não acende também /vigilancia).
   const ativo = items.filter((i) => pathname === i.href || pathname.startsWith(`${i.href}/`)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
@@ -75,27 +86,52 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-dvh">
+      {/* Primeiro item do teclado: pula o menu e o cabeçalho. */}
+      <a
+        href="#conteudo"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('conteudo')?.focus();
+        }}
+        className="no-print sr-only rounded-lg bg-white px-4 py-2 text-sm font-semibold text-brand-800 shadow-lg ring-2 ring-brand-600 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70]"
+      >
+        Pular para o conteúdo
+      </a>
       <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         <Brand tenant={me.tenant.name} />
         <div className="flex-1 overflow-y-auto">{nav}</div>
       </aside>
-      {drawer && (
-        <div className="no-print fixed inset-0 z-40 lg:hidden">
-          <div className="absolute inset-0 bg-slate-900/40" onClick={() => setDrawer(false)} />
-          <aside className="absolute inset-y-0 left-0 flex w-72 flex-col bg-white shadow-xl">
+      {/* Gaveta do menu no tablet e no celular: diálogo com o foco preso, Esc fecha e o foco volta ao botão do menu. */}
+      <D.Root open={drawer} onOpenChange={setDrawer}>
+        <D.Portal>
+          <D.Overlay className="no-print fixed inset-0 z-40 bg-slate-900/40 lg:hidden" />
+          <D.Content
+            className="no-print fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-white shadow-xl focus:outline-none lg:hidden"
+            aria-describedby={undefined}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              menuButton.current?.focus();
+            }}
+          >
+            <D.Title className="sr-only">Menu</D.Title>
             <div className="flex items-center justify-between pr-2">
-              <Brand tenant={me.tenant.name} />
-              <Button variant="ghost" size="icon" onClick={() => setDrawer(false)} aria-label="Fechar menu">
-                <X className="h-5 w-5" />
-              </Button>
+              {/* min-w-0: o nome longo da instituição encurta com reticências e não empurra o botão de fechar para fora. */}
+              <div className="min-w-0 flex-1">
+                <Brand tenant={me.tenant.name} />
+              </div>
+              <D.Close asChild>
+                <Button variant="ghost" size="icon" aria-label="Fechar menu">
+                  <X className="h-5 w-5" />
+                </Button>
+              </D.Close>
             </div>
             <div className="flex-1 overflow-y-auto">{nav}</div>
-          </aside>
-        </div>
-      )}
+          </D.Content>
+        </D.Portal>
+      </D.Root>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="no-print sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:px-4">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setDrawer(true)} aria-label="Abrir menu">
+          <Button ref={menuButton} variant="ghost" size="icon" className="lg:hidden" onClick={() => setDrawer(true)} aria-label="Abrir menu" aria-expanded={drawer} aria-haspopup="dialog">
             <Menu className="h-5 w-5" />
           </Button>
           <button onClick={() => setSwitcher(true)} className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-slate-100" title="Trocar unidade ou papel">
@@ -106,9 +142,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <ArrowLeftRight className="h-4 w-4 shrink-0 text-slate-400" />
           </button>
           <div className="ml-auto flex items-center gap-1">
+            {!provisional && <BuscaGlobal />}
             <LibrasCallButton />
             <VLibrasToggle />
-            {session.can('pop.consultar') && (
+            {session.can('pop.consultar') && moduloLigado(me, 'pops') && (
               <Button variant="ghost" size="icon" onClick={() => setPops(true)} aria-label="Procedimentos operacionais (POPs)" title="POPs">
                 <BookOpenCheck className="h-5 w-5" />
               </Button>
@@ -128,7 +165,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Button>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 p-3 sm:p-6">{children}</main>
+        <main id="conteudo" tabIndex={-1} className="mx-auto w-full max-w-[1400px] flex-1 p-3 focus:outline-none sm:p-6">
+          {children}
+        </main>
       </div>
       <Dialog open={switcher} onOpenChange={setSwitcher} title="Trocar unidade ou papel" description="As permissões passam a valer para o novo contexto.">
         <div className="flex flex-col divide-y divide-slate-100">

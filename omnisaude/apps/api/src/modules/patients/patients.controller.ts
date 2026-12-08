@@ -2,7 +2,22 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from 
 import { z } from 'zod';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { zv } from '../../core/zod';
-import { allergySchema, conditionSchema, conditionUpdateSchema, patientSchema, type PatientInput } from './patients.schemas';
+import {
+  allergySchema,
+  conditionSchema,
+  conditionUpdateSchema,
+  desfazerObitoSchema,
+  duplicatesSchema,
+  listaSchema,
+  obitoSchema,
+  patientSchema,
+  situacaoSchema,
+  type DuplicatesInput,
+  type ListaInput,
+  type ObitoInput,
+  type PatientInput,
+  type SituacaoInput,
+} from './patients.schemas';
 import { resumoMeuSusDigital } from '../integrations/meu-sus-digital';
 import { PatientsService } from './patients.service';
 
@@ -16,19 +31,30 @@ export class PatientsController {
     return q.trim().length < 2 ? [] : this.patients.search(ctx, q);
   }
 
+  /**
+   * Lista do módulo Pessoas, paginada: `?busca=` (nome sem acento, CPF, CNS, nascimento, telefone ou código antigo),
+   * `mae=`, `nascimento=` (dd/mm/aaaa), `telefone=`, `codigoLegado=`, `situacao=ATIVO|INATIVO`,
+   * `falecidos=incluir|excluir|somente`, `ordem=nome|recentes`, `pagina=` e `porPagina=` (5 a 100; padrão 25).
+   * A lista inteira (sem busca) é só de quem cadastra, unifica ou lê o prontuário, como o item Pessoas do menu; os
+   * demais papéis com leitura de pessoa usam a busca rápida, que devolve no máximo 20.
+   */
+  @Get('lista')
+  @RequirePermission('paciente.cadastrar', 'paciente.unificar', 'prontuario.ler')
+  lista(@Ctx() ctx: RequestContext, @Query(zv(listaSchema)) q: ListaInput) {
+    return this.patients.lista(ctx, q);
+  }
+
   @Post()
   @RequirePermission('paciente.cadastrar')
   create(@Ctx() ctx: RequestContext, @Body(zv(patientSchema)) body: PatientInput) {
     return this.patients.create(ctx, body);
   }
 
+  /** Conferência de duplicidade enquanto digita: CPF ou CNS completos, ou nome com nascimento; `excludeId` na edição. */
   @Post('duplicates')
   @RequirePermission('paciente.cadastrar')
-  duplicates(
-    @Ctx() ctx: RequestContext,
-    @Body(zv(patientSchema.pick({ name: true, birthDate: true, cpf: true, cns: true, motherName: true }))) body: Pick<PatientInput, 'name' | 'birthDate' | 'cpf' | 'cns' | 'motherName'>,
-  ) {
-    return this.patients.findDuplicates(ctx, body);
+  duplicates(@Ctx() ctx: RequestContext, @Body(zv(duplicatesSchema)) body: DuplicatesInput) {
+    return this.patients.findDuplicates(ctx, body, body.excludeId);
   }
 
   @Get('cep/:cep')
@@ -59,6 +85,27 @@ export class PatientsController {
   @RequirePermission('paciente.cadastrar')
   update(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(patientSchema.partial())) body: Partial<PatientInput>) {
     return this.patients.update(ctx, id, body);
+  }
+
+  /** Registra o óbito: data, fonte e observação. Cancela os agendamentos a partir da data e suspende as mensagens. */
+  @Post(':id/obito')
+  @RequirePermission('paciente.cadastrar')
+  obito(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(obitoSchema)) body: ObitoInput) {
+    return this.patients.registrarObito(ctx, id, body);
+  }
+
+  /** Desfaz o óbito registrado por engano (motivo obrigatório, na trilha). */
+  @Post(':id/obito/desfazer')
+  @RequirePermission('paciente.cadastrar')
+  desfazerObito(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(desfazerObitoSchema)) body: { motivo: string }) {
+    return this.patients.desfazerObito(ctx, id, body.motivo);
+  }
+
+  /** Situação do cadastro: ATIVO ou INATIVO (motivo obrigatório para inativar). */
+  @Post(':id/situacao')
+  @RequirePermission('paciente.cadastrar')
+  situacao(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(situacaoSchema)) body: SituacaoInput) {
+    return this.patients.mudarSituacao(ctx, id, body);
   }
 
   @Get(':id/timeline')

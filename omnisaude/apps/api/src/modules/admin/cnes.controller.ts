@@ -8,9 +8,17 @@ import { CnesService } from './cnes.service';
 const ibgeSchema = z.object({ ibgeCode: z.string().regex(/^\d{6,7}$/, 'Código IBGE com 6 ou 7 dígitos') });
 const csvSchema = z.object({ csv: z.string().min(10).max(10_000_000) });
 const applySchema = z.object({
-  cnes: z.array(z.string().regex(/^\d{1,7}$/)).max(5000).optional(),
+  cnes: z
+    .array(z.string().regex(/^\d{1,7}$/))
+    .max(5000)
+    .optional(),
   types: z.record(z.string(), z.enum(UNIT_TYPES)).optional(),
   updateNames: z.boolean().optional(),
+  /** CNES (linha ativa da prévia) que completa a unidade sem CNES, em vez de criar outra. */
+  completarPendente: z
+    .string()
+    .regex(/^\d{1,7}$/)
+    .optional(),
   createAccess: z.boolean().optional(),
 });
 const stagedQuery = z.object({ q: z.string().max(80).optional(), unitId: z.string().uuid().optional() });
@@ -49,7 +57,7 @@ export class CnesController {
     const imp = await ctx.db.cnesImport.findUnique({ where: { id }, select: { kind: true } });
     if (imp?.kind === 'PROFISSIONAIS') return this.cnes.applyProfessionals(ctx, id, { createAccess: body.createAccess ?? false });
     if (imp?.kind === 'EQUIPES') return this.cnes.applyTeams(ctx, id);
-    return this.cnes.applyEstablishments(ctx, id, { cnes: body.cnes ?? [], types: body.types, updateNames: body.updateNames });
+    return this.cnes.applyEstablishments(ctx, id, { cnes: body.cnes ?? [], types: body.types, updateNames: body.updateNames, completarPendente: body.completarPendente });
   }
 
   @Get('imports')

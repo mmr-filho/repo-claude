@@ -1,6 +1,7 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { appendAudit, type TenantPrisma } from '@omnisaude/database';
 import {
+  CNES_PENDENTE,
   CNES_UNIT_TYPES,
   MODALIDADE_LABEL,
   modalidadesDoTipo,
@@ -11,6 +12,7 @@ import {
   isValidCns,
   isValidCpf,
   onlyDigits,
+  personNameKey,
   ROLE_LABELS,
   roleFromCbo,
   roleHasPermission,
@@ -57,6 +59,15 @@ export interface EstablishmentRow extends CnesEstablishment {
   action: 'novo' | 'atualizar' | 'igual' | 'inativo';
   changes: string[];
   preselected: boolean;
+  /** Parece a unidade sem CNES da prévia (nome parecido), e pode completá-la: ativo no CNES e de nenhuma outra unidade. */
+  sugestao: boolean;
+}
+
+/** A unidade ativa sem o número do CNES (CNES_PENDENTE; no máximo uma, porque o CNES é único), que a importação pode completar. */
+export interface UnidadePendente {
+  id: string;
+  nome: string;
+  tipo: UnitType;
 }
 
 export interface ProfessionalRow {
@@ -226,6 +237,28 @@ const ACCENTS: Record<string, string> = {
   zoonozes: 'Zoonoses',
 };
 
+// Partículas de 3+ letras que não aproximam dois nomes ("UBS Jardim das Flores" e "Posto das Acácias").
+const PARTICULAS = new Set(['DAS', 'DOS', 'NAS', 'NOS', 'COM', 'PARA']);
+
+/** Palavras de 3+ letras do nome, sem acento e em maiúsculas (sem as partículas). */
+function palavrasDoNome(nome: string): Set<string> {
+  return new Set(
+    personNameKey(nome)
+      .split(' ')
+      .filter((w) => w.length >= 3 && !PARTICULAS.has(w)),
+  );
+}
+
+/**
+ * O estabelecimento do CNES parece a unidade sem CNES: os nomes, sem acento e em maiúsculas, têm ao menos uma palavra
+ * de 3+ letras em comum ("UBS Vila Nova" e "UNIDADE BASICA DE SAUDE VILA NOVA"). É só a ordem da escolha: quem decide
+ * é a gestão.
+ */
+export function pareceAUnidade(nomeDaUnidade: string, ...nomesNoCnes: string[]): boolean {
+  const dela = palavrasDoNome(nomeDaUnidade);
+  return nomesNoCnes.some((n) => [...palavrasDoNome(n)].some((w) => dela.has(w)));
+}
+
 /** "UNIDADE BASICA DE SAUDE NEY LUZ E SILVA" → "Unidade Básica de Saúde Ney Luz e Silva". */
 export function readableName(upper: string): string {
   return upper
@@ -285,6 +318,8 @@ export class CnesService {
     if (list.length === 0) throw new DomainError('CNES_VAZIO', 'O CNES não devolveu estabelecimentos para este município', HttpStatus.NOT_FOUND);
     const units = await ctx.db.unit.findMany();
     const byCnes = new Map(units.map((u) => [u.cnes, u]));
+    const semCnes = units.find((u) => u.active && u.cnes === CNES_PENDENTE);
+    const pendente: UnidadePendente | null = semCnes ? { id: semCnes.id, nome: semCnes.name, tipo: semCnes.type } : null;
     const rows: EstablishmentRow[] = list.map((e) => {
       const ex = byCnes.get(e.cnes);
       const changes: string[] = [];
@@ -301,16 +336,20 @@ export class CnesService {
         if (ex.cnesTypeCode !== e.typeCode) changes.push('dados do CNES');
         action = changes.length ? 'atualizar' : 'igual';
       }
+      // O de nome parecido com a unidade sem CNES pode ser ela: não vem marcado para virar unidade nova.
+      const sugestao = !!pendente && e.active && !ex && pareceAUnidade(pendente.nome, e.name, e.rawName);
       return {
         ...e,
         existing: ex ? { id: ex.id, name: ex.name, type: ex.type, active: ex.active } : null,
         action,
         changes,
-        preselected: e.active && e.isPublic && action !== 'igual',
+        preselected: e.active && e.isPublic && action !== 'igual' && !sugestao,
+        sugestao,
       };
     });
     rows.sort((a, b) => Number(b.isPublic) - Number(a.isPublic) || a.typeCode.localeCompare(b.typeCode) || a.name.localeCompare(b.name, 'pt-BR'));
-    const missing = units.filter((u) => u.active && !byCnesIn(list, u.cnes)).map((u) => ({ id: u.id, cnes: u.cnes, name: u.name }));
+    // A unidade sem CNES tem o aviso próprio (qual estabelecimento do CNES é ela), fora da lista das que não constam no CNES.
+    const missing = units.filter((u) => u.active && u.id !== pendente?.id && !byCnesIn(list, u.cnes)).map((u) => ({ id: u.id, cnes: u.cnes, name: u.name }));
     const summary = {
       total: rows.length,
       publicos: rows.filter((r) => r.isPublic && r.active).length,
@@ -322,29 +361,49 @@ export class CnesService {
       foraDoCnes: missing.length,
     };
     const imp = await ctx.db.cnesImport.create({
-      data: { kind: 'ESTABELECIMENTOS', ibgeCode: ibge, source: this.baseUrl, summary, payload: { rows, missing } as object, actorId: ctx.session.userId },
+      data: { kind: 'ESTABELECIMENTOS', ibgeCode: ibge, source: this.baseUrl, summary, payload: { rows, missing, pendente } as object, actorId: ctx.session.userId },
     });
-    return { importId: imp.id, ibgeCode: ibge, fetchedAt: imp.createdAt, summary, rows, missing };
+    return { importId: imp.id, ibgeCode: ibge, fetchedAt: imp.createdAt, summary, rows, missing, pendente };
   }
 
-  async applyEstablishments(ctx: RequestContext, importId: string, input: { cnes: string[]; types?: Record<string, UnitType>; updateNames?: boolean }) {
+  /**
+   * Aplica a prévia. Com `completarPendente` (o CNES de uma linha ativa da prévia), essa linha completa a unidade sem CNES
+   * em vez de criar outra: o número e os dados do CNES; endereço, telefone, e-mail e horário só onde estão vazios; o nome
+   * só com `updateNames`; o tipo fica. Tudo que aponta para a unidade (gestor, lotações, agendas) continua. Recusa com 409
+   * se o CNES escolhido já for de outra unidade ou se a unidade não estiver mais sem CNES (nada é aplicado).
+   */
+  async applyEstablishments(ctx: RequestContext, importId: string, input: { cnes: string[]; types?: Record<string, UnitType>; updateNames?: boolean; completarPendente?: string }) {
     const imp = await this.openImport(ctx, importId, 'ESTABELECIMENTOS');
-    const { rows } = imp.payload as unknown as { rows: EstablishmentRow[] };
+    const { rows, pendente = null } = imp.payload as unknown as { rows: EstablishmentRow[]; pendente?: UnidadePendente | null };
+    let completar: EstablishmentRow | null = null;
+    if (input.completarPendente) {
+      const escolhido = input.completarPendente.padStart(7, '0');
+      if (!pendente) throw new DomainError('SEM_UNIDADE_PENDENTE', 'Esta prévia não tem unidade sem CNES para completar', HttpStatus.UNPROCESSABLE_ENTITY);
+      completar = rows.find((r) => r.cnes === escolhido && r.active) ?? null;
+      if (!completar) {
+        throw new DomainError('ESTABELECIMENTO_INVALIDO', `O CNES ${escolhido} não é um estabelecimento ativo desta prévia`, HttpStatus.UNPROCESSABLE_ENTITY, { cnes: escolhido });
+      }
+    }
     const wanted = new Set(input.cnes.map((c) => c.padStart(7, '0')));
+    if (completar) wanted.add(completar.cnes);
     const selected = rows.filter((r) => wanted.has(r.cnes) && r.active);
     if (selected.length === 0) throw new DomainError('NADA_SELECIONADO', 'Selecione ao menos um estabelecimento ativo', HttpStatus.UNPROCESSABLE_ENTITY);
     const typeOf = (r: EstablishmentRow) => {
       const t = input.types?.[r.cnes] ?? r.suggestedType;
       return t && (UNIT_TYPES as readonly string[]).includes(t) ? (t as UnitType) : null;
     };
-    const needType = selected.filter((r) => !r.existing && !typeOf(r));
+    // A linha que completa a unidade sem CNES não cria unidade: o tipo é o dela.
+    const needType = selected.filter((r) => r !== completar && !r.existing && !typeOf(r));
     if (needType.length) {
       throw new DomainError('TIPO_NECESSARIO', `Informe o tipo no OmniSaúde para: ${needType.map((r) => `${r.cnes} ${r.name}`).join('; ')}`, HttpStatus.UNPROCESSABLE_ENTITY, { cnes: needType.map((r) => r.cnes) });
     }
     const ibgeCode = ibge7(imp.ibgeCode ?? '');
-    const result = { created: [] as string[], updated: [] as string[], unchanged: [] as string[] };
+    const result = { created: [] as string[], updated: [] as string[], unchanged: [] as string[], completada: null as { id: string; nome: string; cnes: string } | null };
     await ctx.db.$transaction(async (tx) => {
+      // Primeiro a unidade sem CNES (presa até o fim): uma recusa aqui desfaz tudo, e a prévia continua aberta.
+      if (completar && pendente) result.completada = await this.completarPendente(tx, pendente, completar, !!input.updateNames);
       for (const r of selected) {
+        if (r === completar) continue;
         const cnesData = {
           latitude: r.latitude,
           longitude: r.longitude,
@@ -375,9 +434,55 @@ export class CnesService {
           result.created.push(r.name);
         }
       }
-      await this.close(tx, ctx, imp.id, imp.summary, { criadas: result.created.length, atualizadas: result.updated.length }, 'cnes.estabelecimentos', { ibge: imp.ibgeCode, ...result });
+      const { completada, ...aplicado } = result;
+      await this.close(
+        tx,
+        ctx,
+        imp.id,
+        completada ? { ...(imp.summary as object), unidadeCompletada: completada } : imp.summary,
+        { criadas: result.created.length, atualizadas: result.updated.length, ...(completada ? { completadas: 1 } : {}) },
+        'cnes.estabelecimentos',
+        { ibge: imp.ibgeCode, ...aplicado, ...(completada ? { completada } : {}) },
+      );
     });
     return result;
+  }
+
+  /** Completa a unidade sem CNES com o estabelecimento escolhido (ver applyEstablishments). */
+  private async completarPendente(tx: Tx, pendente: UnidadePendente, r: EstablishmentRow, updateNames: boolean) {
+    // A linha da unidade fica presa até o fim da transação: quem informar o número ao mesmo tempo espera e vê o resultado.
+    const [atual] = await tx.$queryRaw<{ name: string; cnes: string; active: boolean }[]>`SELECT name, cnes, active FROM units WHERE id = ${pendente.id}::uuid FOR UPDATE`;
+    if (!atual || !atual.active || atual.cnes !== CNES_PENDENTE) {
+      const motivo = !atual || !atual.active ? 'não está mais ativa' : `não está mais sem CNES (já tem o ${atual.cnes})`;
+      throw new DomainError('UNIDADE_NAO_PENDENTE', `A unidade ${atual?.name ?? pendente.nome} ${motivo}: busque no CNES de novo.`, HttpStatus.CONFLICT, { unitId: pendente.id });
+    }
+    const dono = await tx.unit.findUnique({ where: { cnes: r.cnes }, select: { id: true, name: true } });
+    if (dono) {
+      throw new DomainError('CNES_EM_USO', `O CNES ${r.cnes} já é da unidade ${dono.name}: escolha outro estabelecimento para completar a unidade ${atual.name}.`, HttpStatus.CONFLICT, {
+        cnes: r.cnes,
+        unitId: dono.id,
+      });
+    }
+    const ex = await tx.unit.findUniqueOrThrow({ where: { id: pendente.id } });
+    const unit = await tx.unit.update({
+      where: { id: ex.id },
+      data: {
+        cnes: r.cnes,
+        latitude: r.latitude,
+        longitude: r.longitude,
+        cnesTypeCode: r.typeCode,
+        legalNature: r.legalNature,
+        management: r.management,
+        susAmbulatory: r.susAmbulatory,
+        cnesUpdatedAt: r.updatedAt ? new Date(r.updatedAt) : null,
+        ...(updateNames && ex.name !== r.name ? { name: r.name } : {}),
+        phone: ex.phone ?? r.phone,
+        email: ex.email ?? r.email,
+        address: ex.address ?? r.address,
+        openingHours: ex.openingHours ?? r.openingHours,
+      },
+    });
+    return { id: unit.id, nome: unit.name, cnes: unit.cnes };
   }
 
   /** A API devolve no máximo 20 por página: busca várias páginas em paralelo até a primeira página incompleta. */
