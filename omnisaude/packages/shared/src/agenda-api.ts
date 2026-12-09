@@ -304,7 +304,11 @@ export interface VagasDoDia {
   versao: number | null;
   /** Os modos dos turnos do dia (vazio sem turno no dia). */
   modos: ModoAgenda[];
-  /** Os totais da linha do dia (schedule_days): capacity, blocked, offered; ocupadas e restantes contadas agora. */
+  /**
+   * Os totais da linha do dia (schedule_days): capacity, blocked, offered; `ocupadas` (os que ocupam vaga, sem os
+   * encaixes) e `restantes` (oferecidas − ocupadas, nunca abaixo de 0: o excesso são agendados num fechamento ou fora da
+   * grade, que aparecem nos afetados) contadas agora.
+   */
   capacidade: number;
   bloqueadas: number;
   oferecidas: number;
@@ -352,6 +356,10 @@ export interface FiltroVagasLivres {
   limite?: number;
 }
 
+/**
+ * Uma vaga livre. Na ordem de chegada, uma por turno e dia: a menor ficha livre, a que a marcação leva (listar as fichas
+ * uma a uma só repetiria o mesmo turno). Para a pessoa, o horário é `horarioParaPaciente` ("07:00, ficha 5").
+ */
 export interface VagaLivre {
   agenda: AgendaRef & { profissional: ProfissionalRef; cbo: string };
   data: string;
@@ -794,6 +802,10 @@ export interface Aviso {
   agendamentoId: string;
   paciente: { id: string; nome: string };
   telefones: string[];
+  /**
+   * O texto pronto: a data e a hora de antes e de depois (ou o cancelamento), a unidade e o motivo; sem o
+   * profissional, a especialidade nem o tipo de vaga (o telefone de recado pode ser de outra pessoa).
+   */
   mensagem: string;
 }
 
@@ -872,12 +884,20 @@ export interface NovoItemListaEspera {
   motivo?: string | null;
 }
 
-/** GET /agenda/absenteismo?de=&ate=: por agenda, no período (datas civis). */
+/**
+ * GET /agenda/absenteismo?de=&ate=: por agenda, no período (datas civis de `appointments.date`, `de` e `ate`
+ * inclusivos; o de /scheduling usava instantes em UTC com o `ate` exclusivo).
+ */
 export interface LinhaAbsenteismo {
   agenda: AgendaRef;
+  /** Agendamentos do período, sem os cancelados e os remarcados (com os encaixes). */
   total: number;
+  /** FALTOU. */
   faltas: number;
+  /** ATENDIDO: a chegada registrada (o atendimento realizado é da entrega 3). */
   atendidos: number;
+  /** AGENDADO ou CONFIRMADO de um dia que já passou: a falta não foi lançada (a baixa de faltas resolve). */
+  semBaixa: number;
 }
 
 // ─── Marcação regulada (etapa AGENDAMENTOS, no módulo da regulação) ──────────
@@ -994,7 +1014,16 @@ export const ROTAS_AGENDA: readonly RotaAgenda[] = [
   rota('AGENDAMENTOS', 'POST', '/agenda/lista-espera/:id/desistir', ['agenda.marcar'], null, 'ItemListaEspera', 200, 'Tira da lista de espera'),
   rota('AGENDAMENTOS', 'GET', '/agenda/absenteismo', ['agenda.ler'], '{ de: string; ate: string }', 'LinhaAbsenteismo[]', 200, 'Absenteísmo por agenda'),
   rota('AGENDAMENTOS', 'GET', '/regulacao/solicitacoes/:id/agendas', ['regulacao.regular', 'agenda.marcar'], null, 'AgendasDaSolicitacao', 200, 'Agendas da executante com os próximos horários (regulação)'),
-  rota('AGENDAMENTOS', 'GET', '/regulacao/solicitacoes/:id/vagas', ['regulacao.regular', 'agenda.marcar'], '{ agendaId: string; data?: string }', 'VagasDaSolicitacao', 200, 'Vagas de um dia da executante, sem os marcados (regulação)'),
+  rota(
+    'AGENDAMENTOS',
+    'GET',
+    '/regulacao/solicitacoes/:id/vagas',
+    ['regulacao.regular', 'agenda.marcar'],
+    '{ agendaId: string; data?: string }',
+    'VagasDaSolicitacao',
+    200,
+    'Vagas de um dia da executante, sem os marcados (regulação)',
+  ),
 ];
 
 /** Erros próprios da agenda (além de VALIDACAO 400, NAO_ENCONTRADO 404, PROIBIDO 403 e OPERACAO_SIMULTANEA 409). */

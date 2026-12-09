@@ -597,6 +597,77 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
       expect((await db.query(`SELECT count(*)::int AS n FROM schedule_versions WHERE schedule_id = $1`, [S4])).rows[0].n).toBe(2);
       expect((await db.query(`SELECT count(*)::int AS n FROM appointments WHERE schedule_id = $1`, [S4])).rows[0].n).toBe(1);
     });
+
+    it('marcação e óbito ao mesmo tempo: sem a trava da pessoa fica o agendamento de quem morreu; com FOR SHARE, um vê o outro', async () => {
+      const data = '2027-01-13';
+      await db.query(`INSERT INTO schedule_days (id, schedule_id, date, version_id, capacity, blocked, offered) VALUES ($1, $2, $3, $4, 6, 0, 6)`, [id(), S3, data, V3]);
+      const [semTrava, marcaAntes, obitoAntes] = [id(), id(), id()];
+      for (const [i, p] of [semTrava, marcaAntes, obitoAntes].entries())
+        await db.query(`INSERT INTO patients (id, name, name_key, birth_date, sex, updated_at) VALUES ($1, $2, $3, '1950-03-03', 'F', now())`, [p, `Paciente Obito ${i}`, `PACIENTE OBITO ${i}`]);
+      const [c1, c2] = await Promise.all([novoCliente(), novoCliente()]);
+      // A marcação não pode esperar onde o desenho diz que não espera: com o lock_timeout, a espera vira erro.
+      await c1!.query(`SET lock_timeout = '2s'`);
+      const registrarObito = (c: Client, paciente: string) => c.query(`UPDATE patients SET deceased_at = '2027-01-05' WHERE id = $1 AND deceased_at IS NULL AND merged_into_id IS NULL`, [paciente]);
+      // Como o registro do óbito faz depois do UPDATE da pessoa: lê os agendamentos e cancela, conferindo a situação.
+      const cancelarPorObito = async (c: Client, paciente: string) => {
+        const { rows } = await c.query(`SELECT id FROM appointments WHERE patient_id = $1 AND status IN ('AGENDADO', 'CONFIRMADO') AND date >= '2027-01-05'`, [paciente]);
+        if (!rows.length) return 0;
+        const r = await c.query(
+          `UPDATE appointments SET status = 'CANCELADO', cancelled_at = now(), cancel_reason = 'Óbito registrado no cadastro', cancel_channel = 'SISTEMA', cancelled_by = $2
+           WHERE id = ANY($1::uuid[]) AND status IN ('AGENDADO', 'CONFIRMADO')`,
+          [rows.map((x) => x.id as string), R1],
+        );
+        return r.rowCount ?? 0;
+      };
+      const inserir = (c: Client, paciente: string, hora: string) =>
+        c.query(
+          `INSERT INTO appointments (id, schedule_id, unit_id, patient_id, professional_id, starts_at, ends_at, kind, status, created_by, date, seat, requesting_unit_id, channel)
+           VALUES ($1, $2, $3, $4, $5, $6::timestamp, $6::timestamp + interval '20 minutes', 'PRIMEIRA_CONSULTA', 'AGENDADO', $7, $8, 1, $3, 'RECEPCAO')`,
+          [id(), S3, U1, paciente, P1, `${data} ${hora}`, R1, data],
+        );
+      const travarDia = (c: Client) => c.query(`SELECT id FROM schedule_days WHERE schedule_id = $1 AND date = $2 FOR UPDATE`, [S3, data]);
+      const situacoes = async (paciente: string) => (await db.query(`SELECT status::text AS s FROM appointments WHERE patient_id = $1`, [paciente])).rows.map((r) => r.s as string);
+
+      // 1. Sem a trava da pessoa: a marcação conferiu a pessoa (viva) e grava enquanto o óbito não terminou. A chave
+      //    estrangeira só pede FOR KEY SHARE, que o UPDATE do óbito não segura: não espera, e o óbito não vê o
+      //    agendamento ainda não gravado. Fica um agendamento ativo de quem morreu.
+      await c2!.query('BEGIN');
+      expect((await registrarObito(c2!, semTrava)).rowCount).toBe(1);
+      await c1!.query('BEGIN');
+      expect((await c1!.query(`SELECT deceased_at FROM patients WHERE id = $1`, [semTrava])).rows[0].deceased_at).toBeNull();
+      await travarDia(c1!);
+      await inserir(c1!, semTrava, '10:00');
+      expect(await cancelarPorObito(c2!, semTrava)).toBe(0);
+      await c2!.query('COMMIT');
+      await c1!.query('COMMIT');
+      expect(await situacoes(semTrava)).toEqual(['AGENDADO']);
+
+      // 2. Com a trava, a marcação primeiro: o óbito espera a marcação terminar e então a vê e cancela.
+      await c1!.query('BEGIN');
+      expect((await c1!.query(`SELECT deceased_at, merged_into_id FROM patients WHERE id = $1 FOR SHARE`, [marcaAntes])).rows[0]).toEqual({ deceased_at: null, merged_into_id: null });
+      await c2!.query('BEGIN');
+      const obito = registrarObito(c2!, marcaAntes);
+      await esperarTravados(1);
+      await travarDia(c1!);
+      await inserir(c1!, marcaAntes, '10:20');
+      await c1!.query('COMMIT');
+      expect((await obito).rowCount).toBe(1);
+      expect(await cancelarPorObito(c2!, marcaAntes)).toBe(1);
+      await c2!.query('COMMIT');
+      expect(await situacoes(marcaAntes)).toEqual(['CANCELADO']);
+
+      // 3. Com a trava, o óbito primeiro: a marcação espera o óbito terminar, relê a pessoa e recusa (PACIENTE_FALECIDO).
+      await c2!.query('BEGIN');
+      expect((await registrarObito(c2!, obitoAntes)).rowCount).toBe(1);
+      await c1!.query('BEGIN');
+      const pessoa = c1!.query(`SELECT deceased_at, merged_into_id FROM patients WHERE id = $1 FOR SHARE`, [obitoAntes]);
+      await esperarTravados(1);
+      expect(await cancelarPorObito(c2!, obitoAntes)).toBe(0);
+      await c2!.query('COMMIT');
+      expect((await pessoa).rows[0].deceased_at).not.toBeNull();
+      await c1!.query('ROLLBACK');
+      expect(await situacoes(obitoAntes)).toEqual([]);
+    });
   });
 
   it('converte as datas no fuso da instituição que o executor passa (omni.fuso)', async () => {

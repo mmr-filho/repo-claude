@@ -503,13 +503,42 @@ export interface DiaGerado {
   oferecidas: number;
   /** O fechamento que pega o dia todo (feriado, ausência de dia inteiro...): o motivo do dia fechado. */
   fechadoPor: Fechamento | null;
+  /** Os fechamentos do dia, como vieram: o encaixe confere o instante contra eles (a ficha não cobre o turno todo). */
+  fechamentos: Fechamento[];
+}
+
+/**
+ * Na ordem de chegada, a ficha não tem hora (a posição de 1 minuto é só a ordem) e o turno inteiro atende as fichas:
+ * o fechamento que pega parte do turno fecha as últimas fichas, na proporção dos minutos fechados do turno (arredondada
+ * para cima), e o que pega o turno inteiro fecha todas. O motivo é o do fechamento que mais pega o turno. Assim o
+ * médico que sai às 9h de um turno das 7h às 11h fecha metade das fichas (as últimas, as dos que marcaram por último),
+ * e o atraso de meia hora não fecha o turno todo.
+ */
+function fichasFechadas(inicioTurno: Date, fimDoTurno: Date, quantas: number, fechamentos: readonly Fechamento[]): { quantas: number; fechamento: Fechamento | null } {
+  const trechos = fechamentos
+    .map((f) => ({ f, ini: Math.max(f.inicio.getTime(), inicioTurno.getTime()), fim: Math.min(f.fim.getTime(), fimDoTurno.getTime()) }))
+    .filter((x) => x.fim > x.ini)
+    .sort((a, b) => a.ini - b.ini);
+  if (!trechos.length) return { quantas: 0, fechamento: null };
+  // Os minutos fechados do turno, sem contar duas vezes o que dois fechamentos cobrem juntos.
+  let fechado = 0;
+  let ate = -Infinity;
+  for (const x of trechos) {
+    const ini = Math.max(x.ini, ate);
+    if (x.fim > ini) fechado += x.fim - ini;
+    ate = Math.max(ate, x.fim);
+  }
+  const total = fimDoTurno.getTime() - inicioTurno.getTime();
+  const maior = trechos.reduce((m, x) => (x.fim - x.ini > m.fim - m.ini ? x : m));
+  return { quantas: fechado >= total ? quantas : Math.min(quantas, Math.ceil((quantas * fechado) / total)), fechamento: maior.f };
 }
 
 /**
  * Gera as vagas de um dia a partir da versão em vigor, no fuso da instituição. Hora marcada: horários de `duracaoMin`
- * do início ao fim do turno (o que sobra no fim não vira horário), cada um com `vagasPorHorario` posições. Ordem de
- * chegada: `fichas` posições de 1 minuto a partir do início do turno (07:00, 07:01, ...; como no legado), cada uma com
- * o número da ficha. A vaga que encosta num fechamento fica fechada (conta em `bloqueadas`).
+ * do início ao fim do turno (o que sobra no fim não vira horário), cada um com `vagasPorHorario` posições; o horário
+ * que encosta num fechamento fica fechado. Ordem de chegada: `fichas` posições de 1 minuto a partir do início do turno
+ * (07:00, 07:01, ...; como no legado), cada uma com o número da ficha; o fechamento fecha as últimas fichas, na
+ * proporção do turno que ele pega (`fichasFechadas`). As fechadas contam em `bloqueadas`.
  */
 export function gerarDia(args: { data: string; fuso: string; versoes: readonly VersaoDaGrade[]; fechamentos: readonly Fechamento[] }): DiaGerado {
   const diaSemana = diaDaSemana(args.data);
@@ -526,10 +555,11 @@ export function gerarDia(args: { data: string; fuso: string; versoes: readonly V
       const passo = t.fichas != null ? 1 : (t.duracaoMin ?? 0);
       if (passo <= 0) return;
       const quantas = t.fichas != null ? Math.min(t.fichas, fim - ini) : Math.floor((fim - ini) / passo);
+      const fechadasDoTurno = t.fichas != null ? fichasFechadas(inicioTurno, fimDoTurno, quantas, args.fechamentos) : null;
       for (let n = 0; n < quantas; n++) {
         const inicio = new Date(inicioTurno.getTime() + n * passo * 60_000);
         const fimVaga = new Date(inicio.getTime() + passo * 60_000);
-        const fechamento = args.fechamentos.find((f) => f.inicio < fimVaga && f.fim > inicio) ?? null;
+        const fechamento = fechadasDoTurno ? (n >= quantas - fechadasDoTurno.quantas ? fechadasDoTurno.fechamento : null) : (args.fechamentos.find((f) => f.inicio < fimVaga && f.fim > inicio) ?? null);
         vagas.push({ turno, turnoId: t.id ?? null, inicio, fim: fimVaga, capacidade: t.fichas != null ? 1 : t.vagasPorHorario, ficha: t.fichas != null ? n + 1 : null, fimDoTurno, fechamento });
       }
     });
@@ -539,13 +569,25 @@ export function gerarDia(args: { data: string; fuso: string; versoes: readonly V
   const bloqueadas = vagas.reduce((s, v) => s + (v.fechamento ? v.capacidade : 0), 0);
   const { inicio, fim } = limitesDoDia(args.data, args.fuso);
   const fechadoPor = args.fechamentos.find((f) => f.inicio <= inicio && f.fim >= fim) ?? (vagas.length > 0 && vagas.every((v) => v.fechamento) ? vagas[0]!.fechamento : null) ?? null;
-  return { data: args.data, diaSemana, versao, vagas, capacidade, bloqueadas, oferecidas: capacidade - bloqueadas, fechadoPor };
+  return { data: args.data, diaSemana, versao, vagas, capacidade, bloqueadas, oferecidas: capacidade - bloqueadas, fechadoPor, fechamentos: [...args.fechamentos] };
 }
 
 /** Rótulo da vaga para a tela e o comprovante: "07:20" ou "Ficha 5". */
 export function rotuloDaVaga(v: { inicio: Date; ficha: number | null }, fuso: string): string {
   if (v.ficha != null) return `Ficha ${v.ficha}`;
   return new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(v.inicio);
+}
+
+/**
+ * O horário como a pessoa lê (a confirmação e as respostas do WhatsApp, o aplicativo, o aviso do lote e o comprovante):
+ * na hora marcada, a hora ("07:20"); na ordem de chegada, o começo do turno e a ficha ("07:00, ficha 5"), porque a
+ * posição de 1 minuto da ficha (07:04) não é a hora de chegar. O começo do turno vem da própria ficha (a ficha n fica
+ * n − 1 minutos depois dele).
+ */
+export function horarioParaPaciente(v: { inicio: Date; ficha: number | null }, fuso: string): string {
+  const hora = (d: Date) => new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+  if (v.ficha == null) return hora(v.inicio);
+  return `${hora(new Date(v.inicio.getTime() - (v.ficha - 1) * 60_000))}, ficha ${v.ficha}`;
 }
 
 // ─── Ocupação, cotas e marcação ───────────────────────────────────────────────
@@ -757,7 +799,8 @@ function conferirNaVaga(c: DiaContado, vaga: VagaComOcupacao, tipo: string, soli
 
 /**
  * Confere se o paciente pode ser marcado na vaga que começa em `inicio` com o tipo e a unidade solicitante, e qual
- * posição ele ocupa (a menor livre). A API chama com a linha do dia travada (SELECT ... FOR UPDATE em schedule_days) e
+ * posição ele ocupa (a menor livre; na ordem de chegada, a menor ficha livre do turno, que pode não ser a pedida: a API
+ * grava o início da vaga devolvida). A API chama com a linha do dia travada (SELECT ... FOR UPDATE em schedule_days) e
  * os agendamentos do dia lidos depois da trava; o índice único appointments_vaga_ocupada segura o resto. Na remarcação,
  * `ignorar` é o agendamento que sai (não conta como horário do paciente no dia nem como vaga ocupada).
  */
@@ -780,6 +823,13 @@ export function conferirMarcacao(args: {
   );
   const vaga = c.vagas.find((v) => v.inicio.getTime() === args.inicio.getTime());
   if (!vaga) return recusa('FORA_DA_GRADE');
+  if (vaga.ficha !== null) {
+    // Ordem de chegada: a ficha é a ordem, não a hora. A pedida só diz o turno, e o paciente leva a menor ficha livre e
+    // aberta dele (duas marcações simultâneas no mesmo turno levam fichas seguidas, sem 409); sem ficha livre, a
+    // recusa é a da pedida (lotada, fechada ou passada).
+    const livre = c.vagas.filter((v) => v.turno === vaga.turno && v.ficha !== null && v.situacao === 'LIVRE').sort((a, b) => a.ficha! - b.ficha!)[0];
+    return conferirNaVaga(c, livre ?? vaga, args.tipo, args.solicitanteId, args.pacienteId);
+  }
   return conferirNaVaga(c, vaga, args.tipo, args.solicitanteId, args.pacienteId);
 }
 
@@ -812,10 +862,9 @@ export function conferirEncaixe(args: {
   if (turno === null) return falha('ENCAIXE_FORA_DO_TURNO');
   const t = args.dia.versao!.turnos[turno]!;
   if (instanteLocal(args.dia.data, t.fim, args.fuso) <= args.agora) return falha('ENCAIXE_PASSADO');
-  const fechado =
-    args.dia.vagas.some((v) => v.turno === turno && v.fechamento && v.inicio <= args.inicio && v.fim > args.inicio) ||
-    (args.dia.fechadoPor !== null && args.dia.fechadoPor.inicio <= args.inicio && args.dia.fechadoPor.fim > args.inicio);
-  if (fechado) return falha('ENCAIXE_FECHADO');
+  // Contra os fechamentos do dia, e não contra as vagas: as fichas ocupam só os primeiros minutos do turno, e o
+  // horário fechado da hora marcada pode ir além do bloqueio.
+  if (args.dia.fechamentos.some((f) => f.inicio <= args.inicio && f.fim > args.inicio)) return falha('ENCAIXE_FECHADO');
   if (args.agendamentos.some((a) => a.pacienteId === args.pacienteId && SITUACOES_ATIVAS.includes(a.situacao))) return falha('PACIENTE_JA_MARCADO_NO_DIA');
   const encaixes = args.agendamentos.filter((a) => a.encaixe && SITUACOES_QUE_OCUPAM.includes(a.situacao)).length;
   if (args.limitePorDia !== null && encaixes >= args.limitePorDia) return falha('LIMITE_DE_ENCAIXES');
@@ -872,7 +921,8 @@ export function afetadosDoDia(dia: DiaGerado, agendamentos: readonly Agendamento
       continue;
     }
     if (a.encaixe) {
-      const fech = dia.fechadoPor ?? dia.vagas.find((v) => v.fechamento && v.inicio <= a.inicio && v.fim > a.inicio)?.fechamento ?? null;
+      // O encaixe, pelos fechamentos do dia (como conferirEncaixe), e não pelas vagas.
+      const fech = dia.fechadoPor ?? dia.fechamentos.find((f) => f.inicio <= a.inicio && f.fim > a.inicio) ?? null;
       if (fech) out.push({ id: a.id, motivo: fech.motivo, descricao: fech.descricao });
       else if (turnoDoInstante(dia, a.inicio, fuso) === null) out.push({ id: a.id, motivo: 'FORA_DA_GRADE', descricao: MOTIVOS_AFETADO.FORA_DA_GRADE });
       continue;

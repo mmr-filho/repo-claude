@@ -17,6 +17,7 @@ import {
   feriadosNacionais,
   feriadosNoDia,
   gerarDia,
+  horarioParaPaciente,
   instanteLocal,
   isCnesProvisorio,
   limitesDoDia,
@@ -266,6 +267,7 @@ describe('agenda: vagas do dia', () => {
     expect(dia.vagas[11]!.inicio).toEqual(at(QUARTA, '10:40'));
     expect([dia.capacidade, dia.bloqueadas, dia.oferecidas, dia.fechadoPor]).toEqual([24, 0, 24, null]);
     expect(rotuloDaVaga(dia.vagas[1]!, FUSO)).toBe('07:20');
+    expect(horarioParaPaciente(dia.vagas[1]!, FUSO)).toBe('07:20');
   });
 
   it('gera as fichas da ordem de chegada (posições de 1 minuto, como no legado)', () => {
@@ -276,6 +278,10 @@ describe('agenda: vagas do dia', () => {
     expect(dia.vagas[29]).toMatchObject({ inicio: at(QUARTA, '07:29'), ficha: 30 });
     expect(dia.vagas[30]).toMatchObject({ inicio: at(QUARTA, '13:00'), ficha: 1 });
     expect(rotuloDaVaga(dia.vagas[4]!, FUSO)).toBe('Ficha 5');
+    // Para a pessoa, a hora de chegar é o começo do turno, não a posição de 1 minuto (07:04).
+    expect(horarioParaPaciente(dia.vagas[4]!, FUSO)).toBe('07:00, ficha 5');
+    expect(horarioParaPaciente(dia.vagas[31]!, FUSO)).toBe('13:00, ficha 2');
+    expect(horarioParaPaciente({ inicio: instanteLocal(QUARTA, '07:29', 'America/Araguaina'), ficha: 30 }, 'America/Araguaina')).toBe('07:00, ficha 30');
   });
 
   it('junta hora marcada e fichas na mesma agenda (um modo por turno)', () => {
@@ -311,6 +317,31 @@ describe('agenda: vagas do dia', () => {
     const feriado: Fechamento = { inicio, fim, motivo: 'FERIADO', descricao: 'Feriado municipal' };
     const fechado = diaDe(versao([manha()]), QUARTA, [feriado]);
     expect([fechado.bloqueadas, fechado.oferecidas, fechado.fechadoPor?.descricao]).toEqual([12, 0, 'Feriado municipal']);
+  });
+
+  it('na ordem de chegada, o fechamento de parte do turno fecha as últimas fichas, na proporção do turno', () => {
+    // Turno das 7h às 11h (240 minutos) com 20 fichas, que ocupam as posições das 07:00 às 07:19.
+    const v = versao([fichas(3, '07:00', '11:00', 20)]);
+    const fech = (de: string, ate: string, descricao = 'Bloqueio: x'): Fechamento => ({ inicio: at(QUARTA, de), fim: at(QUARTA, ate), motivo: 'BLOQUEIO', descricao });
+    const fechadas = (dia: ReturnType<typeof diaDe>) => dia.vagas.filter((x) => x.fechamento).map((x) => x.ficha);
+    // O médico sai às 9h: metade do turno, as 10 últimas fichas (antes, nenhuma: o bloqueio não encostava nas posições).
+    const saiAs9 = diaDe(v, QUARTA, [fech('09:00', '11:00')]);
+    expect(fechadas(saiAs9)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect([saiAs9.capacidade, saiAs9.bloqueadas, saiAs9.oferecidas, saiAs9.fechadoPor]).toEqual([20, 10, 10, null]);
+    // Atraso de meia hora: 2,5 fichas, arredondado para cima (antes, as 20: todas as posições caíam no bloqueio).
+    expect(fechadas(diaDe(v, QUARTA, [fech('07:00', '07:30')]))).toEqual([18, 19, 20]);
+    // Dois fechamentos que se cruzam contam a união (das 8h às 10h, não 60 + 90 minutos): 10 fichas; o motivo é o do
+    // que mais pega o turno.
+    const dois = diaDe(v, QUARTA, [fech('08:00', '09:00', 'Bloqueio: a'), fech('08:30', '10:00', 'Bloqueio: b')]);
+    expect([dois.bloqueadas, dois.vagas[19]!.fechamento?.descricao]).toEqual([10, 'Bloqueio: b']);
+    expect(diaDe(v, QUARTA, [fech('08:00', '09:00'), fech('08:30', '09:30')]).bloqueadas).toBe(8);
+    expect(fechadas(diaDe(v, QUARTA, [fech('11:00', '12:00')]))).toEqual([]);
+    const { inicio, fim } = limitesDoDia(QUARTA, FUSO);
+    const feriado = diaDe(v, QUARTA, [{ inicio, fim, motivo: 'FERIADO', descricao: 'Feriado municipal' }]);
+    expect([feriado.bloqueadas, feriado.fechadoPor?.descricao]).toEqual([20, 'Feriado municipal']);
+    // Os afetados são os das últimas fichas (os que marcaram por último).
+    const marcados = [agendamento(at(QUARTA, '07:02'), { ficha: 3 }), agendamento(at(QUARTA, '07:15'), { ficha: 16 })];
+    expect(afetadosDoDia(saiAs9, marcados, FUSO).map((x) => [x.id, x.motivo])).toEqual([[marcados[1]!.id, 'BLOQUEIO']]);
   });
 
   it('junta os fechamentos do dia: feriado, ponto facultativo, ausência, bloqueio, profissional inativo e agenda encerrada', () => {
@@ -421,6 +452,31 @@ describe('agenda: ocupação, cotas e marcação', () => {
     expect(r.ok && r.posicao).toBe(2);
   });
 
+  it('na ordem de chegada, leva a menor ficha livre do turno, não a pedida (sem 409 entre marcações simultâneas)', () => {
+    const v = versao([fichas(3, '07:00', '11:00', 5)]);
+    const ficha = (n: number) => at(QUARTA, `07:0${n - 1}`);
+    const marcadas = [agendamento(ficha(1), { ficha: 1 }), agendamento(ficha(2), { ficha: 2 })];
+    const base = { dia: diaDe(v), tipo: 'RETORNO', solicitanteId: 'U1', pacienteId: 'pN', agora: at(QUARTA, '08:00'), fuso: FUSO };
+    const pedir = (inicio: Date, agendamentos: AgendamentoDoDia[], extra: Partial<typeof base> = {}) => conferirMarcacao({ ...base, agendamentos, inicio, ...extra });
+    // Pediu a ficha 5 ou a 1 (ocupada): leva a 3, a menor livre, com o início dela.
+    for (const pedida of [ficha(5), ficha(1)]) {
+      const r = pedir(pedida, marcadas);
+      expect(r.ok && [r.ficha, r.posicao, r.vaga.inicio]).toEqual([3, 1, ficha(3)]);
+    }
+    // A segunda das duas marcações simultâneas na ficha 1 relê o dia depois da trava e leva a 4.
+    const segunda = pedir(ficha(1), [...marcadas, agendamento(ficha(3), { ficha: 3 })]);
+    expect(segunda.ok && segunda.ficha).toBe(4);
+    expect(primeiraVagaLivre({ ...base, agendamentos: marcadas })?.vaga.ficha).toBe(3);
+    // Turno lotado: a recusa é a da pedida.
+    const lotado = [1, 2, 3, 4, 5].map((n) => agendamento(ficha(n), { ficha: n }));
+    const r = pedir(ficha(2), lotado);
+    expect(r.ok ? 'OK' : r.recusa).toBe('VAGA_OCUPADA');
+    // As últimas fichas fechadas (o médico sai às 9h) não são dadas: fichas 1 e 2 ocupadas, 3 a 5 fechadas.
+    const saiAs9: Fechamento = { inicio: at(QUARTA, '09:00'), fim: at(QUARTA, '11:00'), motivo: 'BLOQUEIO', descricao: 'Bloqueio: reunião' };
+    const parcial = pedir(ficha(1), marcadas, { dia: diaDe(v, QUARTA, [saiAs9]) });
+    expect(parcial.ok ? 'OK' : parcial.recusa).toBe('VAGA_OCUPADA');
+  });
+
   it('reserva vagas para a unidade solicitante: as outras disputam só as abertas', () => {
     // Turno de 4 vagas: 2 reservadas para U2, 2 abertas.
     const v = versao([turno(3, '07:00', '08:20', { reservas: [{ unidadeId: 'U2', vagas: 2 }] })]);
@@ -485,6 +541,13 @@ describe('agenda: ocupação, cotas e marcação', () => {
     expect(r({ inicio: at(QUARTA, '07:10'), pacienteId: 'pJ' })).toBe('PACIENTE_JA_MARCADO_NO_DIA');
     expect(r({ inicio: at(QUARTA, '07:10'), limitePorDia: 1 })).toBe('LIMITE_DE_ENCAIXES');
     expect(r({ inicio: at(QUARTA, '07:10'), limitePorDia: null })).toBe('OK');
+    // O horário das 10:40 fica fechado pelo bloqueio das 10h às 11h, mas o bloqueio de 10:10 a 10:30 deixa 10:35 aberto.
+    const curto: Fechamento = { inicio: at(QUARTA, '10:10'), fim: at(QUARTA, '10:30'), motivo: 'BLOQUEIO', descricao: 'Bloqueio: y' };
+    expect(r({ inicio: at(QUARTA, '10:35'), dia: diaDe(versao([manha()]), QUARTA, [curto]) })).toBe('OK');
+    // No turno de fichas, as fichas ocupam só o começo do turno: o bloqueio das 9h vale para o encaixe das 9h30.
+    const turnoDeFichas = diaDe(versao([fichas(3, '07:00', '11:00', 20)]), QUARTA, [{ ...bloqueio, inicio: at(QUARTA, '09:00') }]);
+    expect(r({ inicio: at(QUARTA, '09:30'), dia: turnoDeFichas })).toBe('ENCAIXE_FECHADO');
+    expect(r({ inicio: at(QUARTA, '08:30'), dia: turnoDeFichas })).toBe('OK');
   });
 
   it('acha a primeira vaga livre a partir de um horário', () => {
@@ -527,6 +590,10 @@ describe('agenda: afetados e prévia', () => {
       ['FERIADO', 'Aniversário da cidade'],
     ]);
     expect(afetadosDoDia(diaDe(versao([manha()], { vigenciaAte: '2026-12-01' })), [a0720], FUSO)[0]!.motivo).toBe('FORA_DA_VIGENCIA');
+    // O encaixe das 9h30 num turno de fichas com o bloqueio das 9h às 11h é afetado (as fichas só ocupam o começo do turno).
+    const saiAs9: Fechamento = { inicio: at(QUARTA, '09:00'), fim: at(QUARTA, '11:00'), motivo: 'BLOQUEIO', descricao: 'Bloqueio: reunião' };
+    const encaixeNaFicha = agendamento(at(QUARTA, '09:30'), { encaixe: true, posicao: null });
+    expect(afetadosDoDia(diaDe(versao([fichas(3, '07:00', '11:00', 20)]), QUARTA, [saiAs9]), [encaixeNaFicha], FUSO).map((a) => a.motivo)).toEqual(['BLOQUEIO']);
   });
 
   it('mostra a prévia do período com os feriados de cada dia', () => {

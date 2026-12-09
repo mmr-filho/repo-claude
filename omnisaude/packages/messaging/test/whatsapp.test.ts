@@ -45,6 +45,17 @@ describe('mensagens', () => {
     expect(t.bodyParams[2]).toMatch(/^quinta-feira, 12\/03$/);
     expect(t.bodyParams[3]).toBe('14:30');
     expect(t.buttons?.map((b) => b.payload)).toEqual(['APPT:CONFIRM:apt_123', 'APPT:CANCEL:apt_123', 'APPT:RESCHEDULE:apt_123']);
+    // Na ordem de chegada, a hora de chegar é o começo do turno, com a ficha (a posição de 1 minuto, 14:34, não serve).
+    const ficha = buildAppointmentConfirmationTemplate({
+      appointmentId: 'apt_124',
+      patientName: 'MARIA DA SILVA',
+      service: 'Clínica Médica',
+      unitName: 'UBS Centro',
+      startsAt: new Date('2026-03-12T17:34:00Z'),
+      horario: '14:30, ficha 5',
+      timeZone: 'America/Sao_Paulo',
+    });
+    expect(ficha.bodyParams[3]).toBe('14:30, ficha 5');
   });
 
   it('descreve doses de outro dia no lembrete', () => {
@@ -122,9 +133,7 @@ describe('cliente da Cloud API', () => {
   it('recusa botões inválidos', async () => {
     const client = new WhatsAppCloudClient({ phoneNumberId: '1', accessToken: 't' });
     await expect(client.sendInteractiveButtons('5511999998888', { body: 'x', buttons: [] })).rejects.toThrow();
-    await expect(
-      client.sendInteractiveButtons('5511999998888', { body: 'x', buttons: [{ id: '1', title: 'um título longo demais aqui' }] }),
-    ).rejects.toThrow(/20 caracteres/);
+    await expect(client.sendInteractiveButtons('5511999998888', { body: 'x', buttons: [{ id: '1', title: 'um título longo demais aqui' }] })).rejects.toThrow(/20 caracteres/);
   });
 });
 

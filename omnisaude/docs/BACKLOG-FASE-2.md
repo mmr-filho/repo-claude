@@ -40,6 +40,10 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   Meta); hoje a tela dá os telefones e o texto pronto.
 - Numeração automática do prontuário pela unidade; hoje o número vem só da importação do legado.
 - Transformar a unidade externa (só solicitante) em unidade da rede, com lotação e agenda.
+- Exceção ao feriado: abrir uma agenda num feriado (mutirão, plantão); hoje o feriado nacional e o cadastrado sempre
+  fecham.
+- Rever com a instituição o que a confirmação do WhatsApp diz da consulta: hoje leva o nome da agenda (a especialidade
+  e o profissional), e o celular pode ser de outra pessoa da família; o aviso do lote já vai sem eles.
 
 ## Fora do escopo da Fase 1, apontado no inventário
 
