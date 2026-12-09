@@ -928,16 +928,16 @@ model Schedule {
   @@map("schedules")
 }
 
-/// Versão da grade, com vigência de validFrom até validTo (nulo = sem fim) e o modo (HORA_MARCADA ou ORDEM_CHEGADA).
-/// A nova versão começa de hoje em diante: a anterior termina na véspera e as que começariam depois são descartadas
-/// (discardedAt). As não descartadas de uma agenda não se sobrepõem (gatilho schedule_versions_sem_sobreposicao, 23P01).
+/// Versão da grade, com vigência de validFrom até validTo (nulo = sem fim); o modo (hora marcada ou fichas) é de cada
+/// turno. A nova versão começa de hoje em diante: a anterior termina na véspera e as que começariam depois são
+/// descartadas (discardedAt). As não descartadas de uma agenda não se sobrepõem (gatilho
+/// schedule_versions_sem_sobreposicao, 23P01, que trava a agenda antes de conferir).
 model ScheduleVersion {
   id          String    @id @default(uuid(7)) @db.Uuid
   scheduleId  String    @map("schedule_id") @db.Uuid
   number      Int
   validFrom   DateTime  @map("valid_from") @db.Date
   validTo     DateTime? @map("valid_to") @db.Date
-  mode        String    @db.VarChar(15)
   reason      String?
   createdBy   String?   @map("created_by") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at")
@@ -954,9 +954,9 @@ model ScheduleVersion {
   @@map("schedule_versions")
 }
 
-/// Turno de um dia da semana numa versão da grade. Hora marcada: duração do horário (slotMinutes) e vagas por horário
-/// (capacity). Ordem de chegada: fichas (tickets), uma posição de 1 minuto cada a partir do início. CHECK
-/// schedule_rules_modo/_vagas/_duracao/_dia/_horario. endTime aceita "24:00".
+/// Turno de um dia da semana numa versão da grade, com o seu modo (a agenda pode misturar). Hora marcada: duração do
+/// horário (slotMinutes) e vagas por horário (capacity). Ordem de chegada: fichas (tickets), uma posição de 1 minuto
+/// cada a partir do início. CHECK schedule_rules_modo/_vagas/_duracao/_dia/_horario. endTime aceita "24:00".
 model ScheduleRule {
   id          String  @id @default(uuid(7)) @db.Uuid
   scheduleId  String  @map("schedule_id") @db.Uuid

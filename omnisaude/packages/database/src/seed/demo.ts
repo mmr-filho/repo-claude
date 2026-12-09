@@ -998,14 +998,11 @@ interface AgendaDemo {
   versao: VersaoDaGrade & { id: string };
 }
 
-/** Agenda da demonstração: a versão 1 da grade (hora marcada, sem fim) com os turnos e as cotas por tipo de vaga. */
-async function agendaDemo(
-  db: TenantClient,
-  a: { unitId: string; professionalId: string; name: string; cbo: string; createdBy: string; validFrom: string; turnos: TurnoDemo[] },
-): Promise<AgendaDemo> {
+/** Agenda da demonstração: a versão 1 da grade (sem fim) com os turnos de hora marcada e as cotas por tipo de vaga. */
+async function agendaDemo(db: TenantClient, a: { unitId: string; professionalId: string; name: string; cbo: string; createdBy: string; validFrom: string; turnos: TurnoDemo[] }): Promise<AgendaDemo> {
   const schedule = await db.schedule.create({ data: { unitId: a.unitId, professionalId: a.professionalId, name: a.name, cbo: a.cbo, createdBy: a.createdBy } });
   const version = await db.scheduleVersion.create({
-    data: { scheduleId: schedule.id, number: 1, validFrom: new Date(`${a.validFrom}T00:00:00Z`), mode: 'HORA_MARCADA', reason: 'Grade da demonstração', createdBy: a.createdBy },
+    data: { scheduleId: schedule.id, number: 1, validFrom: new Date(`${a.validFrom}T00:00:00Z`), reason: 'Grade da demonstração', createdBy: a.createdBy },
   });
   const turnos: TurnoDaGrade[] = [];
   for (const t of a.turnos) {
@@ -1025,9 +1022,9 @@ async function agendaDemo(
         quotas: { create: cotas.map((c) => ({ slotType: c.tipo, quota: c.cota })) },
       },
     });
-    turnos.push({ id: rule.id, diaSemana: t.weekday, inicio: t.startTime, fim: t.endTime, duracaoMin: t.slotMinutes, vagasPorHorario: 1, fichas: null, cotas, reservas: [] });
+    turnos.push({ id: rule.id, diaSemana: t.weekday, inicio: t.startTime, fim: t.endTime, modo: 'HORA_MARCADA', duracaoMin: t.slotMinutes, vagasPorHorario: 1, fichas: null, cotas, reservas: [] });
   }
-  return { id: schedule.id, versao: { id: version.id, numero: 1, vigenciaDe: a.validFrom, vigenciaAte: null, modo: 'HORA_MARCADA', turnos } };
+  return { id: schedule.id, versao: { id: version.id, numero: 1, vigenciaDe: a.validFrom, vigenciaAte: null, turnos } };
 }
 
 /** O instante `horario` do n-ésimo dia útil (sem sábado, domingo nem feriado nacional) depois (n > 0) ou antes (n < 0) de `now`. */

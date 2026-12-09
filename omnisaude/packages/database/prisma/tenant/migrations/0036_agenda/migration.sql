@@ -18,10 +18,15 @@
 --   (patient_records), que o legado mostra no AG02.
 --
 -- Os dados que existem (agendas, turnos, bloqueios e agendamentos, inclusive remarcados, de regulação e do WhatsApp) são
--- convertidos aqui, sem perda. A data local dos agendamentos usa o fuso America/Sao_Paulo: o banco da instituição não
--- guarda o fuso (fica no banco mestre), e as instituições com agendamentos na publicação são de -03 (a UNIRG,
--- America/Araguaina, também, e não tem agendamentos). As restrições novas sobre colunas antigas cujo conteúdo não foi
--- validado pela API entram NOT VALID: valem para o que for gravado daqui em diante.
+-- convertidos aqui, sem perda. A data local dos agendamentos usa o fuso da instituição: o banco da instituição não o
+-- guarda (fica no banco mestre), e o executor das migrações o passa em omni.fuso, só na transação de cada migração
+-- (applyMigrations com { fuso }, no provisionamento e em migrateAllTenants); sem ele, America/Sao_Paulo. As restrições
+-- novas sobre colunas antigas cujo conteúdo não foi validado pela API entram NOT VALID: valem para o que for gravado
+-- daqui em diante.
+
+-- O fuso da conversão (um nome IANA que não existe para a migração: "time zone not recognized").
+CREATE TEMP TABLE _fuso_0036 ON COMMIT DROP AS SELECT COALESCE(NULLIF(current_setting('omni.fuso', true), ''), 'America/Sao_Paulo') AS nome;
+SELECT now() AT TIME ZONE (SELECT nome FROM _fuso_0036);
 
 -- ─── Unidades: a solicitante que não usa o sistema e o código no sistema anterior ───────────────────────────────────
 
@@ -94,22 +99,21 @@ CREATE INDEX schedules_professional_id_idx ON schedules (professional_id);
 
 -- ─── Versões da grade ────────────────────────────────────────────────────────────────────────────────────────────
 
--- Vigência de..até (até nulo = sem fim), o modo (hora marcada ou ordem de chegada) e o motivo. A nova versão começa
--- numa data de hoje em diante: a anterior termina na véspera e as que começariam depois são descartadas (ficam para o
--- histórico). As versões em vigor de uma agenda não se sobrepõem (gatilho abaixo; a API trava a agenda antes).
+-- Vigência de..até (até nulo = sem fim) e o motivo; o modo (hora marcada ou ordem de chegada) é de cada turno, e a
+-- agenda pode misturar os dois. A nova versão começa numa data de hoje em diante: a anterior termina na véspera e as que
+-- começariam depois são descartadas (ficam para o histórico). As versões em vigor de uma agenda não se sobrepõem
+-- (gatilho abaixo, que trava a agenda antes de conferir: duas gravações simultâneas esperam uma pela outra).
 CREATE TABLE schedule_versions (
   id uuid PRIMARY KEY,
   schedule_id uuid NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
   number integer NOT NULL,
   valid_from date NOT NULL,
   valid_to date,
-  mode varchar(15) NOT NULL,
   reason text,
   created_by uuid,
   created_at timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   discarded_at timestamp(3),
   discarded_by uuid,
-  CONSTRAINT schedule_versions_modo CHECK (mode IN ('HORA_MARCADA', 'ORDEM_CHEGADA')),
   CONSTRAINT schedule_versions_vigencia CHECK (valid_to IS NULL OR valid_to >= valid_from),
   CONSTRAINT schedule_versions_numero CHECK (number >= 1)
 );
@@ -121,6 +125,12 @@ CREATE INDEX schedule_versions_schedule_id_valid_from_idx ON schedule_versions (
 CREATE OR REPLACE FUNCTION omni_schedule_versions_sem_sobreposicao() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  -- A trava da agenda (a mesma que a API pega antes de planejar a versão): sem ela, duas transações simultâneas não se
+  -- veem e gravam versões sobrepostas. Cada comando da função tem a sua leitura: a conferência abaixo, feita depois da
+  -- trava, vê a versão que a outra transação acabou de gravar. FOR NO KEY UPDATE, e não FOR UPDATE: não segura as
+  -- marcações da agenda (a chave estrangeira delas só pede FOR KEY SHARE), que travam a linha do dia antes; com FOR
+  -- UPDATE, a versão nova e uma marcação podiam esperar uma pela outra (impasse).
+  PERFORM 1 FROM schedules WHERE id = NEW.schedule_id FOR NO KEY UPDATE;
   IF NEW.discarded_at IS NULL AND EXISTS (
     SELECT 1 FROM schedule_versions v
     WHERE v.schedule_id = NEW.schedule_id AND v.id <> NEW.id AND v.discarded_at IS NULL
@@ -136,14 +146,14 @@ $$;
 CREATE TRIGGER schedule_versions_sem_sobreposicao BEFORE INSERT OR UPDATE OF schedule_id, valid_from, valid_to, discarded_at ON schedule_versions
   FOR EACH ROW EXECUTE FUNCTION omni_schedule_versions_sem_sobreposicao();
 
--- A grade de cada agenda que existe vira a versão 1, em hora marcada e sem fim, desde o primeiro dia em que foi usada
--- (o dia da criação ou o do agendamento mais antigo, o que vier antes).
-INSERT INTO schedule_versions (id, schedule_id, number, valid_from, valid_to, mode, reason, created_at)
+-- A grade de cada agenda que existe vira a versão 1, sem fim (os turnos, de hora marcada), desde o primeiro dia em que
+-- foi usada (o dia da criação ou o do agendamento mais antigo, o que vier antes), no fuso da instituição.
+INSERT INTO schedule_versions (id, schedule_id, number, valid_from, valid_to, reason, created_at)
 SELECT gen_random_uuid(), s.id, 1,
-       LEAST(((s.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo')::date,
-             COALESCE((SELECT min(((a.starts_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo')::date) FROM appointments a WHERE a.schedule_id = s.id), 'infinity'::date)),
-       NULL, 'HORA_MARCADA', 'Grade anterior à agenda com vigência (migração 0036)', s.created_at
-FROM schedules s;
+       LEAST(((s.created_at AT TIME ZONE 'UTC') AT TIME ZONE f.nome)::date,
+             COALESCE((SELECT min(((a.starts_at AT TIME ZONE 'UTC') AT TIME ZONE f.nome)::date) FROM appointments a WHERE a.schedule_id = s.id), 'infinity'::date)),
+       NULL, 'Grade anterior à agenda com vigência (migração 0036)', s.created_at
+FROM schedules s CROSS JOIN _fuso_0036 f;
 
 -- ─── Turnos da versão ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -356,7 +366,7 @@ ALTER TABLE appointments ALTER COLUMN created_by DROP NOT NULL;
 UPDATE appointments a SET code = n.code FROM (SELECT id, row_number() OVER (ORDER BY created_at, id) AS code FROM appointments) n WHERE n.id = a.id;
 SELECT setval('appointments_code_seq', COALESCE((SELECT max(code) FROM appointments), 0) + 1, false);
 ALTER SEQUENCE appointments_code_seq OWNED BY appointments.code;
-UPDATE appointments SET date = ((starts_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo')::date;
+UPDATE appointments SET date = ((starts_at AT TIME ZONE 'UTC') AT TIME ZONE (SELECT nome FROM _fuso_0036))::date;
 
 -- A posição na vaga: os que ocupam o mesmo horário da mesma agenda (a marcação dupla que a trava nova impede) ficam em
 -- posições seguidas, pela ordem de criação; os que não ocupam, na posição 1.

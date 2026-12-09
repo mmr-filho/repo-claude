@@ -11,6 +11,7 @@ import {
   dentroDoHorizonte,
   diaDaSemana,
   diasEntre,
+  faltaPodeSerLancada,
   fechamentosDoDia,
   feriadoNacional,
   feriadosNacionais,
@@ -20,6 +21,8 @@ import {
   isCnesProvisorio,
   limitesDoDia,
   minutosDoHorario,
+  modoDoTurno,
+  modosDaGrade,
   ocuparVagas,
   ordenarVagasLivres,
   pascoa,
@@ -56,11 +59,11 @@ const LIVRES = [
 ];
 
 function turno(diaSemana: number, inicio: string, fim: string, extra: Partial<TurnoDaGrade> = {}): TurnoDaGrade {
-  return { id: `t${diaSemana}-${inicio}`, diaSemana, inicio, fim, duracaoMin: 20, vagasPorHorario: 1, fichas: null, cotas: LIVRES, reservas: [], ...extra };
+  return { id: `t${diaSemana}-${inicio}`, diaSemana, inicio, fim, modo: 'HORA_MARCADA', duracaoMin: 20, vagasPorHorario: 1, fichas: null, cotas: LIVRES, reservas: [], ...extra };
 }
 
 function versao(turnos: TurnoDaGrade[], extra: Partial<VersaoDaGrade> = {}): VersaoDaGrade {
-  return { id: 'v1', numero: 1, vigenciaDe: '2026-01-01', vigenciaAte: null, modo: 'HORA_MARCADA', turnos, ...extra };
+  return { id: 'v1', numero: 1, vigenciaDe: '2026-01-01', vigenciaAte: null, turnos, ...extra };
 }
 
 let seq = 0;
@@ -70,6 +73,8 @@ function agendamento(inicio: Date, extra: Partial<AgendamentoDoDia> = {}): Agend
 }
 
 const manha = (extra: Partial<TurnoDaGrade> = {}) => turno(3, '07:00', '11:00', extra);
+/** Turno de fichas (ordem de chegada). */
+const fichas = (diaSemana: number, inicio: string, fim: string, n: number, extra: Partial<TurnoDaGrade> = {}) => turno(diaSemana, inicio, fim, { modo: 'ORDEM_CHEGADA', duracaoMin: null, fichas: n, ...extra });
 const diaDe = (v: VersaoDaGrade, data = QUARTA, fechamentos: Fechamento[] = []) => gerarDia({ data, fuso: FUSO, versoes: [v], fechamentos });
 const antes = new Date('2026-12-01T12:00:00Z');
 
@@ -134,7 +139,10 @@ describe('agenda: grade e versões', () => {
     expect(vagasDoTurno(manha())).toBe(12);
     expect(vagasDoTurno(manha({ vagasPorHorario: 2 }))).toBe(24);
     expect(vagasDoTurno(manha({ duracaoMin: 25 }))).toBe(9);
-    expect(vagasDoTurno(manha({ duracaoMin: null, fichas: 30 }))).toBe(30);
+    expect(vagasDoTurno(fichas(3, '07:00', '11:00', 30))).toBe(30);
+    expect([modoDoTurno({ fichas: 30 }), modoDoTurno({ fichas: null })]).toEqual(['ORDEM_CHEGADA', 'HORA_MARCADA']);
+    expect(modosDaGrade([fichas(3, '13:00', '17:00', 30), manha()])).toEqual(['HORA_MARCADA', 'ORDEM_CHEGADA']);
+    expect(modosDaGrade([manha()])).toEqual(['HORA_MARCADA']);
   });
 
   it('acha a versão em vigor sem as descartadas', () => {
@@ -175,7 +183,18 @@ describe('agenda: grade e versões', () => {
 
   it('valida a grade com a mensagem no campo', () => {
     const tiposAtivos = ['PRIMEIRA_CONSULTA', 'RETORNO'];
-    const ok: EntradaGrade = { vigenciaDe: QUARTA, vigenciaAte: null, modo: 'HORA_MARCADA', turnos: [manha({ cotas: [{ tipo: 'PRIMEIRA_CONSULTA', cota: 6 }, { tipo: 'RETORNO', cota: 6 }] })] };
+    const ok: EntradaGrade = {
+      vigenciaDe: QUARTA,
+      vigenciaAte: null,
+      turnos: [
+        manha({
+          cotas: [
+            { tipo: 'PRIMEIRA_CONSULTA', cota: 6 },
+            { tipo: 'RETORNO', cota: 6 },
+          ],
+        }),
+      ],
+    };
     expect(validarGrade(ok, { hoje: QUARTA, tiposAtivos })).toEqual({ erros: [], avisos: [] });
 
     const campos = (g: EntradaGrade, o: Partial<Parameters<typeof validarGrade>[1]> = {}) => validarGrade(g, { hoje: QUARTA, tiposAtivos, ...o }).erros.map((e) => e.campo);
@@ -190,17 +209,47 @@ describe('agenda: grade e versões', () => {
     expect(campos({ ...ok, turnos: [manha({ cotas: [] })] })).toEqual(['turnos.0.cotas']);
     expect(campos({ ...ok, turnos: [manha({ cotas: [{ tipo: 'EXAME', cota: 1 }] })] })).toEqual(['turnos.0.cotas.0.tipo']);
     expect(campos({ ...ok, turnos: [manha({ cotas: [{ tipo: 'RETORNO', cota: 13 }] })] })).toEqual(['turnos.0.cotas.0.cota']);
-    expect(campos({ ...ok, turnos: [manha({ reservas: [{ unidadeId: 'U2', vagas: 8 }, { unidadeId: 'U3', vagas: 8 }] })] })).toEqual(['turnos.0.reservas']);
+    expect(
+      campos({
+        ...ok,
+        turnos: [
+          manha({
+            reservas: [
+              { unidadeId: 'U2', vagas: 8 },
+              { unidadeId: 'U3', vagas: 8 },
+            ],
+          }),
+        ],
+      }),
+    ).toEqual(['turnos.0.reservas']);
     expect(campos({ ...ok, turnos: [manha({ reservas: [{ unidadeId: 'U9', vagas: 1 }] })] }, { unidadesSolicitantes: ['U2'] })).toEqual(['turnos.0.reservas.0.unidadeId']);
     expect(campos({ ...ok, turnos: [manha(), turno(3, '10:00', '12:00')] })).toEqual(['turnos.0.inicio', 'turnos.1.inicio']);
     expect(campos({ ...ok, turnos: [manha(), turno(4, '10:00', '12:00')] })).toEqual([]);
 
-    const fichas: EntradaGrade = { ...ok, modo: 'ORDEM_CHEGADA', turnos: [manha({ duracaoMin: null, fichas: 300 })] };
-    const erro = validarGrade(fichas, { hoje: QUARTA, tiposAtivos }).erros;
+    const grandes: EntradaGrade = { ...ok, turnos: [fichas(3, '07:00', '11:00', 300)] };
+    const erro = validarGrade(grandes, { hoje: QUARTA, tiposAtivos }).erros;
     expect(erro).toEqual([{ campo: 'turnos.0.fichas', mensagem: 'Número de fichas de 1 a 240' }]);
-    expect(campos({ ...fichas, turnos: [manha({ duracaoMin: 20, fichas: 30 })] })).toEqual(['turnos.0.duracaoMin']);
+    expect(campos({ ...ok, turnos: [fichas(3, '07:00', '11:00', 30, { duracaoMin: 20 })] })).toEqual(['turnos.0.duracaoMin']);
+    expect(campos({ ...ok, turnos: [manha({ modo: 'OUTRO' as TurnoDaGrade['modo'] })] })).toEqual(['turnos.0.modo']);
+    // Agenda mista: a manhã com hora marcada e a tarde com fichas; os turnos de modos diferentes também não se sobrepõem.
+    expect(campos({ ...ok, turnos: [manha(), fichas(3, '13:00', '17:00', 30)] })).toEqual([]);
+    expect(campos({ ...ok, turnos: [manha(), fichas(3, '10:00', '12:00', 30)] })).toEqual(['turnos.0.inicio', 'turnos.1.inicio']);
 
-    const avisos = validarGrade({ ...ok, turnos: [manha({ duracaoMin: 25, cotas: [{ tipo: 'PRIMEIRA_CONSULTA', cota: 3 }, { tipo: 'RETORNO', cota: 3 }] })] }, { hoje: QUARTA, tiposAtivos }).avisos;
+    const avisos = validarGrade(
+      {
+        ...ok,
+        turnos: [
+          manha({
+            duracaoMin: 25,
+            cotas: [
+              { tipo: 'PRIMEIRA_CONSULTA', cota: 3 },
+              { tipo: 'RETORNO', cota: 3 },
+            ],
+          }),
+        ],
+      },
+      { hoje: QUARTA, tiposAtivos },
+    ).avisos;
     expect(avisos).toEqual([
       { campo: 'turnos.0.duracaoMin', mensagem: 'Sobram 15 minutos no fim do turno' },
       { campo: 'turnos.0.cotas', mensagem: 'As cotas somam 6 das 9 vagas: 3 ficam sem uso' },
@@ -220,13 +269,32 @@ describe('agenda: vagas do dia', () => {
   });
 
   it('gera as fichas da ordem de chegada (posições de 1 minuto, como no legado)', () => {
-    const v = versao([manha({ duracaoMin: null, fichas: 30 }), turno(3, '13:00', '13:10', { duracaoMin: null, fichas: 50 })], { modo: 'ORDEM_CHEGADA' });
+    const v = versao([fichas(3, '07:00', '11:00', 30), fichas(3, '13:00', '13:10', 50)]);
     const dia = diaDe(v);
     expect(dia.vagas).toHaveLength(40);
     expect(dia.vagas[0]).toMatchObject({ inicio: at(QUARTA, '07:00'), fim: at(QUARTA, '07:01'), capacidade: 1, ficha: 1 });
     expect(dia.vagas[29]).toMatchObject({ inicio: at(QUARTA, '07:29'), ficha: 30 });
     expect(dia.vagas[30]).toMatchObject({ inicio: at(QUARTA, '13:00'), ficha: 1 });
     expect(rotuloDaVaga(dia.vagas[4]!, FUSO)).toBe('Ficha 5');
+  });
+
+  it('junta hora marcada e fichas na mesma agenda (um modo por turno)', () => {
+    const dia = diaDe(versao([manha({ vagasPorHorario: 2 }), fichas(3, '13:00', '17:00', 20)]));
+    expect([dia.capacidade, dia.vagas.length]).toEqual([44, 32]);
+    expect(dia.vagas[0]).toMatchObject({ inicio: at(QUARTA, '07:00'), capacidade: 2, ficha: null });
+    expect(dia.vagas[12]).toMatchObject({ inicio: at(QUARTA, '13:00'), capacidade: 1, ficha: 1, fimDoTurno: at(QUARTA, '17:00') });
+    const agora = at(QUARTA, '13:30');
+    const vagas = ocuparVagas(dia, [], agora).vagas;
+    expect(vagas.filter((v) => v.situacao === 'PASSADA')).toHaveLength(12);
+    expect(vagas.filter((v) => v.situacao === 'LIVRE')).toHaveLength(20);
+  });
+
+  it('gera o turno que termina à meia-noite no dia em que começa', () => {
+    const noite = versao([turno(3, '22:00', '24:00', { duracaoMin: 30 })]);
+    const dia = diaDe(noite);
+    expect(dia.vagas.map((v) => rotuloDaVaga(v, FUSO))).toEqual(['22:00', '22:30', '23:00', '23:30']);
+    expect(dia.vagas[3]!.fim.toISOString()).toBe('2026-12-10T03:00:00.000Z');
+    expect(diaDe(noite, QUINTA).vagas).toEqual([]);
   });
 
   it('não gera vaga fora do dia da semana nem fora da vigência', () => {
@@ -304,13 +372,20 @@ describe('agenda: ocupação, cotas e marcação', () => {
     const agora = at(QUARTA, '07:30');
     const hm = ocuparVagas(diaDe(versao([manha()])), [], agora).vagas;
     expect(hm.slice(0, 3).map((v) => v.situacao)).toEqual(['PASSADA', 'PASSADA', 'LIVRE']);
-    const fichas = ocuparVagas(diaDe(versao([manha({ duracaoMin: null, fichas: 30 })], { modo: 'ORDEM_CHEGADA' })), [], agora).vagas;
-    expect(fichas.every((v) => v.situacao === 'LIVRE')).toBe(true);
-    expect(ocuparVagas(diaDe(versao([manha({ duracaoMin: null, fichas: 30 })], { modo: 'ORDEM_CHEGADA' })), [], at(QUARTA, '11:00')).vagas[0]!.situacao).toBe('PASSADA');
+    const doTurno = ocuparVagas(diaDe(versao([fichas(3, '07:00', '11:00', 30)])), [], agora).vagas;
+    expect(doTurno.every((v) => v.situacao === 'LIVRE')).toBe(true);
+    expect(ocuparVagas(diaDe(versao([fichas(3, '07:00', '11:00', 30)])), [], at(QUARTA, '11:00')).vagas[0]!.situacao).toBe('PASSADA');
   });
 
   it('confere a marcação: grade, fechamento, passado, vaga, tipo, cota e paciente no dia', () => {
-    const v = versao([manha({ cotas: [{ tipo: 'PRIMEIRA_CONSULTA', cota: 1 }, { tipo: 'RETORNO', cota: null }] })]);
+    const v = versao([
+      manha({
+        cotas: [
+          { tipo: 'PRIMEIRA_CONSULTA', cota: 1 },
+          { tipo: 'RETORNO', cota: null },
+        ],
+      }),
+    ]);
     const bloqueio: Fechamento = { inicio: at(QUARTA, '10:00'), fim: at(QUARTA, '11:00'), motivo: 'BLOQUEIO', descricao: 'Bloqueio: x' };
     const dia = diaDe(v, QUARTA, [bloqueio]);
     const ja = agendamento(at(QUARTA, '07:00'), { pacienteId: 'pJ' });
@@ -351,8 +426,7 @@ describe('agenda: ocupação, cotas e marcação', () => {
     const v = versao([turno(3, '07:00', '08:20', { reservas: [{ unidadeId: 'U2', vagas: 2 }] })]);
     const dia = diaDe(v);
     const marcados = [agendamento(at(QUARTA, '07:00'), { solicitanteId: 'U1' }), agendamento(at(QUARTA, '07:20'), { solicitanteId: 'U3' })];
-    const conf = (solicitanteId: string, agendamentos = marcados) =>
-      conferirMarcacao({ dia, agendamentos, inicio: at(QUARTA, '07:40'), tipo: 'RETORNO', solicitanteId, pacienteId: 'pN', agora: antes, fuso: FUSO });
+    const conf = (solicitanteId: string, agendamentos = marcados) => conferirMarcacao({ dia, agendamentos, inicio: at(QUARTA, '07:40'), tipo: 'RETORNO', solicitanteId, pacienteId: 'pN', agora: antes, fuso: FUSO });
     expect(conf('U1')).toMatchObject({ ok: false, recusa: 'COTA_SOLICITANTE_ESGOTADA' });
     expect(conf('U2').ok).toBe(true);
     const uso = usoDosTurnos(dia, marcados, FUSO)[0]!;
@@ -367,7 +441,14 @@ describe('agenda: ocupação, cotas e marcação', () => {
   });
 
   it('conta as cotas por tipo e os encaixes no uso do turno', () => {
-    const v = versao([manha({ cotas: [{ tipo: 'PRIMEIRA_CONSULTA', cota: 6 }, { tipo: 'RETORNO', cota: 6 }] })]);
+    const v = versao([
+      manha({
+        cotas: [
+          { tipo: 'PRIMEIRA_CONSULTA', cota: 6 },
+          { tipo: 'RETORNO', cota: 6 },
+        ],
+      }),
+    ]);
     const dia = diaDe(v);
     const uso = usoDosTurnos(
       dia,
@@ -479,6 +560,17 @@ describe('agenda: ações, códigos e contrato', () => {
     expect(acoes('FALTOU', '2026-12-08', '08:00', true).desfazerFalta).toBe(false);
     expect(Object.values(acoes('ATENDIDO', QUARTA, '08:00')).some(Boolean)).toBe(false);
     expect(Object.values(acoes('CANCELADO', QUARTA, '10:00')).some(Boolean)).toBe(false);
+    // O faltoso já remarcado (o novo ocupa vaga) não volta a valer nem se remarca de novo: seriam dois horários.
+    const remarcado = acoesDoAgendamento({ situacao: 'FALTOU', data: '2026-12-08', inicio: at('2026-12-08', '08:00'), remarcacaoAtiva: true }, agora, QUARTA);
+    expect([remarcado.desfazerFalta, remarcado.remarcar]).toEqual([false, false]);
+    // O da regulação que a solicitação não acompanha mais (a regulação lançou a falta): quem agenda de novo é a regulação.
+    const regulado = (situacao: AgendamentoDoDia['situacao'], data: string) => acoesDoAgendamento({ situacao, data, inicio: at(data, '08:00'), foraDaSolicitacao: true }, agora, QUARTA);
+    expect([regulado('FALTOU', '2026-12-08').desfazerFalta, regulado('FALTOU', '2026-12-08').remarcar, regulado('AGENDADO', '2026-12-10').remarcar]).toEqual([false, false, false]);
+    expect(regulado('AGENDADO', '2026-12-10')).toMatchObject({ confirmar: true, cancelar: true });
+    // A ficha: a falta só depois do fim do turno (a pessoa pega ficha enquanto o turno corre); sem o turno, depois do dia.
+    const ficha = (fimDoTurno: Date | null, data = QUARTA) => acoesDoAgendamento({ situacao: 'AGENDADO', data, inicio: at(data, '07:00'), ficha: 1, fimDoTurno }, agora, QUARTA).falta;
+    expect([ficha(at(QUARTA, '11:00')), ficha(at(QUARTA, '08:30')), ficha(null), ficha(null, '2026-12-08')]).toEqual([false, true, false, true]);
+    expect(faltaPodeSerLancada({ data: QUARTA, inicio: at(QUARTA, '09:00') }, agora, QUARTA)).toBe(true);
   });
 
   it('gera o código do tipo de vaga e o CNES provisório da unidade externa', () => {
@@ -495,16 +587,23 @@ describe('agenda: ações, códigos e contrato', () => {
     const chaves = ROTAS_AGENDA.map((r) => `${r.metodo} ${r.caminho}`);
     expect(new Set(chaves).size).toBe(chaves.length);
     for (const r of ROTAS_AGENDA) {
-      expect(r.caminho.startsWith('/agenda/')).toBe(true);
+      const daRegulacao = r.caminho.startsWith('/regulacao/solicitacoes/:id/');
+      expect(r.caminho.startsWith('/agenda/') || daRegulacao).toBe(true);
       expect(r.permissoes.length).toBeGreaterThan(0);
       for (const p of r.permissoes) expect(PERMISSIONS).toContain(p);
-      if (r.metodo === 'GET') expect(r.permissoes).toEqual(['agenda.ler']);
+      // A leitura da agenda é agenda.ler; a da regulação segue a marcação regulada (a regulação ou a executante).
+      if (r.metodo === 'GET') expect(r.permissoes).toEqual(daRegulacao ? ['regulacao.regular', 'agenda.marcar'] : ['agenda.ler']);
     }
     expect(ROTAS_AGENDA.filter((r) => r.etapa === 'AGENDAS')).toHaveLength(28);
-    expect(ROTAS_AGENDA.filter((r) => r.etapa === 'AGENDAMENTOS')).toHaveLength(20);
+    expect(ROTAS_AGENDA.filter((r) => r.etapa === 'AGENDAMENTOS')).toHaveLength(22);
+    expect(ROTAS_AGENDA.filter((r) => r.caminho.startsWith('/regulacao/')).every((r) => r.etapa === 'AGENDAMENTOS')).toBe(true);
     expect(ERROS_AGENDA.VAGA_OCUPADA).toEqual({ status: 409, mensagem: 'Horário sem vaga: escolha outro' });
     expect(ERROS_AGENDA.TIPO_NAO_ACEITO.status).toBe(422);
     expect(ERROS_AGENDA.LIMITE_DE_ENCAIXES.status).toBe(409);
+    // O cadastro inativo não impede marcar (decisão da entrega 1); o unificado manda para o que ficou, como no cadastro.
+    expect(Object.keys(ERROS_AGENDA)).not.toContain('PACIENTE_INATIVO');
+    expect(ERROS_AGENDA.PACIENTE_UNIFICADO).toEqual({ status: 409, mensagem: 'Este cadastro foi unificado em outro; use o cadastro que ficou' });
+    expect(ERROS_AGENDA.JA_REMARCADO.status).toBe(409);
     expect([tipoDoBloqueioValido('PROFISSIONAL', 'FERIAS'), tipoDoBloqueioValido('PROFISSIONAL', 'BLOQUEIO'), tipoDoBloqueioValido('AGENDA', 'BLOQUEIO'), tipoDoBloqueioValido('UNIDADE', 'FOLGA')]).toEqual([
       true,
       false,

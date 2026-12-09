@@ -31,6 +31,16 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - `fileParallelism: false` do projeto api é ignorado pelo Vitest 3.2.7.
 - Apagar o branch de backup `claude/busy-cray-f9aqxw-semana27` quando não servir mais.
 
+## Agenda (ideias do desenho da entrega 2, [`AGENDA.md`](AGENDA.md))
+
+- Bloqueio de horário repetido em vários dias (hoje cada bloqueio é um período contínuo: das 13h às 17h de segunda a
+  sexta são cinco bloqueios).
+- Encaixe autorizado por outra pessoa (pedido e aprovação do supervisor); hoje quem faz o encaixe é quem autoriza.
+- Aviso automático pelo WhatsApp no remanejamento e no cancelamento em lote (exige modelo de mensagem aprovado na
+  Meta); hoje a tela dá os telefones e o texto pronto.
+- Numeração automática do prontuário pela unidade; hoje o número vem só da importação do legado.
+- Transformar a unidade externa (só solicitante) em unidade da rede, com lotação e agenda.
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e

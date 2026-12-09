@@ -3,9 +3,14 @@
  * O desenho completo (modelo, regras, telas e decisões) está em docs/AGENDA.md; as regras puras, em ./agenda.
  *
  * Convenções: datas civis "AAAA-MM-DD" no fuso da instituição; instantes em ISO 8601 (UTC, como o JSON os grava);
- * horários "HH:MM". Toda rota age na unidade da sessão: a agenda, o agendamento, o bloqueio e o feriado de outra unidade
- * respondem 404 NAO_ENCONTRADO (a regulação segue a regra dela: marca na unidade executante pelos serviços). Os erros de
- * formato e os da grade respondem 400 VALIDACAO com `details: { path, message }[]` (o caminho do campo no corpo).
+ * horários "HH:MM". Toda rota de /agenda age na unidade da sessão: a agenda, o agendamento, o bloqueio e o feriado de
+ * outra unidade respondem 404 NAO_ENCONTRADO. A regulação segue a regra dela: as rotas /regulacao/solicitacoes/:id/...
+ * agem na unidade executante da solicitação, para a regulação (regulacao.regular) ou para a própria executante. Os erros
+ * de formato e os da grade respondem 400 VALIDACAO com `details: { path, message }[]` (o caminho do campo no corpo).
+ *
+ * Dados pessoais (LGPD): as listas trazem a pessoa sem CPF nem telefones (PacienteRef); o detalhe do agendamento traz os
+ * telefones (PacienteDetalhe); o comprovante, o nome, o CNS, o nascimento e o prontuário; o histórico (`dados`) e a
+ * trilha de auditoria guardam ids, datas e posições, nunca nome, CPF, CNS ou telefone.
  */
 import type {
   AbrangenciaFeriado,
@@ -58,23 +63,31 @@ export interface UsuarioRef {
   nome: string;
 }
 
+/**
+ * A pessoa nas listas (vagas do dia, lista de agendamentos, afetados, lista de espera): o necessário para reconhecê-la,
+ * sem CPF nem telefones (LGPD: o mínimo para a finalidade). A busca por CPF continua (FiltroAgendamentos.texto), sem
+ * devolver o número; os telefones vêm no detalhe do agendamento (PacienteDetalhe) e na lista de quem avisar (Aviso).
+ */
 export interface PacienteRef {
   id: string;
   /** Nome social, se houver, senão o civil (a regra de patientSummary). */
   nome: string;
-  nomeCivil: string;
   cns: string | null;
-  cpf: string | null;
   nascimento: string;
   idade: number;
   sexo: string;
   /** Data do óbito: a pessoa falecida não é marcada (422 PACIENTE_FALECIDO). */
   falecidoEm: string | null;
-  /** Celular, fixo e de recado, sem repetir (telefonesParaAvisar). */
-  telefones: string[];
   codigoLegado: string | null;
   /** Número do prontuário na unidade da agenda (patient_records; o mais antigo), ou null. */
   prontuario: string | null;
+}
+
+/** A pessoa no detalhe do agendamento: com o nome civil e os telefones (para confirmar por telefone e avisar). */
+export interface PacienteDetalhe extends PacienteRef {
+  nomeCivil: string;
+  /** Celular, fixo e de recado, sem repetir (telefonesParaAvisar). */
+  telefones: string[];
 }
 
 export interface AgendaRef {
@@ -90,14 +103,15 @@ export interface VigenciaRef {
   numero: number;
   de: string;
   ate: string | null;
-  modo: ModoAgenda;
+  /** Os modos dos turnos da versão (modosDaGrade): um, ou os dois na agenda mista. */
+  modos: ModoAgenda[];
 }
 
 export interface ResumoAgenda extends AgendaRef {
   unidade: UnidadeAgendaRef;
   profissional: ProfissionalRef;
   cbo: string;
-  /** Nome da ocupação do CBO (OCUPACOES_CBO), ou null. */
+  /** Nome da ocupação do CBO (cboLabel), ou null. */
   ocupacao: string | null;
   situacao: SituacaoAgenda;
   /** A versão em vigor hoje (null: fora da vigência). */
@@ -126,7 +140,8 @@ export interface VersaoDetalhe {
   numero: number;
   vigenciaDe: string;
   vigenciaAte: string | null;
-  modo: ModoAgenda;
+  /** Os modos dos turnos (modosDaGrade). */
+  modos: ModoAgenda[];
   motivo: string | null;
   criadaPor: UsuarioRef | null;
   criadaEm: string;
@@ -195,17 +210,25 @@ export interface ResultadoNovaVersao {
   avisos: ErroDeCampo[];
 }
 
-/** POST /agenda/agendas/:id/encerrar: encerra agora (não marca mais; os agendados de hoje em diante ficam afetados). */
+/**
+ * POST /agenda/agendas/:id/encerrar: a grade termina na véspera de `aPartirDe` (padrão hoje; planejarNovaVersao sem a
+ * versão nova: a que está em vigor termina, as que começariam depois são descartadas). Com `aPartirDe` hoje, a agenda
+ * fica encerrada (situação ENCERRADA, não marca mais); com data futura, continua ativa e oferece vagas até a véspera.
+ * Os agendados a partir da data ficam afetados (para remanejar ou cancelar).
+ */
 export interface EncerrarAgenda {
   motivo: string;
+  aPartirDe?: string | null;
 }
 
 export interface ResultadoEncerramento {
   agenda: DetalheAgenda;
+  encerradas: { numero: number; vigenciaAte: string }[];
+  descartadas: number[];
   afetados: AgendamentoAfetado[];
 }
 
-/** POST /agenda/agendas/:id/reabrir. */
+/** POST /agenda/agendas/:id/reabrir: volta a ATIVA sem grade; as vagas voltam com uma versão nova (POST .../versoes). */
 export interface ReabrirAgenda {
   motivo: string;
 }
@@ -279,7 +302,8 @@ export interface VagasDoDia {
   agenda: ResumoAgenda;
   data: string;
   versao: number | null;
-  modo: ModoAgenda | null;
+  /** Os modos dos turnos do dia (vazio sem turno no dia). */
+  modos: ModoAgenda[];
   /** Os totais da linha do dia (schedule_days): capacity, blocked, offered; ocupadas e restantes contadas agora. */
   capacidade: number;
   bloqueadas: number;
@@ -593,9 +617,13 @@ export interface ItemAgendamento {
   /** O atendimento aberto pela chegada (encounters.appointment_id, único). */
   atendimentoId: string | null;
   remarcadoDeId: string | null;
+  /** O agendamento novo da remarcação (o mais recente ligado a este), ou null. */
   remarcadoParaId: string | null;
   observacao: string | null;
-  /** acoesDoAgendamento, com a permissão da sessão aplicada (sem agenda.marcar, tudo falso). */
+  /**
+   * acoesDoAgendamento (com a ficha, o fim do turno dela, o atendimento, a remarcação ativa e, no da regulação, se a
+   * solicitação ainda o acompanha), com a permissão da sessão aplicada (sem agenda.marcar, tudo falso).
+   */
   acoes: AcoesDoAgendamento;
 }
 
@@ -609,11 +637,16 @@ export interface EventoDoAgendamento {
   unidade: UnidadeAgendaRef | null;
   canal: CanalAgendamento;
   motivo: string | null;
-  /** O que mudou: { de, para } na remarcação, a vaga, o lote do remanejamento, { migrado } no que veio da 0036. */
+  /**
+   * O que mudou: { de, para } na remarcação, a vaga, o lote do remanejamento, { migrado } no que veio da 0036. Só ids,
+   * datas, horários e posições: nenhum dado pessoal.
+   */
   dados: Record<string, unknown>;
 }
 
 export interface DetalheAgendamento extends ItemAgendamento {
+  /** Com os telefones (o detalhe é o lugar de ligar para a pessoa). */
+  paciente: PacienteDetalhe;
   marcadoPor: UsuarioRef | null;
   marcadoEm: string;
   encaixeAutorizadoPor: UsuarioRef | null;
@@ -643,7 +676,7 @@ export interface FiltroAgendamentos {
   situacao?: SituacaoAgendamento[];
   canal?: CanalAgendamento;
   encaixe?: boolean;
-  /** Nome, CNS, CPF, código legado ou código do agendamento. */
+  /** Nome, CNS, CPF (só para achar: a lista não devolve o CPF), código legado ou código do agendamento. */
   texto?: string;
   pagina?: number;
   /** Padrão 50, máximo 200. */
@@ -706,7 +739,11 @@ export interface ResultadoCancelamento {
   ofertadaA: ItemListaEspera | null;
 }
 
-/** POST /agenda/agendamentos/:id/remarcar: cria o agendamento novo ligado ao anterior (que fica REMARCADO; o que faltou fica FALTOU). */
+/**
+ * POST /agenda/agendamentos/:id/remarcar: cria o agendamento novo ligado ao anterior, numa transação só. O anterior
+ * passa a REMARCADO antes de o novo ser gravado (assim o novo pode ficar no mesmo horário e posição); o que faltou fica
+ * FALTOU. O que já tem remarcação ativa responde 409 JA_REMARCADO.
+ */
 export interface RemarcarAgendamento {
   /** Padrão: a mesma agenda. */
   agendaId?: string;
@@ -748,10 +785,14 @@ export interface ResultadoBaixaDeFaltas {
   agendamentos: string[];
 }
 
-/** O texto pronto e os telefones de quem avisar depois de um remanejamento ou cancelamento. */
+/**
+ * O texto pronto e os telefones de quem avisar depois de um remanejamento ou cancelamento. O texto leva a data, o horário,
+ * o nome do profissional, a unidade e o motivo, sem a especialidade nem o tipo de vaga (a mensagem pode ser lida por
+ * outra pessoa no telefone de recado).
+ */
 export interface Aviso {
   agendamentoId: string;
-  paciente: PacienteRef;
+  paciente: { id: string; nome: string };
   telefones: string[];
   mensagem: string;
 }
@@ -787,7 +828,10 @@ export interface AgendamentosDoPaciente {
   faltasUltimos12Meses: number;
 }
 
-/** GET /agenda/agendamentos/:id/comprovante: os dados da página de impressão (PrintPortal). */
+/**
+ * GET /agenda/agendamentos/:id/comprovante: os dados da página de impressão (PrintPortal). Sem CPF nem telefone da
+ * pessoa (o papel sai da unidade com ela); cada emissão vai para a trilha de auditoria (agenda.comprovante).
+ */
 export interface ComprovanteAgendamento {
   instituicao: string;
   unidade: UnidadeAgendaRef & { endereco: string | null; telefone: string | null };
@@ -795,6 +839,7 @@ export interface ComprovanteAgendamento {
   data: string;
   rotulo: string;
   inicio: string;
+  /** O da vaga: ficha (ORDEM_CHEGADA, "chegar a partir de" o início do turno) ou horário (HORA_MARCADA). */
   modo: ModoAgenda;
   tipo: string;
   encaixe: boolean;
@@ -835,6 +880,33 @@ export interface LinhaAbsenteismo {
   atendidos: number;
 }
 
+// ─── Marcação regulada (etapa AGENDAMENTOS, no módulo da regulação) ──────────
+
+/**
+ * GET /regulacao/solicitacoes/:id/agendas: as agendas ativas da unidade executante da solicitação (a do prestador
+ * autorizado ou a executante gravada) que aceitam o tipo da marcação regulada, cada uma com os próximos horários livres
+ * para a unidade solicitante e a pessoa da solicitação. Pede a regulação (regulacao.regular) ou a própria executante
+ * (agenda.marcar com a sessão nela), a mesma regra da marcação regulada; a solicitação que não está AUTORIZADA nem
+ * AGENDADA responde 409 da regulação.
+ */
+export interface AgendasDaSolicitacao {
+  solicitacaoId: string;
+  /** null: a solicitação ainda não tem executante (a tela pede o prestador na autorização). */
+  executante: UnidadeAgendaRef | null;
+  /** O tipo de vaga da marcação regulada (PRIMEIRA_CONSULTA). */
+  tipo: string;
+  agendas: { agenda: ResumoAgenda; proximas: VagaLivre[] }[];
+}
+
+/**
+ * GET /regulacao/solicitacoes/:id/vagas?agendaId=&data=: um dia de uma agenda da executante, para escolher o horário,
+ * sem os agendamentos das outras pessoas (LGPD: quem regula de outra unidade vê as vagas, não quem está marcado). A
+ * agenda de outra unidade que não a executante responde 422 AGENDA_DE_OUTRA_UNIDADE (o erro que a regulação já tem).
+ */
+export interface VagasDaSolicitacao extends Omit<VagasDoDia, 'vagas' | 'encaixes' | 'foraDaGrade'> {
+  vagas: Omit<VagaDto, 'agendamentos'>[];
+}
+
 // ─── Rotas, permissões e erros ────────────────────────────────────────────────
 
 export type EtapaAgenda = 'AGENDAS' | 'AGENDAMENTOS';
@@ -856,18 +928,21 @@ export interface RotaAgenda {
   descricao: string;
 }
 
-const rota = (
-  etapa: EtapaAgenda,
-  metodo: RotaAgenda['metodo'],
-  caminho: string,
-  permissoes: readonly Permission[],
-  entrada: string | null,
-  resposta: string,
-  status: 200 | 201,
-  descricao: string,
-): RotaAgenda => ({ etapa, metodo, caminho, permissoes, entrada, resposta, status, descricao });
+const rota = (etapa: EtapaAgenda, metodo: RotaAgenda['metodo'], caminho: string, permissoes: readonly Permission[], entrada: string | null, resposta: string, status: 200 | 201, descricao: string): RotaAgenda => ({
+  etapa,
+  metodo,
+  caminho,
+  permissoes,
+  entrada,
+  resposta,
+  status,
+  descricao,
+});
 
-/** O catálogo das rotas: as duas etapas implementam exatamente estas (o teste de cada uma confere o controlador). */
+/**
+ * O catálogo das rotas: as duas etapas implementam exatamente estas (o teste de cada uma confere os controladores da
+ * agenda e, nas duas de /regulacao, o da regulação).
+ */
 export const ROTAS_AGENDA: readonly RotaAgenda[] = [
   rota('AGENDAS', 'GET', '/agenda/agendas', ['agenda.ler'], 'FiltroAgendas', 'ResumoAgenda[]', 200, 'Agendas da unidade'),
   rota('AGENDAS', 'POST', '/agenda/agendas', ['agenda.gerir'], 'NovaAgenda', 'DetalheAgenda', 201, 'Cria a agenda com a versão 1 da grade'),
@@ -918,6 +993,8 @@ export const ROTAS_AGENDA: readonly RotaAgenda[] = [
   rota('AGENDAMENTOS', 'POST', '/agenda/lista-espera', ['agenda.marcar'], 'NovoItemListaEspera', 'ItemListaEspera', 201, 'Inclui na lista de espera'),
   rota('AGENDAMENTOS', 'POST', '/agenda/lista-espera/:id/desistir', ['agenda.marcar'], null, 'ItemListaEspera', 200, 'Tira da lista de espera'),
   rota('AGENDAMENTOS', 'GET', '/agenda/absenteismo', ['agenda.ler'], '{ de: string; ate: string }', 'LinhaAbsenteismo[]', 200, 'Absenteísmo por agenda'),
+  rota('AGENDAMENTOS', 'GET', '/regulacao/solicitacoes/:id/agendas', ['regulacao.regular', 'agenda.marcar'], null, 'AgendasDaSolicitacao', 200, 'Agendas da executante com os próximos horários (regulação)'),
+  rota('AGENDAMENTOS', 'GET', '/regulacao/solicitacoes/:id/vagas', ['regulacao.regular', 'agenda.marcar'], '{ agendaId: string; data?: string }', 'VagasDaSolicitacao', 200, 'Vagas de um dia da executante, sem os marcados (regulação)'),
 ];
 
 /** Erros próprios da agenda (além de VALIDACAO 400, NAO_ENCONTRADO 404, PROIBIDO 403 e OPERACAO_SIMULTANEA 409). */
@@ -928,10 +1005,11 @@ export const ERROS_AGENDA = {
   FORA_DO_HORIZONTE: { status: 422, mensagem: 'Data além do horizonte de marcação da agenda' },
   DIA_PASSADO: { status: 422, mensagem: 'Data no passado' },
   PACIENTE_FALECIDO: { status: 422, mensagem: 'Pessoa com óbito registrado' },
-  PACIENTE_INATIVO: { status: 422, mensagem: 'Cadastro da pessoa inativo' },
+  PACIENTE_UNIFICADO: { status: 409, mensagem: 'Este cadastro foi unificado em outro; use o cadastro que ficou' },
   SITUACAO_NAO_PERMITE: { status: 409, mensagem: 'A situação do agendamento não permite esta ação' },
+  JA_REMARCADO: { status: 409, mensagem: 'Este agendamento já foi remarcado: use o agendamento novo' },
   PRAZO_DESFAZER_FALTA: { status: 422, mensagem: `A falta só se desfaz até ${DIAS_PARA_DESFAZER_FALTA} dias depois e sem atendimento` },
-  FALTA_ANTES_DO_HORARIO: { status: 422, mensagem: 'A falta só se lança depois do horário' },
+  FALTA_ANTES_DO_HORARIO: { status: 422, mensagem: 'A falta só se lança depois do horário (na ficha, depois do fim do turno)' },
   CHEGADA_FORA_DO_DIA: { status: 422, mensagem: 'A chegada só se registra no dia do agendamento' },
   TIPO_VAGA_INATIVO: { status: 422, mensagem: 'Tipo de vaga desativado' },
   TIPO_VAGA_DO_SISTEMA: { status: 422, mensagem: 'Primeira consulta e retorno não se desativam' },
@@ -959,8 +1037,9 @@ export type CodigoErroAgenda =
   | 'FORA_DO_HORIZONTE'
   | 'DIA_PASSADO'
   | 'PACIENTE_FALECIDO'
-  | 'PACIENTE_INATIVO'
+  | 'PACIENTE_UNIFICADO'
   | 'SITUACAO_NAO_PERMITE'
+  | 'JA_REMARCADO'
   | 'PRAZO_DESFAZER_FALTA'
   | 'FALTA_ANTES_DO_HORARIO'
   | 'CHEGADA_FORA_DO_DIA'

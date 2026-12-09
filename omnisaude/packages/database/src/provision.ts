@@ -181,7 +181,7 @@ export async function provisionTenant(master: MasterClient, credentials: Credent
   }
 
   const url = connectionUrl(input.primaryHost, port, dbName, owner);
-  await applyMigrations(url, 'tenant');
+  await applyMigrations(url, 'tenant', { fuso: tenant.timeZone });
   // A unidade e o gestor vêm antes do ATIVO: a instituição liberada já tem quem entre.
   const acessoInicial = input.acessoInicial ? await criarAcessoInicial(url, input.ibgeCode, input.acessoInicial) : undefined;
   await master.tenant.update({
@@ -258,7 +258,7 @@ export async function migrateAllTenants(master: MasterClient, credentials: Crede
     try {
       const cred = credentials(t.database.credentialsRef, 'oltp');
       const url = connectionUrl(t.database.primaryHost, t.database.primaryPort, t.database.dbName, cred);
-      const applied = await applyMigrations(url, 'tenant');
+      const applied = await applyMigrations(url, 'tenant', { fuso: t.timeZone });
       if (applied.length) {
         await master.tenantDatabase.update({
           where: { tenantId: t.id },

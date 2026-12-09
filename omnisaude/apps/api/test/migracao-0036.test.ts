@@ -10,13 +10,16 @@ import { pgAvailable, TEST_PG } from './harness';
  * existem (inclusive os remarcados, os da regulação e os do assistente do WhatsApp) para o modelo novo, sem perda; e
  * a trava da marcação aguenta a concorrência de verdade: a linha do dia (schedule_days) travada com FOR UPDATE segura
  * as cotas, e o índice único appointments_vaga_ocupada segura a vaga. Aplicada pelo pacote de banco como numa
- * instituição que estava na 0034, e do zero na instituição criada pela carga de demonstração.
+ * instituição que estava na 0034 (no fuso padrão e, numa cópia, no fuso que o executor passa em omni.fuso), e do zero
+ * na instituição criada pela carga de demonstração.
  */
 const enabled = await pgAvailable();
 
 const MIGRACAO = '0036_agenda';
 const SUFIXO = (process.env.OMNI_TEST_SUFFIX ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const BANCO = `omni_test_mig0036${SUFIXO}`;
+/** Cópia do banco antes da 0036, para aplicá-la noutro fuso. */
+const BANCO_FUSO = `omni_test_mig0036fuso${SUFIXO}`;
 const FUSO = 'America/Sao_Paulo';
 /** "Agora" das conferências de marcação: quarta, 09/12/2026, 10h de Brasília. */
 const AGORA = new Date('2026-12-09T13:00:00Z');
@@ -40,6 +43,7 @@ type Falha = { code: string; constraint?: string } | null;
 describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restrições e trava com concorrência real', () => {
   const url = new URL(TEST_PG);
   const conexao = `postgresql://omni_app:omni_app@${url.hostname}:${url.port}/${BANCO}`;
+  const conexaoFuso = `postgresql://omni_app:omni_app@${url.hostname}:${url.port}/${BANCO_FUSO}`;
   let db: Client;
   const U1 = id();
   const U2 = id();
@@ -161,6 +165,13 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     await db.query(atendimento, [E2, U1, pac.C, R1, '2026-12-07 10:30', A[17]]);
     await db.query(atendimento, [E3, U1, pac.A, R1, '2026-12-07 11:00', id()]);
 
+    // A cópia da instituição antes da 0036, para o teste do fuso.
+    await db.end();
+    await comoSuperusuario(`DROP DATABASE IF EXISTS ${BANCO_FUSO} WITH (FORCE)`);
+    await comoSuperusuario(`CREATE DATABASE ${BANCO_FUSO} TEMPLATE ${BANCO} OWNER omni_app`);
+    db = new Client({ connectionString: conexao });
+    await db.connect();
+
     const aplicadas = await applyMigrations(conexao, 'tenant');
     expect(aplicadas).toEqual([MIGRACAO]);
   }, 180_000);
@@ -168,24 +179,20 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
   afterAll(async () => {
     await db?.end();
     await comoSuperusuario(`DROP DATABASE IF EXISTS ${BANCO} WITH (FORCE)`);
+    await comoSuperusuario(`DROP DATABASE IF EXISTS ${BANCO_FUSO} WITH (FORCE)`);
   });
 
   it('agendas ganham código, situação e a versão 1 da grade; os turnos, as cotas por tipo', async () => {
-    const agendas = await db.query(
-      `SELECT id, code, active, closed_at IS NOT NULL AS encerrada, close_reason, booking_horizon_days AS horizonte FROM schedules ORDER BY code`,
-    );
+    const agendas = await db.query(`SELECT id, code, active, closed_at IS NOT NULL AS encerrada, close_reason, booking_horizon_days AS horizonte FROM schedules ORDER BY code`);
     expect(agendas.rows).toEqual([
       { id: S1, code: 1, active: true, encerrada: false, close_reason: null, horizonte: 90 },
       { id: S2, code: 2, active: false, encerrada: true, close_reason: 'Desativada antes da agenda com vigência (migração 0036)', horizonte: 90 },
     ]);
-    const versoes = await db.query(
-      `SELECT schedule_id, number, to_char(valid_from, 'YYYY-MM-DD') AS de, valid_to, mode FROM schedule_versions ORDER BY schedule_id = $1 DESC`,
-      [S1],
-    );
+    const versoes = await db.query(`SELECT schedule_id, number, to_char(valid_from, 'YYYY-MM-DD') AS de, valid_to FROM schedule_versions ORDER BY schedule_id = $1 DESC`, [S1]);
     // S1: criada em 01/11, antes do primeiro agendamento; S2: criada em 10/12, depois do agendamento de 08/12.
     expect(versoes.rows).toEqual([
-      { schedule_id: S1, number: 1, de: '2026-11-01', valid_to: null, mode: 'HORA_MARCADA' },
-      { schedule_id: S2, number: 1, de: '2026-12-08', valid_to: null, mode: 'HORA_MARCADA' },
+      { schedule_id: S1, number: 1, de: '2026-11-01', valid_to: null },
+      { schedule_id: S2, number: 1, de: '2026-12-08', valid_to: null },
     ]);
     const turnos = await db.query(
       `SELECT r.schedule_id, count(*)::int AS turnos, min(r.slot_minutes) AS duracao, bool_and(r.capacity = 1 AND r.tickets IS NULL) AS hora_marcada,
@@ -206,7 +213,7 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     ]);
     const colunas = await db.query(
       `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
-       WHERE (table_name, column_name) IN (('schedules', 'slot_minutes'), ('schedule_rules', 'first_visit_quota'), ('schedule_rules', 'return_quota'))`,
+       WHERE (table_name, column_name) IN (('schedules', 'slot_minutes'), ('schedule_rules', 'first_visit_quota'), ('schedule_rules', 'return_quota'), ('schedule_versions', 'mode'))`,
     );
     expect(colunas.rows).toEqual([]);
     expect((await db.query(`SELECT code, system FROM slot_types ORDER BY sort_order`)).rows).toEqual([
@@ -241,10 +248,9 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     expect(canal(12)).toEqual(['REGULACAO', U2, N1]);
     expect(canal(20)).toEqual(['RECEPCAO', U2, R1]);
 
-    const outros = await db.query(
-      `SELECT id, confirmation_channel, cancel_channel, to_char(arrived_at, 'YYYY-MM-DD HH24:MI') AS chegada, arrived_by FROM appointments WHERE id = ANY($1) ORDER BY code`,
-      [[A[2], A[13], A[14], A[15], A[17], A[20], A[21]]],
-    );
+    const outros = await db.query(`SELECT id, confirmation_channel, cancel_channel, to_char(arrived_at, 'YYYY-MM-DD HH24:MI') AS chegada, arrived_by FROM appointments WHERE id = ANY($1) ORDER BY code`, [
+      [A[2], A[13], A[14], A[15], A[17], A[20], A[21]],
+    ]);
     expect(outros.rows).toEqual([
       { id: A[17], confirmation_channel: null, cancel_channel: null, chegada: '2026-12-07 10:25', arrived_by: R1 },
       { id: A[2], confirmation_channel: 'APLICATIVO', cancel_channel: null, chegada: null, arrived_by: null },
@@ -349,8 +355,8 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     expect(await falha(evento, [id(), A[1], 'CANCELADO', null, 'WHATSAPP', null])).toBeNull();
     expect(await falha(evento, [id(), A[1], 'MARCADO', R1, 'RECEPCAO', null])).toBeNull();
 
-    // Versões: sem sobreposição entre as que valem (a descartada não conta); turno com duração ou fichas.
-    const versao = `INSERT INTO schedule_versions (id, schedule_id, number, valid_from, valid_to, mode, discarded_at) VALUES ($1, $2, $3, $4, $5, 'HORA_MARCADA', $6)`;
+    // Versões: sem sobreposição entre as que valem (a descartada não conta); turno com duração ou fichas (o modo é do turno).
+    const versao = `INSERT INTO schedule_versions (id, schedule_id, number, valid_from, valid_to, discarded_at) VALUES ($1, $2, $3, $4, $5, $6)`;
     expect(await falha(versao, [id(), S1, 2, '2027-01-01', null, null])).toEqual({ code: '23P01', constraint: 'schedule_versions_sem_sobreposicao' });
     expect(await falha(versao, [id(), S1, 3, '2027-01-01', null, '2026-12-09 12:00'])).toBeNull();
     const v1 = (await db.query(`SELECT id FROM schedule_versions WHERE schedule_id = $1`, [S1])).rows[0].id as string;
@@ -390,8 +396,23 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
       numero: 1,
       vigenciaDe: '2026-12-01',
       vigenciaAte: null,
-      modo: 'HORA_MARCADA',
-      turnos: [{ id: T3, diaSemana: 3, inicio: '07:00', fim: '08:00', duracaoMin: 20, vagasPorHorario: 2, fichas: null, cotas: [{ tipo: 'PRIMEIRA_CONSULTA', cota: 3 }, { tipo: 'RETORNO', cota: null }], reservas: [] }],
+      turnos: [
+        {
+          id: T3,
+          diaSemana: 3,
+          inicio: '07:00',
+          fim: '08:00',
+          modo: 'HORA_MARCADA',
+          duracaoMin: 20,
+          vagasPorHorario: 2,
+          fichas: null,
+          cotas: [
+            { tipo: 'PRIMEIRA_CONSULTA', cota: 3 },
+            { tipo: 'RETORNO', cota: null },
+          ],
+          reservas: [],
+        },
+      ],
     };
     const clientes: Client[] = [];
     const novoCliente = async () => {
@@ -404,7 +425,7 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
 
     beforeAll(async () => {
       await db.query(`INSERT INTO schedules (id, unit_id, professional_id, name, cbo) VALUES ($1, $2, $3, 'Clínica médica - trava', '225125')`, [S3, U1, P1]);
-      await db.query(`INSERT INTO schedule_versions (id, schedule_id, number, valid_from, mode) VALUES ($1, $2, 1, '2026-12-01', 'HORA_MARCADA')`, [V3, S3]);
+      await db.query(`INSERT INTO schedule_versions (id, schedule_id, number, valid_from) VALUES ($1, $2, 1, '2026-12-01')`, [V3, S3]);
       await db.query(`INSERT INTO schedule_rules (id, schedule_id, version_id, weekday, start_time, end_time, slot_minutes, capacity) VALUES ($1, $2, $3, 3, '07:00', '08:00', 20, 2)`, [T3, S3, V3]);
       await db.query(`INSERT INTO schedule_rule_quotas (rule_id, slot_type, quota) VALUES ($1, 'PRIMEIRA_CONSULTA', 3), ($1, 'RETORNO', NULL)`, [T3]);
       for (const data of ['2026-12-23', '2026-12-30', '2027-01-06'])
@@ -425,10 +446,7 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
      * confere com as regras e grava na posição que a conferência deu (ou na `posicao` pedida). Devolve OK, o motivo da
      * recusa ou o SQLSTATE do erro.
      */
-    async function marcar(
-      c: Client,
-      a: { data: string; paciente: string; travar: boolean; inicio?: Date; posicao?: number; depoisDeTravar?: () => Promise<void>; depoisDeLer?: () => Promise<void> },
-    ): Promise<string> {
+    async function marcar(c: Client, a: { data: string; paciente: string; travar: boolean; inicio?: Date; posicao?: number; depoisDeTravar?: () => Promise<void>; depoisDeLer?: () => Promise<void> }): Promise<string> {
       await c.query('BEGIN');
       try {
         if (a.travar) await c.query('SELECT id FROM schedule_days WHERE schedule_id = $1 AND date = $2 FOR UPDATE', [S3, a.data]);
@@ -500,9 +518,7 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
         await todasLeram;
       };
       const horarios = ['07:00', '07:00', '07:20', '07:20', '07:40', '07:40'];
-      const resultados = await Promise.all(
-        cs.map((c, i) => marcar(c, { data, paciente: pacientes[i]!, travar: false, inicio: new Date(`${data}T${horarios[i]}:00-03:00`), posicao: (i % 2) + 1, depoisDeLer: barreira })),
-      );
+      const resultados = await Promise.all(cs.map((c, i) => marcar(c, { data, paciente: pacientes[i]!, travar: false, inicio: new Date(`${data}T${horarios[i]}:00-03:00`), posicao: (i % 2) + 1, depoisDeLer: barreira })));
       expect(resultados).toEqual(['OK', 'OK', 'OK', 'OK', 'OK', 'OK']);
       expect(await primeiras(data)).toBe(6);
     });
@@ -547,6 +563,62 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
       await c1!.query('COMMIT');
       expect(await segunda).toEqual({ code: '23505', constraint: 'appointments_vaga_ocupada' });
     });
+
+    it('duas versões sobrepostas gravadas ao mesmo tempo: o gatilho trava a agenda e a segunda recebe 23P01; a marcação não espera', async () => {
+      const S4 = id();
+      const V4 = id();
+      await db.query(`INSERT INTO schedules (id, unit_id, professional_id, name, cbo) VALUES ($1, $2, $3, 'Clínica médica - versões', '225125')`, [S4, U1, P1]);
+      await db.query(`INSERT INTO schedule_versions (id, schedule_id, number, valid_from, valid_to) VALUES ($1, $2, 1, '2027-01-01', '2027-02-28')`, [V4, S4]);
+      const [c1, c2, c3] = await Promise.all([novoCliente(), novoCliente(), novoCliente()]);
+      const inserir = (c: Client, numero: number, de: string) => c.query(`INSERT INTO schedule_versions (id, schedule_id, number, valid_from) VALUES ($1, $2, $3, $4)`, [id(), S4, numero, de]);
+      await c1!.query('BEGIN');
+      await inserir(c1!, 2, '2027-03-01');
+      // Enquanto a versão nova não termina, a marcação na mesma agenda segue: a linha do dia e o agendamento só pedem
+      // FOR KEY SHARE na agenda, que a trava do gatilho (FOR NO KEY UPDATE) não segura. Esperar aqui seria o impasse
+      // com a versão nova, que depois trava as linhas dos dias.
+      await c3!.query(`SET lock_timeout = '2s'`);
+      await c3!.query('BEGIN');
+      await c3!.query(`INSERT INTO schedule_days (id, schedule_id, date, version_id, capacity, blocked, offered) VALUES ($1, $2, '2027-01-06', $3, 3, 0, 3)`, [id(), S4, V4]);
+      await c3!.query(`SELECT id FROM schedule_days WHERE schedule_id = $1 AND date = '2027-01-06' FOR UPDATE`, [S4]);
+      await c3!.query(
+        `INSERT INTO appointments (id, schedule_id, unit_id, patient_id, professional_id, starts_at, ends_at, kind, status, created_by, date, seat, requesting_unit_id, channel)
+         VALUES ($1, $2, $3, $4, $5, '2027-01-06 10:00', '2027-01-06 10:20', 'RETORNO', 'AGENDADO', $6, '2027-01-06', 1, $3, 'RECEPCAO')`,
+        [id(), S4, U1, pacientes[0], P1, R1],
+      );
+      await c3!.query('COMMIT');
+      // Sem a trava no gatilho, a segunda não veria a primeira (ainda não gravada) e as duas ficariam valendo.
+      const segunda = inserir(c2!, 3, '2027-04-01').then(
+        () => null,
+        (e: { code: string; constraint: string }) => ({ code: e.code, constraint: e.constraint }),
+      );
+      await esperarTravados(1);
+      await c1!.query('COMMIT');
+      expect(await segunda).toEqual({ code: '23P01', constraint: 'schedule_versions_sem_sobreposicao' });
+      expect((await db.query(`SELECT count(*)::int AS n FROM schedule_versions WHERE schedule_id = $1`, [S4])).rows[0].n).toBe(2);
+      expect((await db.query(`SELECT count(*)::int AS n FROM appointments WHERE schedule_id = $1`, [S4])).rows[0].n).toBe(1);
+    });
+  });
+
+  it('converte as datas no fuso da instituição que o executor passa (omni.fuso)', async () => {
+    const c = new Client({ connectionString: conexaoFuso });
+    await c.connect();
+    try {
+      // 04:30 UTC do dia 15: 01:30 do dia 15 em Brasília, 23:30 do dia 14 em Rio Branco (-05).
+      const tarde = id();
+      await c.query(
+        `INSERT INTO appointments (id, schedule_id, unit_id, patient_id, professional_id, starts_at, ends_at, kind, status, created_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, '2026-12-15 04:30', '2026-12-15 04:50', 'RETORNO', 'AGENDADO', $6, '2026-12-05 12:00')`,
+        [tarde, S1, U1, pac.J, P1, R1],
+      );
+      await expect(applyMigrations(conexaoFuso, 'tenant', { fuso: 'America/Nao_Existe' })).rejects.toThrow(/time zone/);
+      expect(await applyMigrations(conexaoFuso, 'tenant', { fuso: 'America/Rio_Branco' })).toEqual([MIGRACAO]);
+      const datas = await c.query(`SELECT id, to_char(date, 'YYYY-MM-DD') AS data FROM appointments WHERE id = ANY($1)`, [[tarde, A[21], A[1]]]);
+      expect(Object.fromEntries(datas.rows.map((r) => [r.id, r.data]))).toEqual({ [tarde]: '2026-12-14', [A[21]!]: '2026-12-14', [A[1]!]: '2026-12-14' });
+      // O fuso vale só na transação da migração.
+      expect((await c.query(`SELECT current_setting('omni.fuso', true) AS f`)).rows[0].f).toBeNull();
+    } finally {
+      await c.end();
+    }
   });
 });
 

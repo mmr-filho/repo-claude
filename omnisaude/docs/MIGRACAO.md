@@ -244,7 +244,10 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   comando de linha.
 - Agendas, agendamentos, atendimentos e encaminhamentos estão registrados (`ENTIDADES_MIGRACAO`) sem implementação
   (422 `ENTIDADE_INDISPONIVEL`); o molde é `ImplementacaoDaEntidade` em `entidades.ts` (classificar a linha, resolver
-  o lote, contar, gravar e conferir). Profissionais e unidades do legado, de que agendas e agendamentos precisam, ainda
-  não são entidades: a entrega 2 decide.
+  o lote, contar, gravar e conferir). Profissionais e unidades do legado, de que agendas e agendamentos precisam, não
+  viram entidades: a unidade é achada pelo código do legado (`units.legacy_code`) ou pelo CNES, e a solicitante que
+  falta entra como unidade externa; o profissional, pelo CPF do usuário, com o código do legado em `legacy_links`. O
+  desenho das duas importações (de-para, passado sem trava, futuro pela trava do dia, conferência de totais) está em
+  [`AGENDA.md`](AGENDA.md) (Importação do legado).
 - Ao publicar, a `0033_migracao_legado` entra em `packages/database/prisma/migracoes-publicadas.json` no mesmo commit
   (junto com a `0032_pessoa_cadastro` e a `0034_sessoes_encerradas`, da correção das entregas 0 e 1).

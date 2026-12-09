@@ -1,0 +1,830 @@
+# Agenda: Gerar Agenda, Manutenção da Agenda e Agendamentos (Fase 1, entrega 2)
+
+Entrega 2 da [Fase 1](FASE-1.md): as telas **Gerar Agenda**, **Manutenção da Agenda** e **Agendamentos** do Assessor
+Público no OmniSaúde. Este documento é o **desenho**: o modelo de dados (a migração `0036_agenda`, escrita e testada),
+as regras puras, as rotas com os tipos, as permissões, as telas, a divisão do trabalho em duas etapas e a importação
+do legado. A API e as telas são feitas a partir daqui, nas etapas **AGENDAS** e **AGENDAMENTOS** (seção 11), com a
+API e as telas de cada etapa em paralelo. Os campos exatos das telas do legado só virão com os prints: o que está aqui
+é genérico, e o que depende deles ou de uma decisão da instituição está nas perguntas do fim (seção 15).
+
+| Parte | Onde | Situação |
+|---|---|---|
+| Regras puras (a mesma conta na API e na tela) | `packages/shared/src/agenda.ts` (testes em `packages/shared/test/agenda.test.ts`) | feito |
+| Contrato da API: corpos, respostas, `ROTAS_AGENDA` e `ERROS_AGENDA` | `packages/shared/src/agenda-api.ts` | feito |
+| Permissão nova `agenda.encaixar` | `packages/shared/src/roles.ts` | feito |
+| Banco | migração `0036_agenda` e `schema.prisma` (teste em `apps/api/test/migracao-0036.test.ts`) | feito |
+| Carga de demonstração no modelo novo | `packages/database/src/seed/demo.ts` | feito |
+| API | `apps/api/src/modules/agenda`, rotas em `/api/agenda` | etapas AGENDAS e AGENDAMENTOS |
+| Telas | `/agenda/gerar`, `/agenda/manutencao`, `/agenda`, a aba "Agendados hoje" da recepção e o cartão da ficha | etapas AGENDAS e AGENDAMENTOS |
+| Importação do legado | entidades `AGENDAS` e `AGENDAMENTOS` da [migração](MIGRACAO.md) | desenho (seção 12) |
+
+> **Até a etapa AGENDAS terminar, a API não compila** com o `schema.prisma` novo: são 13 erros, todos esperados, em
+> `modules/scheduling/scheduling.service.ts` (linhas 55, 66, 92, 94, 110, 111, 114, 141, 244 e 277) e
+> `modules/regulation/regulation.service.ts` (794 e 804), que usam as colunas que saíram (`slotMinutes`,
+> `firstVisitQuota`, `returnQuota`, o enum `AppointmentKind`) ou criam agendamento sem as obrigatórias novas. A web e os
+> pacotes compilam.
+
+## 1. Conceitos
+
+| Conceito | No modelo | O que é |
+|---|---|---|
+| Agenda | `schedules` | De um profissional, numa unidade (a **unidade realizadora**), com um CBO (a **especialidade**). Tem código de exibição, situação (ativa ou encerrada), horizonte de marcação, limite de encaixes por dia e orientações para o comprovante |
+| Versão da grade | `schedule_versions` | A grade com vigência (de, até ou sem fim), o modo e o motivo. Mudar a grade é criar uma versão a partir de uma data de hoje em diante: o passado não muda |
+| Modo | `schedule_versions.mode` | `HORA_MARCADA` (horários com duração e vagas por horário) ou `ORDEM_CHEGADA` (fichas) |
+| Turno | `schedule_rules` | Dia da semana, início e fim; a duração do horário (hora marcada) ou o número de fichas (ordem de chegada); vagas por horário; os tipos de vaga aceitos, com a cota de cada um; as vagas reservadas a unidades solicitantes |
+| Horário e posição | gerados por `gerarDia`; `appointments.seat` | Na hora marcada, cada horário tem tantas posições quantas as vagas por horário; o agendamento ocupa uma |
+| Ficha | `appointments.ticket` | Na ordem de chegada, o turno tem N fichas, cada uma uma posição de 1 minuto a partir do início (07:00, 07:01, ..., como o legado mostra no AG05), com o número da ficha |
+| Tipo de vaga | `slot_types` | Catálogo: Primeira consulta e Retorno (do sistema) e os que a instituição cadastrar |
+| Cota do tipo | `schedule_rule_quotas` | Quantos agendamentos de um tipo o turno aceita no dia (nula: sem teto além das vagas do turno) |
+| Unidade solicitante | `appointments.requesting_unit_id` | Quem pediu ou marcou: a própria unidade (recepção), a unidade da solicitação (regulação) ou uma unidade externa |
+| Unidade externa | `units.external` | Só solicitante: sem agenda, lotação nem produção; com o CNES de verdade ou um provisório (`X000001`) |
+| Reserva por solicitante | `schedule_rule_requesters` | Vagas do turno guardadas para uma unidade solicitante; o resto é aberto a todas |
+| Linha do dia | `schedule_days`, `schedule_day_requesters` | Uma por agenda e dia: as vagas da grade, as fechadas e as oferecidas (as "Cotas" do AG04) e as reservas por solicitante. Retrato que não muda depois que o dia passa, e a trava das marcações do dia |
+| Fechamento | gerado por `fechamentosDoDia` | Feriado, ponto facultativo que fecha, ausência do profissional, bloqueio, agenda encerrada ou profissional desativado: a vaga que encosta nele não é oferecida |
+| Bloqueio e ausência | `schedule_blocks`, `schedule_block_events` | Período fechado de uma agenda, de um profissional (férias, licença, folga, capacitação, outra) ou da unidade inteira; altera-se e desfaz-se, com histórico |
+| Feriado | `holidays` e `feriadosNacionais` | Os nacionais, fixos e móveis, são calculados; os estaduais, municipais e da instituição são cadastrados |
+| Encaixe | `appointments.extra` | Vaga extra, fora das posições e das cotas, com o motivo e quem autorizou |
+| Afetado | gerado por `afetadosDoDia` | Agendado (de hoje em diante) que caiu num fechamento ou ficou fora da grade nova: vai para a lista de remanejar ou cancelar |
+| Remarcação e remanejamento | `appointments.rescheduled_from_id` | Remarcar cria outro agendamento ligado ao anterior; remanejar é a remarcação em lote dos afetados |
+| Histórico | `appointment_events` | Cada ação no agendamento: quem (usuário, papel e unidade da sessão), quando, por qual canal, com que motivo e o que mudou. Base do AG08 |
+| Horizonte de marcação | `schedules.booking_horizon_days` | Até quantos dias à frente a agenda aceita marcação, em todos os canais (padrão 90) |
+
+## 2. As decisões do desenho, uma a uma
+
+| Questão | Decisão |
+|---|---|
+| (a) Código, profissional, realizadora, CBO, modo e situação da agenda; profissional inativo | `schedules.code` (sequência da instituição; a importada guarda o código do legado quando ele está livre), `professional_id`, `unit_id` (a realizadora), `cbo` (o de uma lotação ativa do profissional na unidade). O modo é da versão da grade. A situação é `ATIVA` ou `ENCERRADA` (`active`, com `closed_at`, `closed_by` e `close_reason`; CHECK `schedules_encerrada`). O profissional desativado, ou sem lotação ativa na unidade da agenda, fecha o dia inteiro (`PROFISSIONAL_INATIVO`): a agenda não oferece vagas e os agendados viram afetados |
+| (b) Grade versionada | `schedule_versions` com número, vigência, modo, motivo e quem criou. A versão nova começa numa data de hoje em diante: a que estava em vigor termina na véspera, as que ainda não tinham começado são descartadas (ficam no histórico) e, se a nova tem fim, a parte da grade anterior depois dele continua numa cópia (`planejarNovaVersao`). Versões em vigor não se sobrepõem (gatilho, erro 23P01). A resposta traz os agendados afetados, que não mudam sozinhos. Os turnos são da versão (chave composta `version_id, schedule_id`): dia da semana, início e fim, duração ou fichas, vagas por horário, cotas por tipo e reservas por solicitante |
+| (c) Tipos de vaga | Catálogo `slot_types`: `PRIMEIRA_CONSULTA` e `RETORNO` são do sistema (não saem nem se desativam); a instituição cadastra outros (`agenda.gerir`). O tipo entra na cota pelo turno: `schedule_rule_quotas` lista os tipos que o turno aceita e a cota de cada um (nula: sem teto). Só os tipos listados se marcam no turno (`TIPO_NAO_ACEITO`). `appointments.kind` passa do enum para chave do catálogo |
+| (d) Cotas por agenda e data, por solicitante; AG04 com o passado | **Materializado**: `schedule_days` guarda, por agenda e dia, as vagas da grade (`capacity`), as fechadas (`blocked`) e as oferecidas (`offered`, as "Cotas" do AG04); `schedule_day_requesters` guarda as reservas do dia por solicitante (a coluna "Unidades Solicitantes"). "Utilizadas" é a contagem dos agendamentos do dia que ocupam vaga (situação que ocupa, sem encaixe); "Restante" é a diferença. As linhas só se recalculam de hoje em diante, e as versões do passado não mudam: o AG04 de um período passado dá sempre o mesmo número (seção 5) |
+| (e) Unidade solicitante e unidades externas | `appointments.requesting_unit_id`, obrigatória: a da sessão na recepção, a da solicitação na regulação, a da agenda no WhatsApp e no aplicativo, a escolhida na tela. A unidade que não usa o sistema entra como **unidade externa** (`units.external`): o CNES de verdade, ou, sem ele, um provisório `X` + 6 dígitos da sequência `units_provisional_cnes_seq` (CHECK `units_cnes_provisorio`: só a externa tem), que se troca pelo de verdade depois. O `0000000` (`CNES_PENDENTE`) continua só para a unidade própria sem CNES. A externa fica fora das listas de unidades em operação (seção 11) |
+| (f) Feriados e ausências | Os nacionais são calculados (`feriadosNacionais`: os fixos da lei, 20/11 desde 2024, e a Sexta-feira Santa pela Páscoa) e sempre fecham. Os pontos facultativos nacionais (Carnaval, Quarta-feira de Cinzas e Corpus Christi) só são sugeridos: fecham se a instituição cadastrar. Os estaduais, municipais e da instituição ficam em `holidays` (para todas as unidades ou uma; recorrentes ou não): o feriado sempre fecha, o ponto facultativo fecha se `closes`. A ausência do profissional é um bloqueio de escopo `PROFISSIONAL` com o tipo (férias, licença, folga, capacitação, outra), que fecha todas as agendas dele na unidade |
+| (g) Bloqueios editáveis e desfazíveis; encaixe | `schedule_blocks` com escopo (agenda, profissional, unidade), tipo, dia inteiro ou horas, alteração (`updated_*`) e desfazer (`undone_*` com o motivo), e o histórico em `schedule_block_events` (criado, alterado com antes e depois, desfeito). O encaixe é `appointments.extra` com `extra_authorized_by` (o usuário que fez, com `agenda.encaixar`) e `extra_reason`: não ocupa posição nem cota, tem limite por dia na agenda (`extras_per_day`, nulo sem limite) e o evento `ENCAIXE` com o motivo |
+| (h) Trava contra a marcação dupla e o estouro da cota | `SELECT ... FOR UPDATE` na linha do dia (`schedule_days`) antes de ler, conferir e gravar; o índice único parcial `appointments_vaga_ocupada` segura a posição de quem não passar pela trava. Provado com transações simultâneas de verdade (seção 4) |
+| (i) Histórico do agendamento | `appointment_events`: tipo, quando, usuário, papel e unidade da sessão, canal, motivo e o que mudou. Motivo obrigatório (CHECK) no cancelamento, na remarcação, no remanejamento, no encaixe e na falta desfeita feitos pela equipe; o canal é obrigatório sempre. É a base do AG08 (seção 7) |
+| (j) Código do agendamento e vínculo com o atendimento | `appointments.code` (sequência, único; o importado guarda o do legado quando livre) e `encounters.appointment_id` único e com chave estrangeira (um atendimento por agendamento; o agendamento apagado deixa nulo) |
+| (k) Número do prontuário do legado | `patient_records` (pessoa, unidade, número, origem): o número é único na unidade; vem da importação ou é dado pela unidade |
+| (l) Dados que existem | Convertidos pela própria `0036`, sem perda (seção 3.10) |
+| (m) Índices | Dos relatórios e da trava (seção 3.11) |
+
+## 3. Modelo de dados (migração `0036_agenda`)
+
+Migração escrita à mão, como as anteriores; não entra em `migracoes-publicadas.json` antes da publicação. A `0035`
+fica reservada à outra frente (motor de relatórios). As restrições novas sobre colunas antigas que a API nunca
+validou entram `NOT VALID` (valem para o que for gravado daqui em diante).
+
+### 3.1 Unidades
+
+| Coluna | Regra |
+|---|---|
+| `external` boolean | Unidade só solicitante. Padrão falso |
+| `legacy_source`, `legacy_code` | Código no sistema anterior (de-para da importação); únicos juntos; um não vem sem o outro |
+| CHECK `units_cnes_provisorio` | O CNES que começa com `X` só na unidade externa, e no formato `X` + 6 dígitos |
+| sequência `units_provisional_cnes_seq` | Numera os CNES provisórios (`cnesProvisorio(nextval)`) |
+
+### 3.2 Agendas (`schedules`)
+
+| Coluna | Regra |
+|---|---|
+| `code` | Sequência `schedules_code_seq`, única; as que existem são numeradas pela ordem de criação |
+| `booking_horizon_days` | 1 a 366, padrão 90 |
+| `extras_per_day` | Encaixes por dia; nulo = sem limite |
+| `instructions` | Orientações impressas no comprovante |
+| `closed_at`, `closed_by`, `close_reason` | `active = (closed_at IS NULL)`; a agenda inativa antes da `0036` fica encerrada com o motivo da migração |
+| `created_by`, `updated_at`, `legacy_source`, `legacy_code` | Autor, alteração e código no sistema anterior (único com a origem) |
+| sai `slot_minutes` | A duração passou para o turno |
+
+### 3.3 Versões da grade (`schedule_versions`)
+
+`schedule_id`, `number` (único na agenda), `valid_from`, `valid_to` (nulo = sem fim; não antes do começo), `mode`
+(`HORA_MARCADA` ou `ORDEM_CHEGADA`), `reason`, `created_by`, `created_at`, `discarded_at` e `discarded_by`. O gatilho
+`schedule_versions_sem_sobreposicao` recusa duas versões não descartadas da mesma agenda com vigências que se cruzam
+(SQLSTATE 23P01, restrição `schedule_versions_sem_sobreposicao`); a API trava a agenda (`SELECT ... FROM schedules
+WHERE id = $1 FOR UPDATE`) antes de planejar a versão, e o gatilho é a última defesa. Cada agenda que existe ganha a
+versão 1, em hora marcada e sem fim, desde o primeiro dia em que foi usada (o da criação ou o do agendamento mais
+antigo, o que vier antes).
+
+### 3.4 Turnos (`schedule_rules`)
+
+| Coluna | Regra |
+|---|---|
+| `version_id` | Chave estrangeira composta `(version_id, schedule_id)`: o turno é da versão e da mesma agenda |
+| `slot_minutes` | Hora marcada: duração do horário, 1 a 240 |
+| `capacity` | Vagas por horário, 1 a 50 (1 na ordem de chegada) |
+| `tickets` | Ordem de chegada: número de fichas (1 ou mais; a API limita a 500 e aos minutos do turno) |
+| CHECK `schedule_rules_modo` | Duração ou fichas, nunca os dois |
+| CHECKs `schedule_rules_dia`, `schedule_rules_horario` (NOT VALID) | Dia 0 a 6 (0 = domingo); `HH:MM`, fim até `24:00` e depois do início |
+| saem `first_visit_quota` e `return_quota` | Viraram as cotas de `PRIMEIRA_CONSULTA` e `RETORNO` em `schedule_rule_quotas` |
+
+`schedule_rule_quotas (rule_id, slot_type, quota)`: os tipos aceitos no turno, com a cota (nula = sem teto; a soma
+pode passar das vagas, e os tipos disputam, ou ficar abaixo, e sobra vaga). `schedule_rule_requesters (rule_id,
+requesting_unit_id, quota ≥ 1)`: as reservas do turno por unidade solicitante.
+
+### 3.5 Tipos de vaga (`slot_types`)
+
+`code` (chave; maiúsculas, `^[A-Z][A-Z0-9_]{1,29}$`, gerado do rótulo por `codigoTipoVaga`), `label`, `active`,
+`system` (o do sistema não se desativa), `sort_order`, `created_by`, `created_at`. Começa com `PRIMEIRA_CONSULTA` e
+`RETORNO`. O código não muda (`ON UPDATE CASCADE` só por segurança).
+
+### 3.6 Linha do dia (`schedule_days`, `schedule_day_requesters`)
+
+`schedule_days`: `schedule_id` e `date` (únicos juntos), `version_id` (a versão que gerou o dia), `capacity`,
+`blocked`, `offered` (CHECK `offered = capacity - blocked`), `closed_reason` (o motivo do dia inteiro fechado),
+`source` (`GRADE`: gerada pela versão; `LEGADO`: cotas importadas; `MIGRACAO`: criada pela `0036` para os
+agendamentos que já existiam) e `computed_at`. Todo agendamento aponta para a linha do dia dele (chave estrangeira
+`(schedule_id, date)`). `schedule_day_requesters (day_id, requesting_unit_id, quota)`: as reservas do dia por
+solicitante, a soma das reservas dos turnos com vaga oferecida, cada uma até as vagas oferecidas do turno
+(`reservasDoDia`). Sem linha, o dia é aberto a qualquer solicitante.
+
+### 3.7 Feriados cadastrados (`holidays`)
+
+`date`, `name`, `scope` (`ESTADUAL`, `MUNICIPAL`, `INSTITUCIONAL`), `kind` (`FERIADO`, `PONTO_FACULTATIVO`), `closes`
+(o feriado sempre fecha: CHECK `holidays_feriado_fecha`), `unit_id` (nulo = todas as unidades), `recurring` (todo ano no
+mesmo dia e mês), autor, alteração e remoção lógica (`removed_at`, `removed_by`). Um feriado valendo por dia e unidade
+(índice único parcial `holidays_dia`).
+
+### 3.8 Bloqueios e ausências (`schedule_blocks`, `schedule_block_events`)
+
+| Coluna | Regra |
+|---|---|
+| `scope` | `AGENDA` (com `schedule_id`), `PROFISSIONAL` (com `professional_id`: todas as agendas dele na unidade) ou `UNIDADE` (só `unit_id`); CHECK `schedule_blocks_escopo` |
+| `kind` | `BLOQUEIO` nos escopos de agenda e unidade; `FERIAS`, `LICENCA`, `FOLGA`, `CAPACITACAO` ou `OUTRO` no de profissional (CHECK `schedule_blocks_tipo`; `tipoDoBloqueioValido`) |
+| `unit_id` | Obrigatório (a unidade da agenda, do profissional ou a bloqueada) |
+| `all_day` | O período vai da meia-noite do primeiro dia à do dia seguinte ao último, no fuso da instituição |
+| `created_at`, `updated_at`, `updated_by` | Os bloqueios que existem ganham `created_at` da migração |
+| `undone_at`, `undone_by`, `undo_reason` | Desfeito, com o motivo (CHECK `schedule_blocks_desfeito`) |
+| CHECK `schedule_blocks_periodo` (NOT VALID) | Fim depois do começo |
+
+`schedule_block_events (block_id, kind CRIADO|ALTERADO|DESFEITO, at, user_id, data)`. Os bloqueios que existem viram
+de agenda, com o evento `CRIADO` (`data.migrado`).
+
+### 3.9 Agendamentos (`appointments`) e histórico (`appointment_events`)
+
+| Coluna | Regra |
+|---|---|
+| `kind` | `varchar(30)`, chave do catálogo `slot_types` (sai o enum `AppointmentKind`) |
+| `code` | Sequência `appointments_code_seq`, único |
+| `date` | Data do agendamento no fuso da instituição; com `schedule_id`, aponta para a linha do dia |
+| `seat`, `ticket` | Posição no horário (1 até as vagas por horário; 1 na ficha) e o número da ficha; nulos no encaixe |
+| `extra`, `extra_authorized_by`, `extra_reason` | Encaixe com quem autorizou e o motivo (CHECK `appointments_encaixe`) |
+| `requesting_unit_id` | Obrigatória, chave de `units` |
+| `channel` | Canal da marcação: `RECEPCAO`, `TELEFONE`, `WHATSAPP`, `APLICATIVO`, `REGULACAO`, `IMPORTACAO` ou `SISTEMA` |
+| `created_by` | Pode ser nulo só nos canais `WHATSAPP`, `APLICATIVO` e `IMPORTACAO` (o cidadão ou o usuário do legado; CHECK `appointments_autor`) |
+| `confirmed_by`, `cancelled_by`, `cancel_channel` | Quem confirmou e quem cancelou, e o canal do cancelamento (`confirmation_channel` já existia; `APP` virou `APLICATIVO`) |
+| `no_show_at`, `no_show_by`, `arrived_at`, `arrived_by` | A falta e a chegada |
+| `updated_at`, `legacy_source`, `legacy_code`, `legacy_data` | Alteração, código no sistema anterior (único com a origem) e os campos de lá sem lugar no modelo (o usuário que marcou, a situação original) |
+| `rescheduled_from_id` | Ganha a chave estrangeira (a remarcação aponta para o anterior) |
+| índice único parcial `appointments_vaga_ocupada` | `(schedule_id, starts_at, seat)` quando a situação ocupa a vaga (`AGENDADO`, `CONFIRMADO`, `ATENDIDO`, `FALTOU`) e não é encaixe |
+
+`appointment_events`: `appointment_id`, `kind` (`MARCADO`, `ENCAIXE`, `CONFIRMADO`, `CANCELADO`, `FALTA`,
+`FALTA_DESFEITA`, `CHEGADA`, `REMARCADO`, `REMANEJADO`, `IMPORTADO`), `at`, `user_id`, `role`, `unit_id`, `channel`
+(obrigatório), `reason`, `data`. CHECK `appointment_events_motivo`: com usuário (a equipe), os tipos `CANCELADO`,
+`REMARCADO`, `REMANEJADO`, `ENCAIXE` e `FALTA_DESFEITA` exigem o motivo.
+
+`encounters.appointment_id` passa a único, com chave estrangeira (`ON DELETE SET NULL`). `patient_records (patient_id,
+unit_id, number, source, created_by, created_at)`: o número é único na unidade; a pessoa pode ter mais de um na mesma
+unidade depois de uma unificação de cadastros (vale o mais antigo).
+
+A visão `bi.agendamentos` sai e volta igual (dependia do enum), com o `GRANT` ao papel do BI; as colunas novas entram
+no BI com o construtor de relatórios (entrega 5).
+
+### 3.10 Conversão do que existe (sem perda)
+
+| O que existe | Vira |
+|---|---|
+| Agenda | Código pela ordem de criação; a inativa fica encerrada com o motivo da migração; a grade vira a versão 1 (hora marcada, sem fim, desde o primeiro dia usado) |
+| Turno | Da versão 1, com a duração da agenda, 1 vaga por horário e as cotas de primeira consulta e retorno em `schedule_rule_quotas` (negativa vira 0) |
+| Bloqueio | Bloqueio de agenda, com a unidade da agenda e o evento `CRIADO` |
+| Agendamento | Código pela ordem de criação; data no fuso `America/Sao_Paulo` (o banco da instituição não guarda o fuso, que fica no banco mestre, e as instituições com agendamentos na publicação são de -03; a UNIRG, `America/Araguaina`, também, e não tem agendamentos); posição: os que ocupam o mesmo horário da mesma agenda ficam em posições seguidas pela ordem de criação (a marcação dupla antiga não some), os outros na 1 |
+| Cadeia de remarcação | A raiz de cada cadeia decide: ligada a uma solicitação de regulação (pelo agendamento ou pelo protocolo na observação) é canal `REGULACAO` com a solicitante da solicitação; a raiz do assistente do WhatsApp é `WHATSAPP` sem autor (a remarcação pelos botões gravava como autor o profissional da agenda); o resto é `RECEPCAO` da própria unidade. O vínculo para um agendamento que não existe sai |
+| Confirmação e cancelamento | `APP` vira `APLICATIVO`; o canal do cancelamento pelo motivo que cada caminho gravava (aplicativo, WhatsApp, óbito = `SISTEMA`, regulação, recepção) |
+| Chegada | `arrived_at` e `arrived_by` do atendimento aberto por ela |
+| Linha do dia | Uma por agenda e dia com agendamento, com as vagas da versão 1 naquele dia da semana (`source = MIGRACAO`) |
+| Histórico | Reconstruído: `MARCADO` de todos; `CONFIRMADO`, `CANCELADO` (o motivo gravado, ou "Cancelado antes da migração 0036 (sem motivo registrado)"), `FALTA`, `CHEGADA` e `REMARCADO` (de, para e o novo horário) conforme a situação; `data.migrado = true` e, quando o horário é estimado, `data.horarioAproximado = true` |
+| Atendimento com agendamento | O vínculo para agendamento inexistente sai; de duas chegadas que abriram dois atendimentos, o mais antigo fica com o vínculo (o outro passa a "sem agenda", como no AG09); a migração avisa quantos |
+
+### 3.11 Índices
+
+| Índice | Para |
+|---|---|
+| `appointments_vaga_ocupada` (único parcial) | A trava da posição |
+| `schedule_days (schedule_id, date)` (único) | A trava do dia e o AG04 |
+| `schedule_days (date)` | AG04 por período |
+| `appointments (unit_id, date)`, `(schedule_id, date)`, `(requesting_unit_id, date)` | AG02, AG03, AG05, AG07, AG09 e as telas |
+| `appointments (created_at)` | Filtro por data de digitação (AG02) |
+| `appointments (rescheduled_from_id)` | Cadeia de remarcação |
+| `appointments (code)`, `(legacy_source, legacy_code)` (únicos) | Busca pelo código e de-para |
+| `appointment_events (appointment_id, at)`, `(kind, at)` | Histórico e AG08 por período |
+| `encounters (appointment_id)` (único) | AG09 |
+| `schedule_versions (schedule_id, valid_from)`, `schedule_rules (version_id)` | Versão em vigor |
+| `schedule_blocks (unit_id, starts_at)`, `(professional_id, starts_at)`, `holidays (date)` | Fechamentos de um período |
+| `schedules (professional_id)`, `schedule_rule_requesters (requesting_unit_id)`, `schedule_day_requesters (requesting_unit_id)` | Ausências e reservas |
+| `patient_records (unit_id, number)` (único), `(patient_id)` | AG02 |
+
+## 4. A trava da marcação
+
+Toda gravação que ocupa ou libera vaga (marcar, remarcar, encaixar, remanejar, importar agendamento futuro) faz, numa
+transação `READ COMMITTED`:
+
+1. `garantirDia(agenda, data)`: cria a linha do dia, se não existe (`INSERT ... ON CONFLICT (schedule_id, date) DO
+   NOTHING`).
+2. `SELECT ... FROM schedule_days WHERE schedule_id = $1 AND date = $2 FOR UPDATE`. Com mais de um dia (remarcação de
+   um dia para outro, lote), trava em ordem crescente de `(schedule_id, date)`, o que evita o impasse.
+3. Lê as versões, os feriados, os bloqueios e os agendamentos do dia **depois** da trava e monta o dia (`gerarDia`).
+4. Confere (`conferirMarcacao` ou `conferirEncaixe`), que escolhe a menor posição livre.
+5. Grava o agendamento e o evento e atualiza os totais da linha do dia se mudaram. O índice único
+   `appointments_vaga_ocupada` segura qualquer caminho que não passe pela trava (`23505` vira 409 `VAGA_OCUPADA`); o
+   impasse ou a serialização (`40P01`, `40001`) já viram 409 `OPERACAO_SIMULTANEA`.
+
+Por que a linha do dia: as cotas são contagens (por tipo, por solicitante, por dia) que nenhuma restrição do banco
+expressa; a linha do dia já existe para o AG04 e serializa só quem marca na mesma agenda e no mesmo dia. `SERIALIZABLE`
+obrigaria a repetir as transações sob carga; a trava consultiva (`pg_advisory_xact_lock`) não deixa rastro nem
+retrato. A prova está em `apps/api/test/migracao-0036.test.ts` ("trava da marcação com transações simultâneas de
+verdade"), com seis conexões ao mesmo tempo num turno de cota 3:
+
+| Caso | Resultado |
+|---|---|
+| Sem a trava, as seis leem antes de gravar (barreira) | As seis gravam: a cota estoura (6 > 3), e o índice único só protege a posição |
+| Com `FOR UPDATE`, a primeira segura a trava até as outras cinco estarem esperando (`pg_stat_activity`, espera do tipo `Lock`) | Exatamente 3 gravam (07:00 posição 1, 07:00 posição 2, 07:20 posição 1) e 3 recebem `COTA_ESGOTADA` |
+| Duas transações gravam a mesma posição ao mesmo tempo | A segunda espera a primeira e recebe `23505` na restrição `appointments_vaga_ocupada` |
+
+A etapa AGENDAMENTOS repete a prova pela API (pedidos simultâneos à mesma vaga e ao mesmo tipo).
+
+## 5. As vagas de cada dia (linha do dia)
+
+- **Quando nasce**: na primeira marcação ou consulta do dia (`garantirDia`) e pela tarefa `agenda`, de hora em hora,
+  para todos os dias de hoje até o fim do horizonte de cada agenda ativa. Assim todo dia tem a linha antes de passar.
+- **Quando muda**: só de hoje em diante (`recalcularDias`), na mesma transação da versão nova, do encerramento, da
+  reabertura, do feriado e do bloqueio; a tarefa `agenda` recalcula os dias futuros a cada hora (pega o profissional
+  desativado e a lotação encerrada na Administração). A marcação confere com o dia montado na hora (`gerarDia`), não
+  com os totais gravados, e atualiza os totais se mudaram.
+- **Depois que o dia passa**: a linha não muda mais. O AG04 de um período passado lê as linhas (as "Cotas") e conta os
+  agendamentos que ocupam vaga (as "Utilizadas"); como cancelar e remarcar só valem de hoje em diante e a falta e a
+  chegada não liberam a vaga, o passado dá sempre o mesmo número. O dia passado sem linha (a tarefa parada o dia todo)
+  é gerado uma vez pela grade da época, que não muda.
+- **Agendamento fora da grade**: o que ocupa um horário que a grade nova não tem continua ocupando o turno em que cai
+  (conta na cota dele) e aparece em `foraDaGrade` e na lista de afetados.
+
+## 6. Regras (`packages/shared/src/agenda.ts`)
+
+| Regra | Funções |
+|---|---|
+| Datas civis e fuso da instituição | `dataValida`, `diaDaSemana`, `somarDias`, `diasEntre`, `datasDoPeriodo`, `minutosDoHorario`, `horarioDeMinutos`, `instanteLocal`, `limitesDoDia`, `dentroDoHorizonte` |
+| Feriados nacionais (sempre fecham) e pontos facultativos nacionais (só sugestão) | `pascoa`, `feriadosNacionais`, `pontosFacultativosNacionais`, `feriadoNacional`, `feriadosNoDia` (com os cadastrados da unidade e os recorrentes) |
+| Grade e versões | `vagasDoTurno`, `janelaDoTurno`, `versaoVigente`, `planejarNovaVersao` |
+| Fechamentos do dia | `bloqueioValeParaAgenda`, `fechamentosDoDia` (agenda encerrada, profissional inativo, feriado que fecha, bloqueio e ausência que encostam no dia) |
+| Vagas do dia | `gerarDia`: hora marcada, horários de `duracaoMin` do início ao fim do turno (a sobra no fim não vira horário), cada um com as posições; ordem de chegada, fichas de 1 minuto a partir do início. A vaga que encosta num fechamento fica fechada. Devolve `capacidade`, `bloqueadas`, `oferecidas` e o fechamento do dia inteiro. `rotuloDaVaga`: "07:20" ou "Ficha 5" |
+| Ocupação | `ocuparVagas`: a vaga de hora marcada passa quando o horário começa; a ficha, quando o turno acaba (a pessoa ainda pega ficha com o turno correndo). `usoDosTurnos`: vagas, oferecidas, ocupadas, por tipo (cota, usadas, restantes), por solicitante (reservadas, usadas), abertas e encaixes. `reservasDoDia` |
+| Conferência da marcação | `conferirMarcacao`, nesta ordem: fora da grade, vaga fechada, vaga passada, paciente já marcado na agenda no dia (agendado ou confirmado), sem posição livre, tipo não aceito no turno, cota do tipo esgotada, sem vaga para a solicitante (a unidade com reserva usa a dela primeiro, depois disputa as abertas; sem reserva, só as abertas). Escolhe a menor posição livre. Na remarcação, `ignorar` tira o agendamento que sai |
+| Encaixe | `conferirEncaixe`: dentro de um turno do dia, antes do fim do turno, fora de fechamento, sem outro horário do paciente no dia, dentro do limite de encaixes |
+| Próximo horário livre | `primeiraVagaLivre` (num dia) e `ordenarVagasLivres` (várias agendas e dias: pelo início, depois pelo código da agenda) |
+| Afetados | `afetadosDoDia`: fora da vigência, horário fechado (com o motivo do fechamento), fora da grade nova ou acima das vagas do horário na grade nova; o encaixe só por fechamento ou turno que deixou de existir |
+| Prévia | `previaDoPeriodo`: por dia, a versão, as vagas, as fechadas, os turnos e os feriados (também os que não fecham) |
+| Validação da grade | `validarGrade`: vigência (de hoje em diante, salvo na importação), modo, turnos (dia, horários, duração ou fichas conforme o modo, vagas por horário, sobreposição no mesmo dia), tipos (pelo menos um, ativos, sem repetir, cota até as vagas) e reservas (sem repetir, soma até as vagas). Erros e avisos com o caminho do campo; `detalhesDaGrade` os põe nos `details` do 400 |
+| Ações do agendamento | `acoesDoAgendamento` (seção 8.3) |
+| Catálogos | `codigoTipoVaga`, `codigoTipoVagaValido`, `cnesProvisorio`, `isCnesProvisorio`, `telefonesParaAvisar` |
+
+Os rótulos (situações, canais, eventos, escopos, tipos de bloqueio e de feriado, motivos de fechamento e de afetado)
+e os limites (`LIMITES_GRADE`, `HORIZONTE_PADRAO_DIAS`, `DIAS_PARA_DESFAZER_FALTA`) estão no mesmo arquivo. A situação
+`ATENDIDO` aparece como "Chegou": é a chegada; o atendimento realizado é o da entrega 3.
+
+## 7. Histórico do agendamento (base do AG08)
+
+Cada mudança grava o evento na mesma transação (`registrarEvento`, etapa AGENDAMENTOS), com o usuário, o papel e a
+unidade da sessão (nulos quando foi o cidadão ou o sistema):
+
+| Evento | Quando | Canal | Motivo | `data` |
+|---|---|---|---|---|
+| `MARCADO` | Marcação (também a nova da remarcação) | o da marcação | não | `inicio`, `posicao`, `ficha`, `solicitanteId`, `listaEsperaId`, `remarcacaoDe` |
+| `ENCAIXE` | Encaixe | o informado | obrigatório | `inicio`, `autorizadoPor` |
+| `CONFIRMADO` | Confirmação | o informado (recepção, telefone, WhatsApp, aplicativo) | não | |
+| `CANCELADO` | Cancelamento | obrigatório | obrigatório (equipe) | `lote`, `ofertadaA` |
+| `FALTA` | Falta lançada ou baixa do dia | `RECEPCAO` ou `SISTEMA` | não | `baixa` |
+| `FALTA_DESFEITA` | Falta desfeita | `RECEPCAO` | obrigatório | `situacaoAnterior` |
+| `CHEGADA` | Chegada | `RECEPCAO` | não | `atendimentoId` |
+| `REMARCADO` | No agendamento que sai | obrigatório | obrigatório (equipe) | `de`, `para`, `novoInicio`, `novaAgendaId` |
+| `REMANEJADO` | Remarcação em lote | obrigatório | obrigatório | `lote`, `de`, `para`, `novoInicio` |
+| `IMPORTADO` | Importação do legado | `IMPORTACAO` | não | `legado` (a linha), `mudou` na reimportação |
+
+O AG08 lê os eventos `REMARCADO` e `REMANEJADO` do período: data do reagendamento (`at`), paciente, data e hora
+anteriores (`data.de`), nova data e hora (`data.novoInicio`), motivo, canal e usuário.
+
+## 8. API
+
+Convenções (as do cabeçalho de `agenda-api.ts`): rotas em `/api/agenda`; datas civis `AAAA-MM-DD` no fuso da
+instituição; instantes em ISO 8601 (UTC); horários `HH:MM`. **Toda rota age na unidade da sessão**: agenda,
+agendamento, bloqueio e feriado de outra unidade respondem 404 `NAO_ENCONTRADO`. A regulação segue a regra dela: marca
+na unidade executante pelos serviços (seção 8.4). Formato e grade inválidos: 400 `VALIDACAO` com `details: { path,
+message }[]` (o caminho do campo no corpo, `grade.turnos.0.fim`), que a tela põe no campo. Impasse: 409
+`OPERACAO_SIMULTANEA`. Cada rota está em `ROTAS_AGENDA` com a etapa, o método, o caminho, as permissões (basta uma),
+o tipo da entrada e o da resposta; o teste de cada etapa confere o controlador contra o catálogo.
+
+### 8.1 Rotas da etapa AGENDAS (28)
+
+| Método e caminho | Permissão | Entrada → resposta | Erros próprios |
+|---|---|---|---|
+| `GET /agenda/agendas` | `agenda.ler` | `FiltroAgendas` → `ResumoAgenda[]` | |
+| `POST /agenda/agendas` (201) | `agenda.gerir` | `NovaAgenda` → `DetalheAgenda` | `PROFISSIONAL_INVALIDO`, `TIPO_VAGA_INATIVO` |
+| `GET /agenda/agendas/:id` | `agenda.ler` | → `DetalheAgenda` | |
+| `PATCH /agenda/agendas/:id` | `agenda.gerir` | `AlterarAgenda` → `DetalheAgenda` | `AGENDA_ENCERRADA` |
+| `POST /agenda/agendas/:id/versoes` (201) | `agenda.gerir` | `NovaVersao` → `ResultadoNovaVersao` | `AGENDA_ENCERRADA`, `DIA_PASSADO` |
+| `POST /agenda/agendas/:id/encerrar` | `agenda.gerir` | `EncerrarAgenda` → `ResultadoEncerramento` | `AGENDA_ENCERRADA`, `DIA_PASSADO` |
+| `POST /agenda/agendas/:id/reabrir` | `agenda.gerir` | `ReabrirAgenda` → `DetalheAgenda` | (a agenda ativa volta sem mudança) |
+| `POST /agenda/agendas/:id/copiar` (201) | `agenda.gerir` | `CopiarAgenda` → `DetalheAgenda` | `PROFISSIONAL_INVALIDO`, `AGENDA_SEM_VAGAS` (sem versão para copiar) |
+| `POST /agenda/previa` | `agenda.gerir` | `PedidoPrevia` → `RespostaPrevia` | (os erros da grade voltam em `erros`, com 200) |
+| `GET /agenda/agendas/:id/vagas` | `agenda.ler` | `{ data? }` → `VagasDoDia` | |
+| `GET /agenda/agendas/:id/dias` | `agenda.ler` | `{ de, ate }` (até 62 dias) → `DiasDaAgenda` | |
+| `GET /agenda/vagas-livres` | `agenda.ler` | `FiltroVagasLivres` → `VagaLivre[]` | |
+| `GET /agenda/tipos-vaga` | `agenda.ler` | → `TipoVagaDto[]` | |
+| `POST /agenda/tipos-vaga` (201) | `agenda.gerir` | `NovoTipoVaga` → `TipoVagaDto` | `TIPO_VAGA_DUPLICADO` |
+| `PATCH /agenda/tipos-vaga/:codigo` | `agenda.gerir` | `AlterarTipoVaga` → `TipoVagaDto` | `TIPO_VAGA_DO_SISTEMA`, `TIPO_VAGA_EM_USO` |
+| `GET /agenda/unidades-solicitantes` | `agenda.ler` | → `UnidadeSolicitanteDto[]` | |
+| `POST /agenda/unidades-solicitantes` (201) | `agenda.gerir` | `NovaUnidadeSolicitante` → `UnidadeSolicitanteDto` | `CNES_EM_USO` |
+| `PATCH /agenda/unidades-solicitantes/:id` | `agenda.gerir` | `AlterarUnidadeSolicitante` → `UnidadeSolicitanteDto` | `CNES_EM_USO` (só acha a externa; a da rede: 404) |
+| `GET /agenda/feriados` | `agenda.ler` | `{ ano? }` → `FeriadosDoAno` | |
+| `POST /agenda/feriados` (201) | `agenda.gerir` | `NovoFeriado` → `ResultadoFeriado` | `FERIADO_DUPLICADO` |
+| `PATCH /agenda/feriados/:id` | `agenda.gerir` | `AlterarFeriado` → `ResultadoFeriado` | |
+| `POST /agenda/feriados/:id/remover` | `agenda.gerir` | `RemoverFeriado` → `ResultadoFeriado` | |
+| `GET /agenda/bloqueios` | `agenda.ler` | `FiltroBloqueios` → `BloqueioDto[]` | |
+| `POST /agenda/bloqueios` (201) | `agenda.gerir` | `NovoBloqueio` → `ResultadoBloqueio` | `DIA_PASSADO` |
+| `PATCH /agenda/bloqueios/:id` | `agenda.gerir` | `AlterarBloqueio` → `ResultadoBloqueio` | `BLOQUEIO_DESFEITO`, `BLOQUEIO_PASSADO` |
+| `POST /agenda/bloqueios/:id/desfazer` | `agenda.gerir` | `DesfazerBloqueio` → `ResultadoBloqueio` | `BLOQUEIO_DESFEITO`, `BLOQUEIO_PASSADO` |
+| `GET /agenda/bloqueios/:id/historico` | `agenda.ler` | → `EventoDoBloqueio[]` | |
+| `GET /agenda/afetados` | `agenda.ler` | `FiltroAfetados` → `ListaAfetados` | |
+
+Regras:
+
+- **Agenda nova**: o profissional ativo com lotação ativa na unidade da sessão, e o CBO de uma lotação dele ali (senão
+  422 `PROFISSIONAL_INVALIDO`); nome padrão "<ocupação> - <profissional>"; a grade vira a versão 1 (`validarGrade`,
+  vigência de hoje em diante). A agenda de outra unidade não se cria: a unidade é a da sessão.
+- **Versão nova**: trava a agenda, valida a grade, aplica `planejarNovaVersao` (encerra a que está em vigor, descarta
+  as futuras, cria a continuação), recalcula os dias de `vigenciaDe` em diante e devolve os afetados e os avisos da
+  grade. Motivo obrigatório. Os agendados afetados não mudam sozinhos.
+- **Encerrar** (`aPartirDe`, padrão hoje, de hoje em diante): a grade termina na véspera (o mesmo plano, sem versão
+  nova). Hoje: a agenda fica `ENCERRADA` (não marca mais; o dia de hoje também fecha). Data futura: a agenda continua
+  ativa e oferece vagas até a véspera. Devolve os afetados. **Reabrir**: volta a ativa, sem grade; as vagas voltam com
+  uma versão nova. **Copiar**: agenda nova (outro profissional ou CBO) com a grade da versão em vigor (ou da próxima)
+  como versão 1, as reservas e os parâmetros; tipo desativado sai, com aviso.
+- **Prévia**: não grava nada; até 92 dias; com `agendaId`, entram os fechamentos e os afetados da agenda; com
+  `profissionalId`, as ausências dele.
+- **Vagas do dia**: garante a linha do dia (o dia passado sem linha é gerado uma vez), monta o dia e a ocupação;
+  `podeMarcar` = data de hoje em diante, dentro do horizonte, agenda que oferece vagas e dia não fechado.
+- **Próximo horário livre**: uma agenda, ou as agendas ativas do CBO (e do profissional) na unidade; a partir de agora
+  (ou `aPartirDe`), até o horizonte de cada agenda; pula os dias em que o paciente já tem horário na agenda; padrão 10,
+  máximo 50.
+- **Tipos de vaga**: o código vem do rótulo quando não informado; desativar o tipo usado por versão em vigor ou futura:
+  409 `TIPO_VAGA_EM_USO`; o do sistema não se desativa.
+- **Unidades solicitantes**: a lista traz as da rede (ativas) e as externas; a externa nova tem nome, tipo (padrão UBS),
+  município (padrão o da instituição) e CNES válido e único, ou recebe o provisório; a alteração troca o provisório pelo
+  de verdade e desativa.
+- **Feriados**: a lista do ano traz os nacionais (calculados), as sugestões (pontos facultativos nacionais, marcadas
+  quando já cadastradas) e os cadastrados (os recorrentes com a data do ano). Cadastrar, alterar e remover recalculam
+  os dias de hoje em diante das agendas atingidas (todas as unidades ou a da sessão) e devolvem os afetados; a data e a
+  unidade não mudam (remove-se e cadastra-se outro); o motivo da remoção vai para a trilha de auditoria.
+- **Bloqueios**: escopo agenda (da unidade da sessão), profissional (lotado na unidade; tipo de ausência) ou unidade
+  (a da sessão); dia inteiro ou horas (um período contínuo, do começo no primeiro dia ao fim no último); motivo
+  obrigatório; começa hoje ou depois. O que já começou só muda o fim (não para antes de hoje) e o motivo; o que já
+  acabou não muda nem se desfaz. Cada mudança grava o evento (`CRIADO`, `ALTERADO` com antes e depois, `DESFEITO` com o
+  motivo), recalcula os dias de hoje em diante e devolve os afetados.
+- **Afetados**: os agendados e confirmados de hoje até o fim do horizonte (ou o período pedido) que `afetadosDoDia`
+  aponta, com o motivo; a lista é calculada na hora (resolvido o caso, sai da lista).
+- Toda mudança de grade, feriado ou bloqueio vai para a trilha de auditoria (`agenda.*`) e emite `agenda.alterada`
+  (`{ agendaId, data }`) no tempo real da unidade.
+
+### 8.2 Rotas da etapa AGENDAMENTOS (20)
+
+| Método e caminho | Permissão | Entrada → resposta | Erros próprios |
+|---|---|---|---|
+| `GET /agenda/agendamentos` | `agenda.ler` | `FiltroAgendamentos` → `ListaAgendamentos` | |
+| `POST /agenda/agendamentos` (201) | `agenda.marcar` | `MarcarAgendamento` → `DetalheAgendamento` | `AGENDA_ENCERRADA`, `AGENDA_SEM_VAGAS`, `PACIENTE_FALECIDO`, `PACIENTE_INATIVO`, `TIPO_VAGA_INATIVO`, `DIA_PASSADO`, `FORA_DO_HORIZONTE` e as recusas de `RECUSAS_MARCACAO` |
+| `GET /agenda/agendamentos/:id` | `agenda.ler` | → `DetalheAgendamento` | |
+| `POST /agenda/agendamentos/:id/confirmar` | `agenda.marcar` | `ConfirmarAgendamento` → `DetalheAgendamento` | `SITUACAO_NAO_PERMITE` |
+| `POST /agenda/agendamentos/:id/cancelar` | `agenda.marcar` | `CancelarAgendamento` → `ResultadoCancelamento` | `SITUACAO_NAO_PERMITE` |
+| `POST /agenda/agendamentos/:id/falta` | `agenda.marcar` | → `DetalheAgendamento` | `SITUACAO_NAO_PERMITE`, `FALTA_ANTES_DO_HORARIO` |
+| `POST /agenda/agendamentos/:id/desfazer-falta` | `agenda.marcar` | `DesfazerFalta` → `DetalheAgendamento` | `SITUACAO_NAO_PERMITE`, `PRAZO_DESFAZER_FALTA` |
+| `POST /agenda/agendamentos/:id/chegada` | `agenda.marcar` | → `ResultadoChegada` | `SITUACAO_NAO_PERMITE`, `CHEGADA_FORA_DO_DIA` |
+| `POST /agenda/agendamentos/:id/remarcar` (201) | `agenda.marcar` | `RemarcarAgendamento` → `ResultadoRemarcacao` | `SITUACAO_NAO_PERMITE` e os da marcação |
+| `GET /agenda/agendamentos/:id/historico` | `agenda.ler` | → `EventoDoAgendamento[]` | |
+| `GET /agenda/agendamentos/:id/comprovante` | `agenda.ler` | → `ComprovanteAgendamento` | |
+| `POST /agenda/faltas` | `agenda.marcar` | `BaixaDeFaltas` → `ResultadoBaixaDeFaltas` | `DIA_PASSADO` (data futura) |
+| `POST /agenda/encaixes` (201) | `agenda.encaixar` | `Encaixe` → `DetalheAgendamento` | os da marcação e as recusas de `RECUSAS_ENCAIXE` |
+| `POST /agenda/lotes/remanejar` | `agenda.gerir` ou `agenda.marcar` | `RemanejarLote` → `ResultadoLote` | `LOTE_GRANDE`; por item, em `recusados` |
+| `POST /agenda/lotes/cancelar` | `agenda.gerir` ou `agenda.marcar` | `CancelarLote` → `ResultadoLote` | `LOTE_GRANDE`; por item, em `recusados` |
+| `GET /agenda/pacientes/:pacienteId/agendamentos` | `agenda.ler` | → `AgendamentosDoPaciente` | |
+| `GET /agenda/lista-espera` | `agenda.ler` | `{ situacao? }` → `ItemListaEspera[]` | |
+| `POST /agenda/lista-espera` (201) | `agenda.marcar` | `NovoItemListaEspera` → `ItemListaEspera` | `PACIENTE_FALECIDO` |
+| `POST /agenda/lista-espera/:id/desistir` | `agenda.marcar` | → `ItemListaEspera` | `SITUACAO_NAO_PERMITE` |
+| `GET /agenda/absenteismo` | `agenda.ler` | `{ de, ate }` → `LinhaAbsenteismo[]` | |
+
+### 8.3 Regras dos agendamentos
+
+- **Marcar**: agenda da unidade da sessão, ativa e que oferece vagas; pessoa sem óbito, ativa e não unificada (a
+  unificada responde 422 `PACIENTE_INATIVO`, com o cadastro que ficou em `details`); tipo ativo; solicitante ativa
+  (padrão a unidade da sessão); data de hoje em diante e dentro do horizonte. Depois, a trava (seção 4) e
+  `conferirMarcacao`: as recusas de "o que os outros marcaram" (`VAGA_OCUPADA`, `COTA_ESGOTADA`,
+  `COTA_SOLICITANTE_ESGOTADA`, `PACIENTE_JA_MARCADO_NO_DIA`) são 409 e a tela recarrega as vagas; as de regra
+  (`FORA_DA_GRADE`, `VAGA_FECHADA`, `VAGA_PASSADA`, `TIPO_NAO_ACEITO`) são 422. Grava `date`, `seat`, `ticket`, o
+  canal (padrão `RECEPCAO`), a solicitante, o autor e o evento `MARCADO`; agenda a confirmação pelo WhatsApp (como
+  hoje) e, com `listaEsperaId`, passa o item da lista de espera da mesma pessoa a `AGENDADO`.
+- **Ações** (`acoesDoAgendamento`, com a permissão da sessão aplicada): confirmar o agendado de hoje em diante;
+  cancelar o agendado ou confirmado de hoje em diante (o do passado é falta), com motivo e canal; lançar a falta depois
+  do horário; desfazer a falta até 7 dias depois do dia e sem atendimento (volta a confirmado ou agendado: no próprio
+  dia, a chegada volta a valer; no dia que passou, o atendimento com data passada da entrega 3 se liga a ele); registrar a
+  chegada só no dia, que abre o atendimento (repetir devolve o mesmo atendimento, `jaRegistrada`; a chegada
+  simultânea esbarra no índice único de `encounters.appointment_id` e devolve o que ficou); remarcar o agendado ou
+  confirmado de hoje em diante, ou o que faltou (o faltoso continua `FALTOU`; o outro passa a `REMARCADO`), com motivo
+  e canal. Cada ação trava o agendamento (`SELECT ... FOR UPDATE`) e grava o evento.
+- **Cancelar** libera a vaga e a oferece ao primeiro da lista de espera do CBO (como hoje: item `OFERTADO`, mensagem e
+  `agenda.vaga_liberada` no tempo real); o cancelamento em lote não oferece (o dia costuma estar fechado).
+- **Remarcar**: na mesma agenda (padrão) ou noutra da unidade; trava os dois dias em ordem; confere a vaga nova sem
+  contar o agendamento que sai; o novo herda a solicitante e o tipo (a menos que venham no corpo) e aponta para o
+  anterior; a confirmação do WhatsApp é refeita.
+- **Encaixe** (`agenda.encaixar`): na data (de hoje em diante, no horizonte) e na hora pedida, ou no início do primeiro
+  turno que ainda não acabou; motivo obrigatório; quem faz é quem autoriza (`extra_authorized_by`); fora das posições e
+  das cotas; limite `extras_per_day`.
+- **Baixa de faltas**: lança a falta dos agendados e confirmados de um dia (até hoje) cujo horário passou (na ficha, o
+  fim do turno) e que não chegaram, numa agenda ou em todas da unidade; um evento `FALTA` por agendamento
+  (`data.baixa`).
+- **Lotes** (até 200 agendamentos): um por vez, cada um na sua transação, na ordem dos horários. Remanejar leva cada
+  um à primeira vaga livre da agenda destino (a partir de `aPartirDe` ou de agora) com o mesmo tipo e solicitante,
+  evento `REMANEJADO` no que sai; cancelar grava `CANCELADO`. O que não dá certo vai para `recusados` com o código. A
+  resposta traz os avisos: a pessoa, os telefones sem repetir e o texto pronto ("Sua consulta de 12/01 às 07:20 com
+  Fulana foi remarcada para 19/01 às 08:00 na Unidade X. Motivo: ..."), que a tela oferece para copiar ou abrir no
+  WhatsApp.
+- **Comprovante**: dados para a página de impressão (instituição, unidade com endereço e telefone, código, data e
+  horário ou ficha, tipo, encaixe, profissional com o conselho, pessoa com CNS e prontuário, orientações da agenda,
+  quem emitiu). Impressão no navegador (`PrintPortal`), sem PDF no servidor.
+- **Lista**: `data` ou `de`/`ate` (até 92 dias; padrão hoje), filtros e `porSituacao` (contagem sem o filtro de
+  situação, para as abas); `texto` acha nome, CNS, CPF, código anterior da pessoa ou código do agendamento.
+- **Do paciente**: os próximos, os 20 mais recentes do passado e as faltas dos últimos 12 meses, na unidade da sessão.
+- **Lista de espera** e **absenteísmo**: os de `/scheduling`, com os tipos de `agenda-api.ts` e a data local.
+
+### 8.4 Quem marca de fora (etapa AGENDAMENTOS)
+
+Todo caminho que muda um agendamento passa pelo `AgendamentosService`, com o evento na mesma transação:
+
+| Caminho | Canal | Autor | Solicitante |
+|---|---|---|---|
+| Regulação (agendar, remarcar, desmarcar, falta) | `REGULACAO` | o usuário da regulação | a unidade da solicitação |
+| Assistente do WhatsApp e resposta ao lembrete | `WHATSAPP` | nenhum (o cidadão) | a unidade da agenda |
+| Aplicativo do cidadão | `APLICATIVO` | nenhum | a unidade da agenda |
+| Óbito registrado na ficha ou pela migração | cancelamento `SISTEMA` | quem registrou | (não muda) |
+
+A regulação marca na unidade executante como hoje (o regulador não precisa estar lotado nela); a rota de remarcar da
+regulação passa a pedir `motivo` (`{ startsAt, motivo }`). O óbito grava `CANCELADO` com o motivo "Óbito registrado no
+cadastro". A unificação de cadastros leva também os prontuários (`patient_records`).
+
+### 8.5 Códigos de erro
+
+Além de 400 `VALIDACAO`, 403, 404 `NAO_ENCONTRADO` e 409 `OPERACAO_SIMULTANEA`, os de `ERROS_AGENDA` (a mensagem é a
+mesma na API e na tela):
+
+| Código | Status | Mensagem |
+|---|---|---|
+| `AGENDA_ENCERRADA` | 422 | Agenda encerrada: não aceita marcação nem grade nova |
+| `AGENDA_SEM_VAGAS` | 422 | A agenda não oferece vagas (sem grade em vigor ou profissional inativo) |
+| `PROFISSIONAL_INVALIDO` | 422 | O profissional precisa estar ativo e lotado na unidade |
+| `FORA_DO_HORIZONTE` | 422 | Data além do horizonte de marcação da agenda |
+| `DIA_PASSADO` | 422 | Data no passado |
+| `PACIENTE_FALECIDO`, `PACIENTE_INATIVO` | 422 | Pessoa com óbito registrado; cadastro da pessoa inativo |
+| `SITUACAO_NAO_PERMITE` | 409 | A situação do agendamento não permite esta ação |
+| `PRAZO_DESFAZER_FALTA` | 422 | A falta só se desfaz até 7 dias depois e sem atendimento |
+| `FALTA_ANTES_DO_HORARIO`, `CHEGADA_FORA_DO_DIA` | 422 | A falta só depois do horário; a chegada só no dia |
+| `TIPO_VAGA_INATIVO`, `TIPO_VAGA_DO_SISTEMA` | 422 | Tipo desativado; primeira consulta e retorno não se desativam |
+| `TIPO_VAGA_EM_USO`, `TIPO_VAGA_DUPLICADO` | 409 | Tipo usado por grade em vigor ou futura; código repetido |
+| `UNIDADE_EXTERNA` | 422 | Unidade externa: só solicitante (lotação e agenda recusadas) |
+| `CNES_EM_USO`, `FERIADO_DUPLICADO`, `BLOQUEIO_DESFEITO` | 409 | CNES de outra unidade; feriado no mesmo dia e unidade; bloqueio já desfeito |
+| `BLOQUEIO_PASSADO` | 422 | O que já passou do bloqueio não muda |
+| `LOTE_GRANDE` | 422 | Até 200 agendamentos por lote |
+| `VAGA_OCUPADA`, `COTA_ESGOTADA`, `COTA_SOLICITANTE_ESGOTADA`, `PACIENTE_JA_MARCADO_NO_DIA`, `LIMITE_DE_ENCAIXES` | 409 | Dependem do que os outros marcaram: outra vaga resolve |
+| `FORA_DA_GRADE`, `VAGA_FECHADA`, `VAGA_PASSADA`, `TIPO_NAO_ACEITO`, `ENCAIXE_FORA_DO_TURNO`, `ENCAIXE_FECHADO`, `ENCAIXE_PASSADO` | 422 | As de regra (`RECUSAS_MARCACAO`, `RECUSAS_ENCAIXE`) |
+
+## 9. Permissões
+
+| Permissão | Papéis | O que libera |
+|---|---|---|
+| `agenda.ler` | Recepção, Médico, Multiprofissional, Serviço social, NIR, Gestor | Ver agendas, vagas, agendamentos, histórico, comprovante, feriados, bloqueios e afetados |
+| `agenda.marcar` | Recepção, Serviço social | Marcar, confirmar, cancelar, falta, desfazer falta, chegada, remarcar, baixa de faltas, lista de espera, lotes |
+| `agenda.gerir` | Gestor | Gerar agenda (grade, versões, encerrar, copiar, prévia), tipos de vaga, unidades solicitantes, feriados, bloqueios e ausências, lotes |
+| `agenda.encaixar` (nova) | Recepção, Gestor | Encaixe |
+
+Enfermagem não tem permissão da agenda (como hoje). O gestor não marca (não tem `agenda.marcar`), mas remaneja e
+cancela em lote os afetados. Os dois pontos estão nas perguntas.
+
+## 10. Telas
+
+O módulo `agenda` do menu passa a ter três itens: **Agendamentos** (`/agenda`, `CalendarDays`, `agenda.ler`), **Gerar
+agenda** (`/agenda/gerar`, `CalendarCog`, `agenda.gerir`) e **Manutenção da agenda** (`/agenda/manutencao`,
+`CalendarX`, `agenda.ler`). Os três caem no módulo `agenda` (`moduloDoMenu` casa o prefixo `/agenda`). A busca global
+(Ctrl+K) ganha os sinônimos ("grade", "vagas", "cotas", "feriado", "bloqueio", "férias", "encaixe", "remanejar") e o
+Início, as descrições.
+
+**Estados comuns**: carregando (esqueleto); vazio (sem agenda na unidade: link para Gerar agenda com `agenda.gerir`);
+erro com "Tentar de novo"; dia fechado (aviso com o motivo, "Feriado: Natal"); fora do horizonte ("Marcação até
+dd/mm"); agenda encerrada ou sem grade (só leitura, com o selo e o motivo); sem a permissão de escrever (os botões não
+aparecem); 409 de vaga (aviso com a mensagem e as vagas recarregadas); erro de campo (400 com `details`, no próprio
+campo). O tempo real (`agenda.alterada`, `agenda.vaga_liberada`) recarrega o dia aberto.
+
+**Atalhos** (fora dos campos de texto, pelo `code` da tecla, que funciona com o Option do Mac): Alt+N novo
+agendamento (ou nova agenda em Gerar agenda), Alt+← e Alt+→ dia anterior e seguinte, Alt+H hoje, Alt+E encaixe,
+Ctrl+Enter salva o formulário aberto, Esc fecha. Ctrl+K continua sendo a busca global. O título de cada botão mostra o
+atalho.
+
+**Celular**: uma coluna; os filtros num painel recolhível; a grade de vagas vira cartões por horário; as ações do
+agendamento num menu do cartão; a semana vira uma fila de dias rolável; os diálogos ocupam a tela.
+
+### 10.1 Gerar agenda (`/agenda/gerar`, etapa AGENDAS)
+
+- **Lista das agendas** da unidade: filtros (situação, profissional, especialidade, texto) e colunas código, nome,
+  profissional (selo "inativo"), especialidade, vigência em vigor (e a próxima), modo, vagas por semana e situação.
+  Ações: nova agenda, nova versão da grade, copiar, encerrar ou reabrir, ver versões.
+- **Editor da grade** (agenda nova, versão nova, cópia): profissional e CBO (das lotações dele na unidade), nome,
+  horizonte, encaixes por dia, orientações; vigência de e até; modo; tabela de turnos (dia, início, fim, duração ou
+  fichas, vagas por horário, tipos com a cota, reservas por solicitante, e a coluna calculada de vagas), com "Adicionar
+  turno" e "Repetir nos dias" (copia o turno para outros dias da semana); motivo na versão nova. A validação é
+  `validarGrade` enquanto se digita: erro no campo e avisos abaixo da tabela; gravar fica desabilitado com erro.
+- **Prévia** (antes de gravar): período (padrão 4 semanas, até 92 dias), calendário com as oferecidas por dia, os dias
+  fechados com o motivo, os pontos facultativos que não fecham (com o atalho para cadastrar), os totais e, na versão
+  nova, os agendados que ficam fora.
+- **Depois de gravar** a versão nova: as versões encerradas, descartadas e a continuação, e os afetados, com o link
+  para a Manutenção.
+- **Versões**: linha do tempo com número, vigência, modo, motivo, quem e quando, os turnos e as descartadas.
+- Abas **Tipos de vaga** (catálogo; os do sistema travados) e **Unidades solicitantes** (as da rede, só leitura, e as
+  externas, com o selo "CNES provisório").
+
+Arquivos: `app/(app)/agenda/gerar/page.tsx`, `components/agenda/agendas-lista.tsx`, `grade-editor.tsx`, `previa.tsx`,
+`versoes.tsx`, `tipos-vaga.tsx`, `unidades-solicitantes.tsx` e `agenda-regras.ts` (formulário ↔ `EntradaGrade`, caminho
+do erro ↔ campo, rótulos).
+
+### 10.2 Manutenção da agenda (`/agenda/manutencao`, etapas AGENDAS e AGENDAMENTOS)
+
+Leitura com `agenda.ler`; mudanças com `agenda.gerir`. Três abas:
+
+- **Bloqueios e ausências**: filtros (período, agenda, profissional, escopo, incluir desfeitos); colunas escopo, alvo,
+  tipo, período (dia inteiro ou horas), motivo, situação e quem criou; novo (escopo, alvo, tipo da ausência, dia
+  inteiro, de e até, horas, motivo), alterar, desfazer (motivo) e histórico. Depois de gravar, os afetados.
+- **Feriados**: o ano; os nacionais (só leitura), as sugestões (pontos facultativos nacionais, com "Cadastrar" e a
+  escolha de fechar ou não) e os cadastrados (novo, alterar, remover com motivo). Cada mudança mostra os afetados.
+- **Agendados afetados**: a lista por data e agenda, com o motivo. Na etapa AGENDAS, só a lista, com o link para o dia
+  do agendamento; na etapa AGENDAMENTOS, a seleção e as ações do lote (remanejar para uma agenda a partir de uma data,
+  cancelar), com motivo e canal, e o resultado com os avisos (telefones, texto para copiar, link do WhatsApp).
+
+Arquivos: `app/(app)/agenda/manutencao/page.tsx`, `components/agenda/bloqueios.tsx`, `feriados.tsx` e `afetados.tsx`
+(etapa AGENDAS); `components/agenda/lote-afetados.tsx`, ligado em `afetados.tsx` (etapa AGENDAMENTOS).
+
+### 10.3 Agendamentos (`/agenda`, etapa AGENDAMENTOS)
+
+- **Cabeçalho**: agenda (ou "todas da especialidade"), data com anterior, seguinte e hoje, e a visão (dia, semana,
+  lista). Endereço com `?agenda=&data=&paciente=` (o link da ficha da pessoa abre a marcação com ela).
+- **Dia**: o resumo (oferecidas, ocupadas, restantes, encaixes; por turno, os tipos com cota, usadas e restantes, e as
+  reservas por solicitante); a grade de vagas, uma linha por horário ou ficha, com as posições ocupadas (pessoa, tipo,
+  situação, solicitante quando não é a própria unidade) e as livres ("Marcar"); os encaixes do turno; os que ficaram
+  fora da grade. Cada vaga é um botão com o nome acessível ("07:20, 1 de 2 vagas livres").
+- **Semana**: sete colunas com as livres e oferecidas de cada dia e os feriados; o dia abre a visão do dia.
+- **Lista**: filtros (período, agenda, profissional, especialidade, solicitante, canal, encaixe, texto), abas por
+  situação com a contagem, paginação; colunas código, data e horário, pessoa, agenda, tipo, solicitante, situação e
+  canal.
+- **Marcar**: pessoa (busca de pessoa; falecida e inativa recusadas com o motivo; os próximos agendamentos e as faltas
+  dos últimos 12 meses), tipo, solicitante (padrão a unidade), canal (recepção, telefone, WhatsApp), a vaga escolhida
+  na grade ou pelo "Próximo horário livre" (`vagas-picker`), observação; depois, o comprovante.
+- **Ações** no menu de cada agendamento: confirmar (canal), cancelar (motivo e canal), lançar falta, desfazer falta
+  (motivo), registrar chegada (com o link para o atendimento), remarcar (vaga, motivo e canal), comprovante e
+  histórico (quem, papel, unidade, canal, motivo, de e para).
+- **Encaixe** (`agenda.encaixar`): pessoa, data, hora, tipo, solicitante, canal e motivo, com o uso do limite ("2 de 3
+  encaixes hoje"). **Baixa de faltas** do dia, com a confirmação de quantos. **Lista de espera** e **absenteísmo**.
+
+Arquivos: `app/(app)/agenda/page.tsx` (reescrita), `components/agenda/vagas-dia.tsx`, `semana.tsx`,
+`agendamentos-lista.tsx`, `marcar-dialog.tsx`, `vagas-picker.tsx`, `acoes-agendamento.tsx`, `encaixe-dialog.tsx`,
+`historico.tsx`, `comprovante.tsx` e `lista-espera.tsx`.
+
+### 10.4 Recepção, ficha da pessoa e regulação (etapa AGENDAMENTOS)
+
+- Recepção: a aba **Agendados hoje** (`GET /agenda/agendamentos?data=<hoje>&situacao=AGENDADO,CONFIRMADO,ATENDIDO,
+  FALTOU`) com registrar chegada e as ações; "Agendar" leva a `/agenda?paciente=<id>` (`app/(app)/recepcao/page.tsx`).
+- Ficha da pessoa: cartão **Agendamentos** (próximos, anteriores e faltas) e o botão "Agendar"
+  (`app/(app)/paciente/page.tsx`).
+- Regulação: o diálogo usa o `vagas-picker` e pede o motivo da remarcação (`components/regulation/detail-dialog.tsx`).
+
+## 11. Divisão em etapas
+
+Duas etapas em sequência. Em cada uma, a API e as telas andam em paralelo a partir deste contrato (os tipos de
+`agenda-api.ts`); os arquivos de cada lado são de um dono só. **Regra das unidades em operação**: toda consulta de
+unidades "em operação" filtra `external = false`.
+
+### 11.1 Etapa AGENDAS (primeira)
+
+API, arquivos novos em `apps/api/src/modules/agenda/`:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `agenda.module.ts` | O módulo (a etapa AGENDAMENTOS acrescenta os dela); exporta `VagasService` |
+| `agenda.schemas.ts` | Esquemas zod das rotas da etapa (`zv`) |
+| `agendas.controller.ts`, `agendas.service.ts` | Agendas, versões, encerrar, reabrir, copiar, prévia, tipos de vaga, unidades solicitantes |
+| `vagas.service.ts` | `garantirDia`, `recalcularDias`, `travarDia` e `travarDias` (em ordem), `diaGerado` (versões e fechamentos → `gerarDia`), `agendamentosDoDia`, `afetados`, `vagasLivres` |
+| `vagas.controller.ts` | `GET` vagas, dias, vagas-livres e afetados |
+| `manutencao.controller.ts`, `manutencao.service.ts` | Feriados, bloqueios e histórico |
+| `agenda.jobs.ts` | Tarefa `agenda` de hora em hora (garante e recalcula as linhas de hoje até o horizonte) |
+| `apresentacao.ts` | `ResumoAgenda`, `DetalheAgenda`, `VersaoDetalhe`, `VagaDto`, `ItemAgendamento`, `PacienteRef`, `FeriadoDto`, `BloqueioDto` |
+
+API, arquivos alterados: `app.module.ts` (o módulo); `integrations/jobs.service.ts` (`JobName` `agenda` e o horário);
+`auth/directory.controller.ts`, `programs/programs.service.ts` e `vigilancia/negativa.service.ts` (sem as unidades
+externas); `admin/admin.service.ts` (a lista de unidades sem as externas; criar e alterar unidade recusam o CNES
+provisório; a lotação em unidade externa responde 422 `UNIDADE_EXTERNA`); `scheduling/scheduling.controller.ts` e
+`scheduling.service.ts` (saem `POST /scheduling/schedules` e `POST /scheduling/schedules/:id/blocks`; `GET
+/scheduling/schedules`, `GET /scheduling/schedules/:id/slots` e a marcação antiga (`book`, `reschedule`,
+`nextFreeSlots`) passam a usar o `VagasService`, com a trava, `conferirMarcacao`, as colunas obrigatórias novas e o
+evento `MARCADO`, com as mesmas respostas, até a etapa AGENDAMENTOS tirar o módulo; `book` recebe o canal e a
+solicitante de quem chama: a regulação `REGULACAO` e a unidade da solicitação, o assistente `WHATSAPP` e o aplicativo
+`APLICATIVO`, os dois sem autor, a recepção `RECEPCAO` e a unidade da sessão); `regulation/regulation.service.ts`
+(`agendasDaUnidade`: a duração vem dos turnos da versão em vigor; a marcação passa o canal), `assistant/` e `citizen/`
+(passam o canal). As outras ações antigas (confirmar, cancelar, falta, chegada) continuam como estão, sem o evento:
+a publicação é depois da etapa AGENDAMENTOS.
+
+Testes da API: novo `apps/api/test/agenda-agendas.test.ts` (os controladores conferem com `ROTAS_AGENDA` da etapa;
+agenda nova com a versão 1; versão nova com afetados, descartadas e continuação; encerrar hoje e no futuro, reabrir;
+copiar; prévia com erros por campo; feriado nacional fecha, ponto facultativo sugerido não fecha, o cadastrado fecha
+e recalcula só de hoje em diante; bloqueio e ausência com histórico, alteração e desfazer; o AG04 de ontem não muda com
+feriado, bloqueio ou versão nova; 404 noutra unidade; unidade externa com CNES provisório, fora do diretório e sem
+lotação; a tarefa garante as linhas do horizonte). Alterados: `indicators.test.ts` e `scheduling.test.ts` (criam a
+agenda e o bloqueio por `/api/agenda`). Passam sem mudança: `citizen-app`, `pessoas-cadastro`, `assistant`,
+`regulation-providers`, `migracao-pessoas`, `management` e `migracao-0036`.
+
+Web: novos `app/(app)/agenda/gerar/page.tsx`, `app/(app)/agenda/manutencao/page.tsx`, `components/agenda/`
+(`agendas-lista`, `grade-editor`, `previa`, `versoes`, `tipos-vaga`, `unidades-solicitantes`, `feriados`, `bloqueios`,
+`afetados` e `agenda-regras.ts`) e `apps/web/test/agenda-gerar.test.ts`; alterados `lib/nav.ts` (os três itens),
+`components/shell/busca-global.tsx` (sinônimos), `app/(app)/inicio/page.tsx` (descrições), `app/(app)/agenda/page.tsx`
+(saem "Nova agenda" e "Bloquear", que usavam as rotas que saem; ficam os botões para Gerar agenda e Manutenção) e
+`apps/web/test/nav-modulos.test.ts`; apagado `components/scheduling/schedule-form.tsx`.
+
+Fim da etapa: API, pacotes e web compilam; os testes acima passam; a agenda nova se gera, mantém e marca pela tela
+antiga de agendamentos.
+
+### 11.2 Etapa AGENDAMENTOS (segunda)
+
+API, arquivos novos em `apps/api/src/modules/agenda/`:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `agendamentos.schemas.ts` | Esquemas zod das rotas da etapa |
+| `agendamentos.controller.ts`, `agendamentos.service.ts` | Lista, marcar (com a trava), confirmar, cancelar, falta, desfazer falta, chegada, remarcar, encaixe, baixa de faltas, comprovante, histórico, do paciente, absenteísmo; a resposta ao lembrete do WhatsApp |
+| `eventos.ts` | `registrarEvento` (papel e unidade da sessão, canal, motivo) |
+| `lotes.service.ts` | Remanejar e cancelar em lote, com os avisos |
+| `lista-espera.service.ts` | A lista de espera, com a oferta da vaga liberada |
+| `apresentacao-agendamentos.ts` | `DetalheAgendamento`, `EventoDoAgendamento`, `ComprovanteAgendamento`, `Aviso` |
+
+API, arquivos alterados: `agenda.module.ts` (os da etapa; exporta `AgendamentosService`), `app.module.ts` (sai o
+`SchedulingModule`), `regulation/` (os agendamentos pelo `AgendamentosService`, canal `REGULACAO`; `remarcar` com
+`motivo`), `assistant/` (`WHATSAPP`, sem autor), `citizen/` (`APLICATIVO`), `patients/patients.service.ts` (óbito com o
+evento; a unificação leva os prontuários), `migracao/pessoas-banco.ts` (efeitos do óbito com o evento); apagado
+`modules/scheduling/`.
+
+Testes da API: novo `apps/api/test/agenda-agendamentos.test.ts` (os controladores conferem com `ROTAS_AGENDA` da
+etapa; pedidos simultâneos à mesma vaga e ao mesmo tipo pela API; motivo e canal obrigatórios; histórico com papel e
+unidade; remarcar, inclusive depois da falta; desfazer falta no prazo; chegada repetida com um atendimento só; encaixe
+com limite e permissão; baixa de faltas; lotes com avisos; comprovante; 404 noutra unidade; a regulação marca na
+executante). Alterados: `assistant`, `citizen-app`, `indicators`, `migracao-pessoas`, `pessoas-cadastro`,
+`regulation-providers` e `management` (o absenteísmo continua "Clínica médica - Dra. Carla" com 1 falta); `scheduling`
+sai (coberto pelos novos).
+
+Web: reescrita de `app/(app)/agenda/page.tsx`; novos `components/agenda/` (`vagas-dia`, `semana`,
+`agendamentos-lista`, `marcar-dialog`, `vagas-picker`, `acoes-agendamento`, `encaixe-dialog`, `historico`,
+`comprovante`, `lista-espera`, `lote-afetados`) e `apps/web/test/agenda-agendamentos.test.ts`; alterados
+`components/agenda/afetados.tsx` (as ações do lote), `app/(app)/recepcao/page.tsx`, `app/(app)/paciente/page.tsx` e
+`components/regulation/detail-dialog.tsx`; apagado `components/scheduling/`.
+
+Fim da etapa: nenhuma rota `/scheduling` nem componente `scheduling` restante; as suítes da API e da web passam.
+
+### 11.3 Importação (depois das duas)
+
+`packages/shared/src/migracao.ts` (as colunas dos modelos e `disponivel: true`) e `apps/api/src/modules/migracao/`
+(`agendas.ts`, `agendamentos.ts` e o registro em `entidades.ts`), com o desenho da seção 12. Usa o `VagasService` e o
+`AgendamentosService` para os agendamentos futuros.
+
+## 12. Importação do legado (desenho)
+
+O motor é o da entrega 1 ([`MIGRACAO.md`](MIGRACAO.md)): modelo, prévia sem gravar, aplicação em lotes idempotente e
+retomável, vínculo origem → destino (`legacy_links`) e conferência de totais. A ordem é PESSOAS, AGENDAS, as cotas do
+dia (se houver) e AGENDAMENTOS (cada uma exige a anterior aplicada).
+
+**De-para que as duas entidades usam**:
+
+| Do legado | No OmniSaúde | Sem correspondência |
+|---|---|---|
+| Unidade realizadora (código ou CNES) | `units.legacy_code` (com a origem) ou `units.cnes`; o código é gravado na unidade na primeira importação | Recusa a linha (`UNIDADE_NAO_ENCONTRADA`): a unidade própria se cadastra na Administração |
+| Unidade solicitante | O mesmo, entre todas as unidades | Cria a unidade externa (CNES válido ou provisório), com o código do legado e o vínculo `UNIDADE` em `legacy_links` (origem `CRIADO`) |
+| Profissional (CPF; código opcional) | `users.cpf`; o código do legado vira o vínculo `PROFISSIONAL` em `legacy_links` (origem `EXISTENTE`) | Recusa (`PROFISSIONAL_NAO_ENCONTRADO`): o profissional se cadastra na Administração (inativo, se já saiu) e a importação se repete |
+| Pessoa (código do legado) | O vínculo `PESSOAS` da entrega 1 | Recusa (`PESSOA_NAO_IMPORTADA`) |
+| Tipo de vaga e situação | Tabelas de de-para na prévia (padrão: primeira consulta e retorno; agendado, confirmado, atendido, faltou, cancelado, remarcado) | Recusa até o de-para ser escolhido |
+| Usuário que marcou (CPF e nome) | `created_by` quando o CPF é de um usuário; o nome e o CPF ficam em `legacy_data.usuario` | Fica sem autor (canal `IMPORTACAO`) |
+
+**AGENDAS** (uma linha por turno de uma versão): código da agenda (a chave), unidade, CPF do profissional, CBO, nome,
+vigência de e até, modo, dia da semana, início, fim, duração ou fichas, vagas por horário, cotas por tipo, situação e,
+se houver, reservas por solicitante. As linhas com o mesmo código formam a agenda; com o mesmo começo de vigência, a
+versão (numerada pela data). `validarGrade` com o passado permitido; versões sobrepostas recusam a agenda. O código do
+legado vai para `schedules.legacy_code` e para `code` quando é número e está livre. Reimportar a mesma agenda não muda
+nada (`content_hash`); a versão do passado que mudou no legado vira aviso (não se aplica); a futura vira versão nova,
+com os afetados. A agenda inativa no legado entra encerrada.
+
+**AGENDAMENTOS** (um por linha): código (a chave), código da agenda, código da pessoa, data, hora de início e de fim,
+ficha, tipo, situação, unidade solicitante, data de digitação, CPF e nome de quem marcou, encaixe, cancelamento (data e
+motivo), código do agendamento de origem da remarcação, prontuário e observação.
+
+- **Passado** (antes de hoje): sem trava nem conferência de grade ou cota (o que aconteceu, aconteceu; ninguém marca
+  no passado). A posição é a seguinte à maior ocupada no mesmo horário, na ordem do arquivo (como na `0036`); o
+  encaixe do legado é `extra`, com o importador como autorizador e o motivo "Encaixe importado do sistema anterior". A
+  linha do dia vem das cotas importadas ou, sem elas, da grade importada; o dia sem grade fica com 0 vagas (`LEGADO`).
+  O agendado que ficou no passado sem falta nem atendimento (o legado não lança a falta) entra como está.
+- **De hoje em diante**: pela trava do dia, como a marcação, mas sem recusar por grade ou cota (a pessoa já foi
+  avisada): o que cai fora da grade ou passa da cota entra e aparece em `foraDaGrade` e nos afetados, para a gestão
+  resolver. A posição é a seguinte à maior ocupada no horário.
+- Canal `IMPORTACAO`, evento `IMPORTADO` (com a linha), `created_at` = data de digitação, `legacy_source` e
+  `legacy_code`; a situação original e o usuário em `legacy_data`; o prontuário em `patient_records` (origem = o
+  sistema). A remarcação é ligada pelo código de origem (no mesmo arquivo ou importado antes: as origens são gravadas
+  primeiro). O vínculo com o atendimento (AG09) vem com a importação dos atendimentos (entrega 3).
+- Reimportar: a mesma linha não muda nada; a situação que mudou no legado (durante a transição) atualiza o agendamento
+  e grava `IMPORTADO` com `data.mudou`; nada se apaga.
+
+**Cotas do dia** (entidade proposta `COTAS_DIA`, se o legado exportar o AG04 em planilha): código da agenda, data,
+cotas e unidades solicitantes com as vagas. Grava `schedule_days` (`source = LEGADO`, no lugar da linha que veio da
+grade) e `schedule_day_requesters` só dos dias passados: o AG04 do OmniSaúde dá o mesmo que o do legado no passado.
+
+**Conferência de totais**: por unidade realizadora, data e situação, o arquivo contra o banco; e os totais do AG04
+(Cotas, Utilizadas, Restante) e do AG07 (Agendamentos, Executados) do período, comparados na tela com os números que o
+usuário digita do relatório do legado. Os números reais de conferência não vão para o repositório.
+
+## 13. Conceito dos AG → origem no modelo novo
+
+| Relatório e conceito | Origem |
+|---|---|
+| Unidade Realizadora (todos) | `appointments.unit_id` = `schedules.unit_id` → `units` (código: `legacy_code` do migrado ou CNES; decisão da entrega 4) |
+| Unidade Solicitante (AG03, AG05, AG07, AG02) | `appointments.requesting_unit_id` → `units` (inclusive as externas) |
+| Profissional (AG02, AG03, AG04, AG09) | `schedules.professional_id` → `users` (nome social ou civil); o código numérico do legado no vínculo `PROFISSIONAL` |
+| Especialidade (AG02, AG07) | `schedules.cbo` e o nome da ocupação (`cboLabel`) |
+| Agenda, código (AG02, AG04, AG09) | `schedules.code` |
+| Agendamento, código (AG03) | `appointments.code` |
+| Paciente, código e nome; sexo; nascimento; telefone; município | `patients` (o código do legado em `legacy_code`; os novos não têm código numérico: pergunta) |
+| Prontuário (AG02) | `patient_records.number` da unidade realizadora (o mais antigo) |
+| Data agendada, horário, hora inicial e final (AG02, AG03, AG05) | `appointments.date`, `starts_at` e `ends_at` no fuso da instituição (a ficha é a posição de 1 minuto, como no legado) |
+| Data de digitação (AG02) | `appointments.created_at` (o importado: a do legado) |
+| Usuário que agendou (AG02) | `appointments.created_by` → `users` (CPF e nome); o importado sem usuário: `legacy_data.usuario` |
+| Cotas (AG04) | `schedule_days.offered` (agenda e data) |
+| Utilizadas (AG04) | Agendamentos da agenda e data em situação que ocupa (`AGENDADO`, `CONFIRMADO`, `ATENDIDO`, `FALTOU`), sem encaixe (os encaixes à parte) |
+| Unidades Solicitantes (AG04) | `schedule_day_requesters` do dia (sem linha: aberto a todas) |
+| Restante, Total Diário Restante (AG04) | Cotas − Utilizadas, por linha e por data |
+| Qtde Agendamentos (AG07) | Agendamentos da data, sem os cancelados e remarcados (a confirmar com o PDF na entrega 4) |
+| Executados (AG07) | Agendamento com atendimento realizado: `encounters.appointment_id` com o atendimento encerrado (a entrega 3 define "realizado") |
+| Não Executados (AG07), Não Compareceram (AG09) | `status = FALTOU` (`no_show_at`) |
+| Reagendamento: data, de, para, motivo, canal, usuário (AG08) | `appointment_events` `REMARCADO` e `REMANEJADO` (`at`, `data.de`, `data.novoInicio`, `reason`, `channel`, `user_id`, `role`, `unit_id`) |
+| Código do Atendimento, Situação (AG09) | `encounters` pelo vínculo único `appointment_id` (o código de exibição do atendimento é da entrega 3) |
+| Sem Agenda (AG09) | `encounters` com `appointment_id` nulo no dia, profissional e unidade |
+| Hora Agendamento (AG09) | `appointments.starts_at` |
+
+## 14. Decisões
+
+1. Rotas novas em `/api/agenda`, em português; `/api/scheduling` sai em duas etapas (cada uma tira as suas rotas e
+   atualiza os testes que as chamam).
+2. Linha do dia materializada (`schedule_days`) como trava e como retrato do AG04; recalculada só de hoje em diante.
+3. Trava por `SELECT ... FOR UPDATE` na linha do dia, com o índice único parcial da posição como última defesa;
+   `READ COMMITTED`, sem `SERIALIZABLE` nem trava consultiva.
+4. Grade versionada: editar é criar versão de hoje em diante; a parte depois do fim da versão nova continua como era;
+   os afetados são listados, nunca mudados sozinhos.
+5. Fichas como posições de 1 minuto a partir do início do turno (o mesmo que o AG05 do legado mostra); a ficha se
+   marca enquanto o turno corre.
+6. Tipos de vaga em catálogo da instituição; cota por tipo no turno (nula = sem teto); reservas por solicitante no
+   turno, com o resto aberto (a mesma regra das cotas da regulação).
+7. Unidade externa na tabela de unidades (`external`), com CNES provisório `X` + 6 dígitos quando o número não é
+   conhecido; fora das listas de unidades em operação.
+8. Pontos facultativos nacionais só sugeridos (não fecham sem cadastro).
+9. Motivo e canal obrigatórios no cancelamento, na remarcação e no remanejamento pela equipe; motivo no encaixe e na
+   falta desfeita; o banco confere (CHECK).
+10. Encaixe com permissão própria (`agenda.encaixar`, recepção e gestor); quem faz é quem autoriza; limite por dia na
+    agenda; fora das cotas e do "Utilizadas" do AG04.
+11. Remarcar a partir da falta: o faltoso continua `FALTOU`; desfazer a falta até 7 dias depois, sem atendimento;
+    chegada só no dia e idempotente.
+12. Encerrar com data: hoje encerra a agenda; data futura só termina a vigência.
+13. Bloqueio com período contínuo (dia inteiro ou do começo ao fim); o passado do bloqueio não muda.
+14. Conversão da `0036` no fuso `America/Sao_Paulo`; nada se perde (marcação dupla antiga vira posições seguidas).
+15. Comprovante impresso pelo navegador (`PrintPortal`); aviso do lote como texto e telefones (sem envio automático).
+16. Lote: até 200, um agendamento por transação, com recusas por item.
+17. Prontuário por unidade (`patient_records`), vindo da importação; a numeração automática fica para depois.
+
+## 15. Perguntas em aberto
+
+- O gestor também marca (dar `agenda.marcar` ao Gestor)? Hoje só remaneja e cancela em lote.
+- A enfermagem vê a agenda (`agenda.ler`)?
+- Os pontos facultativos nacionais fecham a agenda da UNIRG sem cadastro? (O desenho só sugere.)
+- O encaixe precisa de autorização de outra pessoa (supervisor) e de um limite por dia padrão? (O desenho: quem faz
+  autoriza; limite por agenda, nulo sem limite.)
+- O prazo de 7 dias para desfazer a falta serve?
+- No AG04, "Unidades Solicitantes" é a lista das que têm reserva no dia ou uma linha por solicitante? "Utilizadas"
+  inclui os encaixes?
+- A remarcação depois da falta entra no AG08?
+- O cadastro inativo impede agendar? (O desenho recusa: 422 `PACIENTE_INATIVO`.)
+- O prontuário do legado é por unidade ou por pessoa? A unidade numera os novos?
+- Outras unidades da rede marcam direto na agenda da UNIRG (com a sessão delas), ou só pela regulação?
+- Os relatórios precisam de código numérico do paciente e do profissional para quem não veio do legado?
+- Os filtros e a regra do AG02 e do AG03 (que parecem listar só os pendentes na hora da emissão) ficam para a
+  entrega 4.
+- O legado exporta as cotas por dia (o AG04 em planilha) para a conferência do passado?
+
+O que ficou fora do escopo está em [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md) (seção "Agenda").

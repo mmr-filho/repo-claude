@@ -11,7 +11,11 @@ import { fromZonedParts } from './dates';
 
 // ─── Rótulos ──────────────────────────────────────────────────────────────────
 
-/** Modo da grade: horários com duração (várias vagas por horário) ou fichas por ordem de chegada. */
+/**
+ * Modo do turno: horários com duração (várias vagas por horário) ou fichas por ordem de chegada. É de cada turno: a
+ * mesma agenda pode ter a manhã com hora marcada e a tarde com fichas. No banco, o turno com fichas (tickets) é de
+ * ordem de chegada e o com duração (slot_minutes), de hora marcada (CHECK schedule_rules_modo; modoDoTurno).
+ */
 export const MODOS_AGENDA = { HORA_MARCADA: 'Hora marcada', ORDEM_CHEGADA: 'Ordem de chegada (fichas)' } as const;
 export type ModoAgenda = keyof typeof MODOS_AGENDA;
 
@@ -232,9 +236,7 @@ const FERIADOS_FIXOS: readonly { mesDia: string; nome: string; desde: number }[]
 export function feriadosNacionais(ano: number): FeriadoDoDia[] {
   const fixos = FERIADOS_FIXOS.filter((f) => ano >= f.desde).map((f) => ({ data: `${ano}-${f.mesDia}`, nome: f.nome }));
   const moveis = [{ data: somarDias(pascoa(ano), -2), nome: 'Sexta-feira Santa (Paixão de Cristo)' }];
-  return [...fixos, ...moveis]
-    .sort((a, b) => a.data.localeCompare(b.data))
-    .map((f) => ({ ...f, abrangencia: 'NACIONAL' as const, tipo: 'FERIADO' as const, fecha: true, id: null }));
+  return [...fixos, ...moveis].sort((a, b) => a.data.localeCompare(b.data)).map((f) => ({ ...f, abrangencia: 'NACIONAL' as const, tipo: 'FERIADO' as const, fecha: true, id: null }));
 }
 
 /**
@@ -309,8 +311,10 @@ export interface TurnoDaGrade {
   diaSemana: number;
   /** "HH:MM". */
   inicio: string;
-  /** "HH:MM" (até "24:00"). */
+  /** "HH:MM" (até "24:00"). O turno não passa da meia-noite: o plantão noturno é um turno até "24:00" e outro desde "00:00". */
   fim: string;
+  /** Hora marcada (duração e vagas por horário) ou ordem de chegada (fichas); do banco, modoDoTurno. */
+  modo: ModoAgenda;
   /** Hora marcada: duração de cada horário, em minutos (nulo na ordem de chegada). */
   duracaoMin: number | null;
   /** Hora marcada: pacientes no mesmo horário (1 na ordem de chegada). */
@@ -327,7 +331,6 @@ export interface VersaoDaGrade {
   numero?: number;
   vigenciaDe: string;
   vigenciaAte: string | null;
-  modo: ModoAgenda;
   turnos: readonly TurnoDaGrade[];
   /** Descartada antes de entrar em vigor (substituída por outra): não vale. */
   descartada?: boolean;
@@ -345,6 +348,16 @@ export function vagasDoTurno(t: Pick<TurnoDaGrade, 'inicio' | 'fim' | 'duracaoMi
   const fim = minutosDoHorario(t.fim);
   if (ini === null || fim === null || !t.duracaoMin || t.duracaoMin <= 0 || fim <= ini) return 0;
   return Math.floor((fim - ini) / t.duracaoMin) * t.vagasPorHorario;
+}
+
+/** O modo do turno gravado: com fichas, ordem de chegada; com duração, hora marcada (CHECK schedule_rules_modo). */
+export function modoDoTurno(t: Pick<TurnoDaGrade, 'fichas'>): ModoAgenda {
+  return t.fichas != null ? 'ORDEM_CHEGADA' : 'HORA_MARCADA';
+}
+
+/** Os modos dos turnos de uma grade, sem repetir e na ordem de MODOS_AGENDA (a lista mostra "Hora marcada e fichas"). */
+export function modosDaGrade(turnos: readonly Pick<TurnoDaGrade, 'modo'>[]): ModoAgenda[] {
+  return (Object.keys(MODOS_AGENDA) as ModoAgenda[]).filter((m) => turnos.some((t) => t.modo === m));
 }
 
 /** A versão em vigor numa data (as descartadas não valem). */
@@ -525,10 +538,7 @@ export function gerarDia(args: { data: string; fuso: string; versoes: readonly V
   const capacidade = vagas.reduce((s, v) => s + v.capacidade, 0);
   const bloqueadas = vagas.reduce((s, v) => s + (v.fechamento ? v.capacidade : 0), 0);
   const { inicio, fim } = limitesDoDia(args.data, args.fuso);
-  const fechadoPor =
-    args.fechamentos.find((f) => f.inicio <= inicio && f.fim >= fim) ??
-    (vagas.length > 0 && vagas.every((v) => v.fechamento) ? vagas[0]!.fechamento : null) ??
-    null;
+  const fechadoPor = args.fechamentos.find((f) => f.inicio <= inicio && f.fim >= fim) ?? (vagas.length > 0 && vagas.every((v) => v.fechamento) ? vagas[0]!.fechamento : null) ?? null;
   return { data: args.data, diaSemana, versao, vagas, capacidade, bloqueadas, oferecidas: capacidade - bloqueadas, fechadoPor };
 }
 
@@ -802,7 +812,9 @@ export function conferirEncaixe(args: {
   if (turno === null) return falha('ENCAIXE_FORA_DO_TURNO');
   const t = args.dia.versao!.turnos[turno]!;
   if (instanteLocal(args.dia.data, t.fim, args.fuso) <= args.agora) return falha('ENCAIXE_PASSADO');
-  const fechado = args.dia.vagas.some((v) => v.turno === turno && v.fechamento && v.inicio <= args.inicio && v.fim > args.inicio) || (args.dia.fechadoPor !== null && args.dia.fechadoPor.inicio <= args.inicio && args.dia.fechadoPor.fim > args.inicio);
+  const fechado =
+    args.dia.vagas.some((v) => v.turno === turno && v.fechamento && v.inicio <= args.inicio && v.fim > args.inicio) ||
+    (args.dia.fechadoPor !== null && args.dia.fechadoPor.inicio <= args.inicio && args.dia.fechadoPor.fim > args.inicio);
   if (fechado) return falha('ENCAIXE_FECHADO');
   if (args.agendamentos.some((a) => a.pacienteId === args.pacienteId && SITUACOES_ATIVAS.includes(a.situacao))) return falha('PACIENTE_JA_MARCADO_NO_DIA');
   const encaixes = args.agendamentos.filter((a) => a.encaixe && SITUACOES_QUE_OCUPAM.includes(a.situacao)).length;
@@ -933,11 +945,10 @@ export interface ErroDeCampo {
   mensagem: string;
 }
 
-/** A grade como a tela envia (a versão nova, a da agenda nova ou a da prévia). */
+/** A grade como a tela envia (a versão nova, a da agenda nova ou a da prévia). O modo é de cada turno. */
 export interface EntradaGrade {
   vigenciaDe: string;
   vigenciaAte: string | null;
-  modo: ModoAgenda;
   turnos: readonly TurnoDaGrade[];
 }
 
@@ -945,8 +956,9 @@ export const NOMES_DIAS_SEMANA = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Q
 export const NOMES_DIAS_SEMANA_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
 
 /**
- * Valida a grade: a vigência (de hoje em diante, salvo na importação; o fim depois do começo), o modo, os turnos (dia,
- * horários, fim depois do início, duração ou fichas conforme o modo, vagas por horário, turnos sobrepostos no mesmo dia),
+ * Valida a grade: a vigência (de hoje em diante, salvo na importação; o fim depois do começo), os turnos (dia, modo,
+ * horários, fim depois do início, duração ou fichas conforme o modo do turno, vagas por horário, turnos sobrepostos no
+ * mesmo dia, também os de modos diferentes),
  * os tipos de vaga (pelo menos um, ativos, sem repetir, cota até as vagas do turno) e as reservas por unidade
  * solicitante (sem repetir, soma até as vagas do turno). Os avisos não impedem gravar (sobra de minutos no fim do turno,
  * cotas que somam menos ou mais que as vagas).
@@ -966,7 +978,6 @@ export function validarGrade(
     if (!dataValida(grade.vigenciaAte)) erro('vigenciaAte', 'Data de fim inválida');
     else if (grade.vigenciaDe && grade.vigenciaAte < grade.vigenciaDe) erro('vigenciaAte', 'O fim da vigência é antes do início');
   }
-  if (!Object.hasOwn(MODOS_AGENDA, grade.modo)) erro('modo', 'Escolha hora marcada ou ordem de chegada');
   if (!grade.turnos?.length) erro('turnos', 'Inclua pelo menos um turno');
 
   const janelas: { i: number; dia: number; ini: number; fim: number }[] = [];
@@ -982,7 +993,7 @@ export function validarGrade(
     const duracaoTurno = horariosOk && fim! > ini! ? fim! - ini! : null;
     if (duracaoTurno !== null) janelas.push({ i, dia: t.diaSemana, ini: ini!, fim: fim! });
 
-    if (grade.modo === 'HORA_MARCADA') {
+    if (t.modo === 'HORA_MARCADA') {
       if (t.fichas != null) erro(`${p}.fichas`, 'Na hora marcada o turno tem duração do horário, não fichas');
       if (t.duracaoMin == null || !Number.isInteger(t.duracaoMin) || t.duracaoMin < LIMITES_GRADE.duracaoMin || t.duracaoMin > LIMITES_GRADE.duracaoMax) {
         erro(`${p}.duracaoMin`, `Duração do horário de ${LIMITES_GRADE.duracaoMin} a ${LIMITES_GRADE.duracaoMax} minutos`);
@@ -993,12 +1004,12 @@ export function validarGrade(
       if (!Number.isInteger(t.vagasPorHorario) || t.vagasPorHorario < 1 || t.vagasPorHorario > LIMITES_GRADE.vagasPorHorarioMax) {
         erro(`${p}.vagasPorHorario`, `Vagas por horário de 1 a ${LIMITES_GRADE.vagasPorHorarioMax}`);
       }
-    } else if (grade.modo === 'ORDEM_CHEGADA') {
+    } else if (t.modo === 'ORDEM_CHEGADA') {
       if (t.duracaoMin != null) erro(`${p}.duracaoMin`, 'Na ordem de chegada o turno tem fichas, não duração do horário');
       if (t.vagasPorHorario !== 1) erro(`${p}.vagasPorHorario`, 'Na ordem de chegada cada ficha é de uma pessoa');
       const maxFichas = Math.min(LIMITES_GRADE.fichasMax, duracaoTurno ?? LIMITES_GRADE.fichasMax);
       if (t.fichas == null || !Number.isInteger(t.fichas) || t.fichas < 1 || t.fichas > maxFichas) erro(`${p}.fichas`, `Número de fichas de 1 a ${maxFichas}`);
-    }
+    } else erro(`${p}.modo`, 'Escolha hora marcada ou ordem de chegada');
 
     const vagas = vagasDoTurno(t);
     const tipos = new Set<string>();
@@ -1048,21 +1059,54 @@ export interface AcoesDoAgendamento {
   remarcar: boolean;
 }
 
+/** O agendamento como as ações o veem. */
+export interface AgendamentoParaAcoes {
+  situacao: SituacaoAgendamento;
+  data: string;
+  inicio: Date;
+  /** Número da ficha (ordem de chegada); null na hora marcada e no encaixe. */
+  ficha?: number | null;
+  /** Fim do turno da ficha na grade do dia (null se o turno não existe mais). */
+  fimDoTurno?: Date | null;
+  /** Atendimento aberto pela chegada (encounters.appointment_id). */
+  temAtendimento?: boolean;
+  /** Há agendamento novo ligado a este (rescheduled_from_id) numa situação que ocupa a vaga. */
+  remarcacaoAtiva?: boolean;
+  /**
+   * Agendamento da regulação (canal REGULACAO) que a solicitação não acompanha mais: nenhuma solicitação AGENDADA aponta
+   * para ele (a regulação lançou a falta ou desmarcou, e a solicitação voltou a autorizada). Quem agenda de novo é a
+   * regulação: a agenda não o remarca nem desfaz a falta dele.
+   */
+  foraDaSolicitacao?: boolean;
+}
+
+/**
+ * A falta se lança depois do horário (hora marcada e encaixe) ou, na ficha, depois do fim do turno (a pessoa pega ficha
+ * enquanto o turno corre); sem o turno na grade, só depois do dia. A baixa de faltas do dia usa a mesma regra.
+ */
+export function faltaPodeSerLancada(a: Pick<AgendamentoParaAcoes, 'data' | 'inicio' | 'ficha' | 'fimDoTurno'>, agora: Date, hoje: string): boolean {
+  if (a.ficha == null) return a.inicio <= agora;
+  return a.fimDoTurno ? a.fimDoTurno <= agora : a.data < hoje;
+}
+
 /**
  * O que a equipe pode fazer com o agendamento agora: confirmar (agendado, de hoje em diante), cancelar (agendado ou
- * confirmado, de hoje em diante; o do passado é falta), lançar a falta (depois do horário), desfazer a falta (até
- * DIAS_PARA_DESFAZER_FALTA dias depois, sem atendimento), registrar a chegada (só no dia) e remarcar (agendado ou
- * confirmado de hoje em diante, ou o que faltou: a nova marcação fica ligada a ele).
+ * confirmado, de hoje em diante; o do passado é falta), lançar a falta (faltaPodeSerLancada), desfazer a falta (até
+ * DIAS_PARA_DESFAZER_FALTA dias depois, sem atendimento e sem remarcação ativa), registrar a chegada (só no dia) e
+ * remarcar (agendado ou confirmado de hoje em diante, ou o que faltou e ainda não tem remarcação ativa: a nova marcação
+ * fica ligada a ele). Com a remarcação ativa, o faltoso não volta a valer nem se remarca de novo: seriam dois horários
+ * para a mesma consulta (e duas marcações para a mesma solicitação da regulação). O agendamento da regulação que a
+ * solicitação não acompanha mais (foraDaSolicitacao) também não: a regulação agenda de novo.
  */
-export function acoesDoAgendamento(a: { situacao: SituacaoAgendamento; data: string; inicio: Date; temAtendimento?: boolean }, agora: Date, hoje: string): AcoesDoAgendamento {
+export function acoesDoAgendamento(a: AgendamentoParaAcoes, agora: Date, hoje: string): AcoesDoAgendamento {
   const ativo = SITUACOES_ATIVAS.includes(a.situacao);
   return {
     confirmar: a.situacao === 'AGENDADO' && a.data >= hoje,
     cancelar: ativo && a.data >= hoje,
-    falta: ativo && a.inicio <= agora,
-    desfazerFalta: a.situacao === 'FALTOU' && !a.temAtendimento && diasEntre(a.data, hoje) <= DIAS_PARA_DESFAZER_FALTA,
+    falta: ativo && faltaPodeSerLancada(a, agora, hoje),
+    desfazerFalta: a.situacao === 'FALTOU' && !a.temAtendimento && !a.remarcacaoAtiva && !a.foraDaSolicitacao && diasEntre(a.data, hoje) <= DIAS_PARA_DESFAZER_FALTA,
     chegada: ativo && a.data === hoje,
-    remarcar: (ativo && a.data >= hoje) || a.situacao === 'FALTOU',
+    remarcar: !a.foraDaSolicitacao && ((ativo && a.data >= hoje) || (a.situacao === 'FALTOU' && !a.remarcacaoAtiva)),
   };
 }
 
