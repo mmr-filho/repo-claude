@@ -914,6 +914,12 @@ export interface Afetado {
 export function afetadosDoDia(dia: DiaGerado, agendamentos: readonly AgendamentoDoDia[], fuso: string): Afetado[] {
   const out: Afetado[] = [];
   const vagaPorInicio = new Map(dia.vagas.map((v) => [v.inicio.getTime(), v]));
+  // A ordem de cada um entre os ativos do mesmo horário (pela posição): passa das vagas quem vem depois delas, não quem
+  // tem a posição gravada maior (a posição 2 que ficou sozinha no horário cabe na vaga única, como na marcação).
+  const ordem = new Map<string, number>();
+  const porHorario = new Map<number, AgendamentoDoDia[]>();
+  for (const a of agendamentos) if (SITUACOES_ATIVAS.includes(a.situacao) && !a.encaixe) porHorario.set(a.inicio.getTime(), [...(porHorario.get(a.inicio.getTime()) ?? []), a]);
+  for (const doHorario of porHorario.values()) [...doHorario].sort((x, y) => (x.posicao ?? 1) - (y.posicao ?? 1)).forEach((a, i) => ordem.set(a.id, i + 1));
   for (const a of agendamentos) {
     if (!SITUACOES_ATIVAS.includes(a.situacao)) continue;
     if (!dia.versao) {
@@ -932,7 +938,7 @@ export function afetadosDoDia(dia: DiaGerado, agendamentos: readonly Agendamento
       const fech = dia.fechadoPor;
       out.push(fech ? { id: a.id, motivo: fech.motivo, descricao: fech.descricao } : { id: a.id, motivo: 'FORA_DA_GRADE', descricao: MOTIVOS_AFETADO.FORA_DA_GRADE });
     } else if (v.fechamento) out.push({ id: a.id, motivo: v.fechamento.motivo, descricao: v.fechamento.descricao });
-    else if ((a.posicao ?? 1) > v.capacidade) out.push({ id: a.id, motivo: 'ACIMA_DA_CAPACIDADE', descricao: MOTIVOS_AFETADO.ACIMA_DA_CAPACIDADE });
+    else if ((ordem.get(a.id) ?? 1) > v.capacidade) out.push({ id: a.id, motivo: 'ACIMA_DA_CAPACIDADE', descricao: MOTIVOS_AFETADO.ACIMA_DA_CAPACIDADE });
   }
   return out;
 }

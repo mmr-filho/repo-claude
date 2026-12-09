@@ -599,6 +599,8 @@ export class VagasService {
       tipo: string;
       solicitanteId: string;
       pacienteId?: string | null;
+      /** O agendamento que sai (o remanejamento em lote): não conta como a pessoa já marcada no dia nem ocupa a vaga. */
+      ignorar?: string | null;
       aPartirDe?: Date | null;
       limite: number;
       fuso: string;
@@ -632,7 +634,7 @@ export class VagasService {
       for (const data of datasDoPeriodo(bloco, fimBloco)) {
         for (const agenda of agendas) {
           if (data > somarDias(hoje, agenda.horizonteDias)) continue;
-          const doDia = ags.get(chaveDoDia(agenda.id, data)) ?? [];
+          const doDia = (ags.get(chaveDoDia(agenda.id, data)) ?? []).filter((a) => a.id !== args.ignorar);
           if (args.pacienteId && doDia.some((a) => a.pacienteId === args.pacienteId && SITUACOES_ATIVAS.includes(a.situacao))) continue;
           const dia = this.diaDaAgenda(agenda, data, args.fuso, fech);
           if (!dia.versao || dia.fechadoPor) continue;

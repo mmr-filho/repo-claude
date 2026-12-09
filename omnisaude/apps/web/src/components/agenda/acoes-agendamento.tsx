@@ -109,6 +109,8 @@ export function AcoesDosAgendamentos({
       const r = await api.post<ResultadoChegada>(`/agenda/agendamentos/${encodeURIComponent(a.id)}/chegada`);
       if (r.jaRegistrada) toast.info(`A chegada de ${a.paciente.nome} já estava registrada.`);
       else toast.success(`Chegada de ${a.paciente.nome} registrada: o atendimento foi aberto.`);
+      // O botão da chegada some com a lista nova: o foco vai para o título da lista (não para o corpo da página).
+      if (gatilho.current?.dataset.acao === 'chegada') focoDeVolta?.()?.focus();
       feito();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -208,7 +210,7 @@ export function BotaoDaChegada({ a }: { a: ItemAgendamento }) {
   const acoes = useAcoes();
   if (!acoes || !a.acoes.chegada) return null;
   return (
-    <Button size="sm" loading={acoes.ocupado === a.id} onClick={(e) => acoes.executar('chegada', a, e.currentTarget)} aria-label={`Registrar chegada de ${nomeDoAgendamento(a)}`}>
+    <Button size="sm" data-acao="chegada" loading={acoes.ocupado === a.id} onClick={(e) => acoes.executar('chegada', a, e.currentTarget)} aria-label={`Registrar chegada de ${nomeDoAgendamento(a)}`}>
       Registrar chegada
     </Button>
   );
@@ -590,7 +592,7 @@ function RemarcarDialog({ a, onFechar, onFeito, fallback, agendas, comprovante }
       open
       onOpenChange={(o) => !o && onFechar()}
       title={feito ? 'Agendamento remarcado' : 'Remarcar'}
-      description={feito ? undefined : `${a.paciente.nome} · hoje em ${quandoDoAgendamento(a, fuso)}`}
+      description={feito ? undefined : `${a.paciente.nome} · marcado para ${quandoDoAgendamento(a, fuso)}`}
       size="lg"
       fullScreenOnMobile
       returnFocusFallback={fallback}

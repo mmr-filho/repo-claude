@@ -289,6 +289,9 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     expect(eventos.rows.every((e) => e.data.migrado === true)).toBe(true);
     const de = (n: number, kind: string) => eventos.rows.find((e) => e.appointment_id === A[n] && e.kind === kind)!;
     expect(de(5, 'MARCADO').data.remarcacaoDe).toBe(A[4]);
+    // Os instantes em UTC no formato que a API grava (toISOString): o AG08 lê um formato só.
+    expect(de(5, 'MARCADO').data.inicio).toBe('2026-12-16T10:00:00.000Z');
+    expect(de(4, 'REMARCADO').data).toEqual({ migrado: true, de: '2026-12-15T10:00:00.000Z', para: A[5], novoInicio: '2026-12-16T10:00:00.000Z' });
     expect(de(4, 'REMARCADO')).toMatchObject({ channel: 'RECEPCAO', user_id: R1, reason: 'Remarcado antes da migração 0036 (sem motivo registrado)', data: { para: A[5] } });
     expect(de(6, 'REMARCADO')).toMatchObject({ channel: 'WHATSAPP', user_id: null, data: { para: A[7] } });
     expect(de(11, 'REMARCADO')).toMatchObject({ channel: 'REGULACAO', user_id: N1, data: { para: A[12] } });

@@ -97,6 +97,7 @@ export class LotesService {
       tipo: a.kind,
       solicitanteId: a.requestingUnitId,
       pacienteId: a.patientId,
+      ignorar: a.id,
       aPartirDe: o.aPartirDe,
       limite: TENTATIVAS_POR_ITEM,
       fuso,

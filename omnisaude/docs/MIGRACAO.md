@@ -301,12 +301,21 @@ a tela avisa antes do envio. Os testes estão em `apps/api/test/migracao-agenda.
 - Canal `IMPORTACAO`, evento `IMPORTADO` (com a importação e a linha), `created_at` = a data de digitação (vazia: a
   data da importação, com aviso), o código do legado em `legacy_code` (e o número em `code`, se livre, com a sequência
   acertada), a situação original e o usuário que marcou em `legacy_data` (o autor é o usuário com aquele CPF, se
-  houver), o cancelado com a data e o motivo ("Cancelado no sistema anterior" sem ele) e o prontuário em
-  `patient_records` (o de outra pessoa na unidade vira aviso). A remarcação é ligada no fim da aplicação, pelo código
-  de origem no mesmo arquivo ou importado antes; sem a origem, conta em `remarcacoesSemOrigem`.
+  houver), o cancelado com a data e o motivo ("Cancelado no sistema anterior" sem ele; no que não entra cancelado, a
+  data e o motivo do cancelamento ficam em `legacy_data`) e o prontuário em `patient_records` (o de outra pessoa na
+  unidade vira aviso). A remarcação é ligada no fim da aplicação, pelo código de origem no mesmo arquivo ou importado
+  antes; sem a origem, conta em `remarcacoesSemOrigem`. A origem ligada (remarcada ou faltosa) sem o evento ganha o
+  `REMARCADO` para o AG08 ([`AGENDA.md`](AGENDA.md), seção 7): canal `IMPORTACAO`, o autor do agendamento novo, o motivo
+  do cancelamento de lá ("Remarcado no sistema anterior" sem ele), `at` = a data do cancelamento de lá (sem ela, a
+  digitação do novo) e `data` com o horário anterior, o novo e a agenda (quantos, em `eventosRemarcado` de
+  `migracao.agendamento.ligar_remarcacoes`).
 - Reimportar: a mesma linha não muda nada (hash); a situação que mudou no legado atualiza o agendamento (evento
-  `IMPORTADO` com `data.mudou`; voltando a ocupar a vaga de hoje em diante, confere como a marcação); o resto que mudou
-  fica como estava, com o aviso `MUDOU_SEM_EFEITO`; nada se apaga.
+  `IMPORTADO` com `data.mudou`); o resto que mudou fica como estava, com o aviso `MUDOU_SEM_EFEITO`; nada se apaga. O
+  que o OmniSaúde gravou depois da última importação vale: o agendamento com evento de outro canal depois do último da
+  importação (confirmação, cancelamento, falta, chegada, remarcação, óbito) ou com o atendimento ligado não muda (aviso
+  `MUDOU_NO_OMNISAUDE`); e a situação que faria o agendamento voltar a ocupar um horário de hoje em diante sem vaga
+  (ocupado, fora da grade, fechado ou acima da cota) não se aplica (aviso `VOLTA_SEM_VAGA`). Os dois vão para as
+  pendências; a recepção confere na agenda.
 
 ### Prévia, aplicação e conferência
 
@@ -377,6 +386,7 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   Agendamentos" do AG07 conta (aqui, o total sem os cancelados e os remarcados); se o agendamento de hoje em diante com
   conflito deve entrar com pendência (como está, pelo desenho) ou ser recusado; os valores das tabelas do legado
   (situação, tipo de vaga, números do dia da semana), que ficam no de-para; a numeração das fichas (a coluna `ficha`
-  ou o minuto do horário); e se o legado exporta as cotas do dia (o AG04) em planilha.
+  ou o minuto do horário); se o legado exporta as cotas do dia (o AG04) em planilha; e se a situação da reimportação
+  que faria o agendamento voltar a um horário sem vaga entra como encaixe (hoje não se aplica, `VOLTA_SEM_VAGA`).
 - Ao publicar, a `0033_migracao_legado` entra em `packages/database/prisma/migracoes-publicadas.json` no mesmo commit
   (junto com a `0032_pessoa_cadastro` e a `0034_sessoes_encerradas`, da correção das entregas 0 e 1).

@@ -504,9 +504,11 @@ CREATE INDEX appointment_events_appointment_id_at_idx ON appointment_events (app
 CREATE INDEX appointment_events_kind_at_idx ON appointment_events (kind, at);
 
 -- O histórico do que já existia, reconstruído do que estava gravado (data.migrado = true; sem o papel e a unidade).
+-- Os instantes (inicio, de, novoInicio) em UTC no formato que a API grava (toISOString), para o AG08 ler um só.
 INSERT INTO appointment_events (id, appointment_id, kind, at, user_id, channel, reason, data)
 SELECT gen_random_uuid(), a.id, 'MARCADO', a.created_at, a.created_by, a.channel, NULL,
-       jsonb_build_object('migrado', true, 'inicio', a.starts_at) || CASE WHEN a.rescheduled_from_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('remarcacaoDe', a.rescheduled_from_id) END
+       jsonb_build_object('migrado', true, 'inicio', to_char(a.starts_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+         || CASE WHEN a.rescheduled_from_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('remarcacaoDe', a.rescheduled_from_id) END
 FROM appointments a;
 INSERT INTO appointment_events (id, appointment_id, kind, at, user_id, channel, reason, data)
 SELECT gen_random_uuid(), a.id, 'CONFIRMADO', COALESCE(a.confirmed_at, a.created_at), NULL, COALESCE(a.confirmation_channel, 'RECEPCAO'), NULL,
@@ -526,7 +528,8 @@ FROM appointments a WHERE a.status = 'ATENDIDO';
 INSERT INTO appointment_events (id, appointment_id, kind, at, user_id, channel, reason, data)
 SELECT gen_random_uuid(), a.id, 'REMARCADO', COALESCE(n.created_at, a.created_at), n.created_by, COALESCE(n.channel, a.channel),
        'Remarcado antes da migração 0036 (sem motivo registrado)',
-       jsonb_build_object('migrado', true, 'de', a.starts_at) || CASE WHEN n.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('para', n.id, 'novoInicio', n.starts_at) END
+       jsonb_build_object('migrado', true, 'de', to_char(a.starts_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+         || CASE WHEN n.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('para', n.id, 'novoInicio', to_char(n.starts_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END
 FROM appointments a
 LEFT JOIN LATERAL (SELECT x.id, x.created_at, x.created_by, x.channel, x.starts_at FROM appointments x WHERE x.rescheduled_from_id = a.id ORDER BY x.created_at, x.id LIMIT 1) n ON true
 WHERE a.status = 'REMARCADO';

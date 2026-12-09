@@ -10,7 +10,7 @@ esperam o legado estão no fim. A importação das pessoas do legado está em [`
 |---|---|
 | Regras, mensagens e leitura da busca (as mesmas na API e na tela) | `packages/shared/src/pessoa.ts` |
 | Banco | migração `0032_pessoa_cadastro` (só colunas novas em `patients`, o tipo `PatientStatus`, CHECKs, índices e o gatilho das chaves de busca) |
-| API | `apps/api/src/modules/patients` (cadastro, busca, lista, óbito e situação), `modules/scheduling` (recusa da agenda), `modules/integrations/mensagens-falecido.ts` (mensagens suspensas) |
+| API | `apps/api/src/modules/patients` (cadastro, busca, lista, óbito e situação), `modules/agenda` (recusa da agenda), `modules/integrations/mensagens-falecido.ts` (mensagens suspensas) |
 | Telas | `/pessoas`, `/pessoas/nova`, a ficha `/paciente`, a busca global do cabeçalho (`components/shell/busca-global.tsx`) e a busca de pessoa das outras telas (`components/patients/patient-search.tsx`) |
 
 ## Cadastro
@@ -123,10 +123,10 @@ Efeitos, na mesma transação, com a trilha `paciente.obito.registrar`:
 
 A resposta é `{patient, agendamentosCancelados, mensagensSuspensas, saiuDaListaDeEspera}`.
 
-**Agenda e mensagens depois do óbito**: a marcação (`POST /api/scheduling/appointments`) recusa a pessoa com 422
+**Agenda e mensagens depois do óbito**: a marcação (`POST /api/agenda/agendamentos`) recusa a pessoa com 422
 `PACIENTE_FALECIDO` ("Óbito registrado em dd/mm/aaaa: a pessoa não recebe agendamento"), e o mesmo vale para a
 remarcação, o WhatsApp, o assistente e a regulação, que usam a mesma marcação, e para a lista de espera
-(`POST /api/scheduling/waitlist`). O cancelamento de um agendamento oferece a vaga ao primeiro da fila sem óbito. No
+(`POST /api/agenda/lista-espera`). O cancelamento de um agendamento oferece a vaga ao primeiro da fila sem óbito. No
 envio do WhatsApp, a mensagem vencida de pessoa com óbito é cancelada, com a mesma exceção da ouvidoria.
 
 **Desfazer** (`POST /api/patients/:id/obito/desfazer`, corpo `{motivo}` de 5 a 300 caracteres): limpa o óbito e grava

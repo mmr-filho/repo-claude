@@ -638,6 +638,15 @@ describe('o histórico, o comprovante e a pessoa', () => {
       'Motivo: a pessoa pediu',
       'De 11/01/2027 07:20 para 12/01/2027 08:00, 12 · Clínica médica - Ana Exemplo',
     ]);
+    // O que a API e a 0036 gravam (de: o instante de antes; para: o id do novo, com o novoInicio) e o texto sem o fuso (UTC).
+    const ids = { novo: '01a25b52-0000-7000-8000-00000000a002', agenda: '01a25b52-0000-7000-8000-00000000a003' };
+    expect(r.deParaDoEvento({ de: '2027-01-11T10:20:00.000Z', para: ids.novo, novoInicio: '2027-01-12T11:00:00.000Z', novaAgendaId: ids.agenda }, FUSO)).toBe('De 11/01/2027 07:20 para 12/01/2027 08:00');
+    expect(r.deParaDoEvento({ migrado: true, de: '2026-12-01T12:00:00', para: ids.novo, novoInicio: '2026-12-03T13:30:00' }, FUSO)).toBe('De 01/12/2026 09:00 para 03/12/2026 10:30');
+    expect(r.deParaDoEvento({ de: ids.novo }, FUSO)).toBeNull();
+    // O novo da remarcação diz de onde veio.
+    expect(r.detalhesDoEvento(evento({ tipo: 'MARCADO', motivo: null, dados: { inicio: '2027-01-12T11:00:00.000Z', remarcacaoDe: ids.novo } }), FUSO).at(-1)).toBe(
+      'Remarcação de outro agendamento (o anterior mostra o motivo e o horário de antes)',
+    );
     expect(r.quemFez({ usuario: null, canal: 'WHATSAPP' })).toBe('A pessoa, pelo WhatsApp');
     expect(r.detalhesDoEvento(evento({ usuario: null, papel: null, unidade: null, canal: 'SISTEMA', motivo: null, dados: { baixa: true } }), FUSO)).toEqual(['Sistema', 'Canal: Sistema', 'Na baixa de faltas do dia']);
     expect(r.nomeDoPapel('PAPEL_NOVO')).toBe('PAPEL_NOVO');

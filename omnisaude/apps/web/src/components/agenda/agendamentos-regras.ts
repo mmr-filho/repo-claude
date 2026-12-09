@@ -873,14 +873,19 @@ export function quemFez(e: Pick<EventoDoAgendamento, 'usuario' | 'canal'>): stri
 }
 
 function instanteNoFuso(iso: string, fuso: string): string {
-  const d = new Date(iso);
+  // Sem o fuso no texto (a 0036 gravava assim antes da correção, num banco de desenvolvimento), o instante é UTC.
+  const d = new Date(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d).replace(',', '');
 }
 
+/** O id de um agendamento (o `para` da remarcação): não vai para a tela. */
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Um ponto do "de e para" do evento: o instante, a data e o horário da vaga, ou a agenda (o que vier em `dados`). */
 function textoDoPonto(x: unknown, fuso: string): string | null {
   if (typeof x === 'string') {
+    if (ID.test(x)) return null;
     if (/^\d{4}-\d{2}-\d{2}$/.test(x)) return fmtData(x);
     if (/^\d{4}-\d{2}-\d{2}T/.test(x)) return instanteNoFuso(x, fuso);
     return x || null;
@@ -898,11 +903,14 @@ function textoDoPonto(x: unknown, fuso: string): string | null {
   return partes.length ? partes.join(', ') : null;
 }
 
-/** "De 09/12/2026 07:20 para 10/12/2026 08:00", quando o evento traz `de` e `para` em `dados`. */
+/**
+ * "De 09/12/2026 07:20 para 10/12/2026 08:00", quando o evento traz `de` e `para` em `dados`. Na remarcação e no
+ * remanejamento, `de` é o instante de antes e `para` o id do novo: o novo horário vem em `novoInicio`.
+ */
 export function deParaDoEvento(dados: Record<string, unknown> | null | undefined, fuso: string): string | null {
   if (!dados) return null;
   const de = textoDoPonto(dados.de, fuso);
-  const para = textoDoPonto(dados.para, fuso);
+  const para = textoDoPonto(dados.para, fuso) ?? textoDoPonto(dados.novoInicio, fuso);
   if (de && para) return `De ${de} para ${para}`;
   if (para) return `Para ${para}`;
   if (de) return `De ${de}`;
@@ -916,6 +924,7 @@ export function detalhesDoEvento(e: EventoDoAgendamento, fuso: string): string[]
   if (e.motivo) out.push(`Motivo: ${e.motivo}`);
   const dePara = deParaDoEvento(e.dados, fuso);
   if (dePara) out.push(dePara);
+  if (e.dados?.remarcacaoDe) out.push('Remarcação de outro agendamento (o anterior mostra o motivo e o horário de antes)');
   if (e.dados?.baixa) out.push('Na baixa de faltas do dia');
   if (e.dados?.lote) out.push('No lote da Manutenção da agenda');
   if (e.dados?.migrado) out.push('Veio da agenda anterior (conversão)');

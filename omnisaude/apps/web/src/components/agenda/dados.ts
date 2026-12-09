@@ -5,6 +5,7 @@ import { cboLabel } from '@omnisaude/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { useSession } from '@/lib/session';
 import { anosDoPeriodo, bloqueiosParaRegras, feriadosParaRegras, validarPeriodoDaPrevia } from './agenda-regras';
 
 /** Profissional lotado na unidade (diretório), com as ocupações (CBO) das lotações dele nela. */
@@ -43,8 +44,10 @@ export function useTiposVaga() {
   return { lista: ordenados, ativos: ordenados.filter((t) => t.ativo), rotulos, carregando: r.loading, erro: r.error, recarregar: r.reload };
 }
 
+/** As unidades solicitantes (a rede e as externas): só para quem lê a agenda (sem a permissão, nenhum pedido e nenhum 403). */
 export function useUnidadesSolicitantes() {
-  const r = useApi<UnidadeSolicitanteDto[]>('/agenda/unidades-solicitantes');
+  const session = useSession();
+  const r = useApi<UnidadeSolicitanteDto[]>(session.can('agenda.ler') ? '/agenda/unidades-solicitantes' : null);
   return { lista: r.data ?? [], carregado: !!r.data, carregando: r.loading, erro: r.error, recarregar: r.reload };
 }
 

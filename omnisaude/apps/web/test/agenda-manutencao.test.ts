@@ -56,6 +56,7 @@ const { Feriados } = await import('../src/components/agenda/feriados');
 const { Afetados } = await import('../src/components/agenda/afetados');
 const { ResultadoDoLote, LoteDialog } = await import('../src/components/agenda/lote-afetados');
 const { EncaixeDialog } = await import('../src/components/agenda/encaixe-dialog');
+const { UnidadesSolicitantes } = await import('../src/components/agenda/unidades-solicitantes');
 const { quandoDoAgendamento } = await import('../src/components/citizen/types');
 const { fmtDateTime } = await import('../src/lib/format');
 
@@ -642,6 +643,20 @@ describe('encaixe na tela', () => {
     expect(h).toContain('aria-keyshortcuts="Control+Enter"');
     expect(h).toMatch(/<option value="ag1" selected="">/);
     expect(h).toMatch(/<option value="RETORNO" selected="">Retorno<\/option>/);
+  });
+});
+
+describe('as unidades solicitantes só para quem lê a agenda', () => {
+  it('sem agenda.ler, nenhum pedido (nenhum 403 na tela do papel que não acessa a agenda); com ela, a lista da API', () => {
+    simulado.respostas.set('/agenda/unidades-solicitantes', [{ ...UNIDADE, tipo: 'UBS', ativa: true, cnesProvisorio: false, codigoLegado: null }]);
+    permitir([]);
+    html(createElement(UnidadesSolicitantes));
+    expect(simulado.pedidos).not.toContain('/agenda/unidades-solicitantes');
+    permitir(MEDICO);
+    const h = html(createElement(UnidadesSolicitantes));
+    expect(simulado.pedidos).toContain('/agenda/unidades-solicitantes');
+    expect(h).toContain('UBS Jardim Inventado');
+    expect(h).not.toContain('Nova unidade externa');
   });
 });
 

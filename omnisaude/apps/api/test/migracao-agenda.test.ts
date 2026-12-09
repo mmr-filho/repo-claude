@@ -592,10 +592,10 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
     // REMARCADO da origem, acima).
     expect(await eventosImportados()).toBe(17);
     expect(
-      await contar(
-        "SELECT count(*) AS n FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_source = $1 AND e.kind = 'IMPORTADO' AND (e.channel <> 'IMPORTACAO' OR e.user_id <> $2)",
-        [SISTEMA, id.gestora],
-      ),
+      await contar("SELECT count(*) AS n FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_source = $1 AND e.kind = 'IMPORTADO' AND (e.channel <> 'IMPORTACAO' OR e.user_id <> $2)", [
+        SISTEMA,
+        id.gestora,
+      ]),
     ).toBe(0);
     const ev = (await db.query("SELECT e.data FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_code = 'A-011'")).rows[0].data;
     expect(ev).toMatchObject({ importacao: principal, linha: linhaDe('A-011'), codigoLegado: 'A-011', situacao: 'CONFIRMADO', posicao: 2, conflito: 'ACIMA_DAS_VAGAS' });

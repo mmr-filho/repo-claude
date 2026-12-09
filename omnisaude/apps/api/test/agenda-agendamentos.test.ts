@@ -627,11 +627,9 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     const d2 = diaLivre(somarDias(hoje, 4));
     const ag2 = await criarAgenda({ turnos: umPorHorario(1), nome: 'Agenda do encerramento durante a marcação' });
     await marcado(ag2.id, ps[3]!.id, instante(d2, '09:00'));
-    const [encerrou, marcacao2, encaixe2] = await comTrava(
-      travaDoDia(ag2.id, d2),
-      [encerrar(ag2.id, d2), () => marcar(ag2.id, ps[4]!.id, instante(d2, '08:00')), encaixar(ag2.id, ps[5]!.id, d2, '08:30')],
-      { emOrdem: true },
-    );
+    const [encerrou, marcacao2, encaixe2] = await comTrava(travaDoDia(ag2.id, d2), [encerrar(ag2.id, d2), () => marcar(ag2.id, ps[4]!.id, instante(d2, '08:00')), encaixar(ag2.id, ps[5]!.id, d2, '08:30')], {
+      emOrdem: true,
+    });
     expect(encerrou!.status, JSON.stringify(encerrou!.body)).toBe(200);
     const controle2 = await marcar(ag2.id, ps[6]!.id, instante(d2, '08:30'));
     const controleEncaixe2 = await encaixar(ag2.id, ps[7]!.id, d2, '09:30')();
@@ -946,11 +944,7 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     const d = diaLivre(somarDias(hoje, 3));
     const [p1, p2, p3] = await pessoas(3, 'Encaixe Ficha');
     const encaixe = async (pacienteId: string, hora: string | null) => {
-      const r = await t
-        .http()
-        .post('/api/agenda/encaixes')
-        .set(auth(tk.recepcao))
-        .send({ agendaId: ag.id, pacienteId, data: d, hora, tipo: 'PRIMEIRA_CONSULTA', motivo: 'Pessoa chegou com encaminhamento urgente' });
+      const r = await t.http().post('/api/agenda/encaixes').set(auth(tk.recepcao)).send({ agendaId: ag.id, pacienteId, data: d, hora, tipo: 'PRIMEIRA_CONSULTA', motivo: 'Pessoa chegou com encaminhamento urgente' });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       return r.body as DetalheAgendamento;
     };
@@ -1092,7 +1086,7 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
       papel: 'RECEPCAO',
       usuario: { id: id.recepcao },
       unidade: { id: id.ubs },
-      dados: { de: g.id, para: novo.id, novoInicio: instante(d2, '09:00'), novaAgendaId: ag.id },
+      dados: { de: instante(d1, '08:00'), para: novo.id, novoInicio: instante(d2, '09:00'), novaAgendaId: ag.id },
     });
     expect(novo.eventos[0]).toMatchObject({ tipo: 'MARCADO', canal: 'TELEFONE', dados: { remarcacaoDe: g.id } });
     expect(await auditou('agenda.remarcar', novo.id)).toBe(1);
@@ -1232,7 +1226,7 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
       papel: 'GESTOR',
       usuario: { id: id.gestora },
       unidade: { id: id.ubs },
-      dados: { lote: lote.lote, de: ga.id, para: novoA, novoInicio: instante(e, '13:30') },
+      dados: { lote: lote.lote, de: instante(d, '09:00'), para: novoA, novoInicio: instante(e, '13:30'), novaAgendaId: destino.id },
     });
     expect(await detalhe(novoA)).toMatchObject({
       agenda: { id: destino.id },
@@ -1286,6 +1280,27 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
           .send({ agendamentos: [gd.id], motivo: 'Sem permissão', canal: 'RECEPCAO' })
       ).status,
     ).toBe(403);
+  });
+
+  it('lote para a mesma agenda a partir do mesmo dia: a pessoa vai para a vaga livre daquele dia (o agendamento que sai não a tira do dia)', async () => {
+    const ag = await criarAgenda({ turnos: todoDia((x) => turnoHM(x, '08:00', '10:00', 30)), nome: 'Agenda do lote no mesmo dia' });
+    const d = diaLivre(somarDias(hoje, 4));
+    const p = await pessoa('Caio Lote Teste');
+    const g = await marcado(ag.id, p.id, instante(d, '08:00'));
+    const bloqueio = await t
+      .http()
+      .post('/api/agenda/bloqueios')
+      .set(auth(tk.gestora))
+      .send({ escopo: 'AGENDA', agendaId: ag.id, diaInteiro: false, de: d, ate: d, horaInicio: '08:00', horaFim: '09:00', motivo: 'Profissional chega às 09:00' });
+    expect(bloqueio.status, JSON.stringify(bloqueio.body)).toBe(201);
+    const lote = await t
+      .http()
+      .post('/api/agenda/lotes/remanejar')
+      .set(auth(tk.recepcao))
+      .send({ agendamentos: [g.id], destino: { agendaId: ag.id, aPartirDe: d }, motivo: 'Profissional chega às 09:00', canal: 'TELEFONE' });
+    expect(lote.status, JSON.stringify(lote.body)).toBe(200);
+    expect((lote.body as ResultadoLote).feitos.map((f) => f.inicio)).toEqual([instante(d, '09:00')]);
+    expect((await detalhe(g.id)).eventos.find((e) => e.tipo === 'REMANEJADO')?.dados).toMatchObject({ de: instante(d, '08:00'), novoInicio: instante(d, '09:00'), novaAgendaId: ag.id });
   });
 
   it('comprovante: os dados e o PDF abrem com o necessário, sem CPF nem telefone da pessoa; cada emissão vai para a trilha', async () => {

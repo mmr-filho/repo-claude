@@ -579,12 +579,12 @@ describe('agenda: afetados e prévia', () => {
     const encaixe = agendamento(at(QUARTA, '07:05'), { encaixe: true, posicao: null });
     const todos = [a0700, a0720, cancelado, encaixe];
     expect(afetadosDoDia(diaDe(grade20), todos, FUSO)).toEqual([]);
-    // Grade nova de 30 minutos com 1 vaga por horário: 07:20 some e a posição 2 de 07:00 passa da capacidade.
+    // Grade nova de 30 minutos com 1 vaga por horário: 07:20 some; a posição 2 de 07:00, sozinha no horário, cabe na vaga
+    // única (como na marcação); com a posição 1 junto, ela passa da capacidade (a ordem no horário, não a posição gravada).
     const grade30 = versao([manha({ duracaoMin: 30 })]);
-    expect(afetadosDoDia(diaDe(grade30), todos, FUSO).map((a) => [a.id, a.motivo])).toEqual([
-      [a0700.id, 'ACIMA_DA_CAPACIDADE'],
-      [a0720.id, 'FORA_DA_GRADE'],
-    ]);
+    expect(afetadosDoDia(diaDe(grade30), todos, FUSO).map((a) => [a.id, a.motivo])).toEqual([[a0720.id, 'FORA_DA_GRADE']]);
+    const a0700b = agendamento(at(QUARTA, '07:00'), { posicao: 1 });
+    expect(afetadosDoDia(diaDe(grade30), [a0700, a0700b], FUSO).map((a) => [a.id, a.motivo])).toEqual([[a0700.id, 'ACIMA_DA_CAPACIDADE']]);
     const { inicio, fim } = limitesDoDia(QUARTA, FUSO);
     expect(afetadosDoDia(diaDe(grade20, QUARTA, [{ inicio, fim, motivo: 'FERIADO', descricao: 'Aniversário da cidade' }]), todos, FUSO).map((a) => [a.motivo, a.descricao])).toEqual([
       ['FERIADO', 'Aniversário da cidade'],

@@ -197,3 +197,64 @@ Decisões de execução:
   caso real, vai numa migração nova.
 - Os demais menores ficaram em `PENDENCIAS.md` (Publicação, riscos conhecidos e pendências nossas). O prazo de guarda
   dos exemplos e da prévia das importações depende do encarregado de dados.
+
+### Entrega 2, Agenda (09/12/2026)
+
+- O desenho, com as decisões uma a uma, está em [`AGENDA.md`](AGENDA.md) (seção 14); aqui fica o essencial. Rotas
+  novas em `/api/agenda`, em português; `/api/scheduling` e os componentes `scheduling` saíram, e todo caminho que muda
+  um agendamento passa pelo módulo da agenda, com o evento do histórico na mesma transação: a recepção, a regulação, o
+  assistente do WhatsApp e o aplicativo pelo `AgendamentosService`; o óbito e a importação pela trava e pelo registro
+  dos eventos dele (`VagasService`, `agenda/eventos.ts`).
+- Uma migração só, a `0036_agenda` (SQL à mão), que converte o que existe sem perda. Publicada sozinha; a da segunda
+  frente entra depois dela, como `0037` (ver "Publicação da entrega 2").
+- Linha do dia gravada (`schedule_days`): é o retrato do AG04 (o passado não muda com grade, feriado ou bloqueio) e a
+  trava da marcação (`FOR UPDATE`), com o índice único parcial da posição como última defesa; sem `SERIALIZABLE` nem
+  trava consultiva. Uma ordem só de travas em todo caminho (agenda, pessoa, agendamentos, dias, lista de espera).
+- Grade com versões: mudar a grade é criar versão de hoje em diante, e os agendados afetados nunca mudam sozinhos (vão
+  para a lista de afetados, com o remanejamento e o cancelamento em lote e o aviso pronto para a recepção mandar).
+- O modo é do turno (hora marcada ou fichas, os dois na mesma agenda); a ficha é uma posição de 1 minuto a partir do
+  início do turno, como no AG05 do legado, e a pessoa lê o começo do turno e a ficha ("07:00, ficha 5").
+- Feriados nacionais calculados (sempre fecham); pontos facultativos nacionais só sugeridos; os estaduais, os
+  municipais e os da instituição são cadastrados.
+- Unidade externa (só solicitante) na tabela de unidades, com CNES provisório `X` + 6 dígitos, fora das listas de
+  unidades em operação.
+- Permissão nova `agenda.encaixar` (recepção e gestor); o gestor não marca, mas remaneja e cancela os afetados em
+  lote; a enfermagem continua sem a agenda (os dois pontos estão nas perguntas).
+- Comprovante impresso no navegador ou em PDF feito no servidor (`pdf-lib`, sem dependência nova), sem CPF nem
+  telefone; o aviso do lote vai sem o profissional, a especialidade e o tipo de vaga (o telefone de recado pode ser de
+  outra pessoa).
+- Sem baixa automática de faltas (o legado não lança a falta, e os totais da conferência mudariam); os agendados sem
+  baixa aparecem à parte no absenteísmo.
+- Importação: o passado entra sem trava nem conferência (o que aconteceu, aconteceu); o futuro, pela trava e sem
+  recusa (o que cai fora da grade entra e vira pendência); a entidade `COTAS_DIA`, opcional, faz o AG04 do passado
+  bater com o do legado. Ordem: pessoas, agendas, cotas do dia, agendamentos.
+- Correção (depois da verificação do desenho, das telas, dos dados e do legado): o acolhimento da recepção de quem tem
+  agendamento hoje passou a ser a chegada dele (antes abria outro atendimento, e a baixa lançava a falta de quem foi
+  atendido). Liga sozinho só o agendamento único do dia que combina com o tipo (o odontológico com a agenda de saúde
+  bucal); com mais de um, com outro tipo ou na urgência, a recepção escolhe o agendamento ou acolhe sem ele. A
+  urgência ficou como pergunta.
+- A agenda e a grade são relidas depois da trava dos dias (a leitura de antes só acha os dias a travar): a versão
+  nova, o encerramento ou o bloqueio gravado no meio passava despercebido pela marcação e pelo encaixe.
+- Desmarcar pela regulação e cancelar valem de hoje em diante (o dia que passou é falta), e o horário que já passou
+  não se oferece à lista de espera.
+- Reimportação: o que o OmniSaúde gravou depois da última importação vale (aviso `MUDOU_NO_OMNISAUDE`), e a situação
+  que faria o agendamento voltar a um horário sem vaga não se aplica (aviso `VOLTA_SEM_VAGA`); as duas são o mais
+  conservador, e a segunda ficou como pergunta.
+- A remarcação importada grava o `REMARCADO` na origem, com a data e o motivo do cancelamento do legado (guardados em
+  `legacy_data`), para o AG08 mostrar também as remarcações feitas lá.
+- Os instantes do histórico (`inicio`, `de`, `novoInicio`) ficam em UTC no formato da API, também os que a `0036`
+  reconstrói (ela ainda não foi publicada, então mudou): o AG08 lê um formato só. A falta do encaixe num turno de
+  fichas, como a da ficha, só depois do fim do turno.
+- Os menores que ficaram estão em `PENDENCIAS.md` (entrega 2): a vaga oferecida na lista de espera, a chegada pela
+  agenda com atendimento já aberto e o tipo do atendimento (entrega 3), o motivo do cancelamento na reimportação e a
+  tabela de ocupações.
+
+### Publicação da entrega 2 (09/12/2026)
+
+- A agenda foi publicada sozinha, sem esperar o motor de relatórios: assim a recepção pode usá-la antes, e a migração
+  dos relatórios, que seria a `0035`, entra como `0037`, depois da `0036`. Com a `0035` publicada depois, a ordem de
+  aplicação mudaria de um banco para outro (depois da `0036` nos que já existem, antes nos novos), e as visões dos
+  relatórios travariam a troca de tipo das colunas que a `0036` tira. O número `0035` fica sem uso; o teste de
+  `migracoes-publicadas.json` recusa migração nova com nome menor que a última publicada.
+- O A6 das telas (qual vaga foi oferecida na lista de espera) e os outros menores ficaram em `PENDENCIAS.md`; as
+  perguntas da agenda (seção 15 de `AGENDA.md`) seguem para a UNIRG com os prints do legado.

@@ -204,7 +204,7 @@ function BloqueioDialog({
     >
       {resultado ? (
         <ResultadoDaMudanca
-          titulo={`${resultado.bloqueio.escopo === 'PROFISSIONAL' ? 'Ausência' : 'Bloqueio'} salvo: ${periodoDoBloqueio(resultado.bloqueio)}.`}
+          titulo={`${resultado.bloqueio.escopo === 'PROFISSIONAL' ? 'Ausência salva' : 'Bloqueio salvo'}: ${periodoDoBloqueio(resultado.bloqueio)}.`}
           afetados={resultado.afetados}
           diasRecalculados={resultado.diasRecalculados}
           onVerAfetados={() => {
