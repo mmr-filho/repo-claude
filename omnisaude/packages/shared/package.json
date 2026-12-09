@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./relatorios": {
+      "types": "./dist/relatorios.d.ts",
+      "default": "./dist/relatorios.js"
     }
   },
   "files": ["dist"],

@@ -26,7 +26,7 @@ describe('menu por módulos da instituição', () => {
 
   it('com o conjunto da Fase 1, o gestor não vê BI, gestão, vigilância, farmácia nem os outros módulos desligados', () => {
     const itens = caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, MODULOS_FASE_1)));
-    expect(itens).toEqual(expect.arrayContaining(['/inicio', '/agenda', '/regulacao', '/administracao', '/auditoria', '/configuracoes', '/validar']));
+    expect(itens).toEqual(expect.arrayContaining(['/inicio', '/agenda', '/regulacao', '/relatorios', '/administracao', '/auditoria', '/configuracoes', '/validar']));
     for (const fora of ['/bi', '/gestao', '/vigilancia', '/farmacia', '/faturamento', '/esus', '/tfd', '/pops', '/territorio', '/endemias']) expect(itens).not.toContain(fora);
     // Cada item que sobrou é de um módulo da fase ou sempre visível.
     for (const href of itens) {
@@ -36,12 +36,23 @@ describe('menu por módulos da instituição', () => {
     expect(moduloLigado({ modulos: [...MODULOS_FASE_1] }, 'pops')).toBe(false);
   });
 
-  it('a recepção da Fase 1 vê a recepção e a agenda; o módulo ligado não passa por cima da permissão', () => {
+  it('a recepção da Fase 1 vê a recepção, a agenda e os relatórios; o módulo ligado não passa por cima da permissão', () => {
     const itens = caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.RECEPCAO, MODULOS_FASE_1)));
-    expect(itens).toEqual(expect.arrayContaining(['/recepcao', '/agenda']));
+    expect(itens).toEqual(expect.arrayContaining(['/recepcao', '/agenda', '/relatorios']));
     expect(itens).not.toContain('/administracao');
     expect(itens).not.toContain('/assistente');
     expect(itens).not.toContain('/ouvidoria');
+  });
+
+  it('Relatórios: com relatorios.ler ou relatorios.personalizar e o módulo ligado (o médico da Fase 1 não vê)', () => {
+    const semRelatorios = MODULOS_FASE_1.filter((m) => m !== 'relatorios');
+    expect(MODULOS_FASE_1).toContain('relatorios');
+    expect(moduloDoMenu('/relatorios')).toBe('relatorios');
+    expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.MEDICO, MODULOS_FASE_1)))).not.toContain('/relatorios');
+    expect(caminhos(itensDoMenu(sessao(['relatorios.personalizar'], MODULOS_FASE_1)))).toContain('/relatorios');
+    expect(caminhos(itensDoMenu(sessao(['relatorios.exportar'], MODULOS_FASE_1)))).not.toContain('/relatorios');
+    expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, semRelatorios)))).not.toContain('/relatorios');
+    expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.RECEPCAO, semRelatorios)))).not.toContain('/relatorios');
   });
 
   it('sem nenhum módulo, ficam só os itens sempre visíveis', () => {
