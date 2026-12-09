@@ -15,18 +15,22 @@ import {
   PROCEDIMENTO_POR_CODIGO,
   PROCEDIMENTOS_REGULADOS,
   roleHasPermission,
+  SITUACOES_QUE_OCUPAM,
   STATUS_CONSOME_COTA,
   STATUS_NA_FILA,
   STATUS_SOLICITACAO,
   tempoMedioDias,
   TIPO_PRESTADOR,
   verificarProtocolo,
+  versaoVigente,
   zonedParts,
+  type AgendasDaSolicitacao,
   type ExameDisponivel,
   type PrioridadeRegulacao,
   type StatusSolicitacao,
   type TipoPrestador,
   type TipoSolicitacao,
+  type VagasDaSolicitacao,
 } from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import { OutboxService } from '../../core/outbox.service';
@@ -34,9 +38,11 @@ import type { RequestContext } from '../../core/context';
 import { conflict, DomainError, forbidden, notFound } from '../../core/errors';
 import { anoDoProtocolo, gravarComProtocolo } from '../../core/protocolo';
 import { RealtimeService } from '../../core/realtime.service';
+import { AgendamentosService } from '../agenda/agendamentos.service';
+import { unidadeRef } from '../agenda/apresentacao';
+import { VagasService } from '../agenda/vagas.service';
 import { MessagingService } from '../integrations/messaging.service';
 import { patientSummary } from '../patients/patients.service';
-import { SchedulingService } from '../scheduling/scheduling.service';
 
 const DIA = 86_400_000;
 
@@ -119,7 +125,8 @@ export class RegulationService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
     private readonly messaging: MessagingService,
-    private readonly scheduling: SchedulingService,
+    private readonly agendamentos: AgendamentosService,
+    private readonly vagas: VagasService,
     private readonly outbox: OutboxService,
   ) {}
 
@@ -790,23 +797,75 @@ export class RegulationService {
     return { providerId, unitId: p.unitId, agendas: await this.agendasDaUnidade(ctx, p.unitId) };
   }
 
+  /**
+   * As agendas ativas da unidade (por nome): a duração é a do primeiro turno de hora marcada da versão em vigor ou da
+   * próxima (nula só com fichas); os próximos horários livres de primeira consulta para a unidade da sessão.
+   */
   private async agendasDaUnidade(ctx: RequestContext, unitId: string) {
-    const schedules = await ctx.db.schedule.findMany({ where: { unitId, active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, cbo: true, slotMinutes: true, professionalId: true } });
-    const users = new Map((await ctx.db.user.findMany({ where: { id: { in: schedules.map((s) => s.professionalId) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
-    const sys = { tenant: ctx.tenant, db: ctx.db, session: ctx.session };
+    const fuso = ctx.tenant.timeZone;
+    const hoje = this.vagas.hoje(fuso, this.agendamentos.agora());
+    const agendas = (await this.vagas.carregarAgendas(ctx.db, { unitId, active: true }, fuso)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     const out = [];
-    for (const s of schedules) {
-      const proximos = await this.scheduling.nextFreeSlots(sys, s.id, 3);
+    for (const a of agendas) {
+      const v = versaoVigente(a.versoes, hoje) ?? a.versoes.filter((x) => !x.descartada && x.vigenciaDe > hoje).sort((x, y) => x.vigenciaDe.localeCompare(y.vigenciaDe))[0] ?? null;
+      const turnos = [...(v?.turnos ?? [])].sort((x, y) => x.diaSemana - y.diaSemana || x.inicio.localeCompare(y.inicio));
+      const proximos = await this.agendamentos.proximosHorarios(ctx, a, { limite: 3, tipo: 'PRIMEIRA_CONSULTA', solicitanteId: ctx.session.unitId });
       out.push({
-        id: s.id,
-        name: s.name,
-        cbo: s.cbo,
-        slotMinutes: s.slotMinutes,
-        profissional: users.get(s.professionalId) ?? null,
+        id: a.id,
+        name: a.nome,
+        cbo: a.cbo,
+        slotMinutes: turnos.find((t) => t.modo === 'HORA_MARCADA')?.duracaoMin ?? null,
+        profissional: a.profissional?.name ?? null,
         proximos: proximos.map((x) => ({ id: x.id, startsAt: x.startsAt.toISOString(), endsAt: x.endsAt.toISOString() })),
       });
     }
     return out;
+  }
+
+  /** O tipo de vaga da marcação regulada. */
+  private static readonly TIPO_REGULADO = 'PRIMEIRA_CONSULTA';
+
+  /** A solicitação que ainda vai ser agendada ou já está (a escolha do horário); fora disso, 409. */
+  private exigirAgendavel(r: { status: StatusSolicitacao }) {
+    if (r.status !== 'AUTORIZADA' && r.status !== 'AGENDADA') {
+      throw new DomainError('SITUACAO_INVALIDA', `Só a solicitação autorizada ou agendada escolhe horário (esta está ${STATUS_SOLICITACAO[r.status].toLowerCase()})`, HttpStatus.CONFLICT);
+    }
+  }
+
+  /**
+   * As agendas ativas da executante que aceitam a primeira consulta, cada uma com os próximos horários livres para a
+   * unidade solicitante e a pessoa da solicitação (docs/AGENDA.md, seção 8.4). Sem executante, quem regula vê a lista
+   * vazia (a tela pede o prestador); a unidade com agenda.marcar é a executante dela mesma, como no agendar.
+   */
+  async agendasDaSolicitacao(ctx: RequestContext, id: string): Promise<AgendasDaSolicitacao> {
+    const r = await this.carregar(ctx, id);
+    this.exigirAgendavel(r);
+    const regula = roleHasPermission(ctx.session.role, 'regulacao.regular');
+    const executanteId = r.providerUnitId ?? (regula ? null : ctx.session.unitId);
+    if (!executanteId) return { solicitacaoId: id, executante: null, tipo: RegulationService.TIPO_REGULADO, agendas: [] };
+    this.exigirExecutante(ctx, r, executanteId);
+    const unidade = await ctx.db.unit.findUnique({ where: { id: executanteId }, select: { id: true, cnes: true, name: true, external: true } });
+    if (!unidade) throw notFound('Unidade');
+    const agendas = await this.agendamentos.agendasComProximas(ctx.db, {
+      unidadeId: executanteId,
+      tipo: RegulationService.TIPO_REGULADO,
+      solicitanteId: r.unitId,
+      pacienteId: r.patientId,
+      limite: 3,
+      fuso: ctx.tenant.timeZone,
+    });
+    return { solicitacaoId: id, executante: unidadeRef(unidade), tipo: RegulationService.TIPO_REGULADO, agendas };
+  }
+
+  /** Um dia de uma agenda da executante, sem os agendamentos das pessoas (quem regula vê as vagas, não quem está marcado). */
+  async vagasDaSolicitacao(ctx: RequestContext, id: string, q: { agendaId: string; data?: string | null }): Promise<VagasDaSolicitacao> {
+    const r = await this.carregar(ctx, id);
+    this.exigirAgendavel(r);
+    const schedule = await ctx.db.schedule.findUnique({ where: { id: q.agendaId }, select: { id: true, unitId: true } });
+    if (!schedule) throw notFound('Agenda');
+    this.exigirExecutante(ctx, r, schedule.unitId);
+    if (r.providerUnitId && r.providerUnitId !== schedule.unitId) throw new DomainError('AGENDA_DE_OUTRA_UNIDADE', 'A agenda escolhida não é da unidade executante autorizada', HttpStatus.UNPROCESSABLE_ENTITY);
+    return this.agendamentos.vagasSemMarcados(ctx.db, { agendaId: schedule.id, data: q.data ?? null, unidadeId: schedule.unitId, fuso: ctx.tenant.timeZone });
   }
 
   // ─── Agendamento regulado (REG-4) ───────────────────────────────────────────
@@ -839,70 +898,90 @@ export class RegulationService {
     return `${localDateString(d, ctx.tenant.timeZone).split('-').reverse().join('/')} às ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
   }
 
-  async agendar(ctx: RequestContext, id: string, input: { scheduleId: string; startsAt: string }) {
+  /** A solicitação lida depois de acompanhar o agendamento na agenda (reconciliar): a ação vê a situação de agora. */
+  private async carregarAcompanhada(ctx: RequestContext, id: string) {
     const r = await this.carregar(ctx, id);
+    return (await this.reconciliar(ctx, [r])) ? this.carregar(ctx, id) : r;
+  }
+
+  async agendar(ctx: RequestContext, id: string, input: { scheduleId: string; startsAt: string }) {
+    const r = await this.carregarAcompanhada(ctx, id);
     this.exigir(r, ['AUTORIZADA'], 'agendar');
     const schedule = await ctx.db.schedule.findUnique({ where: { id: input.scheduleId }, select: { id: true, name: true, unitId: true } });
     if (!schedule) throw notFound('Agenda');
     this.exigirExecutante(ctx, r, schedule.unitId);
     if (r.providerUnitId && r.providerUnitId !== schedule.unitId) throw new DomainError('AGENDA_DE_OUTRA_UNIDADE', 'A agenda escolhida não é da unidade executante autorizada', HttpStatus.UNPROCESSABLE_ENTITY);
-    const sys = { tenant: ctx.tenant, db: ctx.db, session: ctx.session };
-    const appt = await this.scheduling.book(
-      sys,
-      { scheduleId: schedule.id, patientId: r.patientId, startsAt: input.startsAt, kind: 'PRIMEIRA_CONSULTA', notes: `Regulação ${r.protocol} · ${r.procedureName}` },
-      ctx.session.userId,
-    );
+    // A marcação da agenda (a trava, as cotas e as reservas da unidade solicitante), com o canal e o usuário da regulação.
+    const appt = await this.agendamentos.marcar(ctx, {
+      agendaId: schedule.id,
+      pacienteId: r.patientId,
+      inicio: input.startsAt,
+      tipo: RegulationService.TIPO_REGULADO,
+      solicitanteId: r.unitId,
+      canal: 'REGULACAO',
+      observacao: `Regulação ${r.protocol} · ${r.procedureName}`,
+    });
     const unit = await ctx.db.unit.findUnique({ where: { id: schedule.unitId }, select: { name: true } });
-    const texto = `${this.quando(appt.startsAt, ctx)} · ${schedule.name} · ${unit?.name ?? ''}`;
-    await this.transicao(ctx, id, 'AGENDADA', 'AGENDADA', { appointmentId: appt.id, scheduledAt: appt.startsAt, providerUnitId: r.providerUnitId ?? schedule.unitId }, texto, 'regulacao.agendar');
-    await this.devolutivaCidadao(ctx, r, 'AGENDADA', `${this.quando(appt.startsAt, ctx)}, ${unit?.name ?? 'unidade executante'}.`);
+    const texto = `${this.quando(appt.inicio, ctx)} · ${schedule.name} · ${unit?.name ?? ''}`;
+    await this.transicao(ctx, id, 'AGENDADA', 'AGENDADA', { appointmentId: appt.id, scheduledAt: appt.inicio, providerUnitId: r.providerUnitId ?? schedule.unitId }, texto, 'regulacao.agendar');
+    await this.devolutivaCidadao(ctx, r, 'AGENDADA', `${this.quando(appt.inicio, ctx)}, ${unit?.name ?? 'unidade executante'}.`);
     return this.detalhe(ctx, id);
   }
 
-  async remarcar(ctx: RequestContext, id: string, input: { startsAt: string }) {
-    const r = await this.carregar(ctx, id);
+  async remarcar(ctx: RequestContext, id: string, input: { startsAt: string; motivo: string }) {
+    const r = await this.carregarAcompanhada(ctx, id);
     this.exigir(r, ['AGENDADA'], 'remarcar');
     if (!r.appointmentId) throw new DomainError('SEM_AGENDAMENTO', 'Solicitação sem agendamento vinculado');
     const atual = await ctx.db.appointment.findUnique({ where: { id: r.appointmentId }, include: { schedule: { select: { name: true, unitId: true } } } });
     if (!atual) throw notFound('Agendamento');
     this.exigirExecutante(ctx, r, atual.unitId);
-    const sys = { tenant: ctx.tenant, db: ctx.db, session: ctx.session };
-    const novo = await this.scheduling.reschedule(sys, atual.id, input.startsAt, ctx.session.userId);
+    const { novo } = await this.agendamentos.remarcar(ctx, atual.id, { inicio: input.startsAt, motivo: input.motivo.trim(), canal: 'REGULACAO' });
     await ctx.db.$transaction(async (tx) => {
-      await tx.regulationRequest.update({ where: { id }, data: { appointmentId: novo.id, scheduledAt: novo.startsAt } });
+      await tx.regulationRequest.update({ where: { id }, data: { appointmentId: novo.id, scheduledAt: novo.inicio } });
       await this.rnds(ctx, tx, id, 'AGENDADA', 'REMARCADA');
       await tx.regulationEvent.create({
-        data: { requestId: id, kind: 'REMARCADA', userId: ctx.session.userId, role: ctx.session.role, notes: `${this.quando(atual.startsAt, ctx)} → ${this.quando(novo.startsAt, ctx)} · ${atual.schedule.name}` },
+        data: {
+          requestId: id,
+          kind: 'REMARCADA',
+          userId: ctx.session.userId,
+          role: ctx.session.role,
+          notes: `${this.quando(atual.startsAt, ctx)} → ${this.quando(novo.inicio, ctx)} · ${atual.schedule.name}: ${input.motivo.trim()}`,
+        },
       });
       await this.audit.record(ctx, tx, { action: 'regulacao.remarcar', entityType: 'RegulationRequest', entityId: id, payload: { protocol: r.protocol, de: atual.id, para: novo.id } });
     });
     this.realtime.emitToUnit(ctx.tenant.id, r.unitId, 'regulacao.atualizada', { id, protocol: r.protocol, status: 'AGENDADA' });
-    await this.devolutivaCidadao(ctx, r, 'AGENDADA', `Nova data: ${this.quando(novo.startsAt, ctx)}.`);
+    await this.devolutivaCidadao(ctx, r, 'AGENDADA', `Nova data: ${this.quando(novo.inicio, ctx)}.`);
     return this.detalhe(ctx, id);
   }
 
   /** Desmarca pela regulação ou pela unidade executante: a vaga volta à agenda e a solicitação volta a autorizada. */
   async desmarcar(ctx: RequestContext, id: string, reason: string) {
-    const r = await this.carregar(ctx, id);
+    const r = await this.carregarAcompanhada(ctx, id);
     this.exigir(r, ['AGENDADA'], 'desmarcar');
     if (!r.appointmentId) throw new DomainError('SEM_AGENDAMENTO', 'Solicitação sem agendamento vinculado');
     const atual = await ctx.db.appointment.findUnique({ where: { id: r.appointmentId } });
     if (!atual) throw notFound('Agendamento');
     this.exigirExecutante(ctx, r, atual.unitId);
-    if (atual.status === 'AGENDADO' || atual.status === 'CONFIRMADO') await this.scheduling.cancel({ tenant: ctx.tenant, db: ctx.db }, atual.id, reason.trim());
+    const ativo = atual.status === 'AGENDADO' || atual.status === 'CONFIRMADO';
+    // O de um dia que passou sem a falta lançada não se desmarca (o passado não muda: o AG04 e o AG07 daquele dia
+    // ficam, e a vaga que passou não vai para a lista de espera): a regulação lança a falta.
+    if (ativo && atual.date.toISOString().slice(0, 10) < this.vagas.hoje(ctx.tenant.timeZone, this.agendamentos.agora()))
+      throw new DomainError('SITUACAO_NAO_PERMITE', 'O agendamento é de um dia que já passou: lance a falta (desmarcar vale de hoje em diante)', HttpStatus.CONFLICT);
+    if (ativo) await this.agendamentos.cancelar(ctx, atual.id, { motivo: reason.trim(), canal: 'REGULACAO' });
     await this.transicao(ctx, id, 'AUTORIZADA', 'AGENDAMENTO_CANCELADO', { appointmentId: null, scheduledAt: null }, reason.trim(), 'regulacao.desmarcar');
     return this.detalhe(ctx, id);
   }
 
   /** Falta ao agendamento: registra o não comparecimento e devolve a solicitação a autorizada para reagendar. */
   async falta(ctx: RequestContext, id: string) {
-    const r = await this.carregar(ctx, id);
+    const r = await this.carregarAcompanhada(ctx, id);
     this.exigir(r, ['AGENDADA'], 'registrar falta em');
     if (!r.appointmentId) throw new DomainError('SEM_AGENDAMENTO', 'Solicitação sem agendamento vinculado');
     const atual = await ctx.db.appointment.findUnique({ where: { id: r.appointmentId } });
     if (!atual) throw notFound('Agendamento');
     this.exigirExecutante(ctx, r, atual.unitId);
-    if (atual.status !== 'FALTOU') await this.scheduling.noShow(ctx, atual.id);
+    if (atual.status !== 'FALTOU') await this.agendamentos.falta(ctx, atual.id, { canal: 'REGULACAO' });
     await this.transicao(ctx, id, 'AUTORIZADA', 'FALTOU', { appointmentId: null, scheduledAt: null, noShowCount: { increment: 1 } }, `Não compareceu em ${this.quando(atual.startsAt, ctx)}`, 'regulacao.falta');
     return this.detalhe(ctx, id);
   }
@@ -917,8 +996,10 @@ export class RegulationService {
   }
 
   /**
-   * Acompanha o agendamento feito na agenda (chegada, falta, cancelamento ou remarcação pelo WhatsApp) e
-   * reflete na solicitação; devolve true quando algo mudou.
+   * Acompanha o agendamento feito na agenda (chegada, falta, cancelamento ou remarcação pela recepção, pelo WhatsApp ou
+   * em lote) e reflete na solicitação; devolve true quando algo mudou. Segue a cadeia das remarcações até o fim: o
+   * REMARCADO leva ao mais recente ligado a ele; o FALTOU com remarcação ativa (a agenda remarcou o faltoso) também, e a
+   * falta soma. No fim da cadeia: ATENDIDO conclui, FALTOU (sem remarcação) e CANCELADO voltam a autorizada.
    */
   private async reconciliar(ctx: RequestContext, rows: { id: string; status: StatusSolicitacao; appointmentId: string | null; protocol: string; unitId: string }[]) {
     const agendadas = rows.filter((r) => r.status === 'AGENDADA' && r.appointmentId);
@@ -926,8 +1007,31 @@ export class RegulationService {
     const appts = await ctx.db.appointment.findMany({ where: { id: { in: agendadas.map((r) => r.appointmentId as string) } } });
     let mudou = false;
     for (const r of agendadas) {
-      const a = appts.find((x) => x.id === r.appointmentId);
-      if (!a) continue;
+      const primeiro = appts.find((x) => x.id === r.appointmentId);
+      if (!primeiro) continue;
+      let a: typeof primeiro = primeiro;
+      let faltas = 0;
+      const passos: string[] = [];
+      for (let i = 0; i < 50; i++) {
+        const faltou: boolean = a.status === 'FALTOU';
+        if (a.status !== 'REMARCADO' && !faltou) break;
+        const novo: typeof primeiro | null = await ctx.db.appointment.findFirst({
+          where: { rescheduledFromId: a.id, ...(faltou ? { status: { in: [...SITUACOES_QUE_OCUPAM] } } : {}) },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        });
+        if (!novo) break;
+        passos.push(faltou ? `faltou em ${this.quando(a.startsAt, ctx)}; remarcado para ${this.quando(novo.startsAt, ctx)}` : `${this.quando(a.startsAt, ctx)} → ${this.quando(novo.startsAt, ctx)}`);
+        if (faltou) faltas++;
+        a = novo;
+      }
+      if (a.id !== r.appointmentId) {
+        const ultimo = a;
+        await ctx.db.$transaction(async (tx) => {
+          await tx.regulationRequest.update({ where: { id: r.id }, data: { appointmentId: ultimo.id, scheduledAt: ultimo.startsAt, ...(faltas ? { noShowCount: { increment: faltas } } : {}) } });
+          await tx.regulationEvent.create({ data: { requestId: r.id, kind: 'REMARCADA', userId: ctx.session.userId, role: ctx.session.role, notes: `${passos.join(' · ')} (remarcado pela agenda)` } });
+        });
+        mudou = true;
+      }
       if (a.status === 'ATENDIDO') {
         await this.transicaoSistema(ctx, r, 'REALIZADA', 'REALIZADA', { closedAt: new Date() }, 'Paciente atendido na unidade executante');
         mudou = true;
@@ -937,15 +1041,6 @@ export class RegulationService {
       } else if (a.status === 'CANCELADO') {
         await this.transicaoSistema(ctx, r, 'AUTORIZADA', 'AGENDAMENTO_CANCELADO', { appointmentId: null, scheduledAt: null }, a.cancelReason ?? 'Agendamento cancelado');
         mudou = true;
-      } else if (a.status === 'REMARCADO') {
-        const novo = await ctx.db.appointment.findFirst({ where: { rescheduledFromId: a.id }, orderBy: { createdAt: 'desc' } });
-        if (novo) {
-          await ctx.db.regulationRequest.update({ where: { id: r.id }, data: { appointmentId: novo.id, scheduledAt: novo.startsAt } });
-          await ctx.db.regulationEvent.create({
-            data: { requestId: r.id, kind: 'REMARCADA', userId: ctx.session.userId, role: ctx.session.role, notes: `${this.quando(a.startsAt, ctx)} → ${this.quando(novo.startsAt, ctx)} (remarcado pela agenda)` },
-          });
-          mudou = true;
-        }
       }
     }
     return mudou;

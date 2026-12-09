@@ -143,6 +143,12 @@ export interface AppointmentConfirmationInput {
   service: string;
   unitName: string;
   startsAt: Date;
+  /**
+   * O horário como a pessoa lê, quando não é a hora de `startsAt`: na ordem de chegada da agenda, o começo do turno e a
+   * ficha ("07:00, ficha 5", `horarioParaPaciente` de @omnisaude/shared), porque a posição de 1 minuto não é a hora de
+   * chegar. Padrão: a hora de `startsAt`.
+   */
+  horario?: string;
   timeZone?: string;
   templateName?: string;
   languageCode?: string;
@@ -153,7 +159,7 @@ export function buildAppointmentConfirmationTemplate(input: AppointmentConfirmat
   return {
     name: input.templateName ?? 'confirmacao_consulta',
     languageCode: input.languageCode ?? 'pt_BR',
-    bodyParams: [firstName(input.patientName), input.service, formatDayLong(input.startsAt, tz), formatTime(input.startsAt, tz), input.unitName].map(sanitizeTemplateParam),
+    bodyParams: [firstName(input.patientName), input.service, formatDayLong(input.startsAt, tz), input.horario ?? formatTime(input.startsAt, tz), input.unitName].map(sanitizeTemplateParam),
     buttons: APPOINTMENT_ACTIONS.map((action, index) => ({
       subType: 'quick_reply' as const,
       index,

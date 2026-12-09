@@ -31,6 +31,34 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - `fileParallelism: false` do projeto api é ignorado pelo Vitest 3.2.7.
 - Apagar o branch de backup `claude/busy-cray-f9aqxw-semana27` quando não servir mais.
 
+## Agenda (ideias do desenho da entrega 2, [`AGENDA.md`](AGENDA.md))
+
+- Bloqueio de horário repetido em vários dias (hoje cada bloqueio é um período contínuo: das 13h às 17h de segunda a
+  sexta são cinco bloqueios).
+- Encaixe autorizado por outra pessoa (pedido e aprovação do supervisor); hoje quem faz o encaixe é quem autoriza.
+- Aviso automático pelo WhatsApp no remanejamento e no cancelamento em lote (exige modelo de mensagem aprovado na
+  Meta); hoje a tela dá os telefones e o texto pronto.
+- Numeração automática do prontuário pela unidade; hoje o número vem só da importação do legado.
+- Transformar a unidade externa (só solicitante) em unidade da rede, com lotação e agenda.
+- Exceção ao feriado: abrir uma agenda num feriado (mutirão, plantão); hoje o feriado nacional e o cadastrado sempre
+  fecham.
+- Rever com a instituição o que a confirmação do WhatsApp diz da consulta: hoje leva o nome da agenda (a especialidade
+  e o profissional), e o celular pode ser de outra pessoa da família; o aviso do lote já vai sem eles.
+- Recalcular as linhas dos dias (o retrato do AG04) das agendas do profissional na hora em que a Administração o
+  desativa ou encerra a lotação dele, com o aviso aos afetados; hoje a tarefa `agenda`, de hora em hora, grava o
+  fechamento nas linhas (a marcação, as vagas e a lista de afetados já fecham na hora).
+- Marcação regulada numa transação só com a passagem da solicitação a AGENDADA (hoje são duas: se a segunda falhar, o
+  agendamento fica feito e a solicitação continua autorizada).
+- Instante do histórico do agendamento pelo relógio do banco (hoje é o da API na hora da gravação: com várias instâncias
+  da API, uma com o relógio adiantado pode inverter a ordem de duas ações seguidas no mesmo agendamento).
+
+## Migração do legado da agenda (ideias da entrega 2, [`MIGRACAO.md`](MIGRACAO.md))
+
+- Guardar com a importação os números digitados dos relatórios do legado na conferência (hoje a tela compara na hora,
+  sem guardar), para a conferência assinada ficar no histórico.
+- Importar profissionais e unidades do legado como entidades próprias (hoje o profissional precisa estar cadastrado
+  como usuário, achado pelo CPF, e a unidade realizadora, na Administração).
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e

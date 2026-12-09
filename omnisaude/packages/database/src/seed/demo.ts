@@ -9,12 +9,16 @@ import {
   competencia,
   completeCpf,
   deslocarSemana,
+  diaDaSemana,
   distanciaAteArea,
+  feriadoNacional,
   fromZonedParts,
+  gerarDia,
   gravidadeOficial,
   gs1HumanReadable,
   idadeSinan,
   inicioAnoEpidemiologico,
+  instanteLocal,
   intervaloDaSemana,
   LNNC_NACIONAL,
   localDateString,
@@ -33,6 +37,8 @@ import {
   type Area,
   type ArquivoDetectado,
   type Role,
+  type TurnoDaGrade,
+  type VersaoDaGrade,
 } from '@omnisaude/shared';
 import type { PrismaClient as MasterClient } from '../generated/master/client';
 import type { Prisma, PrismaClient as TenantClient } from '../generated/tenant/client';
@@ -976,6 +982,74 @@ async function consolidacaoDemo(db: TenantClient, c: ContextoConsolidacao) {
   });
 }
 
+// ── Agenda (modelo da entrega 2) ──
+
+interface TurnoDemo {
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  slotMinutes: number;
+  primeira: number;
+  retorno: number;
+}
+
+interface AgendaDemo {
+  id: string;
+  versao: VersaoDaGrade & { id: string };
+}
+
+/** Agenda da demonstração: a versão 1 da grade (sem fim) com os turnos de hora marcada e as cotas por tipo de vaga. */
+async function agendaDemo(db: TenantClient, a: { unitId: string; professionalId: string; name: string; cbo: string; createdBy: string; validFrom: string; turnos: TurnoDemo[] }): Promise<AgendaDemo> {
+  const schedule = await db.schedule.create({ data: { unitId: a.unitId, professionalId: a.professionalId, name: a.name, cbo: a.cbo, createdBy: a.createdBy } });
+  const version = await db.scheduleVersion.create({
+    data: { scheduleId: schedule.id, number: 1, validFrom: new Date(`${a.validFrom}T00:00:00Z`), reason: 'Grade da demonstração', createdBy: a.createdBy },
+  });
+  const turnos: TurnoDaGrade[] = [];
+  for (const t of a.turnos) {
+    const cotas = [
+      { tipo: 'PRIMEIRA_CONSULTA', cota: t.primeira },
+      { tipo: 'RETORNO', cota: t.retorno },
+    ];
+    const rule = await db.scheduleRule.create({
+      data: {
+        scheduleId: schedule.id,
+        versionId: version.id,
+        weekday: t.weekday,
+        startTime: t.startTime,
+        endTime: t.endTime,
+        slotMinutes: t.slotMinutes,
+        capacity: 1,
+        quotas: { create: cotas.map((c) => ({ slotType: c.tipo, quota: c.cota })) },
+      },
+    });
+    turnos.push({ id: rule.id, diaSemana: t.weekday, inicio: t.startTime, fim: t.endTime, modo: 'HORA_MARCADA', duracaoMin: t.slotMinutes, vagasPorHorario: 1, fichas: null, cotas, reservas: [] });
+  }
+  return { id: schedule.id, versao: { id: version.id, numero: 1, vigenciaDe: a.validFrom, vigenciaAte: null, turnos } };
+}
+
+/** O instante `horario` do n-ésimo dia útil (sem sábado, domingo nem feriado nacional) depois (n > 0) ou antes (n < 0) de `now`. */
+function diaUtilDemo(now: Date, n: number, horario: string): Date {
+  let data = localDateString(now, DEMO_TENANT.timeZone);
+  for (let k = 0; k < Math.abs(n); ) {
+    data = somarDias(data, Math.sign(n));
+    if (diaDaSemana(data) % 6 !== 0 && !feriadoNacional(data)) k++;
+  }
+  return instanteLocal(data, horario, DEMO_TENANT.timeZone);
+}
+
+/** A linha do dia (schedule_days) da data local do horário, gerada pela grade (a API faz o mesmo ao marcar); devolve a data. */
+async function diaDaAgendaDemo(db: TenantClient, agenda: AgendaDemo, quando: Date): Promise<Date> {
+  const data = localDateString(quando, DEMO_TENANT.timeZone);
+  const dia = gerarDia({ data, fuso: DEMO_TENANT.timeZone, versoes: [agenda.versao], fechamentos: [] });
+  const date = new Date(`${data}T00:00:00Z`);
+  await db.scheduleDay.upsert({
+    where: { scheduleId_date: { scheduleId: agenda.id, date } },
+    update: {},
+    create: { scheduleId: agenda.id, date, versionId: agenda.versao.id, capacity: dia.capacidade, blocked: dia.bloqueadas, offered: dia.oferecidas, source: 'GRADE' },
+  });
+  return date;
+}
+
 export async function seedDemo(opts: SeedOptions) {
   const now = opts.now ?? new Date();
   const daysAgo = (n: number, hour = 9) => {
@@ -1428,38 +1502,54 @@ export async function seedDemo(opts: SeedOptions) {
       },
     });
 
-    // ── Agenda ──
-    const schedule = await db.schedule.create({
-      data: {
-        unitId: unit.ubs,
-        professionalId: medica,
-        name: 'Clínica médica - Dra. Carla',
-        cbo: '225125',
-        slotMinutes: 20,
-        rules: {
-          create: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startTime: '07:00', endTime: '11:00', firstVisitQuota: 6, returnQuota: 6 })),
-        },
-      },
+    // ── Agenda (modelo da entrega 2: versão da grade, turnos com cotas por tipo, linha do dia e histórico) ──
+    const schedule = await agendaDemo(db, {
+      unitId: unit.ubs,
+      professionalId: medica,
+      name: 'Clínica médica - Dra. Carla',
+      cbo: '225125',
+      createdBy: staff.gestora!,
+      validFrom: localDateString(daysAgo(30), DEMO_TENANT.timeZone),
+      turnos: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startTime: '07:00', endTime: '11:00', slotMinutes: 20, primeira: 6, retorno: 6 })),
     });
+    // Em dias úteis (a grade é de segunda a sexta), nos horários da grade.
     for (const [key, when, status] of [
-      ['juliana', daysAhead(2, 8), 'AGENDADO'],
-      ['maria', daysAhead(3, 9), 'AGENDADO'],
-      ['jose', daysAhead(1, 7), 'CONFIRMADO'],
-      ['fernanda', daysAgo(10, 8), 'FALTOU'],
+      ['juliana', diaUtilDemo(now, 2, '08:00'), 'AGENDADO'],
+      ['maria', diaUtilDemo(now, 3, '09:00'), 'AGENDADO'],
+      ['jose', diaUtilDemo(now, 1, '07:00'), 'CONFIRMADO'],
+      ['fernanda', diaUtilDemo(now, -10, '08:00'), 'FALTOU'],
     ] as const) {
-      await db.appointment.create({
+      const date = await diaDaAgendaDemo(db, schedule, when);
+      const createdAt = new Date(Math.min(when.getTime(), now.getTime()) - 3 * DAY);
+      const appt = await db.appointment.create({
         data: {
           scheduleId: schedule.id,
           unitId: unit.ubs,
+          requestingUnitId: unit.ubs,
           patientId: patient[key]!,
           professionalId: medica,
+          date,
           startsAt: when,
           endsAt: new Date(when.getTime() + 20 * 60_000),
+          seat: 1,
           kind: key === 'juliana' ? 'PRIMEIRA_CONSULTA' : 'RETORNO',
           status,
+          channel: 'RECEPCAO',
           createdBy: staff.recepcao!,
+          createdAt,
+          ...(status === 'CONFIRMADO' ? { confirmedAt: daysAgo(1, 10), confirmationChannel: 'WHATSAPP' } : {}),
+          ...(status === 'FALTOU' ? { noShowAt: new Date(when.getTime() + 4 * 3_600_000), noShowBy: staff.recepcao! } : {}),
         },
       });
+      await db.appointmentEvent.create({
+        data: { appointmentId: appt.id, kind: 'MARCADO', at: createdAt, userId: staff.recepcao!, role: 'RECEPCAO', unitId: unit.ubs, channel: 'RECEPCAO', data: { inicio: when.toISOString() } },
+      });
+      if (status === 'CONFIRMADO') await db.appointmentEvent.create({ data: { appointmentId: appt.id, kind: 'CONFIRMADO', at: daysAgo(1, 10), channel: 'WHATSAPP' } });
+      if (status === 'FALTOU') {
+        await db.appointmentEvent.create({
+          data: { appointmentId: appt.id, kind: 'FALTA', at: new Date(when.getTime() + 4 * 3_600_000), userId: staff.recepcao!, role: 'RECEPCAO', unitId: unit.ubs, channel: 'RECEPCAO' },
+        });
+      }
     }
 
     // ── UPA hoje: fila classificada ──
@@ -1619,15 +1709,14 @@ export async function seedDemo(opts: SeedOptions) {
       ['cardiologista', 'Cardiologia - Dr. Lúcio', '225120'],
       ['oftalmologista', 'Oftalmologia - Dra. Marina', '225265'],
     ] as const) {
-      await db.schedule.create({
-        data: {
-          unitId: unit.poli,
-          professionalId: staff[key]!,
-          name,
-          cbo,
-          slotMinutes: 20,
-          rules: { create: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startTime: '08:00', endTime: '12:00', firstVisitQuota: 8, returnQuota: 4 })) },
-        },
+      await agendaDemo(db, {
+        unitId: unit.poli,
+        professionalId: staff[key]!,
+        name,
+        cbo,
+        createdBy: staff.gestora!,
+        validFrom: localDateString(daysAgo(30), DEMO_TENANT.timeZone),
+        turnos: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startTime: '08:00', endTime: '12:00', slotMinutes: 20, primeira: 8, retorno: 4 })),
       });
     }
     const competenciaAtual = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;

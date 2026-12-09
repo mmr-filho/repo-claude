@@ -668,7 +668,7 @@ export class NegativaService {
     if (!ordenadas.length) return com;
     const inicio = intervalo(ordenadas[0]!).inicio;
     const fim = intervalo(ordenadas[ordenadas.length - 1]!).fim;
-    const cnes = (await db.unit.findMany({ select: { cnes: true } })).map((u) => u.cnes);
+    const cnes = (await db.unit.findMany({ where: { external: false }, select: { cnes: true } })).map((u) => u.cnes);
     // Sem o IBGE de 6 dígitos, só o CNES do cadastro diz que o registro é do município ("" casaria com qualquer um).
     const ibge6 = /^\d{6}/.test(ibge) ? ibge.slice(0, 6) : null;
     const [notificacoes, surtos, registros, atestos] = await Promise.all([
@@ -800,10 +800,11 @@ export class NegativaService {
     // desativação no cadastro ou cuja desativação apagou o período planejado (a mesma regra da lista das unidades
     // notificantes).
     const [nuncaTiveram, comFimNaDesativacao] = await Promise.all([
-      ctx.db.unit.count({ where: { active: true, type: { notIn: [...TIPOS_FORA_DA_NEGATIVA] }, notifyingPeriods: { none: {} } } }),
+      ctx.db.unit.count({ where: { active: true, external: false, type: { notIn: [...TIPOS_FORA_DA_NEGATIVA] }, notifyingPeriods: { none: {} } } }),
       ctx.db.unit.findMany({
         where: {
           active: true,
+          external: false,
           AND: [
             { notifyingPeriods: { some: { OR: [{ endReason: MOTIVO_UNIDADE_DESATIVADA }, { nextRemovedAt: { not: null } }] } } },
             { notifyingPeriods: { none: { OR: [{ until: null }, { until: { gt: comoData(hoje) } }] } } },
@@ -873,7 +874,7 @@ export class NegativaService {
   private async montarUnidades(db: Db, timeZone: string, unitIds?: string[]): Promise<UnidadeNotificante[]> {
     const hoje = localDateString(this.agora(), timeZone);
     const unidades = await db.unit.findMany({
-      where: unitIds ? { id: { in: unitIds } } : { OR: [{ active: true }, { notifyingPeriods: { some: {} } }] },
+      where: unitIds ? { id: { in: unitIds }, external: false } : { external: false, OR: [{ active: true }, { notifyingPeriods: { some: {} } }] },
       select: {
         id: true,
         name: true,

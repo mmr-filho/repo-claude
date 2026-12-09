@@ -3,6 +3,7 @@ import { CoreModule } from './core/core.module';
 import { AccessibilityModule } from './modules/accessibility/accessibility.module';
 import { AcsModule } from './modules/acs/acs.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { AgendaModule } from './modules/agenda/agenda.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BedsModule } from './modules/beds/beds.module';
 import { BiModule } from './modules/bi/bi.module';
@@ -21,7 +22,6 @@ import { PlatformModule } from './modules/platform/platform.module';
 import { PopsModule } from './modules/pops/pops.module';
 import { ReceptionModule } from './modules/reception/reception.module';
 import { RegulationModule } from './modules/regulation/regulation.module';
-import { SchedulingModule } from './modules/scheduling/scheduling.module';
 import { SignaturesModule } from './modules/signatures/signatures.module';
 import { BedRegulationModule } from './modules/bed-regulation/bed-regulation.module';
 import { AssistantModule } from './modules/assistant/assistant.module';
@@ -42,7 +42,7 @@ import { TriageModule } from './modules/triage/triage.module';
     AdminModule,
     IntegrationsModule,
     PatientsModule,
-    SchedulingModule,
+    AgendaModule,
     ReceptionModule,
     TriageModule,
     ClinicalModule,

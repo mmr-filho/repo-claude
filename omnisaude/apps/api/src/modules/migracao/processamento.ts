@@ -1,5 +1,4 @@
 import {
-  DIMENSOES_CONFERENCIA,
   MAX_AMOSTRAS_MIGRACAO,
   MAX_PENDENCIAS_MIGRACAO,
   MOTIVOS_RECUSA,
@@ -7,8 +6,9 @@ import {
   type AvisoMigracao,
   type ContagensMigracao,
   type CriterioIdentidade,
-  type DimensaoConferencia,
   type DuplicadoMigracao,
+  type ExtraMigracao,
+  type ListaDaPrevia,
   type MotivoAviso,
   type MotivoRecusa,
   type NovoMigracao,
@@ -17,7 +17,7 @@ import {
   type RecusaMigracao,
   type VinculoMigracao,
 } from '@omnisaude/shared';
-import { categoriasDaLinha, categoriasDaPessoa, chavesDaPessoa, hashDaPessoa, normalizarPessoa, type Categorias, type ContextoNormalizacao, type Pendencia, type Pessoa } from './pessoas';
+import { categoriasDaLinha, categoriasDaPessoa, chavesDaPessoa, hashDaPessoa, normalizarPessoa, type Categoria, type Categorias, type ContextoNormalizacao, type Pendencia, type Pessoa } from './pessoas';
 
 /**
  * A passada pelo arquivo, linha a linha e em ordem (a mesma na prévia e na aplicação, e de novo na aplicação
@@ -39,23 +39,37 @@ export interface LinhaValida {
   parecidaCom: number | null;
 }
 
-export interface LinhaDuplicada {
+/** As categorias da linha em cada dimensão da conferência (as das pessoas, ou as da entidade da agenda). */
+export type CategoriasDaLinha = Record<string, Categoria>;
+
+/** A linha que repete outra do arquivo (o que o motor precisa dela; cada entidade guarda o resto). */
+export interface DuplicadaDoArquivo {
   linha: number;
   ordem: number;
   codigo: string;
-  pessoa: Pessoa;
-  hash: string;
   criterio: CriterioIdentidade;
   linhaOriginal: number;
   codigoOriginal: string;
   dadosDiferentes: boolean;
+  categorias: CategoriasDaLinha;
+}
+
+export interface LinhaDuplicada extends DuplicadaDoArquivo {
+  pessoa: Pessoa;
+  hash: string;
   categorias: Categorias;
 }
 
-export type LinhaClassificada =
-  | { tipo: 'VALIDA'; valida: LinhaValida }
-  | { tipo: 'RECUSADA'; linha: number; ordem: number; codigo: string | null; recusas: RecusaMigracao[]; categorias: Categorias }
-  | { tipo: 'DUPLICADA'; duplicada: LinhaDuplicada; avisos: Pendencia<MotivoAviso>[] };
+/**
+ * O que a passada faz com cada linha: VALIDA (vai ao banco no lote), RECUSADA, DUPLICADA ou GUARDADA (a entidade junta
+ * as linhas e devolve o item no fim da passada: a agenda reúne as linhas dos turnos dela). `linhas`: quantas linhas do
+ * arquivo o item reúne (1 sem agrupar); o cursor da aplicação retomável conta as linhas.
+ */
+export type LinhaClassificada<V = LinhaValida, Dup extends DuplicadaDoArquivo = LinhaDuplicada> =
+  | { tipo: 'VALIDA'; valida: V; linhas?: number }
+  | { tipo: 'RECUSADA'; linha: number; ordem: number; codigo: string | null; recusas: RecusaMigracao[]; categorias: CategoriasDaLinha; linhas?: number }
+  | { tipo: 'DUPLICADA'; duplicada: Dup; avisos: Pendencia<MotivoAviso>[]; linhas?: number }
+  | { tipo: 'GUARDADA' };
 
 interface Primeira {
   linha: number;
@@ -131,7 +145,7 @@ export class ClassificadorDoArquivo {
 }
 
 /** A linha duplicada no arquivo como item da prévia. */
-export function duplicadoDaLinha(d: LinhaDuplicada): DuplicadoMigracao {
+export function duplicadoDaLinha(d: DuplicadaDoArquivo): DuplicadoMigracao {
   return { linha: d.linha, codigo: d.codigo, criterio: d.criterio, onde: 'ARQUIVO', linhaOriginal: d.linhaOriginal, codigoOriginal: d.codigoOriginal, ...(d.dadosDiferentes ? { dadosDiferentes: true } : {}) };
 }
 
@@ -142,7 +156,7 @@ export function recusa(linha: number, codigo: string | null, motivo: MotivoRecus
 // ─── Contagens, amostras e o que a conferência precisa das linhas não aceitas ─
 
 /** Por dimensão e categoria: as linhas recusadas e as duplicadas (a parte da origem que não chega ao destino). */
-export type NaoAceitos = Partial<Record<DimensaoConferencia, Record<string, { rotulo: string; recusados: number; duplicados: number }>>>;
+export type NaoAceitos = Partial<Record<string, Record<string, { rotulo: string; recusados: number; duplicados: number }>>>;
 
 export function contagensVazias(): ContagensMigracao {
   return {
@@ -175,12 +189,16 @@ export function somarContagens(a: ContagensMigracao, b: ContagensMigracao): Cont
   for (const [k, n] of Object.entries(b.motivosAviso)) mais(r.motivosAviso, k as MotivoAviso, n);
   for (const [k, n] of Object.entries(b.criteriosDuplicado)) mais(r.criteriosDuplicado, k as CriterioIdentidade, n);
   for (const [k, n] of Object.entries(b.criteriosVinculo)) mais(r.criteriosVinculo, k as CriterioIdentidade, n);
+  if (a.extras || b.extras) {
+    r.extras = { ...a.extras };
+    for (const [k, n] of Object.entries(b.extras ?? {})) mais(r.extras, k as ExtraMigracao, n);
+  }
   return r;
 }
 
 export function somarNaoAceitos(a: NaoAceitos, b: NaoAceitos): NaoAceitos {
   const r: NaoAceitos = structuredClone(a);
-  for (const [dim, cats] of Object.entries(b) as [DimensaoConferencia, Record<string, { rotulo: string; recusados: number; duplicados: number }>][]) {
+  for (const [dim, cats] of Object.entries(b) as [string, Record<string, { rotulo: string; recusados: number; duplicados: number }>][]) {
     const alvo = (r[dim] ??= {});
     for (const [k, v] of Object.entries(cats)) {
       const x = (alvo[k] ??= { rotulo: v.rotulo, recusados: 0, duplicados: 0 });
@@ -202,9 +220,8 @@ export class Acumulador {
 
   constructor(private readonly comListas: boolean) {}
 
-  private categoria(categorias: Categorias, tipo: 'recusados' | 'duplicados') {
-    for (const dim of Object.keys(DIMENSOES_CONFERENCIA) as DimensaoConferencia[]) {
-      const c = categorias[dim];
+  private categoria(categorias: CategoriasDaLinha, tipo: 'recusados' | 'duplicados') {
+    for (const [dim, c] of Object.entries(categorias)) {
       const alvo = (this.naoAceitos[dim] ??= {});
       const x = (alvo[c.chave] ??= { rotulo: c.rotulo, recusados: 0, duplicados: 0 });
       x[tipo]++;
@@ -217,11 +234,11 @@ export class Acumulador {
     else this.previa.cortadas = true;
   }
 
-  linha() {
-    this.contagens.linhas++;
+  linha(n = 1) {
+    this.contagens.linhas += n;
   }
 
-  recusada(recusas: RecusaMigracao[], categorias: Categorias) {
+  recusada(recusas: RecusaMigracao[], categorias: CategoriasDaLinha) {
     this.contagens.recusados++;
     for (const r of recusas) {
       mais(this.contagens.motivosRecusa, r.motivo);
@@ -230,7 +247,7 @@ export class Acumulador {
     this.categoria(categorias, 'recusados');
   }
 
-  duplicada(d: DuplicadoMigracao, categorias: Categorias) {
+  duplicada(d: DuplicadoMigracao, categorias: CategoriasDaLinha) {
     if (d.onde === 'BASE') this.contagens.duplicadosNaBase++;
     else this.contagens.duplicadosNoArquivo++;
     mais(this.contagens.criteriosDuplicado, d.criterio);
@@ -271,5 +288,27 @@ export class Acumulador {
   possivel(p: PossivelDuplicidadeMigracao) {
     this.contagens.possiveisDuplicidades++;
     this.lista(this.previa.possiveisDuplicidades, p, MAX_AMOSTRAS_MIGRACAO);
+  }
+
+  /** Conta sem lista (as entidades da agenda: as amostras vão nas listas próprias). */
+  contar(k: 'novos' | 'alterados' | 'iguais' | 'vinculados', n = 1) {
+    this.contagens[k] += n;
+  }
+
+  /** Número próprio da entidade (EXTRAS_MIGRACAO). */
+  extra(k: ExtraMigracao, n = 1) {
+    if (!n) return;
+    mais((this.contagens.extras ??= {}), k, n);
+  }
+
+  /** Item de uma lista própria da entidade na prévia (até MAX_AMOSTRAS_MIGRACAO; o total conta todos). */
+  naLista(def: Omit<ListaDaPrevia, 'itens' | 'total'>, item: ListaDaPrevia['itens'][number]) {
+    if (!this.comListas) return;
+    const listas = (this.previa.listas ??= []);
+    let l = listas.find((x) => x.chave === def.chave);
+    if (!l) listas.push((l = { ...def, itens: [], total: 0 }));
+    l.total++;
+    if (l.itens.length < MAX_AMOSTRAS_MIGRACAO) l.itens.push(item);
+    else this.previa.cortadas = true;
   }
 }

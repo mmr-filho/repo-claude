@@ -184,12 +184,18 @@ describe.runIf(enabled)('Regulação: prestadores, PPI/cotas e agendamento regul
     expect(agendada.agendamento).toMatchObject({ status: 'AGENDADO', schedule: { id: oftalmo.id }, unit: { id: poliId } });
     expect(agendada.eventos.at(-1)).toMatchObject({ kind: 'AGENDADA' });
     // O agendamento está na agenda da Policlínica com a referência ao protocolo.
-    const appts = (await t.http().get(`/api/scheduling/appointments?patientId=${pacienteA}`).set(auth(nir)).expect(200)).body;
-    expect(appts.find((a: { id: string }) => a.id === agendada.agendamento.id).notes).toContain(agendada.protocol);
+    // Com o canal e o usuário da regulação, e a unidade da solicitação como solicitante (as reservas da agenda).
+    const appt = (await t.http().get(`/api/agenda/agendamentos/${agendada.agendamento.id}`).set(auth(nir)).expect(200)).body;
+    expect(appt.observacao).toContain(agendada.protocol);
+    expect(appt).toMatchObject({ canal: 'REGULACAO', tipo: { codigo: 'PRIMEIRA_CONSULTA' }, solicitante: { nome: 'UBS Centro' }, marcadoPor: { id: expect.any(String) } });
+    expect(appt.eventos[0]).toMatchObject({ tipo: 'MARCADO', canal: 'REGULACAO', papel: 'NIR' });
     // Mesma vaga de novo: a agenda recusa.
     await t.http().post(`/api/regulacao/solicitacoes/${solicitacaoB}/agendar`).set(auth(nir)).send({ scheduleId: oftalmo.id, startsAt: oftalmo.proximos[0].startsAt }).expect(409);
-    // Remarcação pela regulação.
-    const remarcada = (await t.http().post(`/api/regulacao/solicitacoes/${c.id}/remarcar`).set(auth(nir)).send({ startsAt: oftalmo.proximos[1].startsAt }).expect(200)).body;
+    // Remarcação pela regulação: o motivo é obrigatório e vai para o histórico do agendamento.
+    await t.http().post(`/api/regulacao/solicitacoes/${c.id}/remarcar`).set(auth(nir)).send({ startsAt: oftalmo.proximos[1].startsAt }).expect(400);
+    const remarcada = (await t.http().post(`/api/regulacao/solicitacoes/${c.id}/remarcar`).set(auth(nir)).send({ startsAt: oftalmo.proximos[1].startsAt, motivo: 'Paciente pediu outro horário' }).expect(200)).body;
+    const historico = (await t.http().get(`/api/agenda/agendamentos/${agendada.agendamento.id}/historico`).set(auth(nir)).expect(200)).body;
+    expect(historico.at(-1)).toMatchObject({ tipo: 'REMARCADO', canal: 'REGULACAO', motivo: 'Paciente pediu outro horário', papel: 'NIR', dados: { para: remarcada.agendamento.id } });
     expect(remarcada.agendamento.id).not.toBe(agendada.agendamento.id);
     expect(remarcada.scheduledAt).toBe(oftalmo.proximos[1].startsAt);
     expect(remarcada.eventos.at(-1)).toMatchObject({ kind: 'REMARCADA' });

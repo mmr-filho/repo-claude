@@ -1,3 +1,5 @@
+import { fmtDate, fmtDateTime } from '@/lib/format';
+
 export interface Unidade {
   id: string;
   nome: string;
@@ -8,7 +10,7 @@ export interface Unidade {
 export interface Eu {
   cidadao: { id: string; nome: string; primeiroNome: string; nascimento: string; idade: number; cns: string | null; cpf: string | null; telefone: string | null; whatsapp: boolean };
   unidadeReferencia: { id: string; name: string; address: string | null; phone: string | null; openingHours: string | null } | null;
-  proximoAgendamento: { id: string; servico: string; quando: string; unidade: string | null; status: string; statusLabel: string } | null;
+  proximoAgendamento: { id: string; servico: string; quando: string; ficha?: number | null; horario?: string; unidade: string | null; status: string; statusLabel: string } | null;
   pendencias: { examesNovos: number; vacinasAtrasadas: number; solicitacoesEmAndamento: number };
   senhaHoje: Senha | null;
 }
@@ -18,6 +20,10 @@ export interface Agendamento {
   servico: string;
   tipo: string;
   quando: string;
+  /** Número da ficha (agenda por ordem de chegada); null na hora marcada. */
+  ficha?: number | null;
+  /** O horário como a pessoa lê (horarioParaPaciente): "07:20" ou, na ficha, "07:00, ficha 5". */
+  horario?: string;
   fim: string;
   unidade: Unidade | null;
   profissional: string | null;
@@ -165,4 +171,13 @@ export interface MeuSusDigital {
   descartados: number;
   ultimoEnvio: string | null;
   link: string;
+}
+
+/**
+ * Data e horário do agendamento para a pessoa. Na ficha (ordem de chegada), o começo do turno e o número da ficha
+ * ("09/12/2026, 07:00, ficha 5"): a posição de 1 minuto da ficha (07:04, em `quando`) não é a hora de chegar. Na hora
+ * marcada (ou na resposta sem o `horario`), a data e a hora de `quando`.
+ */
+export function quandoDoAgendamento(a: { quando: string; ficha?: number | null; horario?: string }): string {
+  return a.ficha != null && a.horario ? `${fmtDate(a.quando)}, ${a.horario}` : fmtDateTime(a.quando);
 }

@@ -87,7 +87,8 @@ Cancelamentos devolvem a vaga. Cotas com uso não podem ser removidas, só reduz
 
 Com a solicitação **autorizada** para um prestador da rede própria, a regulação (ou a recepção da unidade
 executante) escolhe a agenda (`GET /api/regulacao/prestadores/:id/agendas`, com os próximos horários livres)
-e o horário (grade da agenda, `GET /api/scheduling/schedules/:id/slots`) e **agenda**
+e o horário (as vagas da executante sem quem está marcado, `GET /api/regulacao/solicitacoes/:id/agendas` e
+`/vagas`, desde a entrega 2 da Fase 1: `docs/AGENDA.md`, seção 8.4) e **agenda**
 (`POST /api/regulacao/solicitacoes/:id/agendar`). O agendamento é o mesmo da agenda da unidade (cotas de
 primeira consulta, bloqueios, um horário por pessoa por dia) e dispara a **confirmação de presença pelo
 WhatsApp** 48 h antes, com os botões de confirmar, cancelar e remarcar. A solicitação passa a `AGENDADA`,

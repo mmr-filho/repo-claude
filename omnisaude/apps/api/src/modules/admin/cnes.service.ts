@@ -56,7 +56,8 @@ export interface CnesEstablishment {
 
 export interface EstablishmentRow extends CnesEstablishment {
   existing: { id: string; name: string; type: string; active: boolean } | null;
-  action: 'novo' | 'atualizar' | 'igual' | 'inativo';
+  /** `externa`: a unidade externa da agenda (só solicitante) com este CNES; a importação não mexe nela. */
+  action: 'novo' | 'atualizar' | 'igual' | 'inativo' | 'externa';
   changes: string[];
   preselected: boolean;
   /** Parece a unidade sem CNES da prévia (nome parecido), e pode completá-la: ativo no CNES e de nenhuma outra unidade. */
@@ -325,7 +326,10 @@ export class CnesService {
       const changes: string[] = [];
       let action: EstablishmentRow['action'];
       if (!e.active) action = 'inativo';
-      else if (!ex) action = 'novo';
+      else if (ex?.external) {
+        action = 'externa';
+        changes.push('unidade externa');
+      } else if (!ex) action = 'novo';
       else {
         if (ex.name !== e.name) changes.push(`nome no CNES: ${e.name}`);
         if (!ex.phone && e.phone) changes.push('telefone');
@@ -343,13 +347,13 @@ export class CnesService {
         existing: ex ? { id: ex.id, name: ex.name, type: ex.type, active: ex.active } : null,
         action,
         changes,
-        preselected: e.active && e.isPublic && action !== 'igual' && !sugestao,
+        preselected: e.active && e.isPublic && action !== 'igual' && action !== 'externa' && !sugestao,
         sugestao,
       };
     });
     rows.sort((a, b) => Number(b.isPublic) - Number(a.isPublic) || a.typeCode.localeCompare(b.typeCode) || a.name.localeCompare(b.name, 'pt-BR'));
     // A unidade sem CNES tem o aviso próprio (qual estabelecimento do CNES é ela), fora da lista das que não constam no CNES.
-    const missing = units.filter((u) => u.active && u.id !== pendente?.id && !byCnesIn(list, u.cnes)).map((u) => ({ id: u.id, cnes: u.cnes, name: u.name }));
+    const missing = units.filter((u) => u.active && !u.external && u.id !== pendente?.id && !byCnesIn(list, u.cnes)).map((u) => ({ id: u.id, cnes: u.cnes, name: u.name }));
     const summary = {
       total: rows.length,
       publicos: rows.filter((r) => r.isPublic && r.active).length,
@@ -358,6 +362,7 @@ export class CnesService {
       atualizar: rows.filter((r) => r.action === 'atualizar').length,
       iguais: rows.filter((r) => r.action === 'igual').length,
       inativos: rows.filter((r) => r.action === 'inativo').length,
+      externas: rows.filter((r) => r.action === 'externa').length,
       foraDoCnes: missing.length,
     };
     const imp = await ctx.db.cnesImport.create({
@@ -386,7 +391,8 @@ export class CnesService {
     }
     const wanted = new Set(input.cnes.map((c) => c.padStart(7, '0')));
     if (completar) wanted.add(completar.cnes);
-    const selected = rows.filter((r) => wanted.has(r.cnes) && r.active);
+    // A unidade externa (só solicitante, da agenda) não é mexida pela importação.
+    const selected = rows.filter((r) => wanted.has(r.cnes) && r.active && r.action !== 'externa');
     if (selected.length === 0) throw new DomainError('NADA_SELECIONADO', 'Selecione ao menos um estabelecimento ativo', HttpStatus.UNPROCESSABLE_ENTITY);
     const typeOf = (r: EstablishmentRow) => {
       const t = input.types?.[r.cnes] ?? r.suggestedType;
@@ -415,6 +421,7 @@ export class CnesService {
         };
         if (r.existing) {
           const ex = await tx.unit.findUniqueOrThrow({ where: { id: r.existing.id } });
+          if (ex.external) continue;
           await tx.unit.update({
             where: { id: ex.id },
             data: {
@@ -571,7 +578,7 @@ export class CnesService {
     if (!table.found.includes('name') || !table.found.includes('cbo') || !table.found.includes('cnes')) {
       throw new DomainError('PLANILHA_INVALIDA', 'A planilha precisa das colunas nome, cbo e cnes (baixe o modelo)', HttpStatus.UNPROCESSABLE_ENTITY, { headers: table.headers });
     }
-    const units = await ctx.db.unit.findMany({ where: { active: true }, select: { id: true, cnes: true, name: true } });
+    const units = await ctx.db.unit.findMany({ where: { active: true, external: false }, select: { id: true, cnes: true, name: true } });
     const unitByCnes = new Map(units.map((u) => [u.cnes, u]));
     const ines = [...new Set(table.rows.map((r) => onlyDigits(r.values.ine ?? '')).filter((v) => v.length === 10))];
     const teams = await ctx.db.team.findMany({ where: { ine: { in: ines } }, select: { ine: true } });
@@ -712,7 +719,7 @@ export class CnesService {
     if (!table.found.includes('ine') || !table.found.includes('cnes')) {
       throw new DomainError('PLANILHA_INVALIDA', 'A planilha precisa das colunas ine, tipo, nome e cnes (baixe o modelo)', HttpStatus.UNPROCESSABLE_ENTITY, { headers: table.headers });
     }
-    const units = await ctx.db.unit.findMany({ where: { active: true }, select: { id: true, cnes: true, name: true } });
+    const units = await ctx.db.unit.findMany({ where: { active: true, external: false }, select: { id: true, cnes: true, name: true } });
     const unitByCnes = new Map(units.map((u) => [u.cnes, u]));
     const existing = await ctx.db.team.findMany({ select: { ine: true } });
     const existingIne = new Set(existing.map((t) => t.ine));

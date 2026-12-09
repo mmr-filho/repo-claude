@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put
 import { z } from 'zod';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { zv } from '../../core/zod';
+import { vagasDaSolicitacaoSchema } from '../agenda/agendamentos.schemas';
 import { RegulationRndsService } from './regulation-rnds.service';
 import { RegulationService } from './regulation.service';
 
@@ -81,7 +82,11 @@ const cotasSchema = z.object({
 });
 const ofertasSchema = z.object({ kind: tipo, specialty: codigo, unitId: z.string().uuid().optional(), competencia: competencia.optional() });
 const agendarSchema = z.object({ scheduleId: z.string().uuid(), startsAt: z.string().datetime({ offset: true }) });
-const remarcarSchema = z.object({ startsAt: z.string().datetime({ offset: true }) });
+const remarcarSchema = z.object({
+  startsAt: z.string().datetime({ offset: true }),
+  // A remarcação pela equipe pede o motivo (o histórico do agendamento: CHECK appointment_events_motivo).
+  motivo: texto(500).min(3, 'Informe o motivo'),
+});
 const realizarSchema = z.object({ notes: texto(1000).nullish() });
 const complementarSchema = z.object({
   notes: texto(2000).min(5, 'Descreva o que foi complementado'),
@@ -187,6 +192,20 @@ export class RegulationController {
   }
 
   // ─── Agendamento regulado (REG-4) ───
+
+  /** As agendas da executante com os próximos horários (a escolha do horário da marcação regulada). */
+  @Get('solicitacoes/:id/agendas')
+  @RequirePermission('regulacao.regular', 'agenda.marcar')
+  agendasDaSolicitacao(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.regulation.agendasDaSolicitacao(ctx, id);
+  }
+
+  /** Um dia de uma agenda da executante, sem os agendamentos das pessoas. */
+  @Get('solicitacoes/:id/vagas')
+  @RequirePermission('regulacao.regular', 'agenda.marcar')
+  vagasDaSolicitacao(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Query(zv(vagasDaSolicitacaoSchema)) q: z.infer<typeof vagasDaSolicitacaoSchema>) {
+    return this.regulation.vagasDaSolicitacao(ctx, id, q);
+  }
 
   @Post('solicitacoes/:id/agendar')
   @HttpCode(200)

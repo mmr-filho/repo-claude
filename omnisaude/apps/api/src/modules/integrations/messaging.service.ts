@@ -6,6 +6,7 @@ import {
   buildAppointmentConfirmationTemplate,
   buildRegulationUpdateTemplate,
   buildRescheduleOptions,
+  formatSlotShort,
   handleVerificationChallenge,
   normalizeBrazilPhone,
   parseWebhook,
@@ -17,6 +18,7 @@ import {
   type TemplateMessage,
   type WebhookEvent,
 } from '@omnisaude/messaging';
+import { horarioParaPaciente } from '@omnisaude/shared';
 import { TenantsService } from '../../core/database';
 import { DomainError } from '../../core/errors';
 import { IntegrationConfigService } from './integration-config.service';
@@ -75,6 +77,8 @@ export class MessagingService {
       service: appt.schedule.name,
       unitName: unit.name,
       startsAt: appt.startsAt,
+      // Na ordem de chegada, o começo do turno e a ficha ("07:00, ficha 5"): a posição de 1 minuto não é a hora de chegar.
+      horario: horarioParaPaciente({ inicio: appt.startsAt, ficha: appt.ticket }, sys.tenant.timeZone),
       timeZone: sys.tenant.timeZone,
     });
     await sys.db.messageLog.updateMany({ where: { refId: appt.id, kind: 'CONFIRMACAO_CONSULTA', status: 'AGENDADA' }, data: { status: 'CANCELADA' } });
@@ -259,8 +263,10 @@ export class MessagingService {
     }
   }
 
-  buildRescheduleMessage(appointmentId: string, slots: { id: string; startsAt: Date }[], unitName: string, timeZone: string) {
-    return buildRescheduleOptions({ appointmentId, slots, unitName, timeZone });
+  /** Até três horários livres como botões; na ordem de chegada, o botão mostra o começo do turno e a ficha (tituloDoHorario). */
+  buildRescheduleMessage(appointmentId: string, slots: { id: string; startsAt: Date; ficha?: number | null }[], unitName: string, timeZone: string) {
+    const message = buildRescheduleOptions({ appointmentId, slots, unitName, timeZone });
+    return { ...message, buttons: message.buttons.map((b, i) => ({ ...b, title: tituloDoHorario(slots[i]!.startsAt, slots[i]!.ficha ?? null, timeZone) })) };
   }
 
   async verifyChallenge(tenantSlug: string, query: Record<string, unknown>) {
@@ -318,4 +324,17 @@ function sendStored(client: WhatsAppCloudClient, phone: string, payload: StoredP
   if (payload.type === 'template') return client.sendTemplate(phone, payload.template);
   if (payload.type === 'interactive') return client.sendInteractiveButtons(phone, payload.message);
   return client.sendText(phone, payload.text);
+}
+
+/**
+ * Título do botão de um horário (até 20 caracteres): "qui. 12/03 14:30"; na ordem de chegada, o dia, o começo do turno e
+ * a ficha ("12/03 07:00, ficha 5", ou "12/03 07:00 f.15" quando não cabe), porque a posição de 1 minuto não é a hora de
+ * chegar (horarioParaPaciente).
+ */
+export function tituloDoHorario(inicio: Date, ficha: number | null, timeZone: string): string {
+  if (ficha == null) return formatSlotShort(inicio, timeZone);
+  const dia = new Intl.DateTimeFormat('pt-BR', { timeZone, day: '2-digit', month: '2-digit' }).format(inicio);
+  const horario = horarioParaPaciente({ inicio, ficha }, timeZone);
+  const longo = `${dia} ${horario}`;
+  return longo.length <= 20 ? longo : `${dia} ${horario.replace(', ficha ', ' f.')}`;
 }

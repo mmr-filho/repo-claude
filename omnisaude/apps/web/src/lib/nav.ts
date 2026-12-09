@@ -8,7 +8,9 @@ import {
   Bug,
   Building2,
   Bus,
+  CalendarCog,
   CalendarDays,
+  CalendarX,
   ChartSpline,
   ClipboardCheck,
   ClipboardList,
@@ -50,7 +52,12 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { href: '/inicio', label: 'Início', icon: Home, any: [] },
   { href: '/recepcao', label: 'Recepção', icon: Users, any: ['paciente.cadastrar', 'fila.emitir'] },
-  { href: '/agenda', label: 'Agenda', icon: CalendarDays, any: ['agenda.ler'] },
+  // Agenda (Fase 1, entrega 2): os agendamentos do dia; gerar a agenda (a grade, as versões, os tipos de vaga e as
+  // unidades solicitantes), só a gestão; a manutenção (bloqueios, ausências, feriados e os agendados afetados), leitura
+  // para quem lê a agenda e mudanças com agenda.gerir.
+  { href: '/agenda', label: 'Agendamentos', icon: CalendarDays, any: ['agenda.ler'] },
+  { href: '/agenda/gerar', label: 'Gerar agenda', icon: CalendarCog, any: ['agenda.gerir'] },
+  { href: '/agenda/manutencao', label: 'Manutenção da agenda', icon: CalendarX, any: ['agenda.ler'] },
   { href: '/triagem', label: 'Classificação de risco', icon: HeartPulse, any: ['triagem.registrar'] },
   { href: '/atendimentos', label: 'Atendimentos', icon: Stethoscope, any: ['prontuario.evoluir'] },
   // Pessoas (Fase 1): lista, busca e cadastro para quem cadastra (recepção, ACS) ou lê o prontuário; a ficha só mostra

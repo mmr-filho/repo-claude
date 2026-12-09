@@ -25,7 +25,7 @@ export class ProgramsService {
       select: { id: true, name: true, ine: true, unitId: true, unit: { select: { name: true } } },
       orderBy: [{ unit: { name: 'asc' } }, { name: 'asc' }],
     });
-    const units = await ctx.db.unit.findMany({ where: { active: true, type: { in: ['UBS', 'POLICLINICA'] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+    const units = await ctx.db.unit.findMany({ where: { active: true, external: false, type: { in: ['UBS', 'POLICLINICA'] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
     return { unidadeAtual: ctx.session.unitId, unidades: units, equipes: rows.map((t) => ({ id: t.id, name: t.name, ine: t.ine, unitId: t.unitId, unitName: t.unit.name })) };
   }
 

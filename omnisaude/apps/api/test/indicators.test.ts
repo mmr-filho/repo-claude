@@ -1,5 +1,6 @@
-import { cnsFromBase, completeCpf } from '@omnisaude/shared';
+import { cnsFromBase, completeCpf, instanteLocal } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AgendasService } from '../src/modules/agenda/agendas.service';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 import { startMocks } from './mocks';
 
@@ -25,6 +26,7 @@ describe.runIf(enabled)('Indicadores do cofinanciamento da APS: cálculo manual 
   let enfermeiroId = '';
   let teamId = '';
   let hoje = '';
+  let fuso = '';
   let competencia = '';
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });
   const address = { cep: '77405070', street: 'Rua das Equipes', number: '10', district: 'Setor Central', city: 'Gurupi', uf: 'TO', ibgeCode: '1709500' };
@@ -38,7 +40,8 @@ describe.runIf(enabled)('Indicadores do cofinanciamento da APS: cálculo manual 
     faturamento = await t.login('faturamento', 'UPA 24h Norte', 'FATURAMENTO');
     const meGestora = (await t.http().get('/api/auth/me').set(auth(gestora)).expect(200)).body;
     ubsId = meGestora.context.unitId;
-    hoje = new Intl.DateTimeFormat('en-CA', { timeZone: meGestora.tenant.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    fuso = meGestora.tenant.timeZone;
+    hoje = new Intl.DateTimeFormat('en-CA', { timeZone: fuso, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     competencia = hoje.slice(0, 7);
     medicaId = (await t.http().get('/api/auth/me').set(auth(medica)).expect(200)).body.user.id;
     enfermeiroId = (
@@ -172,29 +175,46 @@ describe.runIf(enabled)('Indicadores do cofinanciamento da APS: cálculo manual 
     const schedule = (
       await t
         .http()
-        .post('/api/scheduling/schedules')
+        .post('/api/agenda/agendas')
         .set(auth(gestora))
         .send({
-          professionalId: medicaId,
-          name: 'Agenda de indicadores',
+          profissionalId: medicaId,
+          nome: 'Agenda de indicadores',
           cbo: '225125',
-          slotMinutes: 30,
-          rules: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '08:00', endTime: '18:00', firstVisitQuota: 20, returnQuota: 20 })),
+          grade: {
+            vigenciaDe: hoje,
+            vigenciaAte: null,
+            turnos: [0, 1, 2, 3, 4, 5, 6].map((diaSemana) => ({
+              diaSemana,
+              inicio: '08:00',
+              fim: '18:00',
+              modo: 'HORA_MARCADA',
+              duracaoMin: 30,
+              vagasPorHorario: 1,
+              fichas: null,
+              cotas: [
+                { tipo: 'PRIMEIRA_CONSULTA', cota: 20 },
+                { tipo: 'RETORNO', cota: 20 },
+              ],
+              reservas: [],
+            })),
+          },
         })
         .expect(201)
     ).body;
-    const slots = (
-      await t
-        .http()
-        .get(`/api/scheduling/schedules/${schedule.id}/slots?date=${mais(hoje, 1)}`)
-        .set(auth(recepcao))
-        .expect(200)
-    ).body.slots;
-    const appt = (await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: schedule.id, patientId: mulher, startsAt: slots[0].startsAt, kind: 'PRIMEIRA_CONSULTA' }).expect(201)).body;
-    const chegada = await t.http().post(`/api/scheduling/appointments/${appt.id}/check-in`).set(auth(recepcao));
-    expect([200, 201]).toContain(chegada.status);
-    const agendado = chegada.body;
-    await consulta(mulher, { encounterId: agendado.id, codes: [{ system: 'CID10', code: 'Z30.0' }], exames: [{ sigtapCode: '0203010086', name: 'Citopatológico cérvico-vaginal (rastreamento)' }] });
+    // Marcada para hoje às 08:00 e com a chegada registrada no dia (só no dia abre o atendimento): o relógio da agenda fica
+    // às 07:00 de hoje, para o teste valer a qualquer hora.
+    const agendas = t.app.get(AgendasService);
+    agendas.agora = () => instanteLocal(hoje, '07:00', fuso);
+    let atendimentoId = '';
+    try {
+      const inicio = instanteLocal(hoje, '08:00', fuso).toISOString();
+      const appt = (await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: schedule.id, pacienteId: mulher, inicio, tipo: 'PRIMEIRA_CONSULTA' }).expect(201)).body;
+      atendimentoId = (await t.http().post(`/api/agenda/agendamentos/${appt.id}/chegada`).set(auth(recepcao)).expect(200)).body.atendimentoId;
+    } finally {
+      agendas.agora = () => new Date();
+    }
+    await consulta(mulher, { encounterId: atendimentoId, codes: [{ system: 'CID10', code: 'Z30.0' }], exames: [{ sigtapCode: '0203010086', name: 'Citopatológico cérvico-vaginal (rastreamento)' }] });
     // Menina de 12 anos vacinada contra HPV.
     const menina = await pessoa({ name: 'Menina Doze Indicadores Teste', birthDate: mais(hoje, -12 * 365 - 100), sex: 'F' });
     await vacina(menina, '67', 'HPV quadrivalente', hoje);

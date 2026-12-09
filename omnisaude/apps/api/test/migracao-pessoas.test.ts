@@ -120,8 +120,9 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     const e = (await t.http().get('/api/migracao/entidades').set(auth(gestora)).expect(200)).body as { entidade: string; disponivel: boolean; entrega: number; colunas: unknown[] }[];
     expect(e.map((x) => [x.entidade, x.disponivel, x.entrega])).toEqual([
       ['PESSOAS', true, 1],
-      ['AGENDAS', false, 2],
-      ['AGENDAMENTOS', false, 2],
+      ['AGENDAS', true, 2],
+      ['COTAS_DIA', true, 2],
+      ['AGENDAMENTOS', true, 2],
       ['ATENDIMENTOS', false, 3],
       ['ENCAMINHAMENTOS', false, 3],
     ]);
@@ -143,8 +144,8 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
       .expect(200);
     expect(x.headers['content-type']).toMatch(/spreadsheetml/);
     expect((x.body as Buffer).subarray(0, 2).toString()).toBe('PK');
-    const r = await t.http().post('/api/migracao/importacoes?entidade=AGENDAS&nome=a.csv').set(auth(gestora)).set('content-type', 'application/octet-stream').send(csv(LINHAS_BASE)).expect(422);
-    expect(r.body).toMatchObject({ code: 'ENTIDADE_INDISPONIVEL', message: expect.stringMatching(/entrega 2/) });
+    const r = await t.http().post('/api/migracao/importacoes?entidade=ATENDIMENTOS&nome=a.csv').set(auth(gestora)).set('content-type', 'application/octet-stream').send(csv(LINHAS_BASE)).expect(422);
+    expect(r.body).toMatchObject({ code: 'ENTIDADE_INDISPONIVEL', message: expect.stringMatching(/entrega 3/) });
   });
 
   it('envio: guarda o arquivo (RECEBIDA) com a estrutura e o mapeamento automático; nada vai para o cadastro', async () => {
@@ -330,7 +331,10 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     const bruno = await porCodigo('AP-0002');
     // Mudança feita no OmniSaúde depois da primeira importação (o e-mail não vem do legado).
     await t.http().patch(`/api/patients/${ana.id}`).set(auth(recepcao)).send({ email: 'ana.teste@example.com' }).expect(200);
-    await t.http().post('/api/scheduling/waitlist').set(auth(recepcao)).send({ patientId: bruno.id, cbo: '225125' }).expect(201);
+    await t.http().post('/api/agenda/lista-espera').set(auth(recepcao)).send({ pacienteId: bruno.id, cbo: '225125' }).expect(201);
+    // Um agendamento futuro do Bruno: o óbito que chega pela importação o cancela, com o evento de quem importou.
+    const [vaga] = (await t.http().get('/api/agenda/vagas-livres?tipo=PRIMEIRA_CONSULTA&limite=1').set(auth(recepcao)).expect(200)).body as { agenda: { id: string }; inicio: string }[];
+    const agendamento = (await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: vaga!.agenda.id, pacienteId: bruno.id, inicio: vaga!.inicio, tipo: 'PRIMEIRA_CONSULTA' }).expect(201)).body;
     const alteradas = LINHAS_BASE.map((l) => `${l};`);
     alteradas[0] = `AP-0001;Ana Teste Migracao;10/05/1990;F;${cpf(1)};;Rosa Teste;(63) 99999-0101;;Setor Sul;Gurupi;TO;`;
     alteradas[1] = `AP-0002;Bruno Teste Migracao;20/06/1985;M;;${cns(2)};Clara Teste;;;Setor Central;Gurupi;TO;01/12/2025`;
@@ -343,6 +347,9 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     expect(b.deceased_at.toISOString().slice(0, 10)).toBe('2025-12-01');
     expect(b.deceased_source).toBe('OUTRA');
     expect((await db.query('SELECT status FROM waitlist_entries WHERE patient_id = $1', [bruno.id])).rows).toEqual([{ status: 'DESISTIU' }]);
+    const cancelado = (await t.http().get(`/api/agenda/agendamentos/${agendamento.id}`).set(auth(recepcao)).expect(200)).body;
+    expect(cancelado).toMatchObject({ situacao: 'CANCELADO', canalCancelamento: 'SISTEMA', motivoCancelamento: 'Óbito registrado no cadastro', canceladoPor: { id: expect.any(String) } });
+    expect(cancelado.eventos.at(-1)).toMatchObject({ tipo: 'CANCELADO', canal: 'SISTEMA', motivo: 'Óbito registrado no cadastro', papel: 'GESTOR', dados: { obito: true } });
     expect(await contar("SELECT count(*) AS n FROM audit_entries WHERE action = 'migracao.pessoa.atualizar'")).toBe(2);
   });
 

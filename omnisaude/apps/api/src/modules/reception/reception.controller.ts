@@ -6,7 +6,16 @@ import { ReceptionService } from './reception.service';
 
 const issueSchema = z.object({ kind: z.enum(['NORMAL', 'PRIORIDADE']), sector: z.string().max(40).optional(), patientId: z.string().uuid().optional() });
 const callSchema = z.object({ desk: z.string().min(1).max(40), sector: z.string().max(40).optional() });
-const checkInSchema = z.object({ patientId: z.string().uuid(), kind: z.enum(['URGENCIA', 'AMBULATORIAL', 'ODONTOLOGICO']), ticketId: z.string().uuid().optional() });
+/** agendamentoId: o agendamento de hoje cuja chegada o acolhimento registra; semAgendamento: acolhe sem ligar a nenhum (os dois não). */
+const checkInSchema = z
+  .object({
+    patientId: z.string().uuid(),
+    kind: z.enum(['URGENCIA', 'AMBULATORIAL', 'ODONTOLOGICO']),
+    ticketId: z.string().uuid().optional(),
+    agendamentoId: z.string().uuid().optional(),
+    semAgendamento: z.boolean().optional(),
+  })
+  .refine((b) => !(b.agendamentoId && b.semAgendamento), { path: ['semAgendamento'], message: 'Escolha o agendamento ou acolha sem ele, não os dois' });
 
 @Controller('reception')
 export class ReceptionController {

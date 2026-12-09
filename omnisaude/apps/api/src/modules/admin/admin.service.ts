@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { appendAudit, hashPassword, tenantSettings, type MasterClient, type TenantClient, type TenantPrisma } from '@omnisaude/database';
-import { cboLabel, isValidCns, isValidCpf, localDateString, onlyDigits, ROLE_LABELS, type Role, type UnitType } from '@omnisaude/shared';
+import { cboLabel, ERROS_AGENDA, isValidCns, isValidCpf, localDateString, onlyDigits, ROLE_LABELS, type Role, type UnitType } from '@omnisaude/shared';
 import type { RequestContext } from '../../core/context';
 import { MASTER_DB, TenantsService } from '../../core/database';
 import { DomainError, notFound } from '../../core/errors';
@@ -65,7 +65,8 @@ export class AdminService {
 
   listUnits(ctx: RequestContext, includeInactive: boolean) {
     return ctx.db.unit.findMany({
-      where: includeInactive ? {} : { active: true },
+      // A unidade externa (só solicitante da agenda) se cadastra e se altera em /agenda/unidades-solicitantes.
+      where: includeInactive ? { external: false } : { active: true, external: false },
       orderBy: [{ active: 'desc' }, { name: 'asc' }],
       include: { _count: { select: { assignments: { where: { active: true } } } } },
     });
@@ -98,7 +99,8 @@ export class AdminService {
    * Reativar não reabre nada: a lista das unidades notificantes e a grade avisam, e a vigilância abre um período novo.
    */
   async updateUnit(ctx: RequestContext, id: string, input: Partial<UnitInput>) {
-    const current = await ctx.db.unit.findUnique({ where: { id } });
+    // A unidade externa (só solicitante) se altera em /agenda/unidades-solicitantes: aqui ela não existe.
+    const current = await ctx.db.unit.findFirst({ where: { id, external: false } });
     if (!current) throw notFound('Unidade');
     if (input.active === false && id === ctx.session.unitId) {
       throw new DomainError('UNIDADE_EM_USO', 'Não é possível desativar a unidade da sessão atual', HttpStatus.UNPROCESSABLE_ENTITY);
@@ -305,8 +307,9 @@ export class AdminService {
       seen.add(key);
     }
     const unitIds = [...new Set(input.map((a) => a.unitId))];
-    const units = await db.unit.findMany({ where: { id: { in: unitIds }, active: true }, select: { id: true } });
+    const units = await db.unit.findMany({ where: { id: { in: unitIds }, active: true }, select: { id: true, external: true } });
     if (units.length !== unitIds.length) throw new DomainError('UNIDADE_INVALIDA', 'Unidade inexistente ou desativada', HttpStatus.UNPROCESSABLE_ENTITY);
+    if (units.some((u) => u.external)) throw new DomainError('UNIDADE_EXTERNA', ERROS_AGENDA.UNIDADE_EXTERNA.mensagem, HttpStatus.UNPROCESSABLE_ENTITY);
     return input.map((a) => ({ unitId: a.unitId, role: a.role, cbo: onlyDigits(a.cbo), council: a.council?.trim() || null }));
   }
 

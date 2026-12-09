@@ -1,27 +1,33 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
-import { TenantPrisma } from '@omnisaude/database';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { TenantPrisma, type MasterClient } from '@omnisaude/database';
 import {
+  CHAVE_DE_PARA,
   colunasDaEntidade,
+  dependenciaDaEntidade,
   ENTIDADES_MIGRACAO,
   errosDoMapeamento,
   isEntidadeMigracao,
   localDateString,
+  MOTIVOS_AVISO,
   normalizarCabecalho,
   PRAZO_PREVIA_MIGRACAO_DIAS,
   SISTEMA_LEGADO,
   sugerirMapeamento,
+  type AvisoMigracao,
   type CodificacaoMigracao,
   type ColunaArquivo,
   type ConferenciaMigracao,
   type ContagensMigracao,
+  type DeParaValores,
   type DetalheMigracao,
   type EntidadeMigracao,
   type EntidadeMigracaoInfo,
   type ErroMigracao,
   type EstruturaArquivo,
   type EtapaMigracao,
+  type ExtraMigracao,
   type MapeamentoColunas,
   type MapeamentoSalvo,
   type OrigemMapeamento,
@@ -34,15 +40,18 @@ import {
 } from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
-import { TenantsService } from '../../core/database';
+import { MASTER_DB, TenantsService } from '../../core/database';
 import { conflict, DomainError, notFound } from '../../core/errors';
 import { CargasDoProcesso } from '../../core/raw-body';
+import { VagasService } from '../agenda/vagas.service';
+import { juntarDePara } from './agenda-legado';
+import { MAX_AVISOS_APLICACAO } from './agendas';
 import { conferenciaCsv, linhaCsv } from './conferencia';
-import { implementacaoDaEntidade, MAX_RECUSAS_APLICACAO } from './entidades';
+import { implementacaoDaEntidade, MAX_RECUSAS_APLICACAO, type ContextoDaEntidade } from './entidades';
 import { ErroArquivo, lerTabela, type TabelaLida } from './leitura';
 import { modeloCsv, modeloXlsx, TIPO_XLSX } from './modelo';
 import { cortarTexto, type QuemImporta } from './pessoas';
-import { Acumulador, contagensVazias, duplicadoDaLinha, somarContagens, somarNaoAceitos, type LinhaDuplicada, type LinhaValida, type NaoAceitos } from './processamento';
+import { Acumulador, contagensVazias, duplicadoDaLinha, somarContagens, somarNaoAceitos, type DuplicadaDoArquivo, type LinhaClassificada, type NaoAceitos } from './processamento';
 
 /**
  * Migração do legado (Fase 1, entrega 1; critério 3 "mesmos dados"), no molde da importação oficial da vigilância:
@@ -63,8 +72,6 @@ type Db = TenantPrisma.TransactionClient;
 const DIA = 86_400_000;
 /** Fatia do arquivo gravada ou lida por comando no banco. */
 const FATIA = 4 * 1024 * 1024;
-/** Recusas decididas contra o banco (não pelo arquivo): a aplicação as refaz. */
-const MOTIVOS_DO_BANCO: ReadonlySet<string> = new Set(['CPF_DE_OUTRA_PESSOA', 'CNS_DE_OUTRA_PESSOA']);
 /** Linhas por exemplo de coluna na estrutura do arquivo. */
 const LINHAS_DE_EXEMPLO = 200;
 
@@ -156,6 +163,18 @@ function violouUnico(e: unknown): boolean {
 
 const json = (v: unknown) => v as TenantPrisma.InputJsonValue;
 
+/** O mapeamento das colunas guardado (o da importação ou o da instituição), sem o de-para dos valores (a chave reservada). */
+function soColunas<T>(m: unknown): Record<string, T> | null {
+  if (!m) return null;
+  const { [CHAVE_DE_PARA]: _dePara, ...colunas } = m as Record<string, unknown>;
+  return colunas as Record<string, T>;
+}
+
+/** O de-para dos valores guardado no mapeamento (o da importação ou o da instituição). */
+function deParaGuardado(m: unknown): DeParaValores {
+  return ((m as Record<string, unknown> | null)?.[CHAVE_DE_PARA] as DeParaValores | undefined) ?? {};
+}
+
 @Injectable()
 export class MigracaoService {
   /** Quanto o pedido espera a prévia ou a aplicação antes de responder 202 (os testes mudam). */
@@ -177,6 +196,8 @@ export class MigracaoService {
   constructor(
     private readonly audit: AuditService,
     private readonly tenants: TenantsService,
+    private readonly vagas: VagasService,
+    @Inject(MASTER_DB) private readonly master: MasterClient,
   ) {}
 
   /** Espera os trabalhos em segundo plano (os testes, antes de fechar a API). */
@@ -186,8 +207,36 @@ export class MigracaoService {
 
   // ───────────────────────────── entidades, modelos e mapeamento ─────────────────────────────
 
-  entidades(): EntidadeMigracaoInfo[] {
-    return (Object.keys(ENTIDADES_MIGRACAO) as EntidadeMigracao[]).map((e) => ({ entidade: e, ...ENTIDADES_MIGRACAO[e], colunas: [...colunasDaEntidade(e)] }));
+  /** As entidades, com os sistemas em que a dependência de cada uma já foi aplicada (a tela avisa antes do envio). */
+  async entidades(ctx: RequestContext): Promise<EntidadeMigracaoInfo[]> {
+    const aplicadas = await ctx.db.legacyImport.findMany({ where: { status: 'APLICADA' }, distinct: ['entity', 'source'], select: { entity: true, source: true } });
+    return (Object.keys(ENTIDADES_MIGRACAO) as EntidadeMigracao[]).map((e) => {
+      const dep = dependenciaDaEntidade(e);
+      return {
+        entidade: e,
+        ...ENTIDADES_MIGRACAO[e],
+        colunas: [...colunasDaEntidade(e)],
+        ...(dep ? { dependenciaAplicadaEm: aplicadas.filter((a) => a.entity === dep).map((a) => a.source) } : {}),
+      };
+    });
+  }
+
+  /**
+   * A ordem da migração (pessoas, agendas, as cotas do dia se houver, agendamentos): a entidade só entra com a anterior
+   * aplicada no mesmo sistema, porque os códigos do legado das linhas são achados pelos vínculos dela. 422 com o que
+   * falta.
+   */
+  private async conferirDependencia(db: Db, entidade: EntidadeMigracao, sistema: string): Promise<void> {
+    const dep = dependenciaDaEntidade(entidade);
+    if (!dep) return;
+    const aplicada = await db.legacyImport.findFirst({ where: { entity: dep, source: sistema, status: 'APLICADA' }, select: { id: true } });
+    if (aplicada) return;
+    const rotuloSistema = SISTEMA_LEGADO[sistema as keyof typeof SISTEMA_LEGADO] ?? sistema;
+    throw new DomainError(
+      'DEPENDENCIA_PENDENTE',
+      `Aplique antes a importação de ${ENTIDADES_MIGRACAO[dep].rotulo.toLowerCase()} (${rotuloSistema}). A ordem da migração é pessoas, agendas (e as cotas do dia, se houver) e agendamentos: cada uma acha os códigos do sistema anterior nas importadas antes.`,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
   }
 
   private entidadeDisponivel(entidade: string): EntidadeMigracao {
@@ -211,7 +260,7 @@ export class MigracaoService {
   async mapeamentoSalvo(ctx: RequestContext, entidade: string, sistema: string) {
     const e = this.entidadeDisponivel(entidade);
     const m = await ctx.db.legacyImportMapping.findUnique({ where: { entity_source: { entity: e, source: sistema } } });
-    return m ? { mapeamento: m.mapping as MapeamentoSalvo, cabecalhos: m.headers as string[], atualizadoEm: m.updatedAt.toISOString() } : null;
+    return m ? { mapeamento: soColunas<string | null>(m.mapping) as MapeamentoSalvo, cabecalhos: m.headers as string[], atualizadoEm: m.updatedAt.toISOString() } : null;
   }
 
   // ───────────────────────────── arquivo ─────────────────────────────
@@ -268,6 +317,7 @@ export class MigracaoService {
    */
   async receber(ctx: RequestContext, lerCorpo: () => Promise<Buffer>, q: { entidade: string; nome: string; sistema: string; codificacao?: CodificacaoMigracao }): Promise<DetalheMigracao> {
     const entidade = this.entidadeDisponivel(q.entidade);
+    await this.conferirDependencia(ctx.db, entidade, q.sistema);
     const soltar = CargasDoProcesso.atual.reservar(ctx.tenant.id);
     let id: string;
     try {
@@ -438,9 +488,11 @@ export class MigracaoService {
 
   /**
    * POST /migracao/importacoes/:id/previa. Confere o mapeamento (os obrigatórios ligados, cada coluna num campo só),
-   * guarda-o (e, com `salvarMapeamento`, como o da instituição) e gera a prévia em segundo plano.
+   * guarda-o (e, com `salvarMapeamento`, como o da instituição) e gera a prévia em segundo plano. `dePara`: o de-para
+   * dos valores escolhido na prévia anterior (o tipo de vaga, a situação, o dia da semana), por cima do guardado na
+   * importação e do guardado da instituição; vai junto com o mapeamento (a chave reservada CHAVE_DE_PARA).
    */
-  async previa(ctx: RequestContext, id: string, body: { mapeamento: MapeamentoColunas; salvarMapeamento?: boolean }): Promise<RespostaMigracao> {
+  async previa(ctx: RequestContext, id: string, body: { mapeamento: MapeamentoColunas; salvarMapeamento?: boolean; dePara?: DeParaValores }): Promise<RespostaMigracao> {
     await this.manutencao(ctx.db, id);
     const imp = await this.ler(ctx.db, id);
     if (imp.workingStep || imp.status === 'PROCESSANDO') throw conflict('A prévia desta importação já está sendo gerada: acompanhe nesta tela.');
@@ -463,21 +515,26 @@ export class MigracaoService {
     let comCarga = true;
     try {
       const agora = new Date();
-      const sugerido = imp.mapping as MapeamentoColunas | null;
+      const sugerido = soColunas<number | null>(imp.mapping);
       const mesmo = !!sugerido && colunas.every((c) => (sugerido[c.campo] ?? null) === mapeamento[c.campo]);
       const origem: OrigemMapeamento = mesmo ? ((imp.mappingOrigin as OrigemMapeamento | null) ?? 'INFORMADO') : 'INFORMADO';
+      // O de-para: o da instituição, o desta importação (a prévia anterior) e o escolhido agora, nessa ordem.
+      const daInstituicao = await ctx.db.legacyImportMapping.findUnique({ where: { entity_source: { entity: entidade, source: imp.source } }, select: { mapping: true } });
+      const dePara = juntarDePara(juntarDePara(deParaGuardado(daInstituicao?.mapping), deParaGuardado(imp.mapping)), body.dePara);
+      const comDePara = Object.keys(dePara).length ? { ...mapeamento, [CHAVE_DE_PARA]: dePara } : mapeamento;
       const { count } = await ctx.db.legacyImport.updateMany({
         where: { id, status: { in: ['RECEBIDA', 'PREVIA'] }, workingStep: null },
-        data: { status: 'PROCESSANDO', workingStep: 'PREVIA', workingSince: agora, workingAt: agora, mapping: json(mapeamento), mappingOrigin: origem, error: TenantPrisma.DbNull },
+        data: { status: 'PROCESSANDO', workingStep: 'PREVIA', workingSince: agora, workingAt: agora, mapping: json(comDePara), mappingOrigin: origem, error: TenantPrisma.DbNull },
       });
       if (count !== 1) throw conflict('A importação mudou: abra de novo.');
       if (body.salvarMapeamento !== false) {
         const salvo: MapeamentoSalvo = Object.fromEntries(colunas.map((c) => [c.campo, mapeamento[c.campo] === null ? null : normalizarCabecalho(estrutura.colunas[mapeamento[c.campo]!]!.cabecalho)]));
+        const comoGuardar = Object.keys(dePara).length ? { ...salvo, [CHAVE_DE_PARA]: dePara } : salvo;
         const cabecalhos = estrutura.colunas.map((c) => c.cabecalho);
         await ctx.db.legacyImportMapping.upsert({
           where: { entity_source: { entity: entidade, source: imp.source } },
-          create: { entity: entidade, source: imp.source, mapping: json(salvo), headers: json(cabecalhos), updatedBy: ctx.session.userId },
-          update: { mapping: json(salvo), headers: json(cabecalhos), updatedBy: ctx.session.userId, updatedAt: agora },
+          create: { entity: entidade, source: imp.source, mapping: json(comoGuardar), headers: json(cabecalhos), updatedBy: ctx.session.userId },
+          update: { mapping: json(comoGuardar), headers: json(cabecalhos), updatedBy: ctx.session.userId, updatedAt: agora },
         });
       }
       comCarga = false;
@@ -485,7 +542,7 @@ export class MigracaoService {
         ctx,
         id,
         'PREVIA',
-        () => this.gerarPrevia(ctx, imp, mapeamento),
+        () => this.gerarPrevia(ctx, imp, mapeamento, dePara),
         (erro) =>
           ctx.db.legacyImport.updateMany({
             where: { id, status: 'PROCESSANDO' },
@@ -504,48 +561,108 @@ export class MigracaoService {
   /** Valores da linha pelo mapeamento (campo → texto), só dos campos ligados a uma coluna. */
   private static valores(valores: string[], mapeamento: MapeamentoColunas): Record<string, string> {
     const r: Record<string, string> = {};
-    for (const [campo, i] of Object.entries(mapeamento)) if (i !== null && i !== undefined) r[campo] = valores[i] ?? '';
+    for (const [campo, i] of Object.entries(mapeamento)) if (typeof i === 'number') r[campo] = valores[i] ?? '';
     return r;
   }
 
+  /** Quem importa (a sessão), para a gravação, os eventos e a trilha. */
+  private quem(ctx: RequestContext, imp: Importacao): QuemImporta {
+    return {
+      userId: ctx.session.userId,
+      papel: ctx.session.role,
+      unidadeId: ctx.session.unitId,
+      agora: new Date(),
+      sistema: imp.source,
+      rotuloSistema: SISTEMA_LEGADO[imp.source as keyof typeof SISTEMA_LEGADO] ?? imp.source,
+    };
+  }
+
+  /** O que a passada e o banco da entidade recebem além da linha (entidades.ts): o dia, o fuso, o de-para, as vagas. */
+  private async contexto(ctx: RequestContext, imp: Importacao, tabela: TabelaLida, modo: ContextoDaEntidade['modo'], dePara: DeParaValores): Promise<ContextoDaEntidade> {
+    const impl = this.implementacao(imp.entity);
+    let ibge: Promise<string> | null = null;
+    return {
+      hoje: localDateString(new Date(), ctx.tenant.timeZone),
+      planilha: tabela.formato === 'XLSX',
+      importacao: imp.id,
+      fuso: ctx.tenant.timeZone,
+      agora: new Date(),
+      modo,
+      dePara,
+      vagas: this.vagas,
+      dados: impl.preparar ? await impl.preparar(ctx.db, imp.source) : null,
+      ibgeDaInstituicao: () => (ibge ??= this.master.tenant.findUniqueOrThrow({ where: { id: ctx.tenant.id }, select: { ibgeCode: true } }).then((t) => t.ibgeCode)),
+      estado: new Map(),
+    };
+  }
+
+  /**
+   * Os itens da passada, em ordem: cada linha classificada que não ficou guardada e, no fim, os itens que a entidade
+   * juntou (a agenda reúne as linhas dos turnos dela). `linhas`: quantas linhas do arquivo o item reúne.
+   */
+  private static *itens<V>(
+    tabela: TabelaLida,
+    mapeamento: MapeamentoColunas,
+    classificador: { classificar(linha: number, ordem: number, valores: Record<string, string>): LinhaClassificada<V, DuplicadaDoArquivo>; fim?(): LinhaClassificada<V, DuplicadaDoArquivo>[] },
+  ): Generator<Exclude<LinhaClassificada<V, DuplicadaDoArquivo>, { tipo: 'GUARDADA' }>> {
+    let ordem = 0;
+    for (const l of tabela.linhas()) {
+      const c = classificador.classificar(l.linha, ordem++, MigracaoService.valores(l.valores, mapeamento));
+      if (c.tipo !== 'GUARDADA') yield c;
+    }
+    for (const c of classificador.fim?.() ?? []) if (c.tipo !== 'GUARDADA') yield c;
+  }
+
   /** Lê o arquivo inteiro com o mapeamento e grava a PREVIA (nada vai para o cadastro). */
-  private async gerarPrevia(ctx: RequestContext, imp: Importacao, mapeamento: MapeamentoColunas): Promise<void> {
+  private async gerarPrevia(ctx: RequestContext, imp: Importacao, mapeamento: MapeamentoColunas, dePara: DeParaValores): Promise<void> {
     await MigracaoService.ganchoDeTeste?.('PREVIA', imp.id, 0);
     const bytes = await this.lerArquivo(ctx.db, imp.id);
     const tabela = this.lerTabelaOuRecusar(bytes, imp.encoding);
-    const hoje = localDateString(new Date(), ctx.tenant.timeZone);
     const impl = this.implementacao(imp.entity);
-    const classificador = impl.classificador({ hoje, planilha: tabela.formato === 'XLSX' }, hoje);
+    const c = await this.contexto(ctx, imp, tabela, 'PREVIA', dePara);
+    const hoje = c.hoje;
+    const classificador = impl.classificador(c, hoje);
     const acc = new Acumulador(true);
     const reivindicados = new Map<string, string>();
-    let lote: LinhaValida[] = [];
+    let lote: unknown[] = [];
     const resolver = async () => {
       if (!lote.length) return;
-      impl.contarDecisoes(acc, await impl.resolverLote(ctx.db, imp.source, lote, reivindicados), hoje);
+      c.agora = new Date();
+      impl.contarDecisoes(acc, await impl.resolverLote(ctx.db, imp.source, lote, reivindicados, c), hoje);
       lote = [];
     };
-    let ordem = 0;
+    let n = 0;
     try {
-      for (const l of tabela.linhas()) {
-        const c = classificador.classificar(l.linha, ordem++, MigracaoService.valores(l.valores, mapeamento));
-        acc.linha();
-        if (c.tipo === 'RECUSADA') acc.recusada(c.recusas, c.categorias);
-        else if (c.tipo === 'DUPLICADA') acc.duplicada(duplicadoDaLinha(c.duplicada), c.duplicada.categorias);
-        else lote.push(c.valida);
+      for (const x of MigracaoService.itens(tabela, mapeamento, classificador)) {
+        acc.linha(x.linhas ?? 1);
+        if (x.tipo === 'RECUSADA') acc.recusada(x.recusas, x.categorias);
+        else if (x.tipo === 'DUPLICADA') acc.duplicada(duplicadoDaLinha(x.duplicada), x.duplicada.categorias);
+        else lote.push(x.valida);
         if (lote.length >= MigracaoService.lotePrevia) await resolver();
-        if (ordem % 2000 === 0) await new Promise((ok) => setImmediate(ok));
+        if (++n % 2000 === 0) await new Promise((ok) => setImmediate(ok));
       }
       await resolver();
+      // O que só se sabe no fim (as remarcações cuja origem veio depois no arquivo): na prévia, só conta.
+      if (impl.finalizar) {
+        const f = await impl.finalizar(ctx.db, { importacao: imp.id, sistema: imp.source, quem: this.quem(ctx, imp), ctx: c });
+        for (const [k, v] of Object.entries(f.extras ?? {})) acc.extra(k as ExtraMigracao, v);
+      }
     } catch (e) {
       if (e instanceof ErroArquivo) throw new DomainError('ARQUIVO_RECUSADO', e.message, HttpStatus.UNPROCESSABLE_ENTITY);
       throw e;
     }
     if (!acc.contagens.linhas) throw new DomainError('SEM_LINHAS', 'O arquivo não tem nenhuma linha de dados depois do cabeçalho.', HttpStatus.UNPROCESSABLE_ENTITY);
+    const deParaDoArquivo = classificador.dePara?.();
+    if (deParaDoArquivo?.length) acc.previa.dePara = deParaDoArquivo;
     const contagens = acc.contagens;
     const avisos = [...((imp.warnings as string[] | null) ?? []).filter((a) => a.startsWith('Este arquivo'))];
     if (contagens.motivosRecusa.LINHA_EXEMPLO) avisos.push('A linha de exemplo do modelo ficou no arquivo: ela é recusada (não entra).');
     if (contagens.possiveisDuplicidades)
       avisos.push(`${contagens.possiveisDuplicidades} pessoa(s) com o mesmo nome e nascimento de outra, sem a mãe para confirmar: entram como cadastro próprio e ficam para a unificação.`);
+    // Os valores sem correspondência que ninguém escolheu ainda (o "nenhum" escolhido de propósito não avisa).
+    const semEscolha = (deParaDoArquivo ?? []).reduce((t, campo) => t + campo.valores.filter((v) => v.codigo === null && !Object.hasOwn(dePara[campo.campo] ?? {}, v.chave)).length, 0);
+    if (semEscolha) avisos.push(`${semEscolha} valor(es) do arquivo sem correspondência no de-para: escolha o que cada um é no OmniSaúde e gere a prévia de novo (senão as linhas com eles ficam de fora).`);
+    avisos.push(...(impl.avisosDaPrevia?.(contagens, mapeamento) ?? []));
     await ctx.db.$transaction(async (tx) => {
       const { count } = await tx.legacyImport.updateMany({
         where: { id: imp.id, status: 'PROCESSANDO' },
@@ -575,15 +692,23 @@ export class MigracaoService {
     if (imp.status === 'APLICADA') throw conflict('A importação já foi aplicada.');
     if (imp.status === 'DESCARTADA') throw conflict(imp.discardedBy ? 'A importação foi descartada: envie o arquivo de novo.' : 'A prévia expirou: envie o arquivo de novo.');
     if (imp.status === 'APLICANDO' && imp.workingStep) throw conflict('A importação já está sendo aplicada: acompanhe nesta tela.');
-    this.entidadeDisponivel(imp.entity);
+    const entidade = this.entidadeDisponivel(imp.entity);
+    const retomada = imp.status === 'APLICANDO';
+    if (!retomada) await this.conferirDependencia(ctx.db, entidade, imp.source);
     await this.conferirOcupada(ctx.db, id);
     const soltar = CargasDoProcesso.atual.reservar(ctx.tenant.id);
     let comCarga = true;
     try {
       const agora = new Date();
-      const retomada = imp.status === 'APLICANDO';
       const contagens = imp.counts as ContagensMigracao;
-      const inicial: ResultadoGravado = { ...contagensVazias(), recusadosNaAplicacao: [], lotes: 0, naoAceitos: {}, referencia: localDateString(agora, ctx.tenant.timeZone) };
+      const inicial: ResultadoGravado = {
+        ...contagensVazias(),
+        recusadosNaAplicacao: [],
+        avisosNaAplicacao: [],
+        lotes: 0,
+        naoAceitos: {},
+        referencia: localDateString(agora, ctx.tenant.timeZone),
+      };
       const limite = new Date(agora.getTime() - MigracaoService.sinalParadoMs).toISOString();
       let count: number;
       try {
@@ -629,23 +754,29 @@ export class MigracaoService {
     }
   }
 
-  /** A aplicação: a passada pelo arquivo, um lote por transação a partir do cursor; no fim, a conferência. */
+  /**
+   * A aplicação: a passada pelo arquivo, um lote por transação a partir do cursor (as linhas do arquivo já gravadas); no
+   * fim, o que a entidade só faz depois do último lote (finalizar, na mesma transação que marca APLICADA) e a
+   * conferência.
+   */
   private async aplicarArquivo(ctx: RequestContext, id: string): Promise<void> {
     const imp = await this.ler(ctx.db, id);
-    const mapeamento = imp.mapping as MapeamentoColunas;
+    const mapeamento = soColunas<number | null>(imp.mapping) as MapeamentoColunas;
     const progresso = imp.progress as { processados: number; total: number };
     let acumulado = imp.applyResult as ResultadoGravado;
     const referencia = acumulado.referencia;
     const bytes = await this.lerArquivo(ctx.db, id);
     const tabela = this.lerTabelaOuRecusar(bytes, imp.encoding);
-    const hoje = localDateString(new Date(), ctx.tenant.timeZone);
     const impl = this.implementacao(imp.entity);
-    const classificador = impl.classificador({ hoje, planilha: tabela.formato === 'XLSX' }, referencia);
+    const c = await this.contexto(ctx, imp, tabela, 'APLICACAO', deParaGuardado(imp.mapping));
+    const classificador = impl.classificador(c, referencia);
     const reivindicados = new Map<string, string>();
-    const quem: QuemImporta = { userId: ctx.session.userId, agora: new Date(), sistema: imp.source, rotuloSistema: SISTEMA_LEGADO[imp.source as keyof typeof SISTEMA_LEGADO] ?? imp.source };
+    const quem = this.quem(ctx, imp);
+    const trava = `omnisaude_migracao:${imp.entity}:${imp.source}`;
     const cursor = progresso.processados;
-    let lote: { validas: LinhaValida[]; duplicadas: LinhaDuplicada[]; acc: Acumulador } = { validas: [], duplicadas: [], acc: new Acumulador(false) };
-    let ordem = 0;
+    let lote: { validas: unknown[]; duplicadas: DuplicadaDoArquivo[]; acc: Acumulador } = { validas: [], duplicadas: [], acc: new Acumulador(false) };
+    /** Linhas do arquivo dos itens já passados (o cursor gravado com cada lote). */
+    let lidas = 0;
     let numero = acumulado.lotes;
 
     const gravar = async () => {
@@ -656,25 +787,27 @@ export class MigracaoService {
         Object.assign(acc.contagens, structuredClone(lote.acc.contagens));
         Object.assign(acc.naoAceitos, structuredClone(lote.acc.naoAceitos));
         const recusas: RecusaMigracao[] = [];
+        const avisos: AvisoMigracao[] = [];
         try {
           const novo = await ctx.db.$transaction(
             async (tx) => {
-              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnisaude_migracao:${imp.entity}:${imp.source}`}))`;
-              const decisoes = await impl.resolverLote(tx, imp.source, lote.validas, reivindicados);
-              impl.contarDecisoes(acc, decisoes, referencia, recusas);
-              quem.agora = new Date();
-              const r = await impl.gravarLote(tx, { importacao: id, sistema: imp.source, quem, fuso: ctx.tenant.timeZone, decisoes, duplicadas: lote.duplicadas });
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${trava}))`;
+              quem.agora = c.agora = new Date();
+              const decisoes = await impl.resolverLote(tx, imp.source, lote.validas, reivindicados, c);
+              impl.contarDecisoes(acc, decisoes, referencia, recusas, avisos);
+              const r = await impl.gravarLote(tx, { importacao: id, sistema: imp.source, quem, fuso: ctx.tenant.timeZone, decisoes, duplicadas: lote.duplicadas, ctx: c });
               if (r.auditoria.length) await this.audit.recordMany(ctx, tx, r.auditoria);
               const soma: ResultadoGravado = {
                 ...somarContagens(acumulado, acc.contagens),
                 recusadosNaAplicacao: [...acumulado.recusadosNaAplicacao, ...recusas].slice(0, MAX_RECUSAS_APLICACAO),
+                avisosNaAplicacao: [...(acumulado.avisosNaAplicacao ?? []), ...avisos].slice(0, MAX_AVISOS_APLICACAO),
                 lotes: numero + 1,
                 naoAceitos: somarNaoAceitos(acumulado.naoAceitos, acc.naoAceitos),
                 referencia,
               };
               const { count } = await tx.legacyImport.updateMany({
                 where: { id, status: 'APLICANDO', workingStep: 'APLICANDO' },
-                data: { applyResult: json(soma), progress: json({ processados: ordem, total: progresso.total }), workingAt: new Date() },
+                data: { applyResult: json(soma), progress: json({ processados: lidas, total: progresso.total }), workingAt: new Date() },
               });
               if (count !== 1) throw conflict('A aplicação foi interrompida por outro processo: abra de novo.');
               return soma;
@@ -685,10 +818,12 @@ export class MigracaoService {
           numero++;
           break;
         } catch (e) {
-          // O CPF ou o CNS cadastrado por outra pessoa ao mesmo tempo: o lote é refeito uma vez com o banco de agora.
+          // O CPF, o CNS ou a vaga tomados por outra pessoa ao mesmo tempo: o lote é refeito uma vez com o banco de agora
+          // (o estado da passada volta a ser o do começo do lote: as unidades criadas no lote desfeito não existem).
           if (tentativa < 2 && violouUnico(e)) {
             reivindicados.clear();
             for (const [k, v] of antes) reivindicados.set(k, v);
+            c.estado.clear();
             continue;
           }
           throw e;
@@ -699,17 +834,16 @@ export class MigracaoService {
     };
 
     try {
-      for (const l of tabela.linhas()) {
-        const c = classificador.classificar(l.linha, ordem, MigracaoService.valores(l.valores, mapeamento));
-        ordem++;
-        // Já gravada numa execução anterior (aplicação retomada): só alimenta as chaves da duplicidade do arquivo.
-        if (ordem <= cursor) continue;
-        lote.acc.linha();
-        if (c.tipo === 'RECUSADA') lote.acc.recusada(c.recusas, c.categorias);
-        else if (c.tipo === 'DUPLICADA') {
-          lote.acc.duplicada(duplicadoDaLinha(c.duplicada), c.duplicada.categorias);
-          lote.duplicadas.push(c.duplicada);
-        } else lote.validas.push(c.valida);
+      for (const x of MigracaoService.itens(tabela, mapeamento, classificador)) {
+        lidas += x.linhas ?? 1;
+        // Já gravado numa execução anterior (aplicação retomada): só alimentou as chaves da duplicidade do arquivo.
+        if (lidas <= cursor) continue;
+        lote.acc.linha(x.linhas ?? 1);
+        if (x.tipo === 'RECUSADA') lote.acc.recusada(x.recusas, x.categorias);
+        else if (x.tipo === 'DUPLICADA') {
+          lote.acc.duplicada(duplicadoDaLinha(x.duplicada), x.duplicada.categorias);
+          lote.duplicadas.push(x.duplicada);
+        } else lote.validas.push(x.valida);
         if (lote.acc.contagens.linhas >= MigracaoService.loteAplicacao) await gravar();
       }
       await gravar();
@@ -726,37 +860,66 @@ export class MigracaoService {
       linhas: acumulado.linhas,
       recusados: acumulado.recusados,
       duplicados: acumulado.duplicadosNoArquivo + acumulado.duplicadosNaBase,
+      resultado: acumulado,
+      fuso: ctx.tenant.timeZone,
     });
-    await ctx.db.$transaction(async (tx) => {
-      const { count } = await tx.legacyImport.updateMany({
-        where: { id, status: 'APLICANDO', workingStep: 'APLICANDO' },
-        data: {
-          status: 'APLICADA',
-          finishedAt: new Date(),
-          file: null,
-          conference: json(conferencia),
-          progress: json({ processados: ordem, total: progresso.total }),
-          workingStep: null,
-          workingSince: null,
-          workingAt: null,
-          error: TenantPrisma.DbNull,
-        },
-      });
-      if (count !== 1) throw conflict('A aplicação foi interrompida por outro processo: abra de novo.');
-      await this.audit.record(ctx, tx, {
-        action: 'migracao.aplicada',
-        entityType: 'LegacyImport',
-        entityId: id,
-        payload: {
-          arquivo: imp.fileName,
-          sha256: imp.sha256,
-          entidade: imp.entity,
-          sistema: imp.source,
-          resultado: { ...acumulado, naoAceitos: undefined, recusadosNaAplicacao: acumulado.recusadosNaAplicacao.length, motivosRecusa: undefined, motivosAviso: undefined },
-          conferencia: conferencia.totais,
-        },
-      });
-    });
+    await ctx.db.$transaction(
+      async (tx) => {
+        // O fim da entidade (as remarcações ligadas à origem que veio depois no arquivo): os números dele substituem os
+        // de antes (a retomada depois de uma queda aqui refaz a mesma conta).
+        if (impl.finalizar) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${trava}))`;
+          quem.agora = c.agora = new Date();
+          const f = await impl.finalizar(tx, { importacao: id, sistema: imp.source, quem, ctx: c });
+          if (f.auditoria.length) await this.audit.recordMany(ctx, tx, f.auditoria);
+          if (f.extras) {
+            // Como na prévia, o número zero não aparece.
+            const extras = { ...acumulado.extras };
+            for (const [k, n] of Object.entries(f.extras) as [ExtraMigracao, number][])
+              if (n) extras[k] = n;
+              else delete extras[k];
+            acumulado = { ...acumulado, extras };
+          }
+        }
+        const { count } = await tx.legacyImport.updateMany({
+          where: { id, status: 'APLICANDO', workingStep: 'APLICANDO' },
+          data: {
+            status: 'APLICADA',
+            finishedAt: new Date(),
+            file: null,
+            applyResult: json(acumulado),
+            conference: json(conferencia),
+            progress: json({ processados: lidas, total: progresso.total }),
+            workingStep: null,
+            workingSince: null,
+            workingAt: null,
+            error: TenantPrisma.DbNull,
+          },
+        });
+        if (count !== 1) throw conflict('A aplicação foi interrompida por outro processo: abra de novo.');
+        await this.audit.record(ctx, tx, {
+          action: 'migracao.aplicada',
+          entityType: 'LegacyImport',
+          entityId: id,
+          payload: {
+            arquivo: imp.fileName,
+            sha256: imp.sha256,
+            entidade: imp.entity,
+            sistema: imp.source,
+            resultado: {
+              ...acumulado,
+              naoAceitos: undefined,
+              recusadosNaAplicacao: acumulado.recusadosNaAplicacao.length,
+              avisosNaAplicacao: acumulado.avisosNaAplicacao?.length ?? 0,
+              motivosRecusa: undefined,
+              motivosAviso: undefined,
+            },
+            conferencia: conferencia.totais,
+          },
+        });
+      },
+      { timeout: 120_000, maxWait: 30_000 },
+    );
   }
 
   // ───────────────────────────── descarte e conferência ─────────────────────────────
@@ -844,6 +1007,8 @@ export class MigracaoService {
       linhas: r.linhas,
       recusados: r.recusados,
       duplicados: r.duplicadosNoArquivo + r.duplicadosNaBase,
+      resultado: r,
+      fuso: ctx.tenant.timeZone,
     });
     await ctx.db.$transaction(async (tx) => {
       await tx.legacyImport.update({ where: { id }, data: { conference: json(conferencia) } });
@@ -870,10 +1035,14 @@ export class MigracaoService {
     const r = imp.applyResult as ResultadoGravado | null;
     if (!p && !r) throw conflict('As pendências saem com a prévia.');
     const linhas: string[] = [linhaCsv(['Tipo', 'Linha', 'Código no sistema anterior', 'Motivo', 'Campo', 'Valor', 'Detalhe'])];
-    const rotulos = this.implementacao(imp.entity).rotulosDosCampos;
+    const impl = this.implementacao(imp.entity);
+    const rotulos = impl.rotulosDosCampos;
     const rotulo = (c: string | null) => (c ? (rotulos[c] ?? c) : '');
-    // Depois de começar a aplicação, as recusas decididas contra o banco valem as da aplicação (o banco pode ter mudado).
-    const recusas = [...(p?.recusados ?? []).filter((x) => !r || !MOTIVOS_DO_BANCO.has(x.motivo)), ...(r?.recusadosNaAplicacao ?? [])].sort((a, b) => a.linha - b.linha);
+    // Depois de começar a aplicação, as recusas e os avisos decididos contra o banco valem os da aplicação (o banco pode
+    // ter mudado entre as duas: a vaga tomada, a unidade cadastrada, o óbito registrado).
+    const doBanco = impl.motivosDoBanco;
+    const recusas = [...(p?.recusados ?? []).filter((x) => !r || !doBanco.recusas.has(x.motivo)), ...(r?.recusadosNaAplicacao ?? [])].sort((a, b) => a.linha - b.linha);
+    const avisos = [...(p?.avisos ?? []).filter((x) => !r || !doBanco.avisos.has(x.motivo)), ...(r?.avisosNaAplicacao ?? [])].sort((a, b) => a.linha - b.linha);
     for (const x of recusas) linhas.push(linhaCsv(['Recusada', x.linha, x.codigo, x.mensagem, rotulo(x.campo), x.valor ?? '', x.pessoa ? `Cadastro: ${x.pessoa.nome}` : '']));
     for (const x of p?.duplicados ?? [])
       linhas.push(
@@ -889,7 +1058,7 @@ export class MigracaoService {
       );
     for (const x of p?.possiveisDuplicidades ?? [])
       linhas.push(linhaCsv(['Possível duplicidade', x.linha, x.codigo, 'Mesmo nome e nascimento, sem a mãe para confirmar', '', '', x.pessoa ? `Cadastro: ${x.pessoa.nome}` : `Linha ${x.linhaOutra}`]));
-    for (const x of p?.avisos ?? []) linhas.push(linhaCsv(['Aviso', x.linha, x.codigo, x.motivo, rotulo(x.campo), x.valor ?? '', '']));
+    for (const x of avisos) linhas.push(linhaCsv(['Aviso', x.linha, x.codigo, MOTIVOS_AVISO[x.motivo] ?? x.motivo, rotulo(x.campo), x.valor ?? '', '']));
     await this.audit.recordStandalone(ctx, { action: 'migracao.exportar_pendencias', entityType: 'LegacyImport', entityId: id, payload: { linhas: linhas.length - 1 } });
     return { nome: `pendencias-${imp.entity.toLowerCase()}-${localDateString(imp.createdAt, ctx.tenant.timeZone)}.csv`, conteudo: `﻿${linhas.join('\r\n')}\r\n` };
   }
@@ -948,7 +1117,12 @@ export class MigracaoService {
       ctx,
       rows.flatMap((r) => [r.createdBy, r.applyStartedBy, r.discardedBy]),
     );
-    return rows.map((r) => this.resumo(r, nomes));
+    // Na lista, sem os avisos da aplicação (até 5.000 por importação): estão no detalhe e no CSV das pendências.
+    return rows.map((r) => {
+      const x = this.resumo(r, nomes);
+      if (x.resultado) delete x.resultado.avisosNaAplicacao;
+      return x;
+    });
   }
 
   /**
@@ -972,7 +1146,7 @@ export class MigracaoService {
     return {
       ...this.resumo(imp, nomes),
       estrutura: (imp.structure as EstruturaArquivo | null) ?? null,
-      mapeamento: (imp.mapping as MapeamentoColunas | null) ?? null,
+      mapeamento: soColunas<number | null>(imp.mapping),
       origemMapeamento: (imp.mappingOrigin as OrigemMapeamento | null) ?? null,
       previa,
       avisos: (imp.warnings as string[] | null) ?? [],

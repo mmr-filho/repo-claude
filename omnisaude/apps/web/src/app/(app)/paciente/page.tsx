@@ -4,6 +4,7 @@ import { FONTE_OBITO, mascaraCep, mascaraCns, mascaraCpf, mascaraNis, mascaraTel
 import { AlertTriangle, CircleSlash, Pencil, Plus, Printer, RotateCcw, Smartphone, UserX } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
+import { AgendamentosDaPessoa } from '@/components/agenda/agendamentos-lista';
 import { FamilyCard } from '@/components/patients/family-card';
 import { StratificationCard } from '@/components/programs/stratification-card';
 import { MeuSusDigitalCard } from '@/components/patients/meu-sus-digital-card';
@@ -285,6 +286,7 @@ function PatientRecord() {
           <FamilyCard patient={p} onChanged={() => void patient.reload()} />
           {canChart && <StratificationCard patientId={p.id} patientName={p.name} />}
           <MeuSusDigitalCard patientId={p.id} />
+          {session.can('agenda.ler') && <AgendamentosDaPessoa pacienteId={p.id} falecida={!!p.deceased} />}
           <Card>
             <CardHeader title="Contato" />
             <CardBody className="flex flex-col gap-0.5 text-sm text-slate-700">

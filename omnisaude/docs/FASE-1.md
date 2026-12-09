@@ -16,9 +16,9 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Item | Situação | O que já existe | O que falta | Esforço |
 |---|---|---|---|---|
 | Pessoa (cadastro) | parcial | Cadastro completo (NUC-1): documentos, nome social, filiação, raça/cor, CPF e CNS validados e únicos, NIS, CEP que preenche o endereço, OCR de documento, CADSUS, domicílio e família, aviso de duplicidade e unificação de cadastros | Óbito sem rota que grave; situação do cadastro; responsável legal; código do legado; etnia e nacionalidade na tela; mais de um telefone; busca por nascimento, mãe, telefone e código; lista com filtros; busca operável pelo teclado; duplicidade avisada enquanto digita; erro no próprio campo; módulo próprio no menu (a recepção não vê "Pacientes") | M |
-| Gerar Agenda | parcial | Agenda contínua por profissional: grade semanal com turnos, duração do horário e cotas de 1ª consulta e retorno; vagas calculadas na hora (`/agenda`, `apps/api/src/modules/scheduling`) | Vigência (período), editar, desativar e versionar a grade; várias vagas por horário ou ordem de chegada; tipos de vaga; copiar agenda; prévia das vagas; feriados | G |
-| Manutenção da Agenda | parcial | Bloqueio de período com aviso de quantos agendados caem nele | Listar, editar e desfazer bloqueios; feriados e pontos facultativos; ausência e férias do profissional; remanejar e cancelar em lote os agendados afetados, com aviso ao paciente; encaixe e vaga extra | G |
-| Agendamentos | parcial | Marcar, confirmar (recepção, WhatsApp e app), cancelar com oferta à lista de espera, falta, chegada, remarcar; agendamento regulado com cotas e PPI | Trava contra dois agendamentos no mesmo horário; conferência da unidade nas ações; quem confirmou, cancelou e lançou falta; motivo e canal da remarcação; agendar a partir do paciente com "próximo horário livre"; semana e filtros; comprovante; baixa de faltas | G |
+| Gerar Agenda | parcial (**feito** e publicado na entrega 2, 09/12/2026) | Agenda contínua por profissional: grade semanal com turnos, duração do horário e cotas de 1ª consulta e retorno; vagas calculadas na hora (`/agenda`, `apps/api/src/modules/scheduling`) | Vigência (período), editar, desativar e versionar a grade; várias vagas por horário ou ordem de chegada; tipos de vaga; copiar agenda; prévia das vagas; feriados | G |
+| Manutenção da Agenda | parcial (**feito** e publicado na entrega 2, 09/12/2026) | Bloqueio de período com aviso de quantos agendados caem nele | Listar, editar e desfazer bloqueios; feriados e pontos facultativos; ausência e férias do profissional; remanejar e cancelar em lote os agendados afetados, com aviso ao paciente; encaixe e vaga extra | G |
+| Agendamentos | parcial (**feito** e publicado na entrega 2, 09/12/2026) | Marcar, confirmar (recepção, WhatsApp e app), cancelar com oferta à lista de espera, falta, chegada, remarcar; agendamento regulado com cotas e PPI | Trava contra dois agendamentos no mesmo horário; conferência da unidade nas ações; quem confirmou, cancelou e lançou falta; motivo e canal da remarcação; agendar a partir do paciente com "próximo horário livre"; semana e filtros; comprovante; baixa de faltas | G |
 | Gerar Atendimentos | parcial | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
 | Atendimento | parcial | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
 | Encaminhamentos | parcial | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
@@ -38,6 +38,11 @@ Nenhum existe hoje. Os dados dos agendamentos existem; o esforço supõe o motor
 | AG08 Reagendamento de Pacientes | faltando | Motivo, canal e autor da remarcação (hoje não gravados ou gravados errado pelo WhatsApp) | M |
 | AG09 Conferência Agendamentos e Atendimentos | faltando | Vínculo único e indexado entre agendamento e atendimento; regras de divergência | M |
 
+O que os relatórios pediam dos dados da agenda existe desde a entrega 2 ([`AGENDA.md`](AGENDA.md), seção 13): a
+unidade solicitante gravada na marcação (AG02), a data no fuso da instituição (AG03), a linha do dia com as cotas e a
+grade versionada (AG04), o motivo, o canal e o autor da remarcação (AG08) e o vínculo único entre agendamento e
+atendimento (AG09). O motor e os relatórios continuam na entrega 4.
+
 ### Critérios de aceite
 
 | Critério | Situação | O que falta |
@@ -52,9 +57,13 @@ Nenhum existe hoje. Os dados dos agendamentos existem; o esforço supõe o motor
 ### Riscos para o uso real (corrigidos dentro das entregas)
 
 - Marcação dupla: dois agendamentos podem ocupar o mesmo horário ao mesmo tempo (recepção, WhatsApp e regulação).
-- Ações de agendamento não conferem a unidade de quem age.
-- A agenda oferece horário em feriado, e o bloqueio não mexe nos agendados.
-- Duas chegadas simultâneas podem abrir dois atendimentos para o mesmo agendamento.
+  **Resolvido na entrega 2** (a trava da linha do dia, [`AGENDA.md`](AGENDA.md), seção 4).
+- Ações de agendamento não conferem a unidade de quem age. **Resolvido na entrega 2** (toda rota age na unidade da
+  sessão).
+- A agenda oferece horário em feriado, e o bloqueio não mexe nos agendados. **Resolvido na entrega 2** (feriados e
+  bloqueios fecham as vagas; os agendados vão para os afetados).
+- Duas chegadas simultâneas podem abrir dois atendimentos para o mesmo agendamento. **Resolvido na entrega 2** (um
+  atendimento por agendamento, índice único).
 - Os totais de pessoas do BI contam cadastros unificados.
 - A instituição nova nasce sem unidade e sem gestor; o simulador (CADSUS, RNDS) vale para o container inteiro enquanto a
   demonstração estiver ligada. **Resolvido na entrega 0** (seção 3).
@@ -69,7 +78,7 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 |---|---|---|
 | 0. Base para uso real (**feita** em 08/12/2026; falta publicar e criar a UNIRG, seção 3) | Instituição UNIRG criada com a unidade e o primeiro gestor; menu da UNIRG só com os módulos da fase; modo real sem simulador por instituição; atualização de segurança do Next.js | Acesso da UNIRG em produção |
 | 1. Pessoa (**feita** em 08/12/2026, sem os campos que dependem dos prints; falta publicar) | Campos que faltarem (pelos prints), óbito, situação, responsável legal e código do legado; busca global (Ctrl+K); busca de pessoa pelo teclado e por nascimento, mãe, telefone e código; lista com filtros; duplicidade ao digitar; validação no campo. Motor de importação do legado (prévia, aplicação idempotente, de-para e conferência de totais), começando pelas pessoas | Cadastro e busca de pessoas; base de pessoas do legado importada e conferida |
-| 2. Agenda | Gerar Agenda com vigência, versões, vagas por horário, tipos de vaga, cópia, prévia e feriados; Manutenção da Agenda com bloqueios editáveis, ausências, remanejamento e cancelamento em lote, encaixe; Agendamentos com trava de marcação dupla, autoria e canal, motivo da remarcação, agendar a partir do paciente e próximo horário livre, visão semanal e comprovante. Importação das agendas e dos agendamentos | Montar e manter agendas e marcar pacientes |
+| 2. Agenda (**feita** em 09/12/2026; falta publicar; [`AGENDA.md`](AGENDA.md)) | Gerar Agenda com vigência, versões, vagas por horário, tipos de vaga, cópia, prévia e feriados; Manutenção da Agenda com bloqueios editáveis, ausências, remanejamento e cancelamento em lote, encaixe; Agendamentos com trava de marcação dupla, autoria e canal, motivo da remarcação, agendar a partir do paciente e próximo horário livre, visão semanal e comprovante. Importação das agendas e dos agendamentos | Montar e manter agendas e marcar pacientes |
 | 3. Atendimento e encaminhamentos | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
 | 4. Relatórios fixos | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
 | 5. Construtor dinâmico | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
@@ -172,3 +181,54 @@ navegador, o caminho da UNIRG com dados sintéticos: a criação recusa o fuso c
 troca pela tela, o menu mostra só os módulos da Fase 1 que o papel alcança (Início, Recepção, Agenda, Pessoas,
 Regulação, Auditoria e Administração) e as telas de Pessoas, Agenda, Recepção e Administração (com a aba Migração do
 legado) abrem sem erro. A lista de unidades passou a mostrar "Pendente" no lugar do 0000000.
+
+### Entrega 2, Agenda (feita e publicada em 09/12/2026)
+
+Feita em duas etapas (AGENDAS e AGENDAMENTOS) e a importação, sobre o desenho de [`AGENDA.md`](AGENDA.md), com a
+migração `0036_agenda`, publicada sozinha e travada em `migracoes-publicadas.json` (a dos relatórios entra depois,
+como `0037`). Verificada em quatro frentes (desenho, telas, dados e legado) e corrigida no mesmo dia.
+
+**O que já pode ser usado:**
+
+- **Gerar agenda** (`/agenda/gerar`): agenda por profissional e especialidade (CBO); grade com vigência e versões
+  (mudar a grade é criar versão de hoje em diante); turnos de hora marcada, com várias vagas por horário, ou de fichas
+  (ordem de chegada); tipos de vaga com cota; reservas por unidade solicitante; cópia; prévia das vagas com os
+  feriados; encerrar e reabrir. Tipos de vaga e unidades solicitantes (as externas com CNES provisório).
+- **Manutenção da agenda** (`/agenda/manutencao`): bloqueios e ausências que se alteram e se desfazem, com histórico;
+  feriados (os nacionais calculados; os estaduais, os municipais e os pontos facultativos cadastrados); os agendados
+  afetados, com remanejamento e cancelamento em lote e o aviso pronto (telefones, texto e WhatsApp); encaixe.
+- **Agendamentos** (`/agenda`): dia, semana e lista; marcar com a trava contra a marcação dupla, o "próximo horário
+  livre" e a pessoa vinda da ficha ou da recepção; confirmar, cancelar (com a oferta à lista de espera), falta e
+  baixa de faltas, desfazer a falta, chegada e remarcar com motivo e canal; o histórico de cada agendamento (quem,
+  papel, unidade, canal e motivo: a base do AG08); comprovante impresso ou em PDF; lista de espera e absenteísmo.
+- **Recepção**: a aba "Agendados hoje" e o acolhimento, que é a chegada do agendamento de hoje (na dúvida, a recepção
+  escolhe o agendamento ou acolhe sem ele).
+- **Migração do legado**: agendas, cotas do dia e agendamentos, com prévia, aplicação idempotente e retomável e a
+  conferência com as tabelas do AG04 e do AG07 ([`MIGRACAO.md`](MIGRACAO.md)).
+
+**Correções da verificação (09/12/2026):** a marcação e o encaixe passam a conferir a agenda e a grade relidas depois
+da trava (uma versão nova ou um bloqueio gravado no meio passava); o acolhimento da recepção é a chegada do agendamento
+de hoje (antes abria outro atendimento, e a baixa lançava a falta de quem foi atendido); a regulação não desmarca mais
+o dia que passou; a falta do encaixe num turno de fichas só depois do fim do turno; a reimportação não passa por cima
+do que o OmniSaúde mudou; a remarcação importada aparece no histórico (AG08); o resumo de "Agendados hoje" conta o dia
+todo; e menores de texto, foco e histórico. O que ficou está em [`PENDENCIAS.md`](PENDENCIAS.md) (Entrega 2, Agenda).
+
+**Verificação das correções (09/12/2026, das 17h30 às 17h50 de Brasília, cluster de testes UTF8):** tipos dos pacotes,
+da API e da web sem erro; formatação conferida nos arquivos de código novos e alterados (o prettier ainda aponta as
+rotas da Cloudflare e o `wrangler.jsonc`, que já falhavam antes da entrega); suítes completas: bibliotecas 62 arquivos
+e 549 testes, web 49 arquivos e 670 testes, API 110 arquivos e 880 testes, todos passando (a da API duas vezes, a
+segunda depois da última mudança da `0036`). Cada grave da verificação tem um teste regular que falha no código de
+antes e passa no de agora.
+
+**Publicação (09/12/2026):** conferida de novo antes de publicar, das 17h56 às 18h06 de Brasília: tipos sem erro;
+2.099 testes em 221 arquivos (bibliotecas 549, web 670, API 880), todos passando; exportação estática gerada; teste de
+fumaça com a API compilada, a partida da instituição de demonstração do zero e a exportação estática servida como no
+Worker: 27 telas de 13 papéis, entre elas Agendamentos, Gerar agenda e Manutenção da agenda. A `0036` entrou em
+`migracoes-publicadas.json`.
+
+**O que falta para o uso real da agenda:**
+
+- Os prints das três telas do legado (campos e filtros exatos) e as respostas das perguntas de
+  [`AGENDA.md`](AGENDA.md) (seção 15) e de [`PENDENCIAS.md`](PENDENCIAS.md).
+- Cadastrar os feriados estaduais (Tocantins), municipais (Gurupi) e os pontos facultativos que a UNIRG segue antes da
+  primeira marcação; e, antes de importar as agendas, os profissionais (com o CPF) e as unidades.

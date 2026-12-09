@@ -53,6 +53,14 @@ describe.runIf(enabled)('Assistente do cidadão no WhatsApp (CID-2)', () => {
   const enviadas = () => mocks.state.whatsapp.filter((m) => m.to === FONE);
   const ultima = () => enviadas().at(-1)!;
   const textoDe = (m: { payload: Record<string, unknown> }) => ((m.payload.text as { body?: string })?.body ?? (m.payload.interactive as { body?: { text?: string } })?.body?.text ?? '') as string;
+  /** Os agendamentos da pessoa na UBS Centro (a unidade da recepção), os próximos antes. */
+  const agendamentosDaPessoa = async () => {
+    const r = (await t.http().get(`/api/agenda/pacientes/${pacienteId}/agendamentos`).set(auth(recepcao)).expect(200)).body as {
+      proximos: { id: string; situacao: string; observacao: string | null; canal: string; agenda: { id: string }; inicio: string }[];
+      anteriores: { id: string; situacao: string; observacao: string | null; canal: string; agenda: { id: string }; inicio: string }[];
+    };
+    return [...r.proximos, ...r.anteriores];
+  };
   const botoesDe = (m: { payload: Record<string, unknown> }) =>
     ((m.payload.interactive as { action?: { buttons?: { reply: { id: string; title: string } }[] } })?.action?.buttons ?? []).map((b) => b.reply) as { id: string; title: string }[];
 
@@ -113,16 +121,24 @@ describe.runIf(enabled)('Assistente do cidadão no WhatsApp (CID-2)', () => {
     expect(botoes[0]!.id).toMatch(/^ASSIST:SLOT:[0-9a-f-]{36}_\d+$/);
     await botao(FONE, botoes[0]!.id, botoes[0]!.title);
     expect(textoDe(ultima())).toContain('Pronto! Consulta marcada');
-    const appts = (await t.http().get(`/api/scheduling/appointments?patientId=${pacienteId}`).set(auth(recepcao)).expect(200)).body as { id: string; status: string; notes: string | null }[];
+    const appts = await agendamentosDaPessoa();
     expect(appts).toHaveLength(1);
-    expect(appts[0]!.notes).toContain('assistente do WhatsApp');
+    expect(appts[0]!.observacao).toContain('assistente do WhatsApp');
+    // O cidadão marcou pelo WhatsApp: canal WHATSAPP, sem autor da equipe, a solicitante é a unidade da agenda.
+    const marcado = (await t.http().get(`/api/agenda/agendamentos/${appts[0]!.id}`).set(auth(recepcao)).expect(200)).body;
+    expect(marcado).toMatchObject({ canal: 'WHATSAPP', marcadoPor: null, solicitante: { nome: 'UBS Centro' } });
+    expect(marcado.eventos[0]).toMatchObject({ tipo: 'MARCADO', canal: 'WHATSAPP', usuario: null, papel: null, unidade: null });
     // Botão repetido: a oferta já foi consumida.
     await botao(FONE, botoes[0]!.id, botoes[0]!.title);
     expect(textoDe(ultima())).toContain('já venceu');
     await enviar(FONE, 'confirmo');
     expect(textoDe(ultima())).toContain('Presença confirmada');
     // Nova oferta não traz o mesmo dia na mesma agenda (a agenda aceita um horário por pessoa por dia).
-    const marcada = (await t.http().get(`/api/scheduling/appointments?patientId=${pacienteId}`).set(auth(recepcao)).expect(200)).body[0] as { scheduleId: string; startsAt: string };
+    const [proximo] = await agendamentosDaPessoa();
+    const confirmado = (await t.http().get(`/api/agenda/agendamentos/${proximo!.id}`).set(auth(recepcao)).expect(200)).body;
+    expect(confirmado).toMatchObject({ situacao: 'CONFIRMADO', canalConfirmacao: 'WHATSAPP' });
+    expect(confirmado.eventos.at(-1)).toMatchObject({ tipo: 'CONFIRMADO', canal: 'WHATSAPP', usuario: null });
+    const marcada = { scheduleId: proximo!.agenda.id, startsAt: proximo!.inicio };
     const dia = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d);
     await enviar(FONE, 'quero marcar outra consulta');
     for (const b of botoesDe(ultima())) {
@@ -142,9 +158,11 @@ describe.runIf(enabled)('Assistente do cidadão no WhatsApp (CID-2)', () => {
     const sim = botoesDe(pergunta).find((b) => b.title.startsWith('Sim'))!;
     await botao(FONE, sim.id, sim.title);
     expect(textoDe(ultima())).toContain('cancelada');
-    const appts = (await t.http().get(`/api/scheduling/appointments?patientId=${pacienteId}`).set(auth(recepcao)).expect(200)).body as { status: string; cancelReason: string | null }[];
-    expect(appts[0]).toMatchObject({ status: 'CANCELADO' });
-    expect(appts[0]!.cancelReason).toContain('assistente do WhatsApp');
+    const [appt] = await agendamentosDaPessoa();
+    const cancelado = (await t.http().get(`/api/agenda/agendamentos/${appt!.id}`).set(auth(recepcao)).expect(200)).body;
+    expect(cancelado).toMatchObject({ situacao: 'CANCELADO', canalCancelamento: 'WHATSAPP', canceladoPor: null });
+    expect(cancelado.motivoCancelamento).toContain('assistente do WhatsApp');
+    expect(cancelado.eventos.at(-1)).toMatchObject({ tipo: 'CANCELADO', canal: 'WHATSAPP', usuario: null, motivo: expect.stringContaining('assistente do WhatsApp') });
     await enviar(FONE, 'saiu meu exame?');
     expect(textoDe(ultima())).toContain('Não há exames');
     await enviar(FONE, 'vacina');

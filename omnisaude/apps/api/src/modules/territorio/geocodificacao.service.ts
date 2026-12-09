@@ -90,7 +90,9 @@ export class GeocodificacaoService {
       ctx.db.locality.findMany({ where: { status: 'ATIVA', centerLat: { not: null } }, select: { name: true, centerLat: true, centerLng: true } }),
     ]);
     // Municípios do território (unidades e base de endereços): imóvel de outro município não ganha posição daqui.
-    const municipios = new Set([...(await ctx.db.unit.findMany({ select: { ibgeCode: true } })).map((u) => u.ibgeCode), ...base.map((p) => p.ibgeCode)].map((c) => (c ?? '').slice(0, 6)).filter(Boolean));
+    const municipios = new Set(
+      [...(await ctx.db.unit.findMany({ where: { external: false }, select: { ibgeCode: true } })).map((u) => u.ibgeCode), ...base.map((p) => p.ibgeCode)].map((c) => (c ?? '').slice(0, 6)).filter(Boolean),
+    );
     const centroBloco = new Map(blocos.map((b) => [b.id, b]));
     // Imóveis criados pelo ACE em campo (lidos uma vez: a sincronização não tem índice pelo imóvel).
     const doAce = await this.localizador.criadosPeloAce(ctx.db, explicito ? input.ids : undefined);

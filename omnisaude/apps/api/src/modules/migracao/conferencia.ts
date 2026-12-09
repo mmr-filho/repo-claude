@@ -195,29 +195,41 @@ export const linhaCsv = (valores: (string | number | null | undefined)[]) => val
 
 export function conferenciaCsv(c: ConferenciaMigracao, cabecalho: { arquivo: string; sha256: string; aplicadaEm: string | null }): string {
   const t = c.totais;
+  // As entidades da agenda dizem o que a origem e o destino contam (os agendamentos do arquivo, os do OmniSaúde); sem
+  // os rótulos, são as pessoas.
+  const pessoas = !c.rotulos;
   const linhas = [
     linhaCsv(['Conferência de totais: origem (arquivo do legado) × destino (OmniSaúde)']),
     linhaCsv(['Arquivo', cabecalho.arquivo]),
     linhaCsv(['SHA-256', cabecalho.sha256]),
     linhaCsv(['Aplicada em', cabecalho.aplicadaEm ?? '']),
     linhaCsv(['Gerada em', c.geradaEm]),
-    linhaCsv(['Idade calculada em', c.referencia.split('-').reverse().join('/')]),
+    ...(pessoas ? [linhaCsv(['Idade calculada em', c.referencia.split('-').reverse().join('/')])] : []),
     '',
     linhaCsv(['Total', 'Quantidade']),
-    linhaCsv(['Linhas no arquivo (origem)', t.origem]),
+    linhaCsv([pessoas ? 'Linhas no arquivo (origem)' : `${c.rotulos!.origem} (origem)`, t.origem]),
     linhaCsv(['Recusadas', t.recusados]),
     linhaCsv(['Duplicadas', t.duplicados]),
     linhaCsv(['Aceitas', t.aceitos]),
-    linhaCsv(['Unificadas depois (o mesmo cadastro para duas linhas)', t.unificados]),
-    linhaCsv(['Aceitas sem cadastro no OmniSaúde', t.semDestino]),
-    linhaCsv(['Pessoas no OmniSaúde ligadas ao arquivo (destino, sem unificados)', t.destino]),
+    linhaCsv([pessoas ? 'Unificadas depois (o mesmo cadastro para duas linhas)' : 'Repetidas (o mesmo registro para duas linhas)', t.unificados]),
+    linhaCsv([pessoas ? 'Aceitas sem cadastro no OmniSaúde' : 'Aceitas sem registro no OmniSaúde', t.semDestino]),
+    linhaCsv([pessoas ? 'Pessoas no OmniSaúde ligadas ao arquivo (destino, sem unificados)' : `${c.rotulos!.destino} (destino)`, t.destino]),
     linhaCsv(['Diferença (origem − destino)', t.diferenca]),
     linhaCsv(['Diferença sem explicação', t.naoExplicada]),
     linhaCsv(['Confere', t.confere ? 'Sim' : 'Não']),
-    linhaCsv(['Todas as pessoas no OmniSaúde (sem unificados)', t.pessoasNaBase]),
+    ...(t.pessoasNaBase !== undefined ? [linhaCsv(['Todas as pessoas no OmniSaúde (sem unificados)', t.pessoasNaBase])] : []),
     '',
-    linhaCsv(['Quebra', 'Categoria', 'Origem', 'Recusadas', 'Duplicadas', 'Unificadas', 'Em outra categoria no OmniSaúde (saldo)', 'Destino', 'Diferença', 'Sem explicação']),
+    linhaCsv(['Quebra', 'Categoria', 'Origem', 'Recusadas', 'Duplicadas', pessoas ? 'Unificadas' : 'Repetidas', 'Em outra categoria no OmniSaúde (saldo)', 'Destino', 'Diferença', 'Sem explicação']),
     ...c.quebras.flatMap((q) => q.linhas.map((l) => linhaCsv([q.rotulo, l.rotulo, l.origem, l.recusados, l.duplicados, l.unificados, l.saldoOutraCategoria, l.destino, l.diferenca, l.naoExplicada]))),
+    // As tabelas para comparar com os relatórios do legado (os agendamentos por mês e situação, as cotas do AG04).
+    ...(c.tabelas ?? []).flatMap((tab) => [
+      '',
+      linhaCsv([tab.titulo]),
+      linhaCsv([tab.descricao]),
+      linhaCsv([tab.rotuloLinha, ...tab.colunas.map((col) => col.rotulo)]),
+      ...tab.linhas.map((l) => linhaCsv([l.rotulo, ...l.valores.map((v) => v ?? '')])),
+      linhaCsv(['Total', ...tab.total.map((v) => v ?? '')]),
+    ]),
   ];
-  return `﻿${linhas.join('\r\n')}\r\n`;
+  return `\ufeff${linhas.join('\r\n')}\r\n`;
 }

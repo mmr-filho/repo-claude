@@ -1,18 +1,26 @@
 import {
   CRITERIOS_IDENTIDADE,
+  ENTIDADES_MIGRACAO,
+  EXTRAS_MIGRACAO,
   LIMITE_ARQUIVO_MIGRACAO_BYTES,
   MOTIVOS_AVISO,
   MOTIVOS_RECUSA,
   ROTULO_CODIFICACAO_MIGRACAO,
   ROTULO_SEPARADOR,
+  SISTEMA_LEGADO,
+  type CampoDePara,
   type CodificacaoMigracao,
   type ContagensMigracao,
+  type DeParaValores,
   type DetalheMigracao,
   type EntidadeMigracao,
+  type EntidadeMigracaoInfo,
   type EstruturaArquivo,
+  type ExtraMigracao,
   type LinhaConferencia,
   type MapeamentoColunas,
   type ResumoMigracao,
+  type TabelaConferencia,
 } from '@omnisaude/shared';
 
 /*
@@ -70,8 +78,9 @@ export const interrompida = (r: Pick<ResumoMigracao, 'status' | 'processamento'>
 export const encerrada = (r: Pick<ResumoMigracao, 'status'> & { aplicacaoIniciadaEm?: string | null }) => r.status === 'DESCARTADA' && !!r.aplicacaoIniciadaEm;
 
 /** O que a aplicação já gravou, em uma frase ("3 novos, 1 alterado e 2 vinculados"). */
-export function gravadoAteAgora(r: Pick<ContagensMigracao, 'novos' | 'alterados' | 'vinculados'> | null): string {
-  if (!r || !(r.novos + r.alterados + r.vinculados)) return 'nenhum cadastro novo, alterado ou vinculado até aqui';
+export function gravadoAteAgora(r: Pick<ContagensMigracao, 'novos' | 'alterados' | 'vinculados'> | null, entidade: EntidadeMigracao = 'PESSOAS'): string {
+  // Nas pessoas, cada linha é um cadastro; nas outras entidades, o registro delas (a agenda, o dia, o agendamento).
+  if (!r || !(r.novos + r.alterados + r.vinculados)) return entidade === 'PESSOAS' ? 'nenhum cadastro novo, alterado ou vinculado até aqui' : 'nada novo, alterado ou vinculado até aqui';
   const partes = [`${n(r.novos)} ${r.novos === 1 ? 'novo' : 'novos'}`, `${n(r.alterados)} ${r.alterados === 1 ? 'alterado' : 'alterados'}`, `${n(r.vinculados)} ${r.vinculados === 1 ? 'vinculado' : 'vinculados'}`];
   return `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
 }
@@ -153,8 +162,34 @@ export function descricaoDoArquivo(e: EstruturaArquivo): string {
 
 const n = (v: number) => v.toLocaleString('pt-BR');
 
-/** Os números da prévia (ou do resultado), na ordem da tela. */
-export function numerosDaPrevia(c: ContagensMigracao): { chave: string; rotulo: string; valor: number; dica?: string; tom: 'default' | 'good' | 'warn' | 'bad' }[] {
+type NumeroDaPrevia = { chave: string; rotulo: string; valor: number; dica?: string; tom: 'default' | 'good' | 'warn' | 'bad' };
+
+/** Números próprios que pedem atenção (ficam em destaque quando aparecem). */
+const EXTRAS_DE_ATENCAO: ReadonlySet<ExtraMigracao> = new Set(['conflitos', 'afetados', 'remarcacoesSemOrigem', 'encerradas']);
+
+/**
+ * Os números da prévia (ou do resultado), na ordem da tela. As entidades da agenda não têm as possíveis duplicidades
+ * (são da unificação de pessoas) e trazem os números próprios delas (EXTRAS_MIGRACAO: do passado, de hoje em diante,
+ * os conflitos...), só os que aparecem; nas agendas, os números contam as agendas (cada uma reúne as linhas dos turnos).
+ */
+export function numerosDaPrevia(c: ContagensMigracao, entidade: EntidadeMigracao = 'PESSOAS'): NumeroDaPrevia[] {
+  if (entidade !== 'PESSOAS') {
+    const duplicados = c.duplicadosNoArquivo + c.duplicadosNaBase;
+    const extras = (Object.keys(EXTRAS_MIGRACAO) as ExtraMigracao[])
+      .filter((k) => (c.extras?.[k] ?? 0) > 0)
+      .map((k): NumeroDaPrevia => ({ chave: k, rotulo: EXTRAS_MIGRACAO[k].rotulo, valor: c.extras![k]!, dica: EXTRAS_MIGRACAO[k].dica, tom: EXTRAS_DE_ATENCAO.has(k) ? 'warn' : 'default' }));
+    return [
+      { chave: 'linhas', rotulo: 'Linhas do arquivo', valor: c.linhas, ...(entidade === 'AGENDAS' ? { dica: 'Uma por turno; os outros números contam as agendas' } : {}), tom: 'default' },
+      { chave: 'novos', rotulo: 'Novos', valor: c.novos, dica: 'Entram agora no OmniSaúde', tom: 'good' },
+      { chave: 'alterados', rotulo: 'Alterados', valor: c.alterados, dica: 'Mudaram no legado desde a última importação', tom: 'default' },
+      { chave: 'iguais', rotulo: 'Iguais', valor: c.iguais, dica: 'Sem mudança desde a última importação', tom: 'default' },
+      { chave: 'vinculados', rotulo: 'Já existiam', valor: c.vinculados, dica: 'Achados no OmniSaúde pelo código: vinculados, sem duplicar', tom: 'default' },
+      { chave: 'recusados', rotulo: 'Recusados', valor: c.recusados, dica: 'Não entram: corrija no arquivo', tom: c.recusados ? 'bad' : 'default' },
+      { chave: 'duplicados', rotulo: 'Duplicados', valor: duplicados, dica: 'Código repetido no arquivo: vale a primeira linha', tom: duplicados ? 'warn' : 'default' },
+      { chave: 'avisos', rotulo: 'Entram com aviso', valor: c.comAviso, dica: 'Entram com uma ressalva: veja os motivos', tom: c.comAviso ? 'warn' : 'default' },
+      ...extras,
+    ];
+  }
   return [
     { chave: 'linhas', rotulo: 'Linhas do arquivo', valor: c.linhas, tom: 'default' },
     { chave: 'novos', rotulo: 'Novos', valor: c.novos, dica: 'Cadastros que serão criados', tom: 'good' },
@@ -230,4 +265,61 @@ export function errosDaApiNoMapeamento(details: unknown): Record<string, string>
   const r: Record<string, string> = {};
   for (const d of details as { path?: string; message?: string }[]) if (d.path?.startsWith('mapeamento.') && d.message) r[d.path.slice('mapeamento.'.length)] = d.message;
   return r;
+}
+
+/**
+ * O aviso antes do envio quando a entidade de que esta depende ainda não foi aplicada no sistema escolhido (a API
+ * recusa o arquivo, 422 DEPENDENCIA_PENDENTE): a ordem é pessoas, agendas (e as cotas do dia) e agendamentos.
+ */
+export function dependenciaPendente(info: Pick<EntidadeMigracaoInfo, 'rotulo' | 'depende' | 'dependenciaAplicadaEm'> | null, sistema: string): string | null {
+  if (!info?.depende || !info.dependenciaAplicadaEm || info.dependenciaAplicadaEm.includes(sistema)) return null;
+  const dep = ENTIDADES_MIGRACAO[info.depende].rotulo.toLowerCase();
+  const rotuloSistema = SISTEMA_LEGADO[sistema as keyof typeof SISTEMA_LEGADO] ?? sistema;
+  return `Ainda não há importação de ${dep} aplicada do ${rotuloSistema}. Aplique a de ${dep} antes: ${info.rotulo.toLowerCase()} acham os códigos do sistema anterior nela, e o arquivo é recusado até lá.`;
+}
+
+/** O código escolhido para um valor do de-para: o mudado agora na tela ou, sem mudança, o da prévia. */
+export function codigoDoDePara(escolha: DeParaValores, campo: string, v: { chave: string; codigo: string | null }): string | null {
+  const m = escolha[campo];
+  return m && Object.hasOwn(m, v.chave) ? (m[v.chave] ?? null) : v.codigo;
+}
+
+/** Quantos valores do de-para ficam sem correspondência (as linhas com eles são recusadas). */
+export function valoresSemCorrespondencia(campos: readonly CampoDePara[], escolha: DeParaValores): number {
+  return campos.reduce((t, c) => t + c.valores.filter((v) => codigoDoDePara(escolha, c.campo, v) === null).length, 0);
+}
+
+/** Número digitado do relatório do legado ("1.234" ou "1234"; vazio ou inválido: null). */
+export function numeroDoLegado(texto: string): number | null {
+  const t = texto.replace(/[.\s]/g, '').trim();
+  return /^\d{1,9}$/.test(t) ? Number(t) : null;
+}
+
+/**
+ * A comparação de uma coluna de uma tabela da conferência com os números do relatório do legado digitados: por linha
+ * (o mês) e no total, a diferença OmniSaúde − legado (null: o número do legado não foi digitado). O total do legado é
+ * a soma dos meses digitados (todos digitados; senão, fica sem comparação).
+ */
+export function comparacaoComLegado(
+  tabela: Pick<TabelaConferencia, 'colunas' | 'linhas' | 'total'>,
+  coluna: string,
+  digitados: Record<string, string>,
+): { linhas: { chave: string; rotulo: string; omni: number | null; legado: number | null; diferenca: number | null }[]; total: { omni: number | null; legado: number | null; diferenca: number | null } } {
+  const i = tabela.colunas.findIndex((c) => c.chave === coluna);
+  const linhas = tabela.linhas.map((l) => {
+    const omni = i < 0 ? null : (l.valores[i] ?? null);
+    const legado = numeroDoLegado(digitados[l.chave] ?? '');
+    return { chave: l.chave, rotulo: l.rotulo, omni, legado, diferenca: omni !== null && legado !== null ? omni - legado : null };
+  });
+  const omni = i < 0 ? null : (tabela.total[i] ?? null);
+  const todos = linhas.length > 0 && linhas.every((l) => l.legado !== null);
+  const legado = todos ? linhas.reduce((t, l) => t + l.legado!, 0) : null;
+  return { linhas, total: { omni, legado, diferenca: omni !== null && legado !== null ? omni - legado : null } };
+}
+
+/** A diferença com o legado, em português. */
+export function textoDaDiferenca(d: number | null): string {
+  if (d === null) return '—';
+  if (!d) return 'Confere';
+  return d > 0 ? `${n(d)} a mais no OmniSaúde` : `${n(-d)} a menos no OmniSaúde`;
 }
