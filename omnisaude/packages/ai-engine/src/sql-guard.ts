@@ -20,6 +20,13 @@ export interface SqlGuardPolicy {
   defaultSchema?: string;
   /** Tamanho máximo do texto SQL. Padrão: 20.000 caracteres. */
   maxLength?: number;
+  /** Nós da árvore que o validador percorre antes de desistir. Padrão: 5.000 (o SQL do compilador dos relatórios usa mais). */
+  maxNodes?: number;
+  /**
+   * Aceita parâmetros posicionais ($1, $2...). Padrão: não (o SQL da IA no BI nunca traz parâmetro). Só o compilador
+   * dos relatórios liga: o SQL dele é texto fixo e os valores da especificação vão sempre como parâmetros.
+   */
+  allowParams?: boolean;
 }
 
 export interface PageRequest {
@@ -43,58 +50,211 @@ export type SqlGuardResult =
 
 export const DEFAULT_ALLOWED_FUNCTIONS: readonly string[] = [
   // Agregações
-  'count', 'sum', 'avg', 'min', 'max', 'string_agg', 'array_agg', 'bool_and', 'bool_or', 'every',
-  'stddev', 'stddev_pop', 'stddev_samp', 'variance', 'var_pop', 'var_samp',
-  'percentile_cont', 'percentile_disc', 'mode', 'json_agg', 'jsonb_agg',
+  'count',
+  'sum',
+  'avg',
+  'min',
+  'max',
+  'string_agg',
+  'array_agg',
+  'bool_and',
+  'bool_or',
+  'every',
+  'stddev',
+  'stddev_pop',
+  'stddev_samp',
+  'variance',
+  'var_pop',
+  'var_samp',
+  'percentile_cont',
+  'percentile_disc',
+  'mode',
+  'json_agg',
+  'jsonb_agg',
   // Janela
-  'row_number', 'rank', 'dense_rank', 'percent_rank', 'cume_dist', 'ntile', 'lag', 'lead',
-  'first_value', 'last_value', 'nth_value',
+  'row_number',
+  'rank',
+  'dense_rank',
+  'percent_rank',
+  'cume_dist',
+  'ntile',
+  'lag',
+  'lead',
+  'first_value',
+  'last_value',
+  'nth_value',
   // Datas
-  'date_trunc', 'date_part', 'extract', 'age', 'now', 'make_date', 'make_interval', 'make_timestamp',
-  'to_date', 'to_timestamp', 'to_char', 'justify_days', 'justify_interval', 'date_bin', 'timezone',
-  'generate_series', 'isfinite',
+  'date_trunc',
+  'date_part',
+  'extract',
+  'age',
+  'now',
+  'make_date',
+  'make_interval',
+  'make_timestamp',
+  'to_date',
+  'to_timestamp',
+  'to_char',
+  'justify_days',
+  'justify_interval',
+  'date_bin',
+  'timezone',
+  'generate_series',
+  'isfinite',
   // Números
-  'round', 'trunc', 'abs', 'ceil', 'ceiling', 'floor', 'power', 'sqrt', 'mod', 'div', 'sign', 'width_bucket',
+  'round',
+  'trunc',
+  'abs',
+  'ceil',
+  'ceiling',
+  'floor',
+  'power',
+  'sqrt',
+  'mod',
+  'div',
+  'sign',
+  'width_bucket',
   'to_number',
   // Texto
-  'lower', 'upper', 'initcap', 'btrim', 'ltrim', 'rtrim', 'concat', 'concat_ws', 'length', 'char_length',
-  'substring', 'substr', 'replace', 'left', 'right', 'lpad', 'rpad', 'position', 'strpos', 'split_part',
-  'starts_with', 'format', 'regexp_replace', 'similar_to_escape', 'unaccent', 'overlaps',
+  'lower',
+  'upper',
+  'initcap',
+  'btrim',
+  'ltrim',
+  'rtrim',
+  'concat',
+  'concat_ws',
+  'length',
+  'char_length',
+  'substring',
+  'substr',
+  'replace',
+  'left',
+  'right',
+  'lpad',
+  'rpad',
+  'position',
+  'strpos',
+  'split_part',
+  'starts_with',
+  'format',
+  'regexp_replace',
+  'similar_to_escape',
+  'unaccent',
+  'overlaps',
 ];
 
 const ALLOWED_NODES = new Set([
-  'SelectStmt', 'ResTarget', 'ColumnRef', 'String', 'A_Star', 'A_Const', 'Integer', 'Float', 'Boolean',
-  'FuncCall', 'A_Expr', 'BoolExpr', 'NullTest', 'BooleanTest', 'SubLink', 'CaseExpr', 'CaseWhen',
-  'CoalesceExpr', 'MinMaxExpr', 'TypeCast', 'TypeName', 'RangeVar', 'RangeSubselect', 'RangeFunction',
-  'JoinExpr', 'Alias', 'SortBy', 'WindowDef', 'A_ArrayExpr', 'A_Indirection', 'A_Indices', 'RowExpr',
-  'SQLValueFunction', 'GroupingSet', 'GroupingFunc', 'List', 'CollateClause', 'NamedArgExpr',
+  'SelectStmt',
+  'ResTarget',
+  'ColumnRef',
+  'String',
+  'A_Star',
+  'A_Const',
+  'Integer',
+  'Float',
+  'Boolean',
+  'FuncCall',
+  'A_Expr',
+  'BoolExpr',
+  'NullTest',
+  'BooleanTest',
+  'SubLink',
+  'CaseExpr',
+  'CaseWhen',
+  'CoalesceExpr',
+  'MinMaxExpr',
+  'TypeCast',
+  'TypeName',
+  'RangeVar',
+  'RangeSubselect',
+  'RangeFunction',
+  'JoinExpr',
+  'Alias',
+  'SortBy',
+  'WindowDef',
+  'A_ArrayExpr',
+  'A_Indirection',
+  'A_Indices',
+  'RowExpr',
+  'SQLValueFunction',
+  'GroupingSet',
+  'GroupingFunc',
+  'List',
+  'CollateClause',
+  'NamedArgExpr',
   'CommonTableExpr',
 ]);
 
-const ALLOWED_OPERATORS = new Set([
-  '=', '<>', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%', '^', '||',
-  '~~', '~~*', '!~~', '!~~*', '~', '~*', '!~', '!~*',
-]);
+const ALLOWED_OPERATORS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%', '^', '||', '~~', '~~*', '!~~', '!~~*', '~', '~*', '!~', '!~*']);
 
 const ALLOWED_TYPES = new Set([
-  'int2', 'int4', 'int8', 'smallint', 'integer', 'int', 'bigint', 'numeric', 'decimal', 'float4', 'float8',
-  'real', 'double precision', 'text', 'varchar', 'bpchar', 'char', 'date', 'timestamp', 'timestamptz',
-  'time', 'timetz', 'interval', 'bool', 'boolean', 'uuid',
+  'int2',
+  'int4',
+  'int8',
+  'smallint',
+  'integer',
+  'int',
+  'bigint',
+  'numeric',
+  'decimal',
+  'float4',
+  'float8',
+  'real',
+  'double precision',
+  'text',
+  'varchar',
+  'bpchar',
+  'char',
+  'date',
+  'timestamp',
+  'timestamptz',
+  'time',
+  'timetz',
+  'interval',
+  'bool',
+  'boolean',
+  'uuid',
 ]);
 
 const ALLOWED_SQL_VALUE_FUNCTIONS = new Set([
-  'SVFOP_CURRENT_DATE', 'SVFOP_CURRENT_TIME', 'SVFOP_CURRENT_TIME_N', 'SVFOP_CURRENT_TIMESTAMP',
-  'SVFOP_CURRENT_TIMESTAMP_N', 'SVFOP_LOCALTIME', 'SVFOP_LOCALTIME_N', 'SVFOP_LOCALTIMESTAMP',
+  'SVFOP_CURRENT_DATE',
+  'SVFOP_CURRENT_TIME',
+  'SVFOP_CURRENT_TIME_N',
+  'SVFOP_CURRENT_TIMESTAMP',
+  'SVFOP_CURRENT_TIMESTAMP_N',
+  'SVFOP_LOCALTIME',
+  'SVFOP_LOCALTIME_N',
+  'SVFOP_LOCALTIMESTAMP',
   'SVFOP_LOCALTIMESTAMP_N',
 ]);
 
 const STATEMENT_NAMES: Record<string, string> = {
-  InsertStmt: 'INSERT', UpdateStmt: 'UPDATE', DeleteStmt: 'DELETE', MergeStmt: 'MERGE', DropStmt: 'DROP',
-  AlterTableStmt: 'ALTER', GrantStmt: 'GRANT/REVOKE', GrantRoleStmt: 'GRANT/REVOKE', TruncateStmt: 'TRUNCATE',
-  CopyStmt: 'COPY', VariableSetStmt: 'SET', CreateStmt: 'CREATE', CreateTableAsStmt: 'CREATE TABLE AS',
-  ExplainStmt: 'EXPLAIN', DoStmt: 'DO', CallStmt: 'CALL', TransactionStmt: 'controle de transação',
-  LockStmt: 'LOCK', VacuumStmt: 'VACUUM', CreateFunctionStmt: 'CREATE FUNCTION', CreateRoleStmt: 'CREATE ROLE',
-  AlterRoleStmt: 'ALTER ROLE', ViewStmt: 'CREATE VIEW', IndexStmt: 'CREATE INDEX', RenameStmt: 'ALTER/RENAME',
+  InsertStmt: 'INSERT',
+  UpdateStmt: 'UPDATE',
+  DeleteStmt: 'DELETE',
+  MergeStmt: 'MERGE',
+  DropStmt: 'DROP',
+  AlterTableStmt: 'ALTER',
+  GrantStmt: 'GRANT/REVOKE',
+  GrantRoleStmt: 'GRANT/REVOKE',
+  TruncateStmt: 'TRUNCATE',
+  CopyStmt: 'COPY',
+  VariableSetStmt: 'SET',
+  CreateStmt: 'CREATE',
+  CreateTableAsStmt: 'CREATE TABLE AS',
+  ExplainStmt: 'EXPLAIN',
+  DoStmt: 'DO',
+  CallStmt: 'CALL',
+  TransactionStmt: 'controle de transação',
+  LockStmt: 'LOCK',
+  VacuumStmt: 'VACUUM',
+  CreateFunctionStmt: 'CREATE FUNCTION',
+  CreateRoleStmt: 'CREATE ROLE',
+  AlterRoleStmt: 'ALTER ROLE',
+  ViewStmt: 'CREATE VIEW',
+  IndexStmt: 'CREATE INDEX',
+  RenameStmt: 'ALTER/RENAME',
 };
 
 const MAX_NODES = 5000;
@@ -114,14 +274,18 @@ class Checker {
   readonly errors = new Set<string>();
   readonly relations = new Set<string>();
   private nodes = 0;
+  private readonly maxNodes: number;
   private readonly allowedRelations: Set<string>;
   private readonly allowedFunctions: Set<string>;
   private readonly defaultSchema: string;
+  private readonly allowParams: boolean;
 
   constructor(policy: SqlGuardPolicy) {
     this.allowedRelations = new Set(policy.allowedRelations);
     this.allowedFunctions = new Set(policy.allowedFunctions ?? DEFAULT_ALLOWED_FUNCTIONS);
     this.defaultSchema = policy.defaultSchema ?? 'bi';
+    this.allowParams = policy.allowParams === true;
+    this.maxNodes = policy.maxNodes ?? MAX_NODES;
   }
 
   private fail(message: string) {
@@ -135,7 +299,7 @@ class Checker {
       return;
     }
     if (value === null || typeof value !== 'object') return;
-    if (++this.nodes > MAX_NODES) {
+    if (++this.nodes > this.maxNodes) {
       this.fail('Consulta complexa demais para ser analisada.');
       return;
     }
@@ -146,6 +310,8 @@ class Checker {
   }
 
   private visitNode(type: string, node: PgNode, scope: readonly string[]) {
+    // O parâmetro só leva o número e a posição: nada a percorrer.
+    if (type === 'ParamRef' && this.allowParams) return;
     if (!ALLOWED_NODES.has(type)) {
       const statement = STATEMENT_NAMES[type];
       if (type === 'LockingClause') this.fail('Cláusulas de bloqueio (FOR UPDATE/FOR SHARE) não são permitidas.');
@@ -234,8 +400,7 @@ class Checker {
   private checkFunction(fc: PgNode) {
     const names = ((fc.funcname as PgNode[] | undefined) ?? []).map((n) => String((n.String as PgNode | undefined)?.sval));
     const name = names.join('.');
-    const ok =
-      (names.length === 1 || (names.length === 2 && names[0] === 'pg_catalog')) && this.allowedFunctions.has(names.at(-1)!);
+    const ok = (names.length === 1 || (names.length === 2 && names[0] === 'pg_catalog')) && this.allowedFunctions.has(names.at(-1)!);
     if (!ok) this.fail(`Função não permitida: ${name}.`);
   }
 

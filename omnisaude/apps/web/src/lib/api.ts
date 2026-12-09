@@ -47,6 +47,7 @@ const STATUS_DA_BORDA: readonly number[] = [502, 503, 504, 524];
 export const MENSAGEM_SERVIDOR_DEMOROU = 'O servidor demorou a responder. Tente de novo em instantes.';
 /** 413 do proxy (a página do nginx, sem JSON): o envio passou do tamanho que o servidor aceita. */
 export const MENSAGEM_ARQUIVO_GRANDE = 'O arquivo passa do tamanho aceito pelo servidor. Exporte um período menor ou separe o arquivo.';
+export const MENSAGEM_SEM_CONEXAO = 'Sem conexão com o servidor. Verifique a rede e tente de novo.';
 /** Texto maior que isto não é mensagem para a tela (página de erro, pilha). */
 const TEXTO_MAXIMO = 300;
 
@@ -81,7 +82,7 @@ async function request<T>(method: string, path: string, body?: Body, opts: Reque
     res = await fetch(`${API_URL}${path}`, { method, headers, body: payload, signal: opts.signal });
   } catch (err) {
     if ((err as Error).name === 'AbortError') throw err;
-    throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.');
+    throw new ApiError(0, MENSAGEM_SEM_CONEXAO);
   }
   if (res.status === 401 && token && onUnauthorized) onUnauthorized();
   const type = res.headers.get('content-type') ?? '';
@@ -99,17 +100,30 @@ export const api = {
   patch: <T>(path: string, body?: Body, opts?: RequestOptions) => request<T>('PATCH', path, body ?? {}, opts),
   put: <T>(path: string, body?: Body, opts?: RequestOptions) => request<T>('PUT', path, body ?? {}, opts),
   delete: <T>(path: string, opts?: RequestOptions) => request<T>('DELETE', path, undefined, opts),
-  /** Download autenticado (CSV, BPA, etiquetas): devolve o arquivo para salvar. */
+  /**
+   * Download autenticado (CSV, BPA, etiquetas, relatórios): devolve o arquivo para salvar. Os erros como nas outras
+   * chamadas: sem rede, "Sem conexão"; 401 com sessão, o aviso da sessão; página da borda (524), "O servidor demorou".
+   */
   async download(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ blob: Blob; fileName: string | null }> {
     const token = tokenStore.get();
-    const res = await fetch(`${API_URL}${path}`, {
-      method: init.method ?? 'GET',
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-      body: init.body ? JSON.stringify(init.body) : undefined,
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}${path}`, {
+        method: init.method ?? 'GET',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+        body: init.body ? JSON.stringify(init.body) : undefined,
+      });
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err;
+      throw new ApiError(0, MENSAGEM_SEM_CONEXAO);
+    }
+    if (res.status === 401 && token && onUnauthorized) onUnauthorized();
     if (!res.ok) {
-      const b = await res.json().catch(() => ({}));
-      throw new ApiError(res.status, (b as { message?: string }).message ?? `Erro ${res.status}`, (b as { code?: string }).code);
+      // Os detalhes vão junto (ex.: LINHAS_DEMAIS dos relatórios traz as linhas e o teto do formato).
+      const type = res.headers.get('content-type') ?? '';
+      const data: unknown = type.includes('application/json') ? await res.json().catch(() => null) : await res.text().catch(() => '');
+      const b = (data && typeof data === 'object' ? data : {}) as { message?: string; code?: string; details?: unknown };
+      throw new ApiError(res.status, b.message ?? mensagemSemJson(res.status, type, typeof data === 'string' ? data : ''), b.code, b.details);
     }
     const cd = res.headers.get('content-disposition') ?? '';
     const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)?.[1] ?? null;
