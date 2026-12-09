@@ -154,6 +154,16 @@ export const PERMISSIONS = [
   'endemias.coordenar',
   /** Migração do legado (Fase 1): importar os dados do sistema anterior (prévia, aplicação e conferência). Só a gestão. */
   'migracao.importar',
+  /** Relatórios (Fase 1): abrir os relatórios prontos e os modelos compartilhados (fonte, campos e escopo seguem as outras permissões). */
+  'relatorios.ler',
+  /** Baixar os relatórios em PDF, Excel (XLSX) e CSV. */
+  'relatorios.exportar',
+  /** Montar relatórios no construtor (fonte, colunas, filtros, grupos e totais) e salvar os próprios modelos. */
+  'relatorios.personalizar',
+  /** Compartilhar um modelo com a instituição (e tirar do compartilhamento ou excluir o compartilhado de outra pessoa). */
+  'relatorios.compartilhar',
+  /** Ver a rede inteira nos relatórios; sem ela, a unidade da sessão, como nas telas da agenda e da regulação. */
+  'relatorios.rede',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -179,6 +189,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'fila.emitir',
     'fila.chamar',
     'pulseira.emitir',
+    'relatorios.ler',
+    'relatorios.exportar',
   ],
   ENFERMAGEM: [
     'notificacao.registrar',
@@ -355,6 +367,11 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'esus.ler',
     'esus.gerir',
     'migracao.importar',
+    'relatorios.ler',
+    'relatorios.exportar',
+    'relatorios.personalizar',
+    'relatorios.compartilhar',
+    'relatorios.rede',
   ],
   ACS: ['acs.campo', 'acs.territorio', 'territorio.ler', 'vacinas.ler', 'aps.programas', ...COMMON, 'paciente.cadastrar', 'cadsus.consultar'],
   VIGILANCIA_EPIDEMIOLOGICA: [

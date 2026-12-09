@@ -20,6 +20,13 @@ export interface SqlGuardPolicy {
   defaultSchema?: string;
   /** Tamanho máximo do texto SQL. Padrão: 20.000 caracteres. */
   maxLength?: number;
+  /** Nós da árvore que o validador percorre antes de desistir. Padrão: 5.000 (o SQL do compilador dos relatórios usa mais). */
+  maxNodes?: number;
+  /**
+   * Aceita parâmetros posicionais ($1, $2...). Padrão: não (o SQL da IA no BI nunca traz parâmetro). Só o compilador
+   * dos relatórios liga: o SQL dele é texto fixo e os valores da especificação vão sempre como parâmetros.
+   */
+  allowParams?: boolean;
 }
 
 export interface PageRequest {
@@ -114,14 +121,18 @@ class Checker {
   readonly errors = new Set<string>();
   readonly relations = new Set<string>();
   private nodes = 0;
+  private readonly maxNodes: number;
   private readonly allowedRelations: Set<string>;
   private readonly allowedFunctions: Set<string>;
   private readonly defaultSchema: string;
+  private readonly allowParams: boolean;
 
   constructor(policy: SqlGuardPolicy) {
     this.allowedRelations = new Set(policy.allowedRelations);
     this.allowedFunctions = new Set(policy.allowedFunctions ?? DEFAULT_ALLOWED_FUNCTIONS);
     this.defaultSchema = policy.defaultSchema ?? 'bi';
+    this.allowParams = policy.allowParams === true;
+    this.maxNodes = policy.maxNodes ?? MAX_NODES;
   }
 
   private fail(message: string) {
@@ -135,7 +146,7 @@ class Checker {
       return;
     }
     if (value === null || typeof value !== 'object') return;
-    if (++this.nodes > MAX_NODES) {
+    if (++this.nodes > this.maxNodes) {
       this.fail('Consulta complexa demais para ser analisada.');
       return;
     }
@@ -146,6 +157,8 @@ class Checker {
   }
 
   private visitNode(type: string, node: PgNode, scope: readonly string[]) {
+    // O parâmetro só leva o número e a posição: nada a percorrer.
+    if (type === 'ParamRef' && this.allowParams) return;
     if (!ALLOWED_NODES.has(type)) {
       const statement = STATEMENT_NAMES[type];
       if (type === 'LockingClause') this.fail('Cláusulas de bloqueio (FOR UPDATE/FOR SHARE) não são permitidas.');

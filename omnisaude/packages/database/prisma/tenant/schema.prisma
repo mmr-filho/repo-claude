@@ -960,6 +960,8 @@ model Appointment {
   @@index([scheduleId, startsAt])
   @@index([patientId, startsAt])
   @@index([status, startsAt])
+  // Relatórios (0035_relatorios): escopo da unidade com o período.
+  @@index([unitId, startsAt])
   @@map("appointments")
 }
 
@@ -1119,6 +1121,8 @@ model RegulationRequest {
   @@index([unitId, status])
   @@index([patientId, createdAt])
   @@index([specialty, status])
+  // Relatórios (0035_relatorios): a solicitação atendida de cada agendamento.
+  @@index([appointmentId])
   @@map("regulation_requests")
 }
 
@@ -1667,6 +1671,9 @@ model Encounter {
 
   @@index([patientId, startedAt])
   @@index([unitId, status])
+  // Relatórios (0035_relatorios): o atendimento de cada agendamento e o escopo da unidade com o período.
+  @@index([appointmentId])
+  @@index([unitId, startedAt])
   @@map("encounters")
   survey SatisfactionSurvey?
 }
@@ -2644,6 +2651,73 @@ model BiQueryLog {
 
   @@index([userId, at])
   @@map("bi_query_logs")
+}
+
+// ───────────────────────────── Relatórios (Fase 1, migração 0035_relatorios) ─────────────────────────────
+// Contrato em docs/RELATORIOS.md e packages/shared/src/relatorios.ts. As views de leitura (bi.rel_*) ficam na migração.
+
+/// Modelo de relatório salvo por um usuário: a especificação normalizada (v: 1), compartilhável com a instituição.
+model ReportModel {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// Quem criou: só o dono altera.
+  ownerId     String   @map("owner_id") @db.Uuid
+  name        String
+  /// chaveDeBusca(name): único por dono, sem acento e sem caixa.
+  nameKey     String   @map("name_key")
+  description String?
+  /// FONTES_RELATORIO.
+  source      String   @db.VarChar(30)
+  /// EspecificacaoNormalizada (v: 1).
+  spec        Json
+  shared      Boolean  @default(false)
+  /// Versão otimista: cada alteração soma 1.
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @map("updated_at")
+  updatedBy   String?  @map("updated_by") @db.Uuid
+
+  @@unique([ownerId, nameKey], map: "report_models_owner_name")
+  @@map("report_models")
+}
+
+/// Execução ou exportação de relatório (histórico do usuário), ligada à entrada da trilha de auditoria pelo id.
+model ReportRun {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  unitId       String    @map("unit_id") @db.Uuid
+  role         String    @db.VarChar(40)
+  /// EXECUTAR ou EXPORTAR.
+  action       String    @db.VarChar(10)
+  /// FIXO, MODELO, AVULSO ou IA.
+  origin       String    @db.VarChar(10)
+  /// Id da definição fixa (ex.: AG02).
+  reportId     String?   @map("report_id") @db.VarChar(40)
+  /// Modelo usado (sem chave estrangeira: o modelo pode ser excluído).
+  modelId      String?   @map("model_id") @db.Uuid
+  title        String
+  /// chaveDeBusca(title), para a busca do histórico.
+  titleKey     String    @map("title_key")
+  source       String    @db.VarChar(30)
+  spec         Json
+  specHash     String    @map("spec_hash") @db.Char(64)
+  periodFrom   DateTime? @map("period_from") @db.Date
+  periodTo     DateTime? @map("period_to") @db.Date
+  /// REDE ou UNIDADE.
+  scope        String    @db.VarChar(10)
+  scopeUnitId  String?   @map("scope_unit_id") @db.Uuid
+  format       String?   @db.VarChar(4)
+  page         Int?
+  rowCount     Int?      @map("row_count")
+  truncated    Boolean   @default(false)
+  ok           Boolean
+  error        String?   @db.VarChar(40)
+  ms           Int
+  /// ResumoAuditoriaRelatorio: o conteúdo da entrada da trilha (confere com payloadMatches).
+  auditPayload Json      @map("audit_payload")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, createdAt(sort: Desc)], map: "report_runs_user")
+  @@map("report_runs")
 }
 
 model LibrasCall {
