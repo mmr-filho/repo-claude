@@ -664,6 +664,12 @@ describe('diálogos com Ctrl+Enter e Esc; contraste de pelo menos 4,5:1', () => 
     }
   });
 
+  it('o foco não fica atrás das barras fixas (WCAG 2.4.11): a folga do cabeçalho na página e a do rodapé do editor', () => {
+    expect(fonte('../src/app/globals.css')).toMatch(/scroll-padding-top:\s*4\.5rem/);
+    expect(fonte('../src/components/agenda/grade-editor.tsx')).toMatch(/<div ref=\{folgaDoRodape\} className="sticky bottom-0/);
+    expect(fonte('../src/components/agenda/hooks.ts')).toMatch(/scrollPaddingBottom = `\$\{barra\.offsetHeight \+ 16\}px`/);
+  });
+
   it('as telas da agenda não usam texto em slate-400 nem slate-300 (abaixo de 4,5:1 no branco)', () => {
     for (const arquivo of [
       'bloqueios.tsx',

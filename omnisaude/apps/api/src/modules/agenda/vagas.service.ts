@@ -120,7 +120,6 @@ export interface AfetadoCalculado {
   fimDoTurno: Date | null;
 }
 
-/** Agendamento do dia com a agenda e a data (a conta das vagas e a dos afetados). */
 /** A vaga livre (VagaLivre) com o que a API usa por dentro: a agenda, o início e o fim da vaga e o fim do turno. */
 export interface VagaLivreCalculada extends VagaLivre {
   agendaId: string;
@@ -137,6 +136,7 @@ export function esbarrouNaVaga(err: unknown): boolean {
   return e?.code === 'P2002' || c?.originalCode === '23505' || c?.code === '23505';
 }
 
+/** Agendamento do dia com a agenda e a data (a conta das vagas e a dos afetados). */
 export interface AgendamentoDaAgenda extends AgendamentoDoDia {
   agendaId: string;
   data: string;
@@ -392,11 +392,7 @@ export class VagasService {
   async garantirDias(tx: Db, agenda: AgendaCarregada, datas: readonly string[], fuso: string, fech?: FechamentosCarregados): Promise<number> {
     const unicas = [...new Set(datas)].sort();
     if (!unicas.length) return 0;
-    const existentes = new Set(
-      (
-        await tx.scheduleDay.findMany({ where: { scheduleId: agenda.id, date: { in: unicas.map(dataDb) } }, select: { date: true } })
-      ).map((d) => dataTexto(d.date)),
-    );
+    const existentes = new Set((await tx.scheduleDay.findMany({ where: { scheduleId: agenda.id, date: { in: unicas.map(dataDb) } }, select: { date: true } })).map((d) => dataTexto(d.date)));
     const faltam = unicas.filter((d) => !existentes.has(d));
     if (!faltam.length) return 0;
     const f = fech ?? (await this.carregarFechamentos(tx, [agenda.unidadeId], faltam[0]!, faltam.at(-1)!, fuso));
@@ -427,10 +423,7 @@ export class VagasService {
    * crescente de (agenda, data), monta cada dia e grava só os totais e as reservas que mudaram. Com `datas`, só esses
    * dias (o feriado recorrente). Devolve quantos dias recalculou.
    */
-  async recalcularDias(
-    tx: Db,
-    args: { agendaIds: readonly string[]; de: string; ate: string | null; fuso: string; agora: Date; datas?: readonly string[] },
-  ): Promise<number> {
+  async recalcularDias(tx: Db, args: { agendaIds: readonly string[]; de: string; ate: string | null; fuso: string; agora: Date; datas?: readonly string[] }): Promise<number> {
     const hoje = this.hoje(args.fuso, args.agora);
     const inicio = maior(args.de, hoje);
     if ((args.ate !== null && args.ate < inicio) || !args.agendaIds.length) return 0;
@@ -493,13 +486,7 @@ export class VagasService {
    */
   async atualizarTotaisDoDia(tx: Db, linha: LinhaDoDia, dia: DiaGerado, agora: Date = new Date()): Promise<boolean> {
     const atuais = await tx.scheduleDayRequester.findMany({ where: { dayId: linha.id }, orderBy: { requestingUnitId: 'asc' } });
-    return this.gravarTotais(
-      tx,
-      linha,
-      dia,
-      agora,
-      atuais.map((r) => `${r.requestingUnitId}:${r.quota};`).join(''),
-    );
+    return this.gravarTotais(tx, linha, dia, agora, atuais.map((r) => `${r.requestingUnitId}:${r.quota};`).join(''));
   }
 
   private async gravarTotais(tx: Db, l: LinhaDoDia, dia: DiaGerado, agora: Date, reservasGravadas: string): Promise<boolean> {
@@ -507,8 +494,7 @@ export class VagasService {
     const motivo = dia.fechadoPor?.descricao ?? null;
     const reservas = reservasDoDia(dia).sort((a, b) => a.unidadeId.localeCompare(b.unidadeId));
     const textoReservas = reservas.map((r) => `${r.unidadeId}:${r.vagas};`).join('');
-    const totaisMudaram =
-      l.versaoId !== versaoId || l.capacidade !== dia.capacidade || l.bloqueadas !== dia.bloqueadas || l.oferecidas !== dia.oferecidas || l.motivo !== motivo || l.origem !== 'GRADE';
+    const totaisMudaram = l.versaoId !== versaoId || l.capacidade !== dia.capacidade || l.bloqueadas !== dia.bloqueadas || l.oferecidas !== dia.oferecidas || l.motivo !== motivo || l.origem !== 'GRADE';
     if (totaisMudaram) {
       await tx.scheduleDay.update({
         where: { id: l.id },
@@ -705,18 +691,13 @@ export class VagasService {
     const uso = usoDosTurnos(dia, ags, fuso);
     const rotulo = new Map(tipos.map((t) => [t.code, t.label]));
     const unidades = new Map(
-      (await db.unit.findMany({ where: { id: { in: [...new Set(uso.flatMap((u) => u.porSolicitante.map((r) => r.unidadeId)))] } }, select: { id: true, cnes: true, name: true, external: true } })).map((u) => [
-        u.id,
-        u,
-      ]),
+      (await db.unit.findMany({ where: { id: { in: [...new Set(uso.flatMap((u) => u.porSolicitante.map((r) => r.unidadeId)))] } }, select: { id: true, cnes: true, name: true, external: true } })).map((u) => [u.id, u]),
     );
     const encaixes = ags.filter((a) => a.encaixe);
     const fimDoTurno = new Map<string, Date | null>();
     for (const v of vagas) for (const id of v.agendamentos) fimDoTurno.set(id, v.ficha !== null ? v.fimDoTurno : null);
     const itens = new Map(
-      (
-        await itensDeAgendamento(db, [...vagas.flatMap((v) => v.agendamentos), ...encaixes.map((a) => a.id), ...foraDaGrade], { fuso, agora, podeMarcar: args.podeMarcar, fimDoTurno })
-      ).map((i) => [i.id, i]),
+      (await itensDeAgendamento(db, [...vagas.flatMap((v) => v.agendamentos), ...encaixes.map((a) => a.id), ...foraDaGrade], { fuso, agora, podeMarcar: args.podeMarcar, fimDoTurno })).map((i) => [i.id, i]),
     );
     const item = (id: string) => itens.get(id);
     const ocupadas = ags.filter((a) => !a.encaixe).length;

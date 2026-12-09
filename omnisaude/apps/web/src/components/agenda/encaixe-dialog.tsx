@@ -254,12 +254,14 @@ export function EncaixeDialog({ open, onOpenChange, agendaInicial }: { open: boo
             <Field label="Unidade solicitante" htmlFor="enc-solicitante">
               <Select id="enc-solicitante" value={f.solicitanteId} onChange={(e) => mudar({ solicitanteId: e.target.value })}>
                 {!solicitantes.lista.some((u) => u.id === unidadeId) && <option value={unidadeId}>{session.me?.context.unitName ?? 'Esta unidade'}</option>}
-                {solicitantes.lista.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.nome}
-                    {u.externa ? ' (externa)' : ''}
-                  </option>
-                ))}
+                {solicitantes.lista
+                  .filter((u) => u.ativa)
+                  .map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.nome}
+                      {u.externa ? ' (externa)' : ''}
+                    </option>
+                  ))}
               </Select>
             </Field>
             <Field label="Canal" htmlFor="enc-canal" required error={erros.canal}>

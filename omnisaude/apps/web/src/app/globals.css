@@ -22,6 +22,8 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
+    /* O cabeçalho fixo do topo (h-14) não cobre o campo que recebe o foco nem o destino da rolagem (WCAG 2.4.11). */
+    scroll-padding-top: 4.5rem;
   }
   body {
     @apply bg-slate-50 text-slate-900 antialiased;

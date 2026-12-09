@@ -99,7 +99,8 @@ export class AdminService {
    * Reativar não reabre nada: a lista das unidades notificantes e a grade avisam, e a vigilância abre um período novo.
    */
   async updateUnit(ctx: RequestContext, id: string, input: Partial<UnitInput>) {
-    const current = await ctx.db.unit.findUnique({ where: { id } });
+    // A unidade externa (só solicitante) se altera em /agenda/unidades-solicitantes: aqui ela não existe.
+    const current = await ctx.db.unit.findFirst({ where: { id, external: false } });
     if (!current) throw notFound('Unidade');
     if (input.active === false && id === ctx.session.unitId) {
       throw new DomainError('UNIDADE_EM_USO', 'Não é possível desativar a unidade da sessão atual', HttpStatus.UNPROCESSABLE_ENTITY);

@@ -84,7 +84,7 @@ export function Dialog({
               <X className="h-5 w-5" />
             </D.Close>
           </div>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
+          <div className={cn('overflow-y-auto px-5 py-4', fullScreenOnMobile && 'max-sm:flex-1')}>{children}</div>
           {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</div>}
         </D.Content>
       </D.Portal>

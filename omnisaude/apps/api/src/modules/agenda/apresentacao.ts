@@ -150,11 +150,7 @@ const INCLUDE_ITEM = {
  * da ficha na grade do dia (a falta da ficha só se lança depois dele; sem ele, só depois do dia); sem agenda.marcar, as
  * ações vêm todas falsas.
  */
-export async function itensDeAgendamento(
-  db: Db,
-  ids: readonly string[],
-  opcoes: { fuso: string; agora: Date; podeMarcar: boolean; fimDoTurno?: ReadonlyMap<string, Date | null> },
-): Promise<ItemAgendamento[]> {
+export async function itensDeAgendamento(db: Db, ids: readonly string[], opcoes: { fuso: string; agora: Date; podeMarcar: boolean; fimDoTurno?: ReadonlyMap<string, Date | null> }): Promise<ItemAgendamento[]> {
   const unicos = [...new Set(ids)];
   if (!unicos.length) return [];
   const rows = await db.appointment.findMany({ where: { id: { in: unicos } }, include: INCLUDE_ITEM });
@@ -253,7 +249,18 @@ export function pacienteRef(
 // ─── Feriados e bloqueios ─────────────────────────────────────────────────────
 
 export function feriadoDto(
-  f: { id: string; date: Date; name: string; scope: string; kind: string; closes: boolean; recurring: boolean; createdBy: string; createdAt: Date; unit: { id: string; cnes: string; name: string; external: boolean } | null },
+  f: {
+    id: string;
+    date: Date;
+    name: string;
+    scope: string;
+    kind: string;
+    closes: boolean;
+    recurring: boolean;
+    createdBy: string;
+    createdAt: Date;
+    unit: { id: string; cnes: string; name: string; external: boolean } | null;
+  },
   usuarios: ReadonlyMap<string, UsuarioRef>,
   data?: string,
 ): FeriadoDto {
@@ -311,12 +318,7 @@ export function periodoDoBloqueio(b: { startsAt: Date; endsAt: Date; allDay: boo
   };
 }
 
-export function bloqueioDto(
-  b: BloqueioCompleto,
-  fuso: string,
-  usuarios: ReadonlyMap<string, UsuarioRef>,
-  profissionais: ReadonlyMap<string, ProfissionalRef>,
-): BloqueioDto {
+export function bloqueioDto(b: BloqueioCompleto, fuso: string, usuarios: ReadonlyMap<string, UsuarioRef>, profissionais: ReadonlyMap<string, ProfissionalRef>): BloqueioDto {
   return {
     id: b.id,
     escopo: b.scope as EscopoBloqueio,

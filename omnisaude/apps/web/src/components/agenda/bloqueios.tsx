@@ -13,7 +13,7 @@ import {
   type ResumoAgenda,
   type TipoBloqueio,
 } from '@omnisaude/shared';
-import { History, Pencil, Plus, Undo2 } from 'lucide-react';
+import { Filter, History, Pencil, Plus, Undo2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { Badge } from '@/components/ui/badge';
@@ -56,7 +56,7 @@ import { useProfissionaisDaUnidade } from './dados';
 import { useAtalhos } from './hooks';
 
 const ESTADOS: Record<EstadoDoBloqueio, { rotulo: string; tom: 'blue' | 'amber' | 'slate' | 'red' }> = {
-  FUTURO: { rotulo: 'Vigente', tom: 'blue' },
+  FUTURO: { rotulo: 'Programado', tom: 'blue' },
   EM_CURSO: { rotulo: 'Em curso', tom: 'amber' },
   PASSADO: { rotulo: 'Encerrado', tom: 'slate' },
   DESFEITO: { rotulo: 'Desfeito', tom: 'red' },
@@ -424,7 +424,12 @@ function HistoricoDialog({ bloqueio, open, onOpenChange, focoDeVolta }: { bloque
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Histórico" description={bloqueio ? `${alvoDoBloqueio(bloqueio)} · ${periodoDoBloqueio(bloqueio)}` : undefined} returnFocusFallback={focoDeVolta}>
       {eventos.error ? (
-        <Alert tone="error">{eventos.error}</Alert>
+        <Alert tone="error">
+          {eventos.error}{' '}
+          <Button variant="link" size="sm" onClick={() => void eventos.reload()}>
+            Tentar de novo
+          </Button>
+        </Alert>
       ) : !eventos.data ? (
         <Spinner />
       ) : !eventos.data.length ? (
@@ -465,6 +470,9 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
   const [filtro, setFiltro] = useState({ de: '', ate: '', agendaId: agendaInicial ?? '', profissionalId: '', escopo: '' as EscopoBloqueio | '', incluirDesfeitos: false });
   const [versao, setVersao] = useState(0);
   const lista = useApi<BloqueioDto[]>(consultaDosBloqueios(filtro), [versao]);
+  // No celular os filtros ficam num painel que abre pelo botão (o botão conta os ligados).
+  const [painel, setPainel] = useState(false);
+  const ligados = [filtro.de, filtro.ate, filtro.agendaId, filtro.profissionalId, filtro.escopo].filter(Boolean).length + (filtro.incluirDesfeitos ? 1 : 0);
   // Todas as agendas no filtro (o bloqueio de uma encerrada continua na lista); só as ativas no diálogo.
   const agendas = useApi<ResumoAgenda[]>('/agenda/agendas?situacao=TODAS');
   const [editando, setEditando] = useState<BloqueioDto | 'novo' | null>(null);
@@ -550,7 +558,10 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
         }
       />
       <CardBody className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-end gap-3">
+        <Button variant="secondary" className="self-start sm:hidden" aria-expanded={painel} aria-controls="bf-filtros" onClick={() => setPainel((p) => !p)}>
+          <Filter className="h-4 w-4" aria-hidden /> Filtros{ligados ? ` (${ligados})` : ''}
+        </Button>
+        <div id="bf-filtros" className={`${painel ? 'flex' : 'hidden'} flex-wrap items-end gap-3 sm:flex`}>
           <Field label="De" htmlFor="bf-de" className="w-full sm:w-40">
             <Input id="bf-de" type="date" value={filtro.de} onChange={(e) => setFiltro((f) => ({ ...f, de: e.target.value }))} />
           </Field>
@@ -690,8 +701,11 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
         onOpenChange={(o) => !o && setDesfazendo(null)}
         onFeito={() => setVersao((v) => v + 1)}
         onVerAfetados={() => {
+          // Os afetados do alvo e do período do que foi desfeito (os que outro fechamento ainda deixa fora).
+          const b = desfazendo;
           setDesfazendo(null);
-          onVerAfetados({});
+          const hoje = localDateString(new Date(), fuso);
+          onVerAfetados(b ? { agendaId: b.agenda?.id, profissionalId: b.profissional?.id, de: b.de < hoje ? hoje : b.de, ate: b.ate } : {});
         }}
         focoDeVolta={focoDeVolta}
       />

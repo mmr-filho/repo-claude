@@ -77,10 +77,7 @@ export class SchedulingService implements OnModuleInit {
   }
 
   private agendaAntiga(a: AgendaCarregada, hoje: string) {
-    const v =
-      versaoVigente(a.versoes, hoje) ??
-      a.versoes.filter((x) => !x.descartada && x.vigenciaDe > hoje).sort((x, y) => x.vigenciaDe.localeCompare(y.vigenciaDe))[0] ??
-      null;
+    const v = versaoVigente(a.versoes, hoje) ?? a.versoes.filter((x) => !x.descartada && x.vigenciaDe > hoje).sort((x, y) => x.vigenciaDe.localeCompare(y.vigenciaDe))[0] ?? null;
     const turnos = [...(v?.turnos ?? [])].sort((x, y) => x.diaSemana - y.diaSemana || x.inicio.localeCompare(y.inicio));
     return {
       id: a.id,
@@ -145,12 +142,7 @@ export class SchedulingService implements OnModuleInit {
    * livre do turno). Grava a data, a posição, a ficha, o canal, a solicitante, o autor (nulo no WhatsApp e no
    * aplicativo) e o evento MARCADO; agenda a confirmação pelo WhatsApp depois de gravar.
    */
-  async book(
-    sys: Sys,
-    input: { scheduleId: string; patientId: string; startsAt: string | Date; kind: string; notes?: string; rescheduledFromId?: string } & OrigemDaMarcacao,
-    createdBy: string | null,
-    now = new Date(),
-  ) {
+  async book(sys: Sys, input: { scheduleId: string; patientId: string; startsAt: string | Date; kind: string; notes?: string; rescheduledFromId?: string } & OrigemDaMarcacao, createdBy: string | null, now = new Date()) {
     const appt = await this.emTransacao(sys, (tx) => this.marcar(tx, sys, input, createdBy, now));
     await this.messaging.scheduleAppointmentConfirmation(sys, appt.id, now);
     return appt;
@@ -358,13 +350,7 @@ export class SchedulingService implements OnModuleInit {
    * Próximos horários livres da agenda para o tipo (padrão primeira consulta) a partir de `aPartirDe`: a ficha entra uma
    * vez por turno (a menor livre), e os dias em que a pessoa já tem horário nela ficam de fora.
    */
-  async nextFreeSlots(
-    sys: Sys,
-    scheduleId: string,
-    count = 3,
-    aPartirDe = new Date(),
-    opts: { tipo?: string; pacienteId?: string | null; solicitanteId?: string | null } = {},
-  ): Promise<Slot[]> {
+  async nextFreeSlots(sys: Sys, scheduleId: string, count = 3, aPartirDe = new Date(), opts: { tipo?: string; pacienteId?: string | null; solicitanteId?: string | null } = {}): Promise<Slot[]> {
     const fuso = sys.tenant.timeZone;
     const agenda = await this.vagas.carregarAgenda(sys.db, scheduleId, fuso);
     const livres = await this.vagas.vagasLivres(sys.db, {

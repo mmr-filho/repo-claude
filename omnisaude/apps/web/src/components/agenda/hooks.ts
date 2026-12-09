@@ -41,6 +41,31 @@ export function useTelaLarga(minPx = 1024): boolean {
   return larga;
 }
 
+/**
+ * A barra fixa no rodapé da página (gravar e cancelar do editor) não cobre o campo que recebe o foco (WCAG 2.4.11): enquanto
+ * ela está na tela, a rolagem da página deixa embaixo a folga da altura dela (que muda quando a barra quebra em linhas).
+ * Devolve a ref de callback para a barra.
+ */
+export function useFolgaDoRodape() {
+  const [barra, setBarra] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!barra) return;
+    const html = document.documentElement;
+    const antes = html.style.scrollPaddingBottom;
+    const ajustar = () => {
+      html.style.scrollPaddingBottom = `${barra.offsetHeight + 16}px`;
+    };
+    ajustar();
+    const observador = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(ajustar);
+    observador?.observe(barra);
+    return () => {
+      observador?.disconnect();
+      html.style.scrollPaddingBottom = antes;
+    };
+  }, [barra]);
+  return setBarra;
+}
+
 /** O valor depois de `ms` sem mudar (a prévia na API e o anúncio ao leitor de tela não seguem cada tecla). */
 export function useDepoisDe<T>(valor: T, ms: number): T {
   const [atrasado, setAtrasado] = useState(valor);

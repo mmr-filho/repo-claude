@@ -41,11 +41,7 @@ export class VagasController {
     const fuso = ctx.tenant.timeZone;
     const agendas = q.agendaId
       ? [await this.vagas.carregarAgenda(ctx.db, q.agendaId, fuso, ctx.session.unitId)]
-      : await this.vagas.carregarAgendas(
-          ctx.db,
-          { unitId: ctx.session.unitId, active: true, ...(q.cbo ? { cbo: q.cbo } : {}), ...(q.profissionalId ? { professionalId: q.profissionalId } : {}) },
-          fuso,
-        );
+      : await this.vagas.carregarAgendas(ctx.db, { unitId: ctx.session.unitId, active: true, ...(q.cbo ? { cbo: q.cbo } : {}), ...(q.profissionalId ? { professionalId: q.profissionalId } : {}) }, fuso);
     const aPartirDe = q.aPartirDe ? (/^\d{4}-\d{2}-\d{2}$/.test(q.aPartirDe) ? instanteLocal(q.aPartirDe, '00:00', fuso) : new Date(q.aPartirDe)) : null;
     const livres = await this.vagas.vagasLivres(ctx.db, {
       agendas,

@@ -1,7 +1,7 @@
 'use client';
 
 import { MOTIVOS_AFETADO, SITUACOES_AGENDAMENTO, type AgendamentoAfetado, type ListaAfetados, type ResumoAgenda } from '@omnisaude/shared';
-import { CalendarClock, XCircle } from 'lucide-react';
+import { CalendarClock, Filter, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -89,6 +89,9 @@ export function Afetados({ filtroInicial, focarAoAbrir }: { filtroInicial: Filtr
   const [filtro, setFiltro] = useState({ agendaId: filtroInicial.agendaId ?? '', profissionalId: filtroInicial.profissionalId ?? '', de: filtroInicial.de ?? '', ate: filtroInicial.ate ?? '' });
   const [versao, setVersao] = useState(0);
   const lista = useApi<ListaAfetados>(consultaDosAfetados(filtro), [versao]);
+  // No celular os filtros ficam num painel que abre pelo botão (o botão conta os ligados).
+  const [painel, setPainel] = useState(false);
+  const ligados = [filtro.agendaId, filtro.profissionalId, filtro.de, filtro.ate].filter(Boolean).length;
   const agendas = useApi<ResumoAgenda[]>('/agenda/agendas?situacao=TODAS');
   const [marcados, setMarcados] = useState<Set<string>>(new Set());
   // O lote leva a escolha do momento em que abre (o resultado mostra os nomes mesmo depois de a lista recarregar).
@@ -134,7 +137,10 @@ export function Afetados({ filtroInicial, focarAoAbrir }: { filtroInicial: Filtr
         description="De hoje em diante: os que caíram num feriado, bloqueio ou ausência, ficaram fora da grade nova ou numa agenda encerrada."
       />
       <CardBody className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-end gap-3">
+        <Button variant="secondary" className="self-start sm:hidden" aria-expanded={painel} aria-controls="af-filtros" onClick={() => setPainel((p) => !p)}>
+          <Filter className="h-4 w-4" aria-hidden /> Filtros{ligados ? ` (${ligados})` : ''}
+        </Button>
+        <div id="af-filtros" className={`${painel ? 'flex' : 'hidden'} flex-wrap items-end gap-3 sm:flex`}>
           <Field label="Agenda" htmlFor="af-agenda" className="w-full sm:w-64">
             <Select id="af-agenda" value={filtro.agendaId} onChange={(e) => setFiltro((f) => ({ ...f, agendaId: e.target.value }))}>
               <option value="">Todas</option>

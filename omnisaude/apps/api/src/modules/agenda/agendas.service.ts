@@ -48,8 +48,7 @@ export const OPCOES_TX = { timeout: 60_000, maxWait: 10_000 } as const;
 
 const dataDb = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
-const erro = (codigo: keyof typeof ERROS_AGENDA, details?: unknown, mensagem?: string) =>
-  new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
+const erro = (codigo: keyof typeof ERROS_AGENDA, details?: unknown, mensagem?: string) => new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
 
 /**
  * Gerar agenda (etapa AGENDAS): as agendas da unidade da sessão, a grade versionada (versão nova, encerrar, reabrir,
@@ -257,7 +256,14 @@ export class AgendasService {
   }
 
   /** Aplica o plano: encerra (véspera da nova), descarta as futuras e grava a nova e a continuação. */
-  private async aplicarPlano(tx: Tx, ctx: RequestContext, agenda: AgendaCarregada, plano: PlanoNovaVersao, nova: { vigenciaDe: string; vigenciaAte: string | null; motivo: string; turnos: readonly TurnoDaGrade[] } | null, agora: Date) {
+  private async aplicarPlano(
+    tx: Tx,
+    ctx: RequestContext,
+    agenda: AgendaCarregada,
+    plano: PlanoNovaVersao,
+    nova: { vigenciaDe: string; vigenciaAte: string | null; motivo: string; turnos: readonly TurnoDaGrade[] } | null,
+    agora: Date,
+  ) {
     const porId = new Map(agenda.versoes.map((v) => [v.id, v]));
     for (const e of plano.encerrar) await tx.scheduleVersion.update({ where: { id: e.id }, data: { validTo: dataDb(e.vigenciaAte) } });
     if (plano.descartar.length) await tx.scheduleVersion.updateMany({ where: { id: { in: plano.descartar } }, data: { discardedAt: agora, discardedBy: ctx.session.userId } });
@@ -306,9 +312,7 @@ export class AgendasService {
   private avisoSemGrade(versoes: readonly VersaoDaGrade[], vigenciaDe: string, hoje: string): ErroDeCampo | null {
     const vespera = somarDias(vigenciaDe, -1);
     if (vespera < hoje || versaoVigente(versoes, vespera)) return null;
-    const fimAnterior = versoes
-      .filter((v) => !v.descartada && v.vigenciaAte !== null && v.vigenciaAte < vigenciaDe)
-      .reduce<string | null>((m, v) => (m === null || v.vigenciaAte! > m ? v.vigenciaAte : m), null);
+    const fimAnterior = versoes.filter((v) => !v.descartada && v.vigenciaAte !== null && v.vigenciaAte < vigenciaDe).reduce<string | null>((m, v) => (m === null || v.vigenciaAte! > m ? v.vigenciaAte : m), null);
     const inicio = fimAnterior && somarDias(fimAnterior, 1) > hoje ? somarDias(fimAnterior, 1) : hoje;
     if (!fimAnterior && !versoes.some((v) => !v.descartada && v.vigenciaDe < vigenciaDe)) return null;
     return { campo: 'vigenciaDe', mensagem: `De ${ddmm(inicio)} a ${ddmm(vespera)} a agenda fica sem grade` };
@@ -423,24 +427,16 @@ export class AgendasService {
    * os parâmetros. O tipo de vaga desativado e a reserva de unidade desativada saem, com aviso (`avisos`, além do
    * DetalheAgenda; também na trilha); o turno que ficou sem tipo sai.
    */
-  async copiar(
-    ctx: RequestContext,
-    id: string,
-    body: { profissionalId: string; cbo?: string; nome: string | null; vigenciaDe: string; vigenciaAte?: string | null },
-  ): Promise<DetalheAgenda & { avisos: ErroDeCampo[] }> {
+  async copiar(ctx: RequestContext, id: string, body: { profissionalId: string; cbo?: string; nome: string | null; vigenciaDe: string; vigenciaAte?: string | null }): Promise<DetalheAgenda & { avisos: ErroDeCampo[] }> {
     const agora = this.agora();
     const fuso = this.fuso(ctx);
     const hoje = this.vagas.hoje(fuso, agora);
     const origem = await this.vagas.carregarAgenda(ctx.db, id, fuso, ctx.session.unitId);
-    const versao: VersaoCarregada | null =
-      versaoVigente(origem.versoes, hoje) ?? origem.versoes.filter((v) => !v.descartada && v.vigenciaDe > hoje).sort((a, b) => a.vigenciaDe.localeCompare(b.vigenciaDe))[0] ?? null;
+    const versao: VersaoCarregada | null = versaoVigente(origem.versoes, hoje) ?? origem.versoes.filter((v) => !v.descartada && v.vigenciaDe > hoje).sort((a, b) => a.vigenciaDe.localeCompare(b.vigenciaDe))[0] ?? null;
     if (!versao) throw erro('AGENDA_SEM_VAGAS', undefined, 'A agenda não tem grade em vigor nem futura para copiar');
     const cbo = body.cbo ?? origem.cbo;
     const profissional = await this.profissionalValido(ctx.db, body.profissionalId, ctx.session.unitId, cbo);
-    const [tipos, unidades] = await Promise.all([
-      ctx.db.slotType.findMany({ where: { active: true }, select: { code: true, label: true } }),
-      ctx.db.unit.findMany({ where: { active: true }, select: { id: true } }),
-    ]);
+    const [tipos, unidades] = await Promise.all([ctx.db.slotType.findMany({ where: { active: true }, select: { code: true, label: true } }), ctx.db.unit.findMany({ where: { active: true }, select: { id: true } })]);
     const ativo = new Map(tipos.map((t) => [t.code, t.label]));
     const unidadeAtiva = new Set(unidades.map((u) => u.id));
     const avisos: ErroDeCampo[] = [];
@@ -524,9 +520,7 @@ export class AgendasService {
       feriados: fech.feriados,
       fechamentos: (data) => fechamentosDoDia({ data, fuso, agenda: alvo, profissionalAtivo, feriados: fech.feriados, bloqueios: fech.bloqueios }),
     });
-    const afetados = agenda
-      ? await this.vagas.afetados(ctx.db, { fuso, agora, agendaIds: [agenda.id], de: nova.vigenciaDe, ate: nova.vigenciaAte, versoes: new Map([[agenda.id, versoes]]) })
-      : [];
+    const afetados = agenda ? await this.vagas.afetados(ctx.db, { fuso, agora, agendaIds: [agenda.id], de: nova.vigenciaDe, ate: nova.vigenciaAte, versoes: new Map([[agenda.id, versoes]]) }) : [];
     return {
       dias,
       totais: {

@@ -1,16 +1,4 @@
-import {
-  ABRANGENCIAS_FERIADO,
-  codeIn,
-  dataValida,
-  ESCOPOS_BLOQUEIO,
-  LIMITES_GRADE,
-  SITUACOES_AGENDA,
-  TIPOS_BLOQUEIO,
-  TIPOS_FERIADO,
-  UNIT_TYPES,
-  type ModoAgenda,
-  type TurnoDaGrade,
-} from '@omnisaude/shared';
+import { ABRANGENCIAS_FERIADO, codeIn, dataValida, ESCOPOS_BLOQUEIO, LIMITES_GRADE, SITUACOES_AGENDA, TIPOS_BLOQUEIO, TIPOS_FERIADO, UNIT_TYPES, type ModoAgenda, type TurnoDaGrade } from '@omnisaude/shared';
 import { z } from 'zod';
 import { textoSemControle } from '../../core/zod';
 
@@ -131,17 +119,14 @@ export const previaSchema = z
   })
   .superRefine((v, c) => {
     if (v.ate < v.de) c.addIssue({ code: 'custom', path: ['ate'], message: 'A data final é antes da inicial' });
-    else if ((Date.parse(v.ate) - Date.parse(v.de)) / 86_400_000 + 1 > LIMITES_GRADE.previaMaxDias)
-      c.addIssue({ code: 'custom', path: ['ate'], message: `A prévia vai até ${LIMITES_GRADE.previaMaxDias} dias` });
+    else if ((Date.parse(v.ate) - Date.parse(v.de)) / 86_400_000 + 1 > LIMITES_GRADE.previaMaxDias) c.addIssue({ code: 'custom', path: ['ate'], message: `A prévia vai até ${LIMITES_GRADE.previaMaxDias} dias` });
   });
 
 export const vagasDoDiaSchema = z.object({ data: dataCivil().optional() });
-export const diasSchema = z
-  .object({ de: dataCivil('Data inicial inválida'), ate: dataCivil('Data final inválida') })
-  .superRefine((v, c) => {
-    if (v.ate < v.de) c.addIssue({ code: 'custom', path: ['ate'], message: 'A data final é antes da inicial' });
-    else if ((Date.parse(v.ate) - Date.parse(v.de)) / 86_400_000 + 1 > 62) c.addIssue({ code: 'custom', path: ['ate'], message: 'O calendário vai até 62 dias' });
-  });
+export const diasSchema = z.object({ de: dataCivil('Data inicial inválida'), ate: dataCivil('Data final inválida') }).superRefine((v, c) => {
+  if (v.ate < v.de) c.addIssue({ code: 'custom', path: ['ate'], message: 'A data final é antes da inicial' });
+  else if ((Date.parse(v.ate) - Date.parse(v.de)) / 86_400_000 + 1 > 62) c.addIssue({ code: 'custom', path: ['ate'], message: 'O calendário vai até 62 dias' });
+});
 
 export const vagasLivresSchema = z.object({
   agendaId: uuid().optional(),
@@ -176,11 +161,17 @@ export const novaUnidadeSolicitanteSchema = z.object({
     .nullish()
     .or(z.literal('').transform(() => null)),
   tipo: z.enum(UNIT_TYPES, { message: 'Tipo de unidade inválido' }).optional(),
-  ibgeCode: z.string().regex(/^\d{6,7}$/, 'Código IBGE tem 6 ou 7 dígitos').optional(),
+  ibgeCode: z
+    .string()
+    .regex(/^\d{6,7}$/, 'Código IBGE tem 6 ou 7 dígitos')
+    .optional(),
 });
 export const alterarUnidadeSolicitanteSchema = z.object({
   nome: nome(120, 'Nome da unidade com pelo menos 3 letras').optional(),
-  cnes: z.string().regex(/^\d{7}$/, 'CNES tem 7 dígitos').optional(),
+  cnes: z
+    .string()
+    .regex(/^\d{7}$/, 'CNES tem 7 dígitos')
+    .optional(),
   tipo: z.enum(UNIT_TYPES, { message: 'Tipo de unidade inválido' }).optional(),
   ativa: z.boolean().optional(),
 });

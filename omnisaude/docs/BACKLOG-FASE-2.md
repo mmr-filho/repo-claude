@@ -44,6 +44,9 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   fecham.
 - Rever com a instituição o que a confirmação do WhatsApp diz da consulta: hoje leva o nome da agenda (a especialidade
   e o profissional), e o celular pode ser de outra pessoa da família; o aviso do lote já vai sem eles.
+- Recalcular as linhas dos dias (o retrato do AG04) das agendas do profissional na hora em que a Administração o
+  desativa ou encerra a lotação dele, com o aviso aos afetados; hoje a tarefa `agenda`, de hora em hora, grava o
+  fechamento nas linhas (a marcação, as vagas e a lista de afetados já fecham na hora).
 
 ## Fora do escopo da Fase 1, apontado no inventário
 

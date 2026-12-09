@@ -130,7 +130,14 @@ export function TiposVaga() {
         }
       />
       <CardBody>
-        {tipos.erro && <Alert tone="error">{tipos.erro}</Alert>}
+        {tipos.erro && (
+          <Alert tone="error">
+            {tipos.erro}{' '}
+            <Button variant="link" size="sm" onClick={() => void tipos.recarregar()}>
+              Tentar de novo
+            </Button>
+          </Alert>
+        )}
         {tipos.carregando && !tipos.lista.length ? (
           <Spinner />
         ) : !tipos.lista.length ? (

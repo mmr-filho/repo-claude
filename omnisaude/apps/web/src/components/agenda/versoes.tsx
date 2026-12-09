@@ -4,6 +4,7 @@ import { localDateString, type DetalheAgenda } from '@omnisaude/shared';
 import { useEffect, useMemo } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { fmtDateTimeTz } from '@/lib/format';
@@ -150,7 +151,20 @@ export function VersoesDialog({
       fullScreenOnMobile
       footer={detalhe.data ? acoes(detalhe.data) : undefined}
     >
-      {detalhe.error ? <Alert tone="error">{detalhe.error}</Alert> : !detalhe.data ? <Spinner /> : <DetalheDaAgenda agenda={detalhe.data} rotulos={rotulos} />}
+      {detalhe.error ? (
+        <Alert tone="error" title="Não foi possível abrir a agenda">
+          {detalhe.error}
+          <div className="mt-2">
+            <Button variant="secondary" size="sm" onClick={() => void detalhe.reload()}>
+              Tentar de novo
+            </Button>
+          </div>
+        </Alert>
+      ) : !detalhe.data ? (
+        <Spinner />
+      ) : (
+        <DetalheDaAgenda agenda={detalhe.data} rotulos={rotulos} />
+      )}
     </Dialog>
   );
 }

@@ -73,7 +73,7 @@ import {
   type VersaoGravada,
 } from './agenda-regras';
 import { useFechamentosDoPeriodo, useProfissionaisDaUnidade, useTiposVaga, useUnidadesSolicitantes } from './dados';
-import { useAtalhos, useDepoisDe, useTelaLarga } from './hooks';
+import { useAtalhos, useDepoisDe, useFolgaDoRodape, useTelaLarga } from './hooks';
 import { Previa } from './previa';
 
 /** O que o editor abre: a agenda nova (do zero ou com a grade de outra) ou a versão nova da grade de uma agenda. */
@@ -201,7 +201,9 @@ function CotasEReservas({ t, i, erros, avisos, tipos, rotulos, unidades, mudar }
         <div className="flex flex-col gap-2">
           {t.reservas.map((r, j) => (
             <div key={j} className="flex flex-wrap items-start gap-2">
-              <div className="min-w-0 flex-1 basis-48">
+              {/* No celular a unidade numa linha e, embaixo, as vagas com o tirar ao lado; do sm em diante, os três numa linha
+                  (a unidade fica com o espaço que sobra): o × não cai sozinho na linha de baixo. */}
+              <div className="min-w-0 flex-1 basis-full sm:basis-0">
                 <Select
                   {...a11y(`${p}.reservas.${j}.unidadeId`, erros, avisos)}
                   aria-label={`Unidade da reserva ${j + 1} do turno ${n}`}
@@ -210,12 +212,16 @@ function CotasEReservas({ t, i, erros, avisos, tipos, rotulos, unidades, mudar }
                   onChange={(e) => mudar({ reservas: t.reservas.map((y, m) => (m === j ? { ...y, unidadeId: e.target.value } : y)) })}
                 >
                   <option value="">Escolha a unidade</option>
-                  {unidades.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.nome}
-                      {u.externa ? ' (externa)' : ''}
-                    </option>
-                  ))}
+                  {/* As ativas; a desativada só aparece na reserva que já a tinha (o erro do campo pede outra). */}
+                  {unidades
+                    .filter((u) => u.ativa || u.id === r.unidadeId)
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.nome}
+                        {u.externa ? ' (externa)' : ''}
+                        {u.ativa ? '' : ' (desativada)'}
+                      </option>
+                    ))}
                 </Select>
                 <Mensagem campo={`${p}.reservas.${j}.unidadeId`} erros={erros} avisos={avisos} />
               </div>
@@ -239,7 +245,11 @@ function CotasEReservas({ t, i, erros, avisos, tipos, rotulos, unidades, mudar }
           ))}
           <div>
             <Button variant="link" size="sm" id={idDoCampo(`${p}.reservas`)} onClick={() => mudar({ reservas: [...t.reservas, { unidadeId: '', vagas: '' }] })}>
-              <Plus className="h-4 w-4" aria-hidden /> Reservar vagas<span className="sr-only"> do turno {n}</span> para uma unidade
+              <Plus className="h-4 w-4" aria-hidden />
+              {/* Um item só no botão (flex com gap): o trecho para o leitor de tela no meio não abre um vão no texto. */}
+              <span>
+                Reservar vagas<span className="sr-only"> do turno {n}</span> para uma unidade
+              </span>
             </Button>
           </div>
         </div>
@@ -413,7 +423,7 @@ function TabelaDeTurnos({
                 <CampoHorario campo={`${p}.fim`} rotulo={`Fim do turno ${n}`} valor={t.fim} onValor={(v) => mudar({ fim: v })} erros={erros} avisos={avisos} comRotulo={false} />
               </td>
               <td className="px-2 py-2">
-                <Select {...a11y(`${p}.modo`, erros, avisos)} aria-label={`Modo do turno ${n}`} className="h-9 w-48" value={t.modo} onChange={(e) => mudar({ modo: e.target.value as TurnoForm['modo'] })}>
+                <Select {...a11y(`${p}.modo`, erros, avisos)} aria-label={`Modo do turno ${n}`} className="h-9 w-60" value={t.modo} onChange={(e) => mudar({ modo: e.target.value as TurnoForm['modo'] })}>
                   {OPCOES_MODO.map(([m, nome]) => (
                     <option key={m} value={m}>
                       {nome}
@@ -558,6 +568,7 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
   const [focar, setFocar] = useState<string | null>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
   const resultadoRef = useRef<HTMLHeadingElement>(null);
+  const folgaDoRodape = useFolgaDoRodape();
 
   // O formulário começa quando o catálogo de tipos (e a agenda de origem) chegou.
   useEffect(() => {
@@ -597,7 +608,8 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
 
   const entrada = useMemo(() => (grade ? gradeDoFormulario(grade) : null), [grade]);
   const tiposAtivos = useMemo(() => tipos.ativos.map((t) => t.codigo), [tipos.ativos]);
-  const idsUnidades = useMemo(() => (unidades.carregado ? unidades.lista.map((u) => u.id) : undefined), [unidades.carregado, unidades.lista]);
+  // As reservas só para as unidades ativas (a API confere igual: "inexistente ou desativada").
+  const idsUnidades = useMemo(() => (unidades.carregado ? unidades.lista.filter((u) => u.ativa).map((u) => u.id) : undefined), [unidades.carregado, unidades.lista]);
   const validacao = useMemo(() => (entrada ? validarGrade(entrada, { hoje, tiposAtivos, unidadesSolicitantes: idsUnidades }) : { erros: [], avisos: [] }), [entrada, hoje, tiposAtivos, idsUnidades]);
   const errosGrade = useMemo(() => {
     const extra: ErroDeCampo[] = [];
@@ -1111,7 +1123,7 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
         />
         {!vigenciaOk && <p className="text-sm text-slate-700">Informe a vigência para ver a prévia.</p>}
 
-        <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-3 shadow-sm">
+        <div ref={folgaDoRodape} className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-3 shadow-sm">
           <p className="sr-only" aria-live="polite">
             {anuncio}
           </p>

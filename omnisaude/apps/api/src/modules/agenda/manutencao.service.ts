@@ -33,8 +33,7 @@ type Tx = TenantPrisma.TransactionClient;
 
 const dataDb = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const dataTexto = (d: Date) => d.toISOString().slice(0, 10);
-const erro = (codigo: keyof typeof ERROS_AGENDA, details?: unknown, mensagem?: string) =>
-  new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
+const erro = (codigo: keyof typeof ERROS_AGENDA, details?: unknown, mensagem?: string) => new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
 const invalido = (path: string, message: string) => new DomainError('VALIDACAO', 'Dados inválidos', HttpStatus.BAD_REQUEST, [{ path, message }]);
 
 const INCLUDE_FERIADO = { unit: { select: { id: true, cnes: true, name: true, external: true } } } as const;
@@ -133,9 +132,7 @@ export class ManutencaoService {
     const fuso = ctx.tenant.timeZone;
     const agendas = await tx.schedule.findMany({ where: feriado.unitId ? { unitId: feriado.unitId } : {}, select: { id: true, unitId: true } });
     const unicas = [...new Set(datas)].sort();
-    const diasRecalculados = unicas.length
-      ? await this.vagas.recalcularDias(tx, { agendaIds: agendas.map((a) => a.id), de: unicas[0]!, ate: unicas.at(-1)!, datas: unicas, fuso, agora })
-      : 0;
+    const diasRecalculados = unicas.length ? await this.vagas.recalcularDias(tx, { agendaIds: agendas.map((a) => a.id), de: unicas[0]!, ate: unicas.at(-1)!, datas: unicas, fuso, agora }) : 0;
     // Os afetados das outras unidades ficam na lista de afetados de cada uma: a resposta não mostra pessoas de fora da unidade da sessão.
     const afetados = unicas.length
       ? await this.vagas.afetados(tx, { fuso, agora, unidadeId: ctx.session.unitId, agendaIds: agendas.filter((a) => a.unitId === ctx.session.unitId).map((a) => a.id), datas: unicas, origemId: feriado.id })
@@ -143,10 +140,7 @@ export class ManutencaoService {
     return { diasRecalculados, afetados, unidades: [...new Set(agendas.map((a) => a.unitId))] };
   }
 
-  async criarFeriado(
-    ctx: RequestContext,
-    body: { data: string; nome: string; abrangencia: string; tipo: TipoFeriado; fecha?: boolean; unidadeId?: string | null; recorrente?: boolean },
-  ): Promise<ResultadoFeriado> {
+  async criarFeriado(ctx: RequestContext, body: { data: string; nome: string; abrangencia: string; tipo: TipoFeriado; fecha?: boolean; unidadeId?: string | null; recorrente?: boolean }): Promise<ResultadoFeriado> {
     if (body.unidadeId && body.unidadeId !== ctx.session.unitId) throw notFound('Unidade');
     const agora = this.agora();
     const hoje = this.vagas.hoje(ctx.tenant.timeZone, agora);
@@ -230,10 +224,7 @@ export class ManutencaoService {
     return this.resultadoFeriado(ctx, r);
   }
 
-  private async resultadoFeriado(
-    ctx: RequestContext,
-    r: { feriado: Parameters<typeof feriadoDto>[0]; afetados: Parameters<AgendasService['afetadosDto']>[1]; diasRecalculados: number },
-  ): Promise<ResultadoFeriado> {
+  private async resultadoFeriado(ctx: RequestContext, r: { feriado: Parameters<typeof feriadoDto>[0]; afetados: Parameters<AgendasService['afetadosDto']>[1]; diasRecalculados: number }): Promise<ResultadoFeriado> {
     const usuarios = await carregarUsuarios(ctx.db, [r.feriado.createdBy]);
     return { feriado: feriadoDto(r.feriado, usuarios), afetados: await this.agendas.afetadosDto(ctx, r.afetados), diasRecalculados: r.diasRecalculados };
   }
@@ -262,7 +253,13 @@ export class ManutencaoService {
   }
 
   private async bloqueiosDto(db: Db, rows: readonly BloqueioCompleto[], fuso: string): Promise<BloqueioDto[]> {
-    const [usuarios, profissionais] = await Promise.all([carregarUsuarios(db, rows.flatMap((b) => [b.createdBy, b.updatedBy, b.undoneBy])), profissionaisDosBloqueios(db, rows)]);
+    const [usuarios, profissionais] = await Promise.all([
+      carregarUsuarios(
+        db,
+        rows.flatMap((b) => [b.createdBy, b.updatedBy, b.undoneBy]),
+      ),
+      profissionaisDosBloqueios(db, rows),
+    ]);
     return rows.map((b) => bloqueioDto(b, fuso, usuarios, profissionais));
   }
 
@@ -300,10 +297,7 @@ export class ManutencaoService {
     };
   }
 
-  async criarBloqueio(
-    ctx: RequestContext,
-    body: PeriodoPedido & { escopo: EscopoBloqueio; tipo?: TipoBloqueio; agendaId?: string | null; profissionalId?: string | null; motivo: string },
-  ): Promise<ResultadoBloqueio> {
+  async criarBloqueio(ctx: RequestContext, body: PeriodoPedido & { escopo: EscopoBloqueio; tipo?: TipoBloqueio; agendaId?: string | null; profissionalId?: string | null; motivo: string }): Promise<ResultadoBloqueio> {
     const fuso = ctx.tenant.timeZone;
     const agora = this.agora();
     const hoje = this.vagas.hoje(fuso, agora);

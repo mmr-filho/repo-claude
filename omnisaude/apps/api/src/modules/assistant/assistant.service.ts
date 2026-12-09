@@ -18,7 +18,18 @@ import {
   type Intencao,
 } from '@omnisaude/ai-engine';
 import { encodeAssistantPayload, normalizeBrazilPhone, type InteractiveButtonsMessage } from '@omnisaude/messaging';
-import { ESCALA_SATISFACAO, horarioParaPaciente, inferirAssuntoManifestacao, localDateString, inferirTipoManifestacao, manifestacaoTemConteudo, mascararTelefone, pedeAnonimato, TIPO_MANIFESTACAO, UNIT_TYPE_LABELS } from '@omnisaude/shared';
+import {
+  ESCALA_SATISFACAO,
+  horarioParaPaciente,
+  inferirAssuntoManifestacao,
+  localDateString,
+  inferirTipoManifestacao,
+  manifestacaoTemConteudo,
+  mascararTelefone,
+  pedeAnonimato,
+  TIPO_MANIFESTACAO,
+  UNIT_TYPE_LABELS,
+} from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import type { CitizenContext, RequestContext } from '../../core/context';
 import { DomainError, notFound } from '../../core/errors';
@@ -545,7 +556,11 @@ export class AssistantService implements OnModuleInit {
   }
 
   private async unidadesPublicas(sys: SystemContext): Promise<(AssistantUnidade & { type: string })[]> {
-    const rows = await sys.db.unit.findMany({ where: { active: true, external: false, type: { in: [...TIPOS_PUBLICO] } }, orderBy: { name: 'asc' }, select: { name: true, type: true, address: true, phone: true, openingHours: true } });
+    const rows = await sys.db.unit.findMany({
+      where: { active: true, external: false, type: { in: [...TIPOS_PUBLICO] } },
+      orderBy: { name: 'asc' },
+      select: { name: true, type: true, address: true, phone: true, openingHours: true },
+    });
     return rows.map((u) => ({ nome: u.name, tipo: UNIT_TYPE_LABELS[u.type] ?? u.type, type: u.type, endereco: u.address, telefone: u.phone, horario: u.openingHours }));
   }
 

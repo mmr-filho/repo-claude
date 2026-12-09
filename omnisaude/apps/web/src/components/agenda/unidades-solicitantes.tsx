@@ -113,8 +113,10 @@ export function UnidadesSolicitantes() {
   const [editando, setEditando] = useState<UnidadeSolicitanteDto | 'nova' | null>(null);
   const [desativando, setDesativando] = useState<UnidadeSolicitanteDto | null>(null);
   const [salvando, setSalvando] = useState(false);
+  const [reativando, setReativando] = useState<string | null>(null);
   const daRede = unidades.lista.filter((u) => !u.externa);
-  const externas = unidades.lista.filter((u) => u.externa);
+  // As externas ativas primeiro; as desativadas ficam no fim, com "Reativar".
+  const externas = unidades.lista.filter((u) => u.externa).sort((a, b) => Number(b.ativa) - Number(a.ativa));
 
   async function desativar() {
     if (!desativando) return;
@@ -131,11 +133,24 @@ export function UnidadesSolicitantes() {
     }
   }
 
+  async function reativar(u: UnidadeSolicitanteDto) {
+    setReativando(u.id);
+    try {
+      await api.patch(`/agenda/unidades-solicitantes/${encodeURIComponent(u.id)}`, { ativa: true });
+      toast.success(`${u.nome} reativada: volta a aparecer como solicitante.`);
+      void unidades.recarregar();
+    } catch (err) {
+      toast.error(errosDoPedido(err).geral ?? 'Não foi possível reativar a unidade.');
+    } finally {
+      setReativando(null);
+    }
+  }
+
   const linha = (u: UnidadeSolicitanteDto, externa: boolean) => (
     <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
       <div className="min-w-0">
         <p className="font-medium text-slate-900">
-          {u.nome} {u.cnesProvisorio && <Badge tone="amber">CNES provisório</Badge>}
+          {u.nome} {u.cnesProvisorio && <Badge tone="amber">CNES provisório</Badge>} {!u.ativa && <Badge tone="slate">desativada</Badge>}
         </p>
         <p className="text-xs text-slate-600">
           CNES <span className="font-mono">{u.cnes}</span> · {UNIT_TYPE_LABELS[u.tipo] ?? u.tipo}
@@ -147,9 +162,15 @@ export function UnidadesSolicitantes() {
           <Button variant="ghost" size="sm" onClick={() => setEditando(u)}>
             <Pencil className="h-4 w-4" aria-hidden /> Alterar<span className="sr-only"> {u.nome}</span>
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setDesativando(u)}>
-            Desativar<span className="sr-only"> {u.nome}</span>
-          </Button>
+          {u.ativa ? (
+            <Button variant="ghost" size="sm" onClick={() => setDesativando(u)}>
+              Desativar<span className="sr-only"> {u.nome}</span>
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" loading={reativando === u.id} onClick={() => void reativar(u)}>
+              Reativar<span className="sr-only"> {u.nome}</span>
+            </Button>
+          )}
         </div>
       )}
     </li>
@@ -157,7 +178,14 @@ export function UnidadesSolicitantes() {
 
   return (
     <div className="flex flex-col gap-4">
-      {unidades.erro && <Alert tone="error">{unidades.erro}</Alert>}
+      {unidades.erro && (
+        <Alert tone="error">
+          {unidades.erro}{' '}
+          <Button variant="link" size="sm" onClick={() => void unidades.recarregar()}>
+            Tentar de novo
+          </Button>
+        </Alert>
+      )}
       <Card>
         <CardHeader
           title="Unidades externas"

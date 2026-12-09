@@ -11,11 +11,15 @@ import {
   instanteLocal,
   localDateString,
   pontosFacultativosNacionais,
+  roleHasPermission,
+  ROLES,
   ROTAS_AGENDA,
   somarDias,
   type DetalheAgenda,
   type DiasDaAgenda,
+  type Permission,
   type RespostaPrevia,
+  type Role,
   type TurnoDaGrade,
   type VagasDoDia,
 } from '@omnisaude/shared';
@@ -106,7 +110,6 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
   let gestora: string;
   let gestoraUpa: string;
   let recepcao: string;
-  let acs: string;
   let db: TenantClient;
   let tenant: TenantInfo;
   let hoje = '';
@@ -121,7 +124,6 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     gestora = await t.login('gestora', 'UBS Centro', 'GESTOR');
     gestoraUpa = await t.login('gestora', 'UPA 24h Norte', 'GESTOR');
     recepcao = await t.login('recepcao', 'UBS Centro', 'RECEPCAO');
-    acs = await t.login('acs', 'UBS Centro', 'ACS');
     const tenants = t.app.get(TenantsService);
     tenant = await tenants.resolve(t.slug);
     db = await tenants.client(tenant.id);
@@ -199,21 +201,47 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     expect(declaradas).toEqual(contrato);
   });
 
-  it('cada rota: sem sessão 401, sem a permissão 403, com a permissão passa da guarda', async () => {
+  it('cada rota, com cada papel: sem sessão 401, sem a permissão 403, com a permissão passa da guarda', async () => {
+    // O que o desenho decidiu (seção 9): a enfermagem não vê a agenda, só o gestor gere.
+    const com = (p: Permission) => ROLES.filter((papel) => roleHasPermission(papel, p));
+    expect(com('agenda.ler')).toEqual(['RECEPCAO', 'MEDICO', 'MULTIPROFISSIONAL', 'SERVICO_SOCIAL', 'NIR', 'GESTOR']);
+    expect(com('agenda.gerir')).toEqual(['GESTOR']);
+    // Um acesso de cada papel (a guarda olha o papel da sessão; a unidade não importa aqui).
+    const acessos: [Role, string, string][] = [
+      ['RECEPCAO', 'recepcao', 'UBS Centro'],
+      ['ENFERMAGEM', 'enfermeiro', 'UBS Centro'],
+      ['MEDICO', 'medica', 'UBS Centro'],
+      ['MULTIPROFISSIONAL', 'dentista', 'CEO Sorriso'],
+      ['SERVICO_SOCIAL', 'social', 'UBS Centro'],
+      ['NIR', 'nir', 'Hospital Municipal São Lucas'],
+      ['FARMACIA', 'farmaceutica', 'Farmácia Central'],
+      ['FATURAMENTO', 'faturamento', 'UBS Centro'],
+      ['GESTOR', 'gestora', 'UBS Centro'],
+      ['ACS', 'acs', 'UBS Centro'],
+      ['VIGILANCIA_EPIDEMIOLOGICA', 'vigilancia', 'Vigilância em Saúde'],
+      ['NUCLEO_VIGILANCIA', 'nucleo', 'Hospital Municipal São Lucas'],
+      ['ACE', 'ace', 'Vigilância em Saúde'],
+      ['SUPERVISOR_ENDEMIAS', 'supervisora', 'Vigilância em Saúde'],
+      ['COORDENADOR_ENDEMIAS', 'coordenador', 'Vigilância em Saúde'],
+    ];
+    expect(acessos.map(([papel]) => papel).sort()).toEqual([...ROLES].sort());
+    const tokens: string[] = [];
+    for (const [papel, chave, unidade] of acessos) tokens.push(await t.login(chave, unidade, papel));
     const qualquer = '00000000-0000-4000-8000-000000000000';
     for (const r of ROTAS_AGENDA.filter((x) => x.etapa === 'AGENDAS')) {
       const caminho = `/api${r.caminho.replace(':id', qualquer).replace(':codigo', 'RETORNO')}`;
       const pedir = (token?: string) => {
         const req = t.http()[r.metodo.toLowerCase() as 'get' | 'post' | 'patch'](caminho);
         if (token) req.set(auth(token));
+        // O corpo vazio para na validação (400) quando a guarda deixa passar: nada se grava.
         return r.metodo === 'GET' ? req : req.send({});
       };
       expect((await pedir()).status, `${r.metodo} ${r.caminho} sem sessão`).toBe(401);
-      // O ACS não lê a agenda; a recepção lê e marca, mas não gere.
-      const semPermissao = r.permissoes.includes('agenda.ler') ? acs : recepcao;
-      expect((await pedir(semPermissao)).status, `${r.metodo} ${r.caminho} sem permissão`).toBe(403);
-      const comPermissao = r.permissoes.includes('agenda.ler') ? recepcao : gestora;
-      expect([401, 403], `${r.metodo} ${r.caminho} com permissão`).not.toContain((await pedir(comPermissao)).status);
+      for (const [i, [papel]] of acessos.entries()) {
+        const status = (await pedir(tokens[i])).status;
+        if (r.permissoes.some((p) => roleHasPermission(papel, p))) expect([401, 403], `${r.metodo} ${r.caminho} com ${papel}`).not.toContain(status);
+        else expect(status, `${r.metodo} ${r.caminho} com ${papel}`).toBe(403);
+      }
     }
   });
 
@@ -331,7 +359,12 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     expect(afetadosDa(a.id, futuro.body.afetados)).toEqual([[ag.id, 'FORA_DA_VIGENCIA']]);
     expect((await vagasDoDia(a.id, d)).versao).toBeNull();
     expect((await vagasDoDia(a.id, somarDias(d, -1))).versao).toBe(1);
-    const passado = await t.http().post(`/api/agenda/agendas/${a.id}/encerrar`).set(auth(gestora)).send({ motivo: 'Teste', aPartirDe: somarDias(hoje, -1) }).expect(422);
+    const passado = await t
+      .http()
+      .post(`/api/agenda/agendas/${a.id}/encerrar`)
+      .set(auth(gestora))
+      .send({ motivo: 'Teste', aPartirDe: somarDias(hoje, -1) })
+      .expect(422);
     expect(passado.body.code).toBe('DIA_PASSADO');
 
     const agora = await t.http().post(`/api/agenda/agendas/${a.id}/encerrar`).set(auth(gestora)).send({ motivo: 'Agenda desativada' }).expect(200);
@@ -430,12 +463,7 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
       .send({ escopo: 'PROFISSIONAL', profissionalId: id.enfermeiro, tipo: 'CAPACITACAO', diaInteiro: true, de: ausencia, ate: somarDias(ausencia, 1), motivo: 'Curso de atualização' })
       .expect(201);
     const feriado = proximo(3, somarDias(hoje, 15));
-    const cadastrado = await t
-      .http()
-      .post('/api/agenda/feriados')
-      .set(auth(gestora))
-      .send({ data: feriado, nome: 'Feriado da prévia', abrangencia: 'INSTITUCIONAL', tipo: 'FERIADO', unidadeId: id.ubs })
-      .expect(201);
+    const cadastrado = await t.http().post('/api/agenda/feriados').set(auth(gestora)).send({ data: feriado, nome: 'Feriado da prévia', abrangencia: 'INSTITUCIONAL', tipo: 'FERIADO', unidadeId: id.ubs }).expect(201);
 
     const pedido = { agendaId: a.id, grade: { vigenciaDe: de, turnos }, de, ate };
     const previa = (await t.http().post('/api/agenda/previa').set(auth(gestora)).send(pedido).expect(200)).body as RespostaPrevia;
@@ -452,8 +480,14 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     expect(previa.totais.oferecidas).toBe(previa.dias.reduce((s, d) => s + d.oferecidas, 0));
 
     // A prévia sem agenda, com o profissional: as ausências dele entram.
-    const doProfissional = (await t.http().post('/api/agenda/previa').set(auth(gestora)).send({ profissionalId: id.enfermeiro, grade: { vigenciaDe: de, turnos }, de, ate }).expect(200))
-      .body as RespostaPrevia;
+    const doProfissional = (
+      await t
+        .http()
+        .post('/api/agenda/previa')
+        .set(auth(gestora))
+        .send({ profissionalId: id.enfermeiro, grade: { vigenciaDe: de, turnos }, de, ate })
+        .expect(200)
+    ).body as RespostaPrevia;
     expect(doProfissional.dias.find((d) => d.data === ausencia)!.fechadoPor?.motivo).toBe('AUSENCIA');
 
     // Desfeitos e removido, as vagas voltam (e não pesam nos testes seguintes).
@@ -474,7 +508,13 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     const fixo = futuros.find((f) => !f.nome.startsWith('Sexta-feira Santa'))!;
     const movel = futuros.find((f) => f.nome.startsWith('Sexta-feira Santa'))!;
     const facultativo = anos.flatMap((ano) => pontosFacultativosNacionais(ano)).find((f) => noHorizonte(f.data) && !feriadoNacional(f.data))!;
-    const ano = (await t.http().get(`/api/agenda/feriados?ano=${movel.data.slice(0, 4)}`).set(auth(recepcao)).expect(200)).body;
+    const ano = (
+      await t
+        .http()
+        .get(`/api/agenda/feriados?ano=${movel.data.slice(0, 4)}`)
+        .set(auth(recepcao))
+        .expect(200)
+    ).body;
     expect(ano.nacionais.map((f: { data: string }) => f.data)).toEqual(feriadosNacionais(Number(movel.data.slice(0, 4))).map((f) => f.data));
     expect(ano.nacionais.find((f: { data: string }) => f.data === movel.data)).toMatchObject({ id: null, abrangencia: 'NACIONAL', fecha: true });
     expect(ano.sugestoes.length).toBeGreaterThan(0);
@@ -506,7 +546,13 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     expect([fechada.capacity, fechada.blocked, fechada.offered, fechada.closedReason]).toEqual([2, 2, 0, 'Aniversário da cidade']);
     const repetido = await t.http().post('/api/agenda/feriados').set(auth(gestora)).send({ data, nome: 'Outro feriado', abrangencia: 'MUNICIPAL', tipo: 'FERIADO' }).expect(409);
     expect(repetido.body.code).toBe('FERIADO_DUPLICADO');
-    const cadastrados = (await t.http().get(`/api/agenda/feriados?ano=${data.slice(0, 4)}`).set(auth(recepcao)).expect(200)).body.cadastrados;
+    const cadastrados = (
+      await t
+        .http()
+        .get(`/api/agenda/feriados?ano=${data.slice(0, 4)}`)
+        .set(auth(recepcao))
+        .expect(200)
+    ).body.cadastrados;
     expect(cadastrados.map((f: { id: string }) => f.id)).toContain(criado.body.feriado.id);
 
     // Vira ponto facultativo que não fecha: o dia reabre; volta a feriado; removido, sai e o dia reabre.
@@ -526,12 +572,7 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     // O recorrente cadastrado com a data do ano passado vale no mesmo dia deste ano: fecha a linha e lista o agendado.
     if (!data.endsWith('-02-29')) {
       const anoPassado = `${Number(data.slice(0, 4)) - 1}${data.slice(4)}`;
-      const recorrente = await t
-        .http()
-        .post('/api/agenda/feriados')
-        .set(auth(gestora))
-        .send({ data: anoPassado, nome: 'Padroeira', abrangencia: 'MUNICIPAL', tipo: 'FERIADO', recorrente: true })
-        .expect(201);
+      const recorrente = await t.http().post('/api/agenda/feriados').set(auth(gestora)).send({ data: anoPassado, nome: 'Padroeira', abrangencia: 'MUNICIPAL', tipo: 'FERIADO', recorrente: true }).expect(201);
       expect(afetadosDa(a.id, recorrente.body.afetados)).toEqual([[ag.id, 'FERIADO']]);
       expect((await vagasDoDia(a.id, data)).fechadoPor).toEqual({ motivo: 'FERIADO', descricao: 'Padroeira' });
       expect((await linha()).offered).toBe(0);
@@ -593,12 +634,7 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     const afetados = (await t.http().get(`/api/agenda/afetados?profissionalId=${id.social}`).set(auth(recepcao)).expect(200)).body;
     expect(afetados.total).toBe(1);
     expect(afetados.afetados[0]).toMatchObject({ motivo: 'AUSENCIA', agendamento: { id: ag.id } });
-    const semTipo = await t
-      .http()
-      .post('/api/agenda/bloqueios')
-      .set(auth(gestora))
-      .send({ escopo: 'PROFISSIONAL', profissionalId: id.social, diaInteiro: true, de: d, ate: d, motivo: 'Sem tipo' })
-      .expect(400);
+    const semTipo = await t.http().post('/api/agenda/bloqueios').set(auth(gestora)).send({ escopo: 'PROFISSIONAL', profissionalId: id.social, diaInteiro: true, de: d, ate: d, motivo: 'Sem tipo' }).expect(400);
     expect(semTipo.body.details.map((x: { path: string }) => x.path)).toContain('tipo');
     const passado = await t
       .http()
@@ -610,6 +646,53 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     await t.http().post(`/api/agenda/bloqueios/${ausencia.body.bloqueio.id}/desfazer`).set(auth(gestora)).send({ motivo: 'Férias adiadas' }).expect(200);
     expect((await vagasDoDia(a.id, d)).fechadoPor).toBeNull();
     expect((await t.http().get(`/api/agenda/afetados?profissionalId=${id.social}`).set(auth(recepcao)).expect(200)).body.total).toBe(0);
+  });
+
+  it('profissional desativado ou sem lotação: a agenda não oferece vagas, os agendados viram afetados e a tarefa fecha as linhas', async () => {
+    const criado = await t
+      .http()
+      .post('/api/admin/users')
+      .set(auth(gestora))
+      .send({ cpf: completeCpf('477300011'), name: 'Médica Temporária Teste', assignments: [{ unitId: id.ubs, role: 'MEDICO', cbo: '225125' }] })
+      .expect(201);
+    const profissionalId = criado.body.user.id as string;
+    const a = await criarAgenda({ turnos: UTEIS.map((d) => turnoHM(d, '08:00', '10:00', 30)), profissionalId, horizonteDias: 30 });
+    const d = proximo(2, somarDias(hoje, 3));
+    const p = await pessoa('Paciente da Profissional Desativada');
+    const ag = (await marcar(a.id, p, instante(d, '08:30')).expect(201)).body;
+    const linha = async () => db.scheduleDay.findUniqueOrThrow({ where: { scheduleId_date: { scheduleId: a.id, date: dataDb(d) } } });
+    const tarefa = () => t.http().post('/api/jobs/tick?tasks=agenda').set('x-omni-jobs', JOBS_SECRET).expect(200);
+
+    await t.http().patch(`/api/admin/users/${profissionalId}`).set(auth(gestora)).send({ active: false }).expect(200);
+    const detalhe = (await t.http().get(`/api/agenda/agendas/${a.id}`).set(auth(recepcao)).expect(200)).body as DetalheAgenda;
+    expect(detalhe).toMatchObject({ situacao: 'ATIVA', ofereceVagas: false, profissional: { id: profissionalId, ativo: false } });
+    const dia = await vagasDoDia(a.id, d);
+    expect([dia.fechadoPor?.motivo, dia.oferecidas, dia.podeMarcar]).toEqual(['PROFISSIONAL_INATIVO', 0, false]);
+    const afetados = (await t.http().get(`/api/agenda/afetados?agendaId=${a.id}`).set(auth(recepcao)).expect(200)).body;
+    expect(afetadosDa(a.id, afetados.afetados)).toEqual([[ag.id, 'PROFISSIONAL_INATIVO']]);
+    expect((await t.http().get(`/api/agenda/vagas-livres?agendaId=${a.id}&tipo=PRIMEIRA_CONSULTA`).set(auth(recepcao)).expect(200)).body).toEqual([]);
+    expect((await marcar(a.id, await pessoa('Paciente Recusada pela Inativa'), instante(d, '09:00')).expect(422)).body.code).toBe('VAGA_FECHADA');
+    // A Administração não recalcula as agendas: a tarefa de hora em hora grava o fechamento nas linhas de hoje em diante.
+    expect((await linha()).offered).toBe(4);
+    await tarefa();
+    expect(await linha()).toMatchObject({ capacity: 4, blocked: 4, offered: 0, closedReason: 'Profissional desativado' });
+
+    // Reativada, as vagas voltam na hora (a lista de afetados esvazia) e a tarefa reabre as linhas.
+    await t.http().patch(`/api/admin/users/${profissionalId}`).set(auth(gestora)).send({ active: true }).expect(200);
+    expect((await vagasDoDia(a.id, d)).fechadoPor).toBeNull();
+    expect((await t.http().get(`/api/agenda/afetados?agendaId=${a.id}`).set(auth(recepcao)).expect(200)).body.total).toBe(0);
+    await tarefa();
+    expect(await linha()).toMatchObject({ blocked: 0, offered: 4, closedReason: null });
+
+    // A lotação na unidade da agenda encerrada (o profissional segue ativo noutra unidade) fecha do mesmo jeito.
+    await t
+      .http()
+      .put(`/api/admin/users/${profissionalId}/assignments`)
+      .set(auth(gestora))
+      .send([{ unitId: id.upa, role: 'MEDICO', cbo: '225125' }])
+      .expect(200);
+    expect((await vagasDoDia(a.id, d)).fechadoPor?.motivo).toBe('PROFISSIONAL_INATIVO');
+    expect((await t.http().get(`/api/agenda/agendas/${a.id}`).set(auth(recepcao)).expect(200)).body.motivoSemVagas).toMatch(/sem lotação ativa/);
   });
 
   it('fichas: posições em sequência, o bloqueio de parte do turno fecha as últimas, a confirmação e o turno ofertado uma vez', async () => {
@@ -782,14 +865,8 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
   it('escopo da unidade: a agenda, o bloqueio e o feriado de outra unidade respondem 404', async () => {
     const a = await criarAgenda({ turnos: UTEIS.map((d) => turnoHM(d, '08:00', '09:00', 30)) });
     const d = proximo(5, somarDias(hoje, 3));
-    const b = (
-      await t
-        .http()
-        .post('/api/agenda/bloqueios')
-        .set(auth(gestora))
-        .send({ escopo: 'AGENDA', agendaId: a.id, tipo: 'BLOQUEIO', diaInteiro: true, de: d, ate: d, motivo: 'Dedetização' })
-        .expect(201)
-    ).body.bloqueio;
+    const b = (await t.http().post('/api/agenda/bloqueios').set(auth(gestora)).send({ escopo: 'AGENDA', agendaId: a.id, tipo: 'BLOQUEIO', diaInteiro: true, de: d, ate: d, motivo: 'Dedetização' }).expect(201)).body
+      .bloqueio;
     const f = (
       await t
         .http()
@@ -859,6 +936,9 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     expect(diretorio.some((u) => u.id === externa)).toBe(false);
     const unidadesAdmin = (await t.http().get('/api/admin/units?includeInactive=true').set(auth(gestora)).expect(200)).body as { id: string }[];
     expect(unidadesAdmin.some((u) => u.id === externa)).toBe(false);
+    await t.http().patch(`/api/admin/units/${externa}`).set(auth(gestora)).send({ name: 'Não muda aqui' }).expect(404);
+    // A Administração não aceita o CNES provisório na unidade da rede.
+    await t.http().patch(`/api/admin/units/${id.ubs2}`).set(auth(gestora)).send({ cnes: 'X000001' }).expect(400);
     const usuario = await t
       .http()
       .post('/api/admin/users')
@@ -945,9 +1025,7 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
   });
 
   it('o AG04 de ontem não muda com feriado, bloqueio ou versão nova', async () => {
-    const demo = ((await t.http().get('/api/agenda/agendas?texto=Carla').set(auth(recepcao)).expect(200)).body as { id: string; nome: string }[]).find(
-      (x) => x.nome === 'Clínica médica - Dra. Carla',
-    )!;
+    const demo = ((await t.http().get('/api/agenda/agendas?texto=Carla').set(auth(recepcao)).expect(200)).body as { id: string; nome: string }[]).find((x) => x.nome === 'Clínica médica - Dra. Carla')!;
     let ontem = somarDias(hoje, -1);
     while (diaDaSemana(ontem) % 6 === 0 || feriadoNacional(ontem)) ontem = somarDias(ontem, -1);
     const antes = await vagasDoDia(demo.id, ontem);
