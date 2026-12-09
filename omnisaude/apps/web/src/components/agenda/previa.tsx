@@ -144,7 +144,9 @@ export function Previa({
             {carregando && <p className="text-xs text-slate-600">Atualizando os feriados e bloqueios…</p>}
 
             <table className="hidden w-full table-fixed border-separate border-spacing-1 text-sm sm:table">
-              <caption className="sr-only">Vagas oferecidas por dia, de {fmtData(periodo.de)} a {fmtData(periodo.ate)}</caption>
+              <caption className="sr-only">
+                Vagas oferecidas por dia, de {fmtData(periodo.de)} a {fmtData(periodo.ate)}
+              </caption>
               <thead>
                 <tr>
                   {NOMES_DIAS_SEMANA_CURTOS.map((n, i) => (

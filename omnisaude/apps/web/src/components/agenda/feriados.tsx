@@ -37,7 +37,22 @@ import { useAtalhos } from './hooks';
 
 type Editando = { tipo: 'novo'; form: FeriadoForm } | { tipo: 'alterar'; feriado: FeriadoDto };
 
-function FeriadoDialog({ editando, open, onOpenChange, onFeito, onVerAfetados }: { editando: Editando | null; open: boolean; onOpenChange: (o: boolean) => void; onFeito: () => void; onVerAfetados: (f: FiltroDosAfetados) => void }) {
+function FeriadoDialog({
+  editando,
+  open,
+  onOpenChange,
+  onFeito,
+  onVerAfetados,
+  focoDeVolta,
+}: {
+  editando: Editando | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  onFeito: () => void;
+  onVerAfetados: (f: FiltroDosAfetados) => void;
+  /** O título dos cadastrados: o foco vai para ele ao fechar quando o botão que abriu saiu da tela ("Cadastrar"). */
+  focoDeVolta?: () => HTMLElement | null;
+}) {
   const session = useSession();
   const toast = useToast();
   const original = editando?.tipo === 'alterar' ? editando.feriado : null;
@@ -94,6 +109,7 @@ function FeriadoDialog({ editando, open, onOpenChange, onFeito, onVerAfetados }:
       description={original ? `${fmtDiaLongo(original.data)} · ${abrangenciaDoFeriado(original)}` : 'O feriado fecha a agenda no dia; o ponto facultativo fecha se você escolher.'}
       fullScreenOnMobile
       onSubmitShortcut={resultado ? undefined : salvar}
+      returnFocusFallback={focoDeVolta}
       footer={
         resultado ? (
           <Button onClick={() => onOpenChange(false)}>Fechar</Button>
@@ -183,12 +199,29 @@ function FeriadoDialog({ editando, open, onOpenChange, onFeito, onVerAfetados }:
   );
 }
 
-function RemoverDialog({ feriado, open, onOpenChange, onFeito }: { feriado: FeriadoDto | null; open: boolean; onOpenChange: (o: boolean) => void; onFeito: () => void }) {
+function RemoverDialog({
+  feriado,
+  open,
+  onOpenChange,
+  onFeito,
+  onVerAfetados,
+  focoDeVolta,
+}: {
+  feriado: FeriadoDto | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  onFeito: () => void;
+  onVerAfetados: (f: FiltroDosAfetados) => void;
+  focoDeVolta?: () => HTMLElement | null;
+}) {
   const toast = useToast();
   const [motivo, setMotivo] = useState('');
   const [enviado, setEnviado] = useState(false);
   const [geral, setGeral] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+  // O resultado fica no diálogo (como no desfazer do bloqueio): a lista recarrega por trás, sem a linha removida, e o
+  // foco volta ao título dos cadastrados ao fechar.
+  const [resultado, setResultado] = useState<ResultadoFeriado | null>(null);
   const erro = enviado ? validarMotivo(motivo) : null;
 
   async function remover() {
@@ -197,10 +230,10 @@ function RemoverDialog({ feriado, open, onOpenChange, onFeito }: { feriado: Feri
     if (validarMotivo(motivo)) return document.getElementById('fr-motivo')?.focus();
     setSalvando(true);
     try {
-      await api.post<ResultadoFeriado>(`/agenda/feriados/${encodeURIComponent(feriado.id)}/remover`, { motivo: motivo.trim() });
-      toast.success(`${feriado.nome} removido: as vagas do dia voltam (de hoje em diante).`);
+      const r = await api.post<ResultadoFeriado>(`/agenda/feriados/${encodeURIComponent(feriado.id)}/remover`, { motivo: motivo.trim() });
+      toast.success(`${feriado.nome} removido.`);
+      setResultado(r);
       onFeito();
-      onOpenChange(false);
     } catch (err) {
       setGeral(errosDoPedido(err).geral);
     } finally {
@@ -212,30 +245,47 @@ function RemoverDialog({ feriado, open, onOpenChange, onFeito }: { feriado: Feri
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Remover feriado"
+      title={resultado ? 'Feriado removido' : 'Remover feriado'}
       description={feriado ? `${feriado.nome} · ${fmtDiaLongo(feriado.data)}` : undefined}
-      onSubmitShortcut={remover}
+      onSubmitShortcut={resultado ? undefined : remover}
+      returnFocusFallback={focoDeVolta}
       footer={
-        <>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Cancelar
-          </Button>
-          <Button variant="danger" onClick={remover} loading={salvando} title={`Remover (${ATALHO_SALVAR.texto})`} aria-keyshortcuts={ATALHO_SALVAR.aria}>
-            Remover
-          </Button>
-        </>
+        resultado ? (
+          <Button onClick={() => onOpenChange(false)}>Fechar</Button>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancelar
+            </Button>
+            <Button variant="danger" onClick={remover} loading={salvando} title={`Remover (${ATALHO_SALVAR.texto})`} aria-keyshortcuts={ATALHO_SALVAR.aria}>
+              Remover
+            </Button>
+          </>
+        )
       }
     >
-      <div className="flex flex-col gap-4">
-        {geral && <Alert tone="error">{geral}</Alert>}
-        <p className="text-sm text-slate-700">
-          {feriado?.recorrente ? 'O feriado se repete todo ano: removido, deixa de valer em todos os anos. ' : ''}As vagas do dia voltam a ser oferecidas (de hoje em diante). Fica no
-          histórico.
-        </p>
-        <Field label="Motivo" htmlFor="fr-motivo" required error={erro}>
-          <Textarea id="fr-motivo" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)} />
-        </Field>
-      </div>
+      {resultado ? (
+        <ResultadoDaMudanca
+          titulo={feriado?.fecha ? 'As vagas do dia voltaram (de hoje em diante).' : 'A agenda do dia continua como estava: o dia não fechava.'}
+          afetados={resultado.afetados}
+          diasRecalculados={resultado.diasRecalculados}
+          onVerAfetados={() => {
+            onOpenChange(false);
+            onVerAfetados({ de: resultado.feriado.data, ate: resultado.feriado.data });
+          }}
+        />
+      ) : (
+        <div className="flex flex-col gap-4">
+          {geral && <Alert tone="error">{geral}</Alert>}
+          <p className="text-sm text-slate-700">
+            {feriado?.recorrente ? 'O feriado se repete todo ano: removido, deixa de valer em todos os anos. ' : ''}
+            {feriado?.fecha ? 'As vagas do dia voltam a ser oferecidas (de hoje em diante). ' : ''}Fica no histórico.
+          </p>
+          <Field label="Motivo" htmlFor="fr-motivo" required error={erro}>
+            <Textarea id="fr-motivo" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)} />
+          </Field>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -268,6 +318,10 @@ export function Feriados({ anoInicial, sugestaoInicial, onVerAfetados }: { anoIn
   const [editando, setEditando] = useState<Editando | null>(null);
   const [removendo, setRemovendo] = useState<FeriadoDto | null>(null);
   const [chave, setChave] = useState(0);
+  // O título dos cadastrados recebe o foco quando o diálogo fecha e o botão que o abriu saiu da tela (o feriado
+  // removido, a sugestão cadastrada).
+  const titulo = useRef<HTMLSpanElement>(null);
+  const focoDeVolta = () => titulo.current;
   const abrir = (e: Editando) => {
     setChave((c) => c + 1);
     setEditando(e);
@@ -293,13 +347,27 @@ export function Feriados({ anoInicial, sugestaoInicial, onVerAfetados }: { anoIn
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2" role="group" aria-label="Ano">
-          <Button variant="secondary" size="icon" onClick={() => setAno((a) => a - 1)} aria-label={`Ano anterior (${ano - 1})`} title={`Ano anterior (${ATALHOS.ANTERIOR.texto})`} aria-keyshortcuts={ATALHOS.ANTERIOR.aria}>
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={() => setAno((a) => a - 1)}
+            aria-label={`Ano anterior (${ano - 1})`}
+            title={`Ano anterior (${ATALHOS.ANTERIOR.texto})`}
+            aria-keyshortcuts={ATALHOS.ANTERIOR.aria}
+          >
             <ChevronLeft className="h-5 w-5" aria-hidden />
           </Button>
           <h2 className="min-w-16 text-center text-lg font-semibold text-slate-900" aria-live="polite">
             {ano}
           </h2>
-          <Button variant="secondary" size="icon" onClick={() => setAno((a) => a + 1)} aria-label={`Ano seguinte (${ano + 1})`} title={`Ano seguinte (${ATALHOS.SEGUINTE.texto})`} aria-keyshortcuts={ATALHOS.SEGUINTE.aria}>
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={() => setAno((a) => a + 1)}
+            aria-label={`Ano seguinte (${ano + 1})`}
+            title={`Ano seguinte (${ATALHOS.SEGUINTE.texto})`}
+            aria-keyshortcuts={ATALHOS.SEGUINTE.aria}
+          >
             <ChevronRight className="h-5 w-5" aria-hidden />
           </Button>
           {ano !== anoAtual && (
@@ -327,7 +395,14 @@ export function Feriados({ anoInicial, sugestaoInicial, onVerAfetados }: { anoIn
       ) : dados.data ? (
         <div className="grid gap-4 xl:grid-cols-2">
           <Card className="xl:col-span-2">
-            <CardHeader title="Cadastrados" description="Os feriados estaduais, municipais e da instituição e os pontos facultativos que a gestão cadastrou." />
+            <CardHeader
+              title={
+                <span ref={titulo} tabIndex={-1} className="rounded-sm">
+                  Cadastrados
+                </span>
+              }
+              description="Os feriados estaduais, municipais e da instituição e os pontos facultativos que a gestão cadastrou."
+            />
             <CardBody>
               {!cadastrados.length ? (
                 <EmptyState title={`Nenhum feriado cadastrado em ${ano}`} description={gerir ? 'Cadastre os feriados do estado e do município e os da instituição.' : undefined} />
@@ -392,8 +467,16 @@ export function Feriados({ anoInicial, sugestaoInicial, onVerAfetados }: { anoIn
           </Card>
         </div>
       ) : null}
-      <FeriadoDialog key={chave} editando={editando} open={!!editando} onOpenChange={(o) => !o && setEditando(null)} onFeito={() => setVersao((v) => v + 1)} onVerAfetados={onVerAfetados} />
-      <RemoverDialog key={removendo ? `${removendo.id}-${removendo.data}` : 'nenhum'} feriado={removendo} open={!!removendo} onOpenChange={(o) => !o && setRemovendo(null)} onFeito={() => setVersao((v) => v + 1)} />
+      <FeriadoDialog key={chave} editando={editando} open={!!editando} onOpenChange={(o) => !o && setEditando(null)} onFeito={() => setVersao((v) => v + 1)} onVerAfetados={onVerAfetados} focoDeVolta={focoDeVolta} />
+      <RemoverDialog
+        key={removendo ? `${removendo.id}-${removendo.data}` : 'nenhum'}
+        feriado={removendo}
+        open={!!removendo}
+        onOpenChange={(o) => !o && setRemovendo(null)}
+        onFeito={() => setVersao((v) => v + 1)}
+        onVerAfetados={onVerAfetados}
+        focoDeVolta={focoDeVolta}
+      />
     </div>
   );
 }

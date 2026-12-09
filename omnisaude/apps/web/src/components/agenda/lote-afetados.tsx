@@ -202,6 +202,7 @@ export function LoteDialog({
   open,
   onOpenChange,
   onFeito,
+  focoDeVolta,
 }: {
   acao: AcaoDoLote;
   selecionados: readonly AgendamentoAfetado[];
@@ -210,6 +211,8 @@ export function LoteDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onFeito: () => void;
+  /** O título da lista: o foco vai para ele ao fechar, quando o botão do lote ficou desabilitado (a escolha esvaziou). */
+  focoDeVolta?: () => HTMLElement | null;
 }) {
   const toast = useToast();
   const fuso = useFuso();
@@ -264,6 +267,7 @@ export function LoteDialog({
       size="lg"
       fullScreenOnMobile
       onSubmitShortcut={resultado ? undefined : enviar}
+      returnFocusFallback={focoDeVolta}
       footer={
         resultado ? (
           <Button onClick={() => onOpenChange(false)}>Fechar</Button>
@@ -300,7 +304,13 @@ export function LoteDialog({
           </details>
           {acao === 'REMANEJAR' && (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Agenda destino" htmlFor="lote-agenda" required error={erros.agendaId} hint={destino && !destino.profissional.ativo ? 'O profissional desta agenda está inativo.' : 'A mesma agenda, em outra data, ou outra agenda.'}>
+              <Field
+                label="Agenda destino"
+                htmlFor="lote-agenda"
+                required
+                error={erros.agendaId}
+                hint={destino && !destino.profissional.ativo ? 'O profissional desta agenda está inativo.' : 'A mesma agenda, em outra data, ou outra agenda.'}
+              >
                 <Select
                   id="lote-agenda"
                   value={agendaId}

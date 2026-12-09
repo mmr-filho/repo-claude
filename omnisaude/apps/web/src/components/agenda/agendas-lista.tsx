@@ -1,17 +1,6 @@
 'use client';
 
-import {
-  cboLabel,
-  dataValida,
-  localDateString,
-  SITUACOES_AGENDA,
-  type AlterarAgenda,
-  type CopiarAgenda,
-  type DetalheAgenda,
-  type EncerrarAgenda,
-  type ResultadoEncerramento,
-  type ResumoAgenda,
-} from '@omnisaude/shared';
+import { cboLabel, dataValida, localDateString, SITUACOES_AGENDA, type AlterarAgenda, type CopiarAgenda, type DetalheAgenda, type EncerrarAgenda, type ResultadoEncerramento, type ResumoAgenda } from '@omnisaude/shared';
 import { CalendarPlus, Copy, Filter, History, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
@@ -66,7 +55,19 @@ function focarErro(erros: Record<string, string>, ids: Record<string, string>) {
 }
 
 /** Copiar: agenda nova (outro profissional ou ocupação) com a grade da versão em vigor (ou da próxima) da origem. */
-function CopiarDialog({ agenda, open, onOpenChange, onFeito, onAbrirNoEditor }: { agenda: Acao['agenda'] | null; open: boolean; onOpenChange: (o: boolean) => void; onFeito: () => void; onAbrirNoEditor: (id: string) => void }) {
+function CopiarDialog({
+  agenda,
+  open,
+  onOpenChange,
+  onFeito,
+  onAbrirNoEditor,
+}: {
+  agenda: Acao['agenda'] | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  onFeito: () => void;
+  onAbrirNoEditor: (id: string) => void;
+}) {
   const session = useSession();
   const toast = useToast();
   const fuso = useFuso();
@@ -180,7 +181,12 @@ function CopiarDialog({ agenda, open, onOpenChange, onFeito, onAbrirNoEditor }: 
 /** Parâmetros que mudam sem versão nova: nome, horizonte, encaixes por dia e orientações. */
 function ParametrosDialog({ agenda, open, onOpenChange, onFeito }: { agenda: DetalheAgenda | null; open: boolean; onOpenChange: (o: boolean) => void; onFeito: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ nome: agenda?.nome ?? '', horizonteDias: String(agenda?.horizonteDias ?? 90), encaixesPorDia: agenda?.encaixesPorDia == null ? '' : String(agenda.encaixesPorDia), orientacoes: agenda?.orientacoes ?? '' });
+  const [f, setF] = useState({
+    nome: agenda?.nome ?? '',
+    horizonteDias: String(agenda?.horizonteDias ?? 90),
+    encaixesPorDia: agenda?.encaixesPorDia == null ? '' : String(agenda.encaixesPorDia),
+    orientacoes: agenda?.orientacoes ?? '',
+  });
   const form = useFormulario();
   const local = validarParametros({ profissionalId: '', cbo: '', ...f }, { agendaNova: false });
   if (!f.nome.trim()) local.nome = 'Informe o nome da agenda';
@@ -258,19 +264,7 @@ function ParametrosDialog({ agenda, open, onOpenChange, onFeito }: { agenda: Det
 }
 
 /** Encerrar (hoje ou numa data futura) ou reabrir a agenda, com o motivo. */
-function EncerrarOuReabrirDialog({
-  acao,
-  open,
-  onOpenChange,
-  onFeito,
-  onNovaVersao,
-}: {
-  acao: Acao | null;
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  onFeito: () => void;
-  onNovaVersao: (id: string) => void;
-}) {
+function EncerrarOuReabrirDialog({ acao, open, onOpenChange, onFeito, onNovaVersao }: { acao: Acao | null; open: boolean; onOpenChange: (o: boolean) => void; onFeito: () => void; onNovaVersao: (id: string) => void }) {
   const toast = useToast();
   const fuso = useFuso();
   const hoje = useMemo(() => localDateString(new Date(), fuso), [fuso]);
@@ -433,7 +427,11 @@ export function AgendasLista({ onNova, onNovaVersao, onCopiarNoEditor }: { onNov
   const vigencia = (a: ResumoAgenda) => (
     <>
       <span className="block text-slate-900">{rotuloVigencia(a.vigente)}</span>
-      {a.proxima && <span className="block text-xs text-slate-600">Próxima: versão {a.proxima.numero}, {rotuloVigencia(a.proxima).toLowerCase()}</span>}
+      {a.proxima && (
+        <span className="block text-xs text-slate-600">
+          Próxima: versão {a.proxima.numero}, {rotuloVigencia(a.proxima).toLowerCase()}
+        </span>
+      )}
       <span className="block text-xs text-slate-600">
         {rotuloDosModos(a.vigente?.modos ?? a.proxima?.modos ?? [])} · {a.vagasPorSemana} vagas por semana
       </span>

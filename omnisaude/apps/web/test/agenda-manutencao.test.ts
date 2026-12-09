@@ -1,6 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { localDateString, mascaraTelefone, type AgendamentoAfetado, type Aviso, type BloqueioDto, type FeriadoDto, type FeriadosDoAno, type ItemAgendamento, type ResultadoLote, type ResumoAgenda, type VagasDoDia } from '@omnisaude/shared';
+import {
+  localDateString,
+  mascaraTelefone,
+  type AgendamentoAfetado,
+  type Aviso,
+  type BloqueioDto,
+  type FeriadoDto,
+  type FeriadosDoAno,
+  type ItemAgendamento,
+  type ResultadoLote,
+  type ResumoAgenda,
+  type VagasDoDia,
+} from '@omnisaude/shared';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -203,8 +215,24 @@ describe('bloqueio e ausência: regras do formulário', () => {
 
   it('o corpo do POST leva só o alvo do escopo; as horas só sem dia inteiro', () => {
     const f = { ...regras.bloqueioVazio('2026-12-10', 'PROFISSIONAL'), agendaId: 'ag1', profissionalId: 'p1', motivo: '  férias  ' };
-    expect(regras.corpoDoBloqueio(f)).toEqual({ escopo: 'PROFISSIONAL', tipo: 'FERIAS', agendaId: null, profissionalId: 'p1', diaInteiro: true, de: '2026-12-10', ate: '2026-12-10', horaInicio: null, horaFim: null, motivo: 'férias' });
-    expect(regras.corpoDoBloqueio({ ...f, escopo: 'AGENDA', tipo: 'BLOQUEIO', diaInteiro: false, horaInicio: '08:00', horaFim: '12:00' })).toMatchObject({ agendaId: 'ag1', profissionalId: null, horaInicio: '08:00', horaFim: '12:00' });
+    expect(regras.corpoDoBloqueio(f)).toEqual({
+      escopo: 'PROFISSIONAL',
+      tipo: 'FERIAS',
+      agendaId: null,
+      profissionalId: 'p1',
+      diaInteiro: true,
+      de: '2026-12-10',
+      ate: '2026-12-10',
+      horaInicio: null,
+      horaFim: null,
+      motivo: 'férias',
+    });
+    expect(regras.corpoDoBloqueio({ ...f, escopo: 'AGENDA', tipo: 'BLOQUEIO', diaInteiro: false, horaInicio: '08:00', horaFim: '12:00' })).toMatchObject({
+      agendaId: 'ag1',
+      profissionalId: null,
+      horaInicio: '08:00',
+      horaFim: '12:00',
+    });
   });
 
   it('o PATCH leva só o que mudou; o que já começou, só o fim e o motivo', () => {
@@ -225,7 +253,9 @@ describe('bloqueio e ausência: regras do formulário', () => {
     expect(regras.periodoDoBloqueio(bloqueio({ diaInteiro: false, ate: '2027-01-11', horaInicio: '08:00', horaFim: '12:00' }))).toBe('11/01/2027, 08:00–12:00');
     expect(regras.periodoDoBloqueio(bloqueio({ diaInteiro: false, horaInicio: '13:00', horaFim: '09:00' }))).toBe('11/01/2027 13:00 a 12/01/2027 09:00');
     expect(regras.consultaDosBloqueios({ de: '', ate: '', agendaId: '', profissionalId: '', escopo: '', incluirDesfeitos: false })).toBe('/agenda/bloqueios');
-    expect(regras.consultaDosBloqueios({ de: '2027-01-01', ate: 'x', agendaId: 'ag1', profissionalId: '', escopo: 'AGENDA', incluirDesfeitos: true })).toBe('/agenda/bloqueios?de=2027-01-01&agendaId=ag1&escopo=AGENDA&incluirDesfeitos=true');
+    expect(regras.consultaDosBloqueios({ de: '2027-01-01', ate: 'x', agendaId: 'ag1', profissionalId: '', escopo: 'AGENDA', incluirDesfeitos: true })).toBe(
+      '/agenda/bloqueios?de=2027-01-01&agendaId=ag1&escopo=AGENDA&incluirDesfeitos=true',
+    );
     expect(regras.diferencasDoEvento({ antes: { ate: '2027-01-12', motivo: 'reforma', tipo: 'FERIAS' }, depois: { ate: '2027-01-15', motivo: 'reforma', tipo: 'LICENCA', diaInteiro: false } })).toEqual([
       'Tipo: Férias → Licença',
       'Dia inteiro: — → não',
@@ -259,6 +289,8 @@ describe('bloqueios na tela', () => {
     expect(h).toContain('lg:hidden');
     expect(h).toContain('2 bloqueios e ausências.');
     expect(simulado.pedidos).toContain('/agenda/bloqueios');
+    // O título recebe o foco quando o diálogo fecha e o botão que o abriu saiu da tela (a linha desfeita).
+    expect(h).toContain('<span tabindex="-1" class="rounded-sm">Bloqueios e ausências</span>');
   });
 
   it('quem só lê não vê novo, alterar nem desfazer', () => {
@@ -285,7 +317,15 @@ describe('feriado: regras do formulário', () => {
   const cadastrado: FeriadoDto = { id: 'f1', data: '2027-03-19', nome: 'São José (padroeiro)', abrangencia: 'MUNICIPAL', tipo: 'FERIADO', fecha: true, unidade: null, recorrente: true, criadoPor: null, criadoEm: null };
 
   it('a sugestão vira ponto facultativo da instituição, que fecha se a gestão quiser', () => {
-    expect(regras.feriadoDaSugestao({ data: '2027-02-09', nome: 'Carnaval (terça-feira)' })).toEqual({ data: '2027-02-09', nome: 'Carnaval (terça-feira)', abrangencia: 'INSTITUCIONAL', tipo: 'PONTO_FACULTATIVO', fecha: true, soEstaUnidade: false, recorrente: false });
+    expect(regras.feriadoDaSugestao({ data: '2027-02-09', nome: 'Carnaval (terça-feira)' })).toEqual({
+      data: '2027-02-09',
+      nome: 'Carnaval (terça-feira)',
+      abrangencia: 'INSTITUCIONAL',
+      tipo: 'PONTO_FACULTATIVO',
+      fecha: true,
+      soEstaUnidade: false,
+      recorrente: false,
+    });
     expect(regras.feriadoFecha({ tipo: 'FERIADO', fecha: false })).toBe(true);
     expect(regras.feriadoFecha({ tipo: 'PONTO_FACULTATIVO', fecha: false })).toBe(false);
   });
@@ -314,7 +354,19 @@ describe('feriados na tela', () => {
     ano: 2027,
     nacionais: [{ id: null, data: '2027-12-25', nome: 'Natal', abrangencia: 'NACIONAL', tipo: 'FERIADO', fecha: true, unidade: null, recorrente: false, criadoPor: null, criadoEm: null }],
     sugestoes: [
-      { id: null, data: '2027-02-08', nome: 'Carnaval (segunda-feira)', abrangencia: 'NACIONAL', tipo: 'PONTO_FACULTATIVO', fecha: false, unidade: null, recorrente: false, criadoPor: null, criadoEm: null, cadastrado: false },
+      {
+        id: null,
+        data: '2027-02-08',
+        nome: 'Carnaval (segunda-feira)',
+        abrangencia: 'NACIONAL',
+        tipo: 'PONTO_FACULTATIVO',
+        fecha: false,
+        unidade: null,
+        recorrente: false,
+        criadoPor: null,
+        criadoEm: null,
+        cadastrado: false,
+      },
       { id: null, data: '2027-05-27', nome: 'Corpus Christi', abrangencia: 'NACIONAL', tipo: 'PONTO_FACULTATIVO', fecha: false, unidade: null, recorrente: false, criadoPor: null, criadoEm: null, cadastrado: true },
     ],
     cadastrados: [{ id: 'f1', data: '2027-03-19', nome: 'São José (padroeiro)', abrangencia: 'MUNICIPAL', tipo: 'FERIADO', fecha: true, unidade: null, recorrente: true, criadoPor: null, criadoEm: null }],
@@ -334,6 +386,7 @@ describe('feriados na tela', () => {
     expect(h).toContain('Alterar<span class="sr-only"> São José (padroeiro)');
     expect(h).toContain('Remover<span class="sr-only"> São José (padroeiro)');
     expect(h).toContain('>Todo ano<');
+    expect(h).toContain('<span tabindex="-1" class="rounded-sm">Cadastrados</span>');
   });
 
   it('quem só lê vê os três grupos, sem cadastrar, alterar nem remover', () => {
@@ -392,7 +445,18 @@ describe('afetados: grupos, filtros e o lote', () => {
     expect(regras.destinoSugerido(doisDaMesma, [agenda({ ofereceVagas: false })])).toBe('');
     expect(regras.destinoSugerido([afetado(), afetado({ agenda: { id: 'ag2', codigo: 3, nome: 'Enfermagem' } })], [agenda()])).toBe('');
     expect(regras.resumoDoLote({ feitos: [{ id: 'a1', novoId: 'n1', inicio: null }], recusados: [] }, 'REMANEJAR')).toBe('1 remanejado.');
-    expect(regras.resumoDoLote({ feitos: [], recusados: [{ id: 'a1', codigo: 'X', mensagem: 'y' }, { id: 'a2', codigo: 'X', mensagem: 'y' }] }, 'CANCELAR')).toBe('0 cancelados e 2 recusados.');
+    expect(
+      regras.resumoDoLote(
+        {
+          feitos: [],
+          recusados: [
+            { id: 'a1', codigo: 'X', mensagem: 'y' },
+            { id: 'a2', codigo: 'X', mensagem: 'y' },
+          ],
+        },
+        'CANCELAR',
+      ),
+    ).toBe('0 cancelados e 2 recusados.');
     expect(regras.errosDoPedido({ code: 'LOTE_GRANDE', message: 'Até 200 agendamentos por lote' }, regras.ERROS_DO_LOTE).campos).toEqual({ selecao: 'Até 200 agendamentos por lote' });
     expect(regras.errosDoPedido({ code: 'FORA_DO_HORIZONTE', message: 'Data além do horizonte' }, regras.ERROS_DO_LOTE).campos).toEqual({ aPartirDe: 'Data além do horizonte' });
   });
@@ -436,6 +500,7 @@ describe('afetados e lote na tela', () => {
     expect(h).toContain('Mostrando 2 de 250');
     expect(h).toContain('250 agendados afetados.');
     expect(h).toMatch(/<button[^>]*disabled=""[^>]*>.*Remanejar/);
+    expect(h).toContain('<span tabindex="-1" class="rounded-sm">Agendados afetados</span>');
   });
 
   it('com quem só lê: a lista, sem caixas nem ações', () => {
@@ -477,7 +542,16 @@ describe('afetados e lote na tela', () => {
 
   it('o diálogo do lote: a agenda destino sugerida, o canal e o motivo, com o atalho de salvar', () => {
     sequencia = 0;
-    const h = html(createElement(LoteDialog, { acao: 'REMANEJAR', selecionados: [afetado(), afetado()], agendas: [agenda(), agenda({ id: 'ag2', codigo: 3, nome: 'Clínica médica - Caio Fictício' })], open: true, onOpenChange: () => {}, onFeito: () => {} }));
+    const h = html(
+      createElement(LoteDialog, {
+        acao: 'REMANEJAR',
+        selecionados: [afetado(), afetado()],
+        agendas: [agenda(), agenda({ id: 'ag2', codigo: 3, nome: 'Clínica médica - Caio Fictício' })],
+        open: true,
+        onOpenChange: () => {},
+        onFeito: () => {},
+      }),
+    );
     expect(h).toContain('aria-label="Remanejar 2 agendamentos"');
     expect(h).toMatch(/<option value="ag1" selected="">12 · Clínica médica - Ana Exemplo<\/option>/);
     expect(h).toContain('for="lote-motivo"');
@@ -591,7 +665,19 @@ describe('diálogos com Ctrl+Enter e Esc; contraste de pelo menos 4,5:1', () => 
   });
 
   it('as telas da agenda não usam texto em slate-400 nem slate-300 (abaixo de 4,5:1 no branco)', () => {
-    for (const arquivo of ['bloqueios.tsx', 'feriados.tsx', 'afetados.tsx', 'lote-afetados.tsx', 'encaixe-dialog.tsx', 'agendas-lista.tsx', 'grade-editor.tsx', 'previa.tsx', 'versoes.tsx', 'tipos-vaga.tsx', 'unidades-solicitantes.tsx']) {
+    for (const arquivo of [
+      'bloqueios.tsx',
+      'feriados.tsx',
+      'afetados.tsx',
+      'lote-afetados.tsx',
+      'encaixe-dialog.tsx',
+      'agendas-lista.tsx',
+      'grade-editor.tsx',
+      'previa.tsx',
+      'versoes.tsx',
+      'tipos-vaga.tsx',
+      'unidades-solicitantes.tsx',
+    ]) {
       expect(fonte(`../src/components/agenda/${arquivo}`), arquivo).not.toMatch(/text-slate-(300|400)\b/);
     }
   });

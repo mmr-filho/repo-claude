@@ -155,13 +155,7 @@ function CotasEReservas({ t, i, erros, avisos, tipos, rotulos, unidades, mudar }
               return (
                 <div key={x.codigo} className="flex flex-wrap items-center gap-2">
                   <label className="flex min-w-40 items-center gap-2 text-sm text-slate-800">
-                    <input
-                      type="checkbox"
-                      id={k === 0 ? idDoCampo(`${p}.cotas`) : undefined}
-                      className="h-4 w-4"
-                      checked={j >= 0}
-                      onChange={(e) => marcar(x.codigo, e.target.checked)}
-                    />
+                    <input type="checkbox" id={k === 0 ? idDoCampo(`${p}.cotas`) : undefined} className="h-4 w-4" checked={j >= 0} onChange={(e) => marcar(x.codigo, e.target.checked)} />
                     {x.rotulo}
                   </label>
                   {c && (
@@ -314,7 +308,23 @@ function CamposDoModo({ t, i, erros, avisos, mudar, comRotulo }: Pick<PropsDoTur
 }
 
 /** Um controle de horário da linha (início ou fim), em texto com máscara: o fim pode ser 24:00. */
-function CampoHorario({ campo, rotulo, valor, onValor, erros, avisos, comRotulo }: { campo: string; rotulo: string; valor: string; onValor: (v: string) => void; erros: Record<string, string>; avisos: Record<string, string>; comRotulo: boolean }) {
+function CampoHorario({
+  campo,
+  rotulo,
+  valor,
+  onValor,
+  erros,
+  avisos,
+  comRotulo,
+}: {
+  campo: string;
+  rotulo: string;
+  valor: string;
+  onValor: (v: string) => void;
+  erros: Record<string, string>;
+  avisos: Record<string, string>;
+  comRotulo: boolean;
+}) {
   return (
     <div className="flex flex-col">
       {comRotulo && (
@@ -340,7 +350,10 @@ function CampoHorario({ campo, rotulo, valor, onValor, erros, avisos, comRotulo 
 }
 
 /** A tabela de turnos no computador: o cabeçalho de cada coluna e o rótulo de cada campo da linha ("Início do turno 2"). */
-function TabelaDeTurnos({ turnos, ...props }: { turnos: TurnoForm[] } & Omit<PropsDoTurno, 't' | 'i' | 'mudar' | 'remover' | 'repetir'> & { mudar: (i: number, patch: Partial<TurnoForm>) => void; remover: (i: number) => void; repetir: (i: number) => void }) {
+function TabelaDeTurnos({
+  turnos,
+  ...props
+}: { turnos: TurnoForm[] } & Omit<PropsDoTurno, 't' | 'i' | 'mudar' | 'remover' | 'repetir'> & { mudar: (i: number, patch: Partial<TurnoForm>) => void; remover: (i: number) => void; repetir: (i: number) => void }) {
   const { erros, avisos } = props;
   return (
     <table className="w-full border-collapse text-sm">
@@ -438,7 +451,10 @@ function TabelaDeTurnos({ turnos, ...props }: { turnos: TurnoForm[] } & Omit<Pro
 }
 
 /** Os turnos no celular e no tablet: um bloco por turno, os campos com rótulo visível, sem rolagem lateral. */
-function BlocosDeTurnos({ turnos, ...props }: { turnos: TurnoForm[] } & Omit<PropsDoTurno, 't' | 'i' | 'mudar' | 'remover' | 'repetir'> & { mudar: (i: number, patch: Partial<TurnoForm>) => void; remover: (i: number) => void; repetir: (i: number) => void }) {
+function BlocosDeTurnos({
+  turnos,
+  ...props
+}: { turnos: TurnoForm[] } & Omit<PropsDoTurno, 't' | 'i' | 'mudar' | 'remover' | 'repetir'> & { mudar: (i: number, patch: Partial<TurnoForm>) => void; remover: (i: number) => void; repetir: (i: number) => void }) {
   const { erros, avisos } = props;
   return (
     <div className="flex flex-col gap-3">
@@ -555,7 +571,12 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
     } else if (detalhe.data) {
       const base = versaoBase(detalhe.data);
       setGrade({ vigenciaDe: hoje, vigenciaAte: '', turnos: base ? turnosDoFormulario(base.turnos) : gradeVazia(hoje, padrao).turnos });
-      setParams((p) => ({ ...p, horizonteDias: String(detalhe.data!.horizonteDias), encaixesPorDia: detalhe.data!.encaixesPorDia === null ? '' : String(detalhe.data!.encaixesPorDia), orientacoes: detalhe.data!.orientacoes ?? '' }));
+      setParams((p) => ({
+        ...p,
+        horizonteDias: String(detalhe.data!.horizonteDias),
+        encaixesPorDia: detalhe.data!.encaixesPorDia === null ? '' : String(detalhe.data!.encaixesPorDia),
+        orientacoes: detalhe.data!.orientacoes ?? '',
+      }));
       setPeriodo(periodoPadraoDaPrevia(hoje, hoje));
     } else {
       setGrade(gradeVazia(hoje, padrao));
@@ -656,7 +677,10 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
   const nErros = Object.keys(errosLocais).length;
   const anuncio = useDepoisDe(grade ? `${totalSemana} vagas por semana. ${nErros ? `${nErros} ${nErros === 1 ? 'campo a corrigir' : 'campos a corrigir'} para gravar.` : 'Pronto para gravar.'}` : '', 1000);
 
-  const plano = useMemo(() => (versao && detalhe.data && entrada ? planoEmTexto(versoesGravadas(detalhe.data), { vigenciaDe: entrada.vigenciaDe, vigenciaAte: entrada.vigenciaAte }) : []), [versao, detalhe.data, entrada]);
+  const plano = useMemo(
+    () => (versao && detalhe.data && entrada ? planoEmTexto(versoesGravadas(detalhe.data), { vigenciaDe: entrada.vigenciaDe, vigenciaAte: entrada.vigenciaAte }) : []),
+    [versao, detalhe.data, entrada],
+  );
 
   function mudarGrade(patch: Partial<GradeForm>) {
     setGrade((g) => (g ? { ...g, ...patch } : g));
@@ -756,9 +780,7 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
         <h1 ref={titulo} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-slate-900 focus:outline-none">
           {nomeTela}
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          {detalhe.data ? `${versao ? '' : 'Grade copiada de '}${detalhe.data.codigo} · ${detalhe.data.nome}` : session.me?.context.unitName}
-        </p>
+        <p className="mt-1 text-sm text-slate-600">{detalhe.data ? `${versao ? '' : 'Grade copiada de '}${detalhe.data.codigo} · ${detalhe.data.nome}` : session.me?.context.unitName}</p>
       </div>
       {voltar}
     </div>
@@ -778,12 +800,13 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
         </Alert>
       </>
     );
-  if (!grade || !periodo) return (
-    <>
-      {cabecalho}
-      <Spinner label="Abrindo o editor da grade…" />
-    </>
-  );
+  if (!grade || !periodo)
+    return (
+      <>
+        {cabecalho}
+        <Spinner label="Abrindo o editor da grade…" />
+      </>
+    );
   if (versao && detalhe.data?.situacao === 'ENCERRADA')
     return (
       <>
@@ -815,7 +838,11 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
                   A versão {e.numero} passou a terminar em {fmtData(e.vigenciaAte)}.
                 </li>
               ))}
-              {r.descartadas.length > 0 && <li>{r.descartadas.length === 1 ? `A versão ${r.descartadas[0]}, que ainda não tinha começado, foi descartada.` : `As versões ${r.descartadas.join(', ')}, que ainda não tinham começado, foram descartadas.`}</li>}
+              {r.descartadas.length > 0 && (
+                <li>
+                  {r.descartadas.length === 1 ? `A versão ${r.descartadas[0]}, que ainda não tinha começado, foi descartada.` : `As versões ${r.descartadas.join(', ')}, que ainda não tinham começado, foram descartadas.`}
+                </li>
+              )}
               {r.continuacao && (
                 <li>
                   Depois do fim da nova, a grade anterior continua como versão {r.continuacao.numero}, {rotuloPeriodo(r.continuacao.vigenciaDe, r.continuacao.vigenciaAte)}.
@@ -859,251 +886,251 @@ export function GradeEditor({ modo, onSair }: { modo: ModoEditor; onSair: (recar
 
   return (
     <>
-    <form
-      noValidate
-      onSubmit={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
-          e.preventDefault();
-          void gravar();
-        }
-      }}
-      className="flex flex-col gap-4"
-    >
-      {cabecalho}
-      <RequiredLegend />
-      {geral && <Alert tone="error">{geral}</Alert>}
+      <form
+        noValidate
+        onSubmit={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void gravar();
+          }
+        }}
+        className="flex flex-col gap-4"
+      >
+        {cabecalho}
+        <RequiredLegend />
+        {geral && <Alert tone="error">{geral}</Alert>}
 
-      {versao && detalhe.data ? (
-        <Card>
-          <CardHeader title="Agenda" />
-          <CardBody>
-            <dl className="grid gap-3 text-sm sm:grid-cols-3">
-              <div>
-                <dt className="text-xs font-medium text-slate-600">Profissional</dt>
-                <dd className="text-slate-900">
-                  {detalhe.data.profissional.nome} {!detalhe.data.profissional.ativo && <Badge tone="red">inativo</Badge>}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-600">Especialidade</dt>
-                <dd className="text-slate-900">
-                  {detalhe.data.ocupacao ?? 'Ocupação'} (CBO {detalhe.data.cbo})
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-600">Grade em vigor</dt>
-                <dd className="text-slate-900">{detalhe.data.vigente ? `Versão ${detalhe.data.vigente.numero}, ${rotuloPeriodo(detalhe.data.vigente.de, detalhe.data.vigente.ate)}` : 'Nenhuma'}</dd>
-              </div>
-            </dl>
-          </CardBody>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader title="Agenda" description="O profissional e a ocupação (CBO) das lotações dele nesta unidade." />
-          <CardBody className="grid gap-4 md:grid-cols-2">
-            <Field label="Profissional" htmlFor="editor-profissionalId" required error={erros.profissionalId}>
-              <Select
-                id="editor-profissionalId"
-                value={params.profissionalId}
-                onBlur={() => tocar('profissionalId')}
-                onChange={(e) => {
-                  const p = profissionais.lista.find((x) => x.id === e.target.value);
-                  setParams((s) => ({ ...s, profissionalId: e.target.value, cbo: p?.cbos.length === 1 ? p.cbos[0]!.cbo : '' }));
-                  tocar('profissionalId');
-                  setErrosServidor({});
-                }}
-              >
-                <option value="">{profissionais.carregando ? 'Carregando…' : 'Escolha o profissional'}</option>
-                {profissionais.lista.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nome} ({p.papeis.join(', ')})
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Ocupação (CBO)" htmlFor="editor-cbo" required error={erros.cbo} hint={prof && !prof.cbos.length ? 'Sem CBO na lotação desta unidade' : undefined}>
-              <Select
-                id="editor-cbo"
-                value={params.cbo}
-                disabled={!prof}
-                onBlur={() => tocar('cbo')}
-                onChange={(e) => {
-                  setParams((s) => ({ ...s, cbo: e.target.value }));
-                  tocar('cbo');
-                  setErrosServidor({});
-                }}
-              >
-                <option value="">{prof ? 'Escolha a ocupação' : 'Escolha antes o profissional'}</option>
-                {prof?.cbos.map((c) => (
-                  <option key={c.cbo} value={c.cbo}>
-                    {c.rotulo}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Nome da agenda" htmlFor="editor-nome" error={erros.nome} hint="Em branco: a ocupação e o nome do profissional.">
-              <Input
-                id="editor-nome"
-                value={params.nome}
-                placeholder={nomePadraoDaAgenda(ocupacao, prof?.nome) || 'Ocupação - profissional'}
-                maxLength={120}
-                onBlur={() => tocar('nome')}
-                onChange={(e) => {
-                  setParams((s) => ({ ...s, nome: e.target.value }));
-                  setErrosServidor({});
-                }}
-              />
-            </Field>
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Horizonte (dias)" htmlFor="editor-horizonteDias" required error={erros.horizonteDias} hint="Até quantos dias à frente se marca.">
-                <Input
-                  id="editor-horizonteDias"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={params.horizonteDias}
-                  onBlur={() => tocar('horizonteDias')}
+        {versao && detalhe.data ? (
+          <Card>
+            <CardHeader title="Agenda" />
+            <CardBody>
+              <dl className="grid gap-3 text-sm sm:grid-cols-3">
+                <div>
+                  <dt className="text-xs font-medium text-slate-600">Profissional</dt>
+                  <dd className="text-slate-900">
+                    {detalhe.data.profissional.nome} {!detalhe.data.profissional.ativo && <Badge tone="red">inativo</Badge>}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-slate-600">Especialidade</dt>
+                  <dd className="text-slate-900">
+                    {detalhe.data.ocupacao ?? 'Ocupação'} (CBO {detalhe.data.cbo})
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-slate-600">Grade em vigor</dt>
+                  <dd className="text-slate-900">{detalhe.data.vigente ? `Versão ${detalhe.data.vigente.numero}, ${rotuloPeriodo(detalhe.data.vigente.de, detalhe.data.vigente.ate)}` : 'Nenhuma'}</dd>
+                </div>
+              </dl>
+            </CardBody>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader title="Agenda" description="O profissional e a ocupação (CBO) das lotações dele nesta unidade." />
+            <CardBody className="grid gap-4 md:grid-cols-2">
+              <Field label="Profissional" htmlFor="editor-profissionalId" required error={erros.profissionalId}>
+                <Select
+                  id="editor-profissionalId"
+                  value={params.profissionalId}
+                  onBlur={() => tocar('profissionalId')}
                   onChange={(e) => {
-                    setParams((s) => ({ ...s, horizonteDias: soDigitos(e.target.value, 3) }));
-                    tocar('horizonteDias');
+                    const p = profissionais.lista.find((x) => x.id === e.target.value);
+                    setParams((s) => ({ ...s, profissionalId: e.target.value, cbo: p?.cbos.length === 1 ? p.cbos[0]!.cbo : '' }));
+                    tocar('profissionalId');
+                    setErrosServidor({});
+                  }}
+                >
+                  <option value="">{profissionais.carregando ? 'Carregando…' : 'Escolha o profissional'}</option>
+                  {profissionais.lista.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome} ({p.papeis.join(', ')})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Ocupação (CBO)" htmlFor="editor-cbo" required error={erros.cbo} hint={prof && !prof.cbos.length ? 'Sem CBO na lotação desta unidade' : undefined}>
+                <Select
+                  id="editor-cbo"
+                  value={params.cbo}
+                  disabled={!prof}
+                  onBlur={() => tocar('cbo')}
+                  onChange={(e) => {
+                    setParams((s) => ({ ...s, cbo: e.target.value }));
+                    tocar('cbo');
+                    setErrosServidor({});
+                  }}
+                >
+                  <option value="">{prof ? 'Escolha a ocupação' : 'Escolha antes o profissional'}</option>
+                  {prof?.cbos.map((c) => (
+                    <option key={c.cbo} value={c.cbo}>
+                      {c.rotulo}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Nome da agenda" htmlFor="editor-nome" error={erros.nome} hint="Em branco: a ocupação e o nome do profissional.">
+                <Input
+                  id="editor-nome"
+                  value={params.nome}
+                  placeholder={nomePadraoDaAgenda(ocupacao, prof?.nome) || 'Ocupação - profissional'}
+                  maxLength={120}
+                  onBlur={() => tocar('nome')}
+                  onChange={(e) => {
+                    setParams((s) => ({ ...s, nome: e.target.value }));
+                    setErrosServidor({});
                   }}
                 />
               </Field>
-              <Field label="Encaixes por dia" htmlFor="editor-encaixesPorDia" error={erros.encaixesPorDia} hint="Vazio: sem limite. 0: sem encaixe.">
-                <Input
-                  id="editor-encaixesPorDia"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={params.encaixesPorDia}
-                  onBlur={() => tocar('encaixesPorDia')}
-                  onChange={(e) => {
-                    setParams((s) => ({ ...s, encaixesPorDia: soDigitos(e.target.value, 2) }));
-                    tocar('encaixesPorDia');
-                  }}
-                />
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Horizonte (dias)" htmlFor="editor-horizonteDias" required error={erros.horizonteDias} hint="Até quantos dias à frente se marca.">
+                  <Input
+                    id="editor-horizonteDias"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={params.horizonteDias}
+                    onBlur={() => tocar('horizonteDias')}
+                    onChange={(e) => {
+                      setParams((s) => ({ ...s, horizonteDias: soDigitos(e.target.value, 3) }));
+                      tocar('horizonteDias');
+                    }}
+                  />
+                </Field>
+                <Field label="Encaixes por dia" htmlFor="editor-encaixesPorDia" error={erros.encaixesPorDia} hint="Vazio: sem limite. 0: sem encaixe.">
+                  <Input
+                    id="editor-encaixesPorDia"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={params.encaixesPorDia}
+                    onBlur={() => tocar('encaixesPorDia')}
+                    onChange={(e) => {
+                      setParams((s) => ({ ...s, encaixesPorDia: soDigitos(e.target.value, 2) }));
+                      tocar('encaixesPorDia');
+                    }}
+                  />
+                </Field>
+              </div>
+              <Field label="Orientações ao paciente" htmlFor="editor-orientacoes" error={erros.orientacoes} hint="Saem no comprovante do agendamento (preparo, documentos)." className="md:col-span-2">
+                <Textarea id="editor-orientacoes" value={params.orientacoes} maxLength={1000} onChange={(e) => setParams((s) => ({ ...s, orientacoes: e.target.value }))} />
+              </Field>
+            </CardBody>
+          </Card>
+        )}
+
+        <Card>
+          <CardHeader title="Vigência" description={versao ? 'A grade nova vale a partir de hoje ou depois: o passado da agenda não muda.' : 'A grade vale a partir de hoje ou depois.'} />
+          <CardBody className="flex flex-col gap-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="A partir de" htmlFor={idDoCampo('vigenciaDe')} required error={erros.vigenciaDe}>
+                <Input id={idDoCampo('vigenciaDe')} type="date" min={hoje} value={grade.vigenciaDe} onChange={(e) => mudarGrade({ vigenciaDe: e.target.value })} />
+              </Field>
+              <Field label="Até" htmlFor={idDoCampo('vigenciaAte')} error={erros.vigenciaAte} hint="Vazio: sem fim.">
+                <Input id={idDoCampo('vigenciaAte')} type="date" min={grade.vigenciaDe || hoje} value={grade.vigenciaAte} onChange={(e) => mudarGrade({ vigenciaAte: e.target.value })} />
               </Field>
             </div>
-            <Field label="Orientações ao paciente" htmlFor="editor-orientacoes" error={erros.orientacoes} hint="Saem no comprovante do agendamento (preparo, documentos)." className="md:col-span-2">
-              <Textarea id="editor-orientacoes" value={params.orientacoes} maxLength={1000} onChange={(e) => setParams((s) => ({ ...s, orientacoes: e.target.value }))} />
-            </Field>
+            {versao && (
+              <Field label="Motivo da versão nova" htmlFor="editor-motivo" required error={erros.motivo} hint="Fica no histórico das versões (ex.: troca de turno do profissional).">
+                <Textarea
+                  id="editor-motivo"
+                  value={motivo}
+                  maxLength={500}
+                  onBlur={() => tocar('motivo')}
+                  onChange={(e) => {
+                    setMotivo(e.target.value);
+                    setErrosServidor({});
+                  }}
+                />
+              </Field>
+            )}
+            {plano.length > 0 && (
+              <Alert tone="info" title="O que muda nas versões ao gravar">
+                <ul className="list-disc pl-5" aria-live="polite">
+                  {plano.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
           </CardBody>
         </Card>
-      )}
 
-      <Card>
-        <CardHeader title="Vigência" description={versao ? 'A grade nova vale a partir de hoje ou depois: o passado da agenda não muda.' : 'A grade vale a partir de hoje ou depois.'} />
-        <CardBody className="flex flex-col gap-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="A partir de" htmlFor={idDoCampo('vigenciaDe')} required error={erros.vigenciaDe}>
-              <Input id={idDoCampo('vigenciaDe')} type="date" min={hoje} value={grade.vigenciaDe} onChange={(e) => mudarGrade({ vigenciaDe: e.target.value })} />
-            </Field>
-            <Field label="Até" htmlFor={idDoCampo('vigenciaAte')} error={erros.vigenciaAte} hint="Vazio: sem fim.">
-              <Input id={idDoCampo('vigenciaAte')} type="date" min={grade.vigenciaDe || hoje} value={grade.vigenciaAte} onChange={(e) => mudarGrade({ vigenciaAte: e.target.value })} />
-            </Field>
-          </div>
-          {versao && (
-            <Field label="Motivo da versão nova" htmlFor="editor-motivo" required error={erros.motivo} hint="Fica no histórico das versões (ex.: troca de turno do profissional).">
-              <Textarea
-                id="editor-motivo"
-                value={motivo}
-                maxLength={500}
-                onBlur={() => tocar('motivo')}
-                onChange={(e) => {
-                  setMotivo(e.target.value);
-                  setErrosServidor({});
-                }}
-              />
-            </Field>
-          )}
-          {plano.length > 0 && (
-            <Alert tone="info" title="O que muda nas versões ao gravar">
-              <ul className="list-disc pl-5" aria-live="polite">
-                {plano.map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-            </Alert>
-          )}
-        </CardBody>
-      </Card>
+        <Card>
+          <CardHeader
+            title="Turnos"
+            description={`O modo é de cada turno: ${MODOS_AGENDA.HORA_MARCADA.toLowerCase()} (horários com duração e vagas por horário) ou ${MODOS_AGENDA.ORDEM_CHEGADA.toLowerCase()}. O plantão que passa da meia-noite são dois turnos (até 24:00 e desde 00:00).`}
+          />
+          <CardBody className="flex flex-col gap-3">
+            {grade.turnos.length === 0 ? (
+              <p className="text-sm text-slate-700">Nenhum turno: adicione o primeiro.</p>
+            ) : larga ? (
+              <TabelaDeTurnos turnos={grade.turnos} {...props} />
+            ) : (
+              <BlocosDeTurnos turnos={grade.turnos} {...props} />
+            )}
+            {erros.turnos && (
+              <p id={`${idDoCampo('turnos')}-erro`} className="text-xs font-medium text-red-700">
+                {erros.turnos}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button variant="secondary" id={idDoCampo('turnos')} onClick={adicionarTurno} aria-describedby={erros.turnos ? `${idDoCampo('turnos')}-erro` : undefined}>
+                <Plus className="h-4 w-4" aria-hidden /> Adicionar turno
+              </Button>
+              <p className="text-sm text-slate-800">
+                <span className="font-semibold tabular-nums">{totalSemana}</span> vagas por semana
+              </p>
+            </div>
+            {avisosAbaixo.length > 0 && (
+              <Alert tone="warn" title="Avisos (não impedem gravar)">
+                <ul className="list-disc pl-5">
+                  {avisosAbaixo.map(([campo, m]) => (
+                    <li key={campo}>
+                      {/^turnos\.(\d+)/.test(campo) ? `Turno ${Number(/^turnos\.(\d+)/.exec(campo)![1]) + 1}: ` : ''}
+                      {m}
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
+          </CardBody>
+        </Card>
 
-      <Card>
-        <CardHeader
-          title="Turnos"
-          description={`O modo é de cada turno: ${MODOS_AGENDA.HORA_MARCADA.toLowerCase()} (horários com duração e vagas por horário) ou ${MODOS_AGENDA.ORDEM_CHEGADA.toLowerCase()}. O plantão que passa da meia-noite são dois turnos (até 24:00 e desde 00:00).`}
+        <Previa
+          dias={dias}
+          periodo={periodoAtual}
+          onPeriodo={setPeriodo}
+          onPasso={(passo) => setPeriodo(semanaSeguinte(periodoAtual, passo))}
+          onInicio={() => setPeriodo(periodoPadraoDaPrevia(hoje, grade.vigenciaDe))}
+          carregando={fechamentos.carregando}
+          erro={fechamentos.erro}
+          afetados={versao ? (afetados?.lista ?? []) : null}
+          afetadosAte={afetados?.ate ?? null}
+          afetadosCarregando={afetadosCarregando || (!!pedidoAfetados && pedidoAfetados !== pedidoAtrasado)}
+          afetadosErro={errosNaGrade && versao ? 'Corrija a grade para ver os agendados que ficam fora.' : afetadosErro}
+          podeCadastrarFeriado={session.can('agenda.gerir')}
         />
-        <CardBody className="flex flex-col gap-3">
-          {grade.turnos.length === 0 ? (
-            <p className="text-sm text-slate-700">Nenhum turno: adicione o primeiro.</p>
-          ) : larga ? (
-            <TabelaDeTurnos turnos={grade.turnos} {...props} />
-          ) : (
-            <BlocosDeTurnos turnos={grade.turnos} {...props} />
-          )}
-          {erros.turnos && (
-            <p id={`${idDoCampo('turnos')}-erro`} className="text-xs font-medium text-red-700">
-              {erros.turnos}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button variant="secondary" id={idDoCampo('turnos')} onClick={adicionarTurno} aria-describedby={erros.turnos ? `${idDoCampo('turnos')}-erro` : undefined}>
-              <Plus className="h-4 w-4" aria-hidden /> Adicionar turno
-            </Button>
-            <p className="text-sm text-slate-800">
-              <span className="font-semibold tabular-nums">{totalSemana}</span> vagas por semana
-            </p>
-          </div>
-          {avisosAbaixo.length > 0 && (
-            <Alert tone="warn" title="Avisos (não impedem gravar)">
-              <ul className="list-disc pl-5">
-                {avisosAbaixo.map(([campo, m]) => (
-                  <li key={campo}>
-                    {/^turnos\.(\d+)/.test(campo) ? `Turno ${Number(/^turnos\.(\d+)/.exec(campo)![1]) + 1}: ` : ''}
-                    {m}
-                  </li>
-                ))}
-              </ul>
-            </Alert>
-          )}
-        </CardBody>
-      </Card>
+        {!vigenciaOk && <p className="text-sm text-slate-700">Informe a vigência para ver a prévia.</p>}
 
-      <Previa
-        dias={dias}
-        periodo={periodoAtual}
-        onPeriodo={setPeriodo}
-        onPasso={(passo) => setPeriodo(semanaSeguinte(periodoAtual, passo))}
-        onInicio={() => setPeriodo(periodoPadraoDaPrevia(hoje, grade.vigenciaDe))}
-        carregando={fechamentos.carregando}
-        erro={fechamentos.erro}
-        afetados={versao ? (afetados?.lista ?? []) : null}
-        afetadosAte={afetados?.ate ?? null}
-        afetadosCarregando={afetadosCarregando || (!!pedidoAfetados && pedidoAfetados !== pedidoAtrasado)}
-        afetadosErro={errosNaGrade && versao ? 'Corrija a grade para ver os agendados que ficam fora.' : afetadosErro}
-        podeCadastrarFeriado={session.can('agenda.gerir')}
-      />
-      {!vigenciaOk && <p className="text-sm text-slate-700">Informe a vigência para ver a prévia.</p>}
-
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-3 shadow-sm">
-        <p className="sr-only" aria-live="polite">
-          {anuncio}
-        </p>
-        {temErro && (
-          <p className="text-sm text-slate-800">
-            {nErros} {nErros === 1 ? 'campo a corrigir' : 'campos a corrigir'} para gravar.{' '}
-            <Button variant="link" size="sm" className={cn('h-auto')} onClick={() => irParaOPrimeiroErro()}>
-              Ir para o primeiro
-            </Button>
+        <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-3 shadow-sm">
+          <p className="sr-only" aria-live="polite">
+            {anuncio}
           </p>
-        )}
-        <Button variant="ghost" onClick={() => onSair(false)}>
-          Cancelar
-        </Button>
-        <Button onClick={() => void gravar()} loading={salvando} disabled={temErro} title={`Gravar (${ATALHO_SALVAR.texto})`} aria-keyshortcuts={ATALHO_SALVAR.aria}>
-          {versao ? 'Gravar a versão nova' : 'Criar a agenda'}
-        </Button>
-      </div>
-    </form>
+          {temErro && (
+            <p className="text-sm text-slate-800">
+              {nErros} {nErros === 1 ? 'campo a corrigir' : 'campos a corrigir'} para gravar.{' '}
+              <Button variant="link" size="sm" className={cn('h-auto')} onClick={() => irParaOPrimeiroErro()}>
+                Ir para o primeiro
+              </Button>
+            </p>
+          )}
+          <Button variant="ghost" onClick={() => onSair(false)}>
+            Cancelar
+          </Button>
+          <Button onClick={() => void gravar()} loading={salvando} disabled={temErro} title={`Gravar (${ATALHO_SALVAR.texto})`} aria-keyshortcuts={ATALHO_SALVAR.aria}>
+            {versao ? 'Gravar a versão nova' : 'Criar a agenda'}
+          </Button>
+        </div>
+      </form>
 
       <Dialog
         open={repetindo !== null}

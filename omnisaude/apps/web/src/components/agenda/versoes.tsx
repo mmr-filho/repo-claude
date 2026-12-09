@@ -141,7 +141,15 @@ export function VersoesDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={titulo} description={detalhe.data ? `${detalhe.data.unidade.nome}` : undefined} size="lg" fullScreenOnMobile footer={detalhe.data ? acoes(detalhe.data) : undefined}>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={titulo}
+      description={detalhe.data ? `${detalhe.data.unidade.nome}` : undefined}
+      size="lg"
+      fullScreenOnMobile
+      footer={detalhe.data ? acoes(detalhe.data) : undefined}
+    >
       {detalhe.error ? <Alert tone="error">{detalhe.error}</Alert> : !detalhe.data ? <Spinner /> : <DetalheDaAgenda agenda={detalhe.data} rotulos={rotulos} />}
     </Dialog>
   );

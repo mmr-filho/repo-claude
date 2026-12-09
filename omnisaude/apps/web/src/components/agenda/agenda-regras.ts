@@ -67,10 +67,7 @@ import {
 
 /** Minúsculas sem acento, para a busca. */
 export function semAcento(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
+  return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
 /** Número inteiro digitado ("" = vazio, null). O campo só aceita dígitos (`soDigitos`). */
@@ -465,7 +462,8 @@ export function planoEmTexto(existentes: readonly VersaoGravada[], nova: { vigen
   const out = [`A grade nova será a versão ${plano.numero}, ${rotuloPeriodo(nova.vigenciaDe, nova.vigenciaAte)}.`];
   for (const e of plano.encerrar) out.push(`A versão ${numero(e.id)} passa a terminar em ${fmtData(e.vigenciaAte)}.`);
   for (const id of plano.descartar) out.push(`A versão ${numero(id)}, que ainda não começou, será descartada.`);
-  if (plano.continuar) out.push(`Depois do fim da nova, a grade da versão ${numero(plano.continuar.copiaDe)} continua como versão ${plano.continuar.numero}, ${rotuloPeriodo(plano.continuar.vigenciaDe, plano.continuar.vigenciaAte)}.`);
+  if (plano.continuar)
+    out.push(`Depois do fim da nova, a grade da versão ${numero(plano.continuar.copiaDe)} continua como versão ${plano.continuar.numero}, ${rotuloPeriodo(plano.continuar.vigenciaDe, plano.continuar.vigenciaAte)}.`);
   return out;
 }
 
@@ -597,13 +595,16 @@ export function montarPrevia(args: {
 
 /** Os totais da prévia (como RespostaPrevia.totais). */
 export function totaisDaPrevia(dias: readonly DiaDaPrevia[]): { dias: number; diasComVagas: number; capacidade: number; bloqueadas: number; oferecidas: number } {
-  return dias.reduce((t, d) => ({ dias: t.dias + 1, diasComVagas: t.diasComVagas + (d.oferecidas > 0 ? 1 : 0), capacidade: t.capacidade + d.capacidade, bloqueadas: t.bloqueadas + d.bloqueadas, oferecidas: t.oferecidas + d.oferecidas }), {
-    dias: 0,
-    diasComVagas: 0,
-    capacidade: 0,
-    bloqueadas: 0,
-    oferecidas: 0,
-  });
+  return dias.reduce(
+    (t, d) => ({ dias: t.dias + 1, diasComVagas: t.diasComVagas + (d.oferecidas > 0 ? 1 : 0), capacidade: t.capacidade + d.capacidade, bloqueadas: t.bloqueadas + d.bloqueadas, oferecidas: t.oferecidas + d.oferecidas }),
+    {
+      dias: 0,
+      diasComVagas: 0,
+      capacidade: 0,
+      bloqueadas: 0,
+      oferecidas: 0,
+    },
+  );
 }
 
 /** As semanas do calendário da prévia (domingo a sábado), com null antes do primeiro e depois do último dia. */
@@ -631,9 +632,7 @@ export function descricaoDoDia(d: DiaDaPrevia): string {
  * que já fecha (um cadastrado com "fecha", um feriado, um bloqueio do dia inteiro) não entra: não há o que decidir.
  */
 export function pontosQueNaoFecham(dias: readonly DiaDaPrevia[]): { data: string; nome: string }[] {
-  return dias
-    .filter((d) => !d.fechadoPor && !d.feriados.some((f) => f.fecha))
-    .flatMap((d) => d.feriados.filter((f) => f.tipo === 'PONTO_FACULTATIVO' && !f.fecha).map((f) => ({ data: d.data, nome: f.nome })));
+  return dias.filter((d) => !d.fechadoPor && !d.feriados.some((f) => f.fecha)).flatMap((d) => d.feriados.filter((f) => f.tipo === 'PONTO_FACULTATIVO' && !f.fecha).map((f) => ({ data: d.data, nome: f.nome })));
 }
 
 // ─── Lista das agendas ────────────────────────────────────────────────────────
@@ -1201,10 +1200,7 @@ export function emCampoDeTexto(alvo: { tagName?: string; type?: string; isConten
  * O atalho da tecla: Alt+Shift e a tecla (sem Ctrl nem Meta), fora dos campos de texto e com nenhum diálogo aberto.
  * Nenhum atalho de uma tecla só (WCAG 2.1.4).
  */
-export function atalhoDoTeclado(
-  e: { altKey: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; code: string; repeat?: boolean; target?: unknown },
-  opcoes: { dialogoAberto?: boolean } = {},
-): Atalho | null {
+export function atalhoDoTeclado(e: { altKey: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; code: string; repeat?: boolean; target?: unknown }, opcoes: { dialogoAberto?: boolean } = {}): Atalho | null {
   if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.repeat || opcoes.dialogoAberto) return null;
   if (emCampoDeTexto(e.target as { tagName?: string; type?: string; isContentEditable?: boolean } | null)) return null;
   return TECLAS[e.code] ?? null;
@@ -1220,4 +1216,3 @@ export const OPCOES_DIA = DIAS_DA_GRADE.map((d) => [d, NOMES_DIAS_SEMANA[d]!] as
 export function semanaSeguinte(periodo: { de: string; ate: string }, passo: 1 | -1): { de: string; ate: string } {
   return { de: somarDias(periodo.de, 7 * passo), ate: somarDias(periodo.ate, 7 * passo) };
 }
-

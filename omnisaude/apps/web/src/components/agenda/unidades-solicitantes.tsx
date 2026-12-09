@@ -183,7 +183,13 @@ export function UnidadesSolicitantes() {
       <Card>
         <CardHeader title="Unidades da rede" description="As unidades em operação da instituição: mudam na Administração." />
         <CardBody>
-          {unidades.carregando && !unidades.carregado ? <Spinner /> : !daRede.length ? <EmptyState title="Nenhuma unidade" /> : <ul className="flex flex-col divide-y divide-slate-100">{daRede.map((u) => linha(u, false))}</ul>}
+          {unidades.carregando && !unidades.carregado ? (
+            <Spinner />
+          ) : !daRede.length ? (
+            <EmptyState title="Nenhuma unidade" />
+          ) : (
+            <ul className="flex flex-col divide-y divide-slate-100">{daRede.map((u) => linha(u, false))}</ul>
+          )}
         </CardBody>
       </Card>
       <UnidadeDialog

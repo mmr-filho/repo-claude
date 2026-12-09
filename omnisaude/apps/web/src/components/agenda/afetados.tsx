@@ -73,10 +73,18 @@ function LinhaDoAfetado({ a, podeAgir, marcado, onMarcar }: { a: AgendamentoAfet
 /**
  * Os agendados afetados (Manutenção da agenda): os que a grade nova, o feriado, o bloqueio, a ausência ou o
  * encerramento deixaram fora, por data e agenda, com o motivo e o link para o dia. Com agenda.gerir ou agenda.marcar, a
- * seleção e as ações do lote (remanejar, cancelar) e, depois, quem avisar.
+ * seleção e as ações do lote (remanejar, cancelar) e, depois, quem avisar. `focarAoAbrir` (uma vez): vindo do botão
+ * "Remanejar ou cancelar e avisar" de outra aba, o foco vem para o título (o diálogo que o tinha saiu da tela).
  */
-export function Afetados({ filtroInicial }: { filtroInicial: FiltroDosAfetados }) {
+export function Afetados({ filtroInicial, focarAoAbrir }: { filtroInicial: FiltroDosAfetados; focarAoAbrir?: () => boolean }) {
   const session = useSession();
+  const titulo = useRef<HTMLSpanElement>(null);
+  const focoDeVolta = () => titulo.current;
+  useEffect(() => {
+    if (focarAoAbrir?.()) titulo.current?.focus();
+    // Só ao abrir: quem pede o foco é o botão da outra aba, uma vez.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const podeAgir = session.can('agenda.gerir') || session.can('agenda.marcar');
   const [filtro, setFiltro] = useState({ agendaId: filtroInicial.agendaId ?? '', profissionalId: filtroInicial.profissionalId ?? '', de: filtroInicial.de ?? '', ate: filtroInicial.ate ?? '' });
   const [versao, setVersao] = useState(0);
@@ -117,7 +125,14 @@ export function Afetados({ filtroInicial }: { filtroInicial: FiltroDosAfetados }
 
   return (
     <Card>
-      <CardHeader title="Agendados afetados" description="De hoje em diante: os que caíram num feriado, bloqueio ou ausência, ficaram fora da grade nova ou numa agenda encerrada." />
+      <CardHeader
+        title={
+          <span ref={titulo} tabIndex={-1} className="rounded-sm">
+            Agendados afetados
+          </span>
+        }
+        description="De hoje em diante: os que caíram num feriado, bloqueio ou ausência, ficaram fora da grade nova ou numa agenda encerrada."
+      />
       <CardBody className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Agenda" htmlFor="af-agenda" className="w-full sm:w-64">
@@ -222,7 +237,11 @@ export function Afetados({ filtroInicial }: { filtroInicial: FiltroDosAfetados }
                             </p>
                           )}
                           <Link href={linkDoDia({ agenda: ga.agenda, data: g.data })} className="text-sm font-medium text-brand-700 underline underline-offset-2">
-                            Abrir o dia<span className="sr-only"> {fmtDiaLongo(g.data)} da agenda {ga.agenda.nome}</span>
+                            Abrir o dia
+                            <span className="sr-only">
+                              {' '}
+                              {fmtDiaLongo(g.data)} da agenda {ga.agenda.nome}
+                            </span>
                           </Link>
                         </div>
                         <ul className="divide-y divide-slate-100">
@@ -252,6 +271,7 @@ export function Afetados({ filtroInicial }: { filtroInicial: FiltroDosAfetados }
             setVersao((v) => v + 1);
           }}
           onFeito={() => setMarcados(new Set())}
+          focoDeVolta={focoDeVolta}
         />
       )}
     </Card>

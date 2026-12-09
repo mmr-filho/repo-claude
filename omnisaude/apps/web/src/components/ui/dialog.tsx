@@ -10,6 +10,11 @@ export function atalhoDeSalvar(e: { key: string; ctrlKey: boolean; metaKey: bool
   return e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing;
 }
 
+/** Para onde o foco volta ao fechar: o primeiro que continua na página, não é o corpo dela e não está desabilitado. */
+export function focoDeVolta(candidatos: readonly (HTMLElement | null | undefined)[], corpo: unknown): HTMLElement | null {
+  return candidatos.find((el): el is HTMLElement => !!el && el.isConnected && el !== corpo && !el.matches(':disabled')) ?? null;
+}
+
 export function Dialog({
   open,
   onOpenChange,
@@ -20,6 +25,7 @@ export function Dialog({
   size = 'md',
   onSubmitShortcut,
   fullScreenOnMobile,
+  returnFocusFallback,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,6 +38,11 @@ export function Dialog({
   onSubmitShortcut?: () => void;
   /** No celular, o diálogo ocupa a tela (formulário longo). */
   fullScreenOnMobile?: boolean;
+  /**
+   * Para onde o foco vai ao fechar quando quem abriu saiu da tela ou ficou desabilitado (o botão da linha desfeita ou
+   * removida, o do lote depois de a escolha esvaziar): o título da lista, em vez do começo da página.
+   */
+  returnFocusFallback?: () => HTMLElement | null | undefined;
 }) {
   const width = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' }[size];
   // Quem abriu o diálogo (o botão da tela): o foco volta para ele ao fechar. O diálogo aberto pelo estado da tela não
@@ -57,8 +68,8 @@ export function Dialog({
             }
           }}
           onCloseAutoFocus={(e) => {
-            const alvo = abriu.current;
-            if (alvo?.isConnected && alvo !== document.body) {
+            const alvo = focoDeVolta([abriu.current, returnFocusFallback?.()], document.body);
+            if (alvo) {
               e.preventDefault();
               alvo.focus();
             }

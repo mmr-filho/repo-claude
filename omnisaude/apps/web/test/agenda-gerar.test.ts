@@ -66,7 +66,7 @@ import {
   type VersaoGravada,
 } from '../src/components/agenda/agenda-regras';
 import { Previa } from '../src/components/agenda/previa';
-import { atalhoDeSalvar } from '../src/components/ui/dialog';
+import { atalhoDeSalvar, focoDeVolta } from '../src/components/ui/dialog';
 
 /*
  * Fase 1, entrega 2 (Agenda), etapa AGENDAS: as regras da tela Gerar agenda, sem React e com dados inventados. O
@@ -145,7 +145,15 @@ describe('formulário da grade ↔ EntradaGrade do contrato', () => {
   });
 
   it('a cota vazia é sem teto; a cota digitada vira número; a reserva leva a unidade e as vagas', () => {
-    const t = turnoDoFormulario(manha(1, { cotas: [{ tipo: 'PRIMEIRA_CONSULTA', cota: '8' }, { tipo: 'RETORNO', cota: '' }], reservas: [{ unidadeId: 'u9', vagas: '2' }] }));
+    const t = turnoDoFormulario(
+      manha(1, {
+        cotas: [
+          { tipo: 'PRIMEIRA_CONSULTA', cota: '8' },
+          { tipo: 'RETORNO', cota: '' },
+        ],
+        reservas: [{ unidadeId: 'u9', vagas: '2' }],
+      }),
+    );
     expect(t.cotas).toEqual([
       { tipo: 'PRIMEIRA_CONSULTA', cota: 8 },
       { tipo: 'RETORNO', cota: null },
@@ -170,8 +178,19 @@ describe('formulário da grade ↔ EntradaGrade do contrato', () => {
   });
 
   it('os tipos do turno novo: primeira consulta e retorno se ativos; senão, o primeiro ativo', () => {
-    expect(tiposPadrao([{ codigo: 'RETORNO', ativo: true }, { codigo: 'PRIMEIRA_CONSULTA', ativo: true }, { codigo: 'PREVENTIVO', ativo: true }])).toEqual(['PRIMEIRA_CONSULTA', 'RETORNO']);
-    expect(tiposPadrao([{ codigo: 'PRIMEIRA_CONSULTA', ativo: false }, { codigo: 'PREVENTIVO', ativo: true }])).toEqual(['PREVENTIVO']);
+    expect(
+      tiposPadrao([
+        { codigo: 'RETORNO', ativo: true },
+        { codigo: 'PRIMEIRA_CONSULTA', ativo: true },
+        { codigo: 'PREVENTIVO', ativo: true },
+      ]),
+    ).toEqual(['PRIMEIRA_CONSULTA', 'RETORNO']);
+    expect(
+      tiposPadrao([
+        { codigo: 'PRIMEIRA_CONSULTA', ativo: false },
+        { codigo: 'PREVENTIVO', ativo: true },
+      ]),
+    ).toEqual(['PREVENTIVO']);
     expect(gradeVazia('2027-01-04', TIPOS).turnos).toHaveLength(1);
   });
 
@@ -224,9 +243,19 @@ describe('validação no campo da tela', () => {
   });
 
   it('o 400 VALIDACAO da agenda nova (caminho com "grade.") e o código da agenda vão para o campo', () => {
-    const validacao = { code: 'VALIDACAO', message: 'Dados inválidos', details: [{ path: 'grade.turnos.0.fim', message: 'O fim do turno é antes do início' }, { path: 'profissionalId', message: 'Obrigatório' }] };
+    const validacao = {
+      code: 'VALIDACAO',
+      message: 'Dados inválidos',
+      details: [
+        { path: 'grade.turnos.0.fim', message: 'O fim do turno é antes do início' },
+        { path: 'profissionalId', message: 'Obrigatório' },
+      ],
+    };
     expect(errosDoPedido(validacao)).toEqual({ campos: { 'turnos.0.fim': `O fim do turno é antes do início. ${EXPLICACAO_PLANTAO}`, profissionalId: 'Obrigatório' }, geral: null });
-    expect(errosDoPedido({ code: 'PROFISSIONAL_INVALIDO', message: 'O profissional precisa estar ativo' }, { PROFISSIONAL_INVALIDO: 'profissionalId' })).toEqual({ campos: { profissionalId: 'O profissional precisa estar ativo' }, geral: null });
+    expect(errosDoPedido({ code: 'PROFISSIONAL_INVALIDO', message: 'O profissional precisa estar ativo' }, { PROFISSIONAL_INVALIDO: 'profissionalId' })).toEqual({
+      campos: { profissionalId: 'O profissional precisa estar ativo' },
+      geral: null,
+    });
     expect(errosDoPedido({ code: 'OPERACAO_SIMULTANEA', message: 'Outra pessoa mudou' })).toEqual({ campos: {}, geral: 'Outra pessoa mudou' });
     expect(errosDoPedido(new Error(''))).toEqual({ campos: {}, geral: 'Erro inesperado' });
   });
@@ -305,7 +334,16 @@ describe('prévia das vagas com as regras compartilhadas', () => {
   const nova = (turnos: TurnoDaGrade[]) => [{ numero: 1, vigenciaDe: '2026-12-01', vigenciaAte: null, turnos }];
   const agendaNova = { id: null, profissionalId: 'p1', unidadeId: 'u1' };
   const previa = (de: string, ate: string, extra: { feriados?: FeriadoDto[]; bloqueios?: BloqueioDto[] } = {}) =>
-    montarPrevia({ de, ate, fuso: FUSO, versoes: nova(semanaUtil()), agenda: agendaNova, profissionalAtivo: true, feriados: feriadosParaRegras([extra.feriados ?? []]), bloqueios: bloqueiosParaRegras(extra.bloqueios ?? []) });
+    montarPrevia({
+      de,
+      ate,
+      fuso: FUSO,
+      versoes: nova(semanaUtil()),
+      agenda: agendaNova,
+      profissionalAtivo: true,
+      feriados: feriadosParaRegras([extra.feriados ?? []]),
+      bloqueios: bloqueiosParaRegras(extra.bloqueios ?? []),
+    });
 
   it('o feriado nacional fecha o dia (o Natal numa sexta-feira)', () => {
     const dias = previa('2026-12-21', '2026-12-27');
@@ -324,7 +362,18 @@ describe('prévia das vagas com as regras compartilhadas', () => {
     expect(aberto[0]!.feriados).toEqual([{ nome: 'Carnaval (segunda-feira)', tipo: 'PONTO_FACULTATIVO', fecha: false }]);
     expect(pontosQueNaoFecham(aberto).map((p) => p.data)).toEqual(['2027-02-08', '2027-02-09', '2027-02-10']);
 
-    const cadastrado: FeriadoDto = { id: 'f1', data: '2027-02-09', nome: 'Carnaval na instituição', abrangencia: 'INSTITUCIONAL', tipo: 'PONTO_FACULTATIVO', fecha: true, unidade: null, recorrente: false, criadoPor: null, criadoEm: null };
+    const cadastrado: FeriadoDto = {
+      id: 'f1',
+      data: '2027-02-09',
+      nome: 'Carnaval na instituição',
+      abrangencia: 'INSTITUCIONAL',
+      tipo: 'PONTO_FACULTATIVO',
+      fecha: true,
+      unidade: null,
+      recorrente: false,
+      criadoPor: null,
+      criadoEm: null,
+    };
     const fechado = previa('2027-02-08', '2027-02-12', { feriados: [cadastrado] });
     expect(fechado[1]!.fechadoPor).toEqual({ motivo: 'PONTO_FACULTATIVO', descricao: 'Carnaval na instituição' });
     // O dia já fechado não pede o cadastro de novo.
@@ -360,8 +409,31 @@ describe('prévia das vagas com as regras compartilhadas', () => {
     const dias = previa('2027-02-08', '2027-02-12', {
       bloqueios: [
         bloqueio({ id: 'b1' }),
-        bloqueio({ id: 'b2', escopo: 'UNIDADE', tipo: 'BLOQUEIO', profissional: null, diaInteiro: false, de: '2027-02-12', ate: '2027-02-12', horaInicio: '08:00', horaFim: '09:00', inicio: '2027-02-12T11:00:00.000Z', fim: '2027-02-12T12:00:00.000Z', motivo: 'falta de energia' }),
-        bloqueio({ id: 'b3', escopo: 'AGENDA', tipo: 'BLOQUEIO', agenda: { id: 'outra', codigo: 3, nome: 'Outra' }, profissional: null, de: '2027-02-08', ate: '2027-02-08', inicio: '2027-02-08T03:00:00.000Z', fim: '2027-02-09T03:00:00.000Z' }),
+        bloqueio({
+          id: 'b2',
+          escopo: 'UNIDADE',
+          tipo: 'BLOQUEIO',
+          profissional: null,
+          diaInteiro: false,
+          de: '2027-02-12',
+          ate: '2027-02-12',
+          horaInicio: '08:00',
+          horaFim: '09:00',
+          inicio: '2027-02-12T11:00:00.000Z',
+          fim: '2027-02-12T12:00:00.000Z',
+          motivo: 'falta de energia',
+        }),
+        bloqueio({
+          id: 'b3',
+          escopo: 'AGENDA',
+          tipo: 'BLOQUEIO',
+          agenda: { id: 'outra', codigo: 3, nome: 'Outra' },
+          profissional: null,
+          de: '2027-02-08',
+          ate: '2027-02-08',
+          inicio: '2027-02-08T03:00:00.000Z',
+          fim: '2027-02-09T03:00:00.000Z',
+        }),
         bloqueio({ id: 'b4', situacao: 'DESFEITO', de: '2027-02-10', ate: '2027-02-10', inicio: '2027-02-10T03:00:00.000Z', fim: '2027-02-11T03:00:00.000Z' }),
       ],
     });
@@ -399,7 +471,17 @@ describe('prévia das vagas com as regras compartilhadas', () => {
   it('a prévia na tela: o nome de cada dia para o leitor de tela, os totais e o atalho para cadastrar o ponto facultativo', () => {
     const dias: DiaDaPrevia[] = previa('2027-02-08', '2027-02-12');
     const html = renderToStaticMarkup(
-      createElement(Previa, { dias, periodo: { de: '2027-02-08', ate: '2027-02-12' }, onPeriodo: () => {}, onPasso: () => {}, onInicio: () => {}, carregando: false, erro: null, afetados: null, podeCadastrarFeriado: true }),
+      createElement(Previa, {
+        dias,
+        periodo: { de: '2027-02-08', ate: '2027-02-12' },
+        onPeriodo: () => {},
+        onPasso: () => {},
+        onInicio: () => {},
+        carregando: false,
+        erro: null,
+        afetados: null,
+        podeCadastrarFeriado: true,
+      }),
     );
     expect(html).toContain('Segunda-feira, 08/02/2027: 12 vagas oferecidas de 12');
     expect(html).toContain('/agenda/manutencao?aba=feriados&amp;ano=2027&amp;sugestao=2027-02-08');
@@ -515,5 +597,17 @@ describe('atalhos de teclado', () => {
     expect(atalhoDeSalvar({ key: 'Enter', ctrlKey: false, metaKey: false })).toBe(false);
     expect(atalhoDeSalvar({ key: 'Enter', ctrlKey: true, metaKey: false, isComposing: true })).toBe(false);
     expect(atalhoDeSalvar({ key: 's', ctrlKey: true, metaKey: false })).toBe(false);
+  });
+
+  it('ao fechar o diálogo, o foco volta para quem abriu; se ele saiu da tela ou ficou desabilitado, para o título da lista', () => {
+    const el = (nome: string, isConnected = true, desabilitado = false) => ({ nome, isConnected, matches: (s: string) => s === ':disabled' && desabilitado }) as unknown as HTMLElement;
+    const corpo = el('body');
+    const botao = el('Desfazer');
+    const titulo = el('Bloqueios e ausências');
+    expect(focoDeVolta([botao, titulo], corpo)).toBe(botao);
+    expect(focoDeVolta([el('Desfazer', false), titulo], corpo)).toBe(titulo);
+    expect(focoDeVolta([el('Remanejar', true, true), titulo], corpo)).toBe(titulo);
+    expect(focoDeVolta([corpo, titulo], corpo)).toBe(titulo);
+    expect(focoDeVolta([null, undefined], corpo)).toBeNull();
   });
 });

@@ -3,7 +3,7 @@
 import { CalendarCog, CalendarPlus } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { Afetados } from '@/components/agenda/afetados';
 import { ATALHOS } from '@/components/agenda/agenda-regras';
 import { Bloqueios, type FiltroDosAfetados } from '@/components/agenda/bloqueios';
@@ -36,9 +36,18 @@ function Manutencao() {
   const encaixar = session.can('agenda.encaixar');
   const abrirEncaixe = () => setEncaixe((n) => n + 1);
   useAtalhos(encaixar ? { ENCAIXE: abrirEncaixe } : {});
+  // Vindo do resultado de um diálogo (o botão sai da tela com a aba), o foco vai para o título dos afetados, uma vez: a
+  // volta à aba pelo teclado não o tira das abas.
+  const focarNosAfetados = useRef(false);
   const verAfetados = (filtro: FiltroDosAfetados) => {
+    focarNosAfetados.current = true;
     setFiltroDosAfetados((s) => ({ chave: s.chave + 1, filtro }));
     setAba('afetados');
+  };
+  const focarAoAbrir = () => {
+    const sim = focarNosAfetados.current;
+    focarNosAfetados.current = false;
+    return sim;
   };
 
   if (!session.can('agenda.ler'))
@@ -86,7 +95,7 @@ function Manutencao() {
           <Feriados anoInicial={ano} sugestaoInicial={params.get('sugestao')} onVerAfetados={verAfetados} />
         </TabPanel>
         <TabPanel value="afetados">
-          <Afetados key={filtroDosAfetados.chave} filtroInicial={filtroDosAfetados.filtro} />
+          <Afetados key={filtroDosAfetados.chave} filtroInicial={filtroDosAfetados.filtro} focarAoAbrir={focarAoAbrir} />
         </TabPanel>
       </Tabs>
       {encaixe > 0 && <EncaixeDialog key={encaixe} open onOpenChange={(o) => !o && setEncaixe(0)} agendaInicial={filtroDosAfetados.filtro.agendaId ?? agendaDoEndereco} />}

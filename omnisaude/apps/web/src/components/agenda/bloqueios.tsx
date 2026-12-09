@@ -14,7 +14,7 @@ import {
   type TipoBloqueio,
 } from '@omnisaude/shared';
 import { History, Pencil, Plus, Undo2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -107,6 +107,7 @@ function BloqueioDialog({
   onOpenChange,
   onFeito,
   onVerAfetados,
+  focoDeVolta,
 }: {
   original: BloqueioDto | null;
   agendas: ResumoAgenda[];
@@ -114,6 +115,8 @@ function BloqueioDialog({
   onOpenChange: (o: boolean) => void;
   onFeito: () => void;
   onVerAfetados: (filtro: FiltroDosAfetados) => void;
+  /** O título da lista: o foco vai para ele ao fechar quando o botão que abriu saiu da tela. */
+  focoDeVolta?: () => HTMLElement | null;
 }) {
   const session = useSession();
   const toast = useToast();
@@ -183,6 +186,7 @@ function BloqueioDialog({
       size="lg"
       fullScreenOnMobile
       onSubmitShortcut={resultado ? undefined : salvar}
+      returnFocusFallback={focoDeVolta}
       footer={
         resultado ? (
           <Button onClick={() => onOpenChange(false)}>Fechar</Button>
@@ -283,7 +287,14 @@ function BloqueioDialog({
           </label>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Primeiro dia" htmlFor="bl-de" required error={erros.de}>
-              <Input id="bl-de" type="date" min={original ? undefined : hoje} disabled={soFimEMotivo} value={f.de} onChange={(e) => mudar({ de: e.target.value, ...(f.ate < e.target.value ? { ate: e.target.value } : {}) }, 'de')} />
+              <Input
+                id="bl-de"
+                type="date"
+                min={original ? undefined : hoje}
+                disabled={soFimEMotivo}
+                value={f.de}
+                onChange={(e) => mudar({ de: e.target.value, ...(f.ate < e.target.value ? { ate: e.target.value } : {}) }, 'de')}
+              />
             </Field>
             <Field label="Último dia" htmlFor="bl-ate" required error={erros.ate}>
               <Input id="bl-ate" type="date" min={f.de || hoje} value={f.ate} onChange={(e) => mudar({ ate: e.target.value }, 'ate')} />
@@ -327,7 +338,21 @@ function BloqueioDialog({
   );
 }
 
-function DesfazerDialog({ bloqueio, open, onOpenChange, onFeito, onVerAfetados }: { bloqueio: BloqueioDto | null; open: boolean; onOpenChange: (o: boolean) => void; onFeito: () => void; onVerAfetados: () => void }) {
+function DesfazerDialog({
+  bloqueio,
+  open,
+  onOpenChange,
+  onFeito,
+  onVerAfetados,
+  focoDeVolta,
+}: {
+  bloqueio: BloqueioDto | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  onFeito: () => void;
+  onVerAfetados: () => void;
+  focoDeVolta?: () => HTMLElement | null;
+}) {
   const toast = useToast();
   const [motivo, setMotivo] = useState('');
   const [enviado, setEnviado] = useState(false);
@@ -361,6 +386,7 @@ function DesfazerDialog({ bloqueio, open, onOpenChange, onFeito, onVerAfetados }
       title={bloqueio ? `Desfazer ${bloqueio.escopo === 'PROFISSIONAL' ? 'a ausência' : 'o bloqueio'}` : 'Desfazer'}
       description={bloqueio ? `${alvoDoBloqueio(bloqueio)} · ${periodoDoBloqueio(bloqueio)}` : undefined}
       onSubmitShortcut={resultado ? undefined : desfazer}
+      returnFocusFallback={focoDeVolta}
       footer={
         resultado ? (
           <Button onClick={() => onOpenChange(false)}>Fechar</Button>
@@ -391,12 +417,12 @@ function DesfazerDialog({ bloqueio, open, onOpenChange, onFeito, onVerAfetados }
   );
 }
 
-function HistoricoDialog({ bloqueio, open, onOpenChange }: { bloqueio: BloqueioDto | null; open: boolean; onOpenChange: (o: boolean) => void }) {
+function HistoricoDialog({ bloqueio, open, onOpenChange, focoDeVolta }: { bloqueio: BloqueioDto | null; open: boolean; onOpenChange: (o: boolean) => void; focoDeVolta?: () => HTMLElement | null }) {
   const fuso = useFuso();
   const eventos = useApi<EventoDoBloqueio[]>(open && bloqueio ? `/agenda/bloqueios/${encodeURIComponent(bloqueio.id)}/historico` : null);
   const rotulo = { CRIADO: 'Criado', ALTERADO: 'Alterado', DESFEITO: 'Desfeito' } as const;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Histórico" description={bloqueio ? `${alvoDoBloqueio(bloqueio)} · ${periodoDoBloqueio(bloqueio)}` : undefined}>
+    <Dialog open={open} onOpenChange={onOpenChange} title="Histórico" description={bloqueio ? `${alvoDoBloqueio(bloqueio)} · ${periodoDoBloqueio(bloqueio)}` : undefined} returnFocusFallback={focoDeVolta}>
       {eventos.error ? (
         <Alert tone="error">{eventos.error}</Alert>
       ) : !eventos.data ? (
@@ -450,6 +476,9 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
   };
   const [desfazendo, setDesfazendo] = useState<BloqueioDto | null>(null);
   const [historico, setHistorico] = useState<BloqueioDto | null>(null);
+  // O título recebe o foco quando o diálogo fecha e o botão que o abriu saiu da tela (a linha desfeita).
+  const titulo = useRef<HTMLSpanElement>(null);
+  const focoDeVolta = () => titulo.current;
   useRealtime('agenda.alterada', () => setVersao((v) => v + 1));
   useAtalhos(gerir ? { NOVO: () => editar('novo') } : {});
   const agora = new Date();
@@ -465,16 +494,28 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
       <div className="flex flex-wrap gap-1">
         {a.alterar && (
           <Button variant="ghost" size="sm" onClick={() => editar(b)}>
-            <Pencil className="h-4 w-4" aria-hidden /> Alterar<span className="sr-only"> {alvoDoBloqueio(b)}, {periodoDoBloqueio(b)}</span>
+            <Pencil className="h-4 w-4" aria-hidden /> Alterar
+            <span className="sr-only">
+              {' '}
+              {alvoDoBloqueio(b)}, {periodoDoBloqueio(b)}
+            </span>
           </Button>
         )}
         {a.desfazer && (
           <Button variant="ghost" size="sm" onClick={() => setDesfazendo(b)}>
-            <Undo2 className="h-4 w-4" aria-hidden /> Desfazer<span className="sr-only"> {alvoDoBloqueio(b)}, {periodoDoBloqueio(b)}</span>
+            <Undo2 className="h-4 w-4" aria-hidden /> Desfazer
+            <span className="sr-only">
+              {' '}
+              {alvoDoBloqueio(b)}, {periodoDoBloqueio(b)}
+            </span>
           </Button>
         )}
         <Button variant="ghost" size="sm" onClick={() => setHistorico(b)}>
-          <History className="h-4 w-4" aria-hidden /> Histórico<span className="sr-only"> de {alvoDoBloqueio(b)}, {periodoDoBloqueio(b)}</span>
+          <History className="h-4 w-4" aria-hidden /> Histórico
+          <span className="sr-only">
+            {' '}
+            de {alvoDoBloqueio(b)}, {periodoDoBloqueio(b)}
+          </span>
         </Button>
       </div>
     );
@@ -494,7 +535,11 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
   return (
     <Card>
       <CardHeader
-        title="Bloqueios e ausências"
+        title={
+          <span ref={titulo} tabIndex={-1} className="rounded-sm">
+            Bloqueios e ausências
+          </span>
+        }
         description="Fecham as vagas do período: a ausência do profissional vale em todas as agendas dele na unidade; o bloqueio da unidade, em todas."
         actions={
           gerir && (
@@ -636,6 +681,7 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
         onOpenChange={(o) => !o && setEditando(null)}
         onFeito={() => setVersao((v) => v + 1)}
         onVerAfetados={onVerAfetados}
+        focoDeVolta={focoDeVolta}
       />
       <DesfazerDialog
         key={desfazendo?.id ?? 'nenhum'}
@@ -647,8 +693,9 @@ export function Bloqueios({ onVerAfetados, agendaInicial }: { onVerAfetados: (fi
           setDesfazendo(null);
           onVerAfetados({});
         }}
+        focoDeVolta={focoDeVolta}
       />
-      <HistoricoDialog bloqueio={historico} open={!!historico} onOpenChange={(o) => !o && setHistorico(null)} />
+      <HistoricoDialog bloqueio={historico} open={!!historico} onOpenChange={(o) => !o && setHistorico(null)} focoDeVolta={focoDeVolta} />
     </Card>
   );
 }

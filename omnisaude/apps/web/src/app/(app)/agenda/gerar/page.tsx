@@ -75,7 +75,11 @@ function GerarAgenda() {
         ]}
       >
         <TabPanel value="agendas">
-          <AgendasLista onNova={() => abrir('editor=nova')} onNovaVersao={(id) => abrir(`editor=versao&agenda=${encodeURIComponent(id)}`)} onCopiarNoEditor={(id) => abrir(`editor=nova&copia=${encodeURIComponent(id)}`)} />
+          <AgendasLista
+            onNova={() => abrir('editor=nova')}
+            onNovaVersao={(id) => abrir(`editor=versao&agenda=${encodeURIComponent(id)}`)}
+            onCopiarNoEditor={(id) => abrir(`editor=nova&copia=${encodeURIComponent(id)}`)}
+          />
         </TabPanel>
         <TabPanel value="tipos">
           <TiposVaga />
