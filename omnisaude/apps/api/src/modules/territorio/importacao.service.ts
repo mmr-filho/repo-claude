@@ -95,7 +95,7 @@ export class ImportacaoTerritorioService {
         if (!r.enderecos.length) throw new ArquivoInvalido('Nenhum endereço com coordenada no arquivo');
         const niveis: Record<string, number> = {};
         for (const e of r.enderecos) niveis[e.level] = (niveis[e.level] ?? 0) + 1;
-        const ibgeUnidades = new Set((await ctx.db.unit.findMany({ select: { ibgeCode: true } })).map((u) => u.ibgeCode.slice(0, 7)));
+        const ibgeUnidades = new Set((await ctx.db.unit.findMany({ where: { external: false }, select: { ibgeCode: true } })).map((u) => u.ibgeCode.slice(0, 7)));
         const fora = r.municipios.filter((m) => !ibgeUnidades.has(m.slice(0, 7)));
         resumo = {
           total: r.enderecos.length,

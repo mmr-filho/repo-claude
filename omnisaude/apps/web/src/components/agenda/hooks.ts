@@ -1,0 +1,52 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { atalhoDoTeclado, type Atalho } from './agenda-regras';
+
+/**
+ * Atalhos de teclado da tela (Alt+Shift+N, ←, →, H e E; docs/AGENDA.md, seção 10): só fora dos campos de texto e com
+ * nenhum diálogo aberto (dentro do diálogo valem Ctrl+Enter e Esc). O mapa pode mudar a cada render: o ouvinte é um só.
+ */
+export function useAtalhos(mapa: Partial<Record<Atalho, () => void>>) {
+  const ref = useRef(mapa);
+  ref.current = mapa;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const dialogoAberto = !!document.querySelector('[role="dialog"], [role="alertdialog"]');
+      const atalho = atalhoDoTeclado(e, { dialogoAberto });
+      const acao = atalho ? ref.current[atalho] : undefined;
+      if (!acao) return;
+      e.preventDefault();
+      acao();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}
+
+/**
+ * A tela é larga (a partir de `minPx`): a tabela de turnos só no computador; no celular e no tablet, um bloco por turno
+ * (sem rolagem lateral). Só uma das duas fica na página, para os ids dos campos não se repetirem.
+ */
+export function useTelaLarga(minPx = 1024): boolean {
+  const [larga, setLarga] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia?.(`(min-width: ${minPx}px)`);
+    if (!mq) return;
+    setLarga(mq.matches);
+    const muda = (e: MediaQueryListEvent) => setLarga(e.matches);
+    mq.addEventListener?.('change', muda);
+    return () => mq.removeEventListener?.('change', muda);
+  }, [minPx]);
+  return larga;
+}
+
+/** O valor depois de `ms` sem mudar (a prévia na API e o anúncio ao leitor de tela não seguem cada tecla). */
+export function useDepoisDe<T>(valor: T, ms: number): T {
+  const [atrasado, setAtrasado] = useState(valor);
+  useEffect(() => {
+    const t = setTimeout(() => setAtrasado(valor), ms);
+    return () => clearTimeout(t);
+  }, [valor, ms]);
+  return atrasado;
+}

@@ -790,13 +790,14 @@ export class RegulationService {
     return { providerId, unitId: p.unitId, agendas: await this.agendasDaUnidade(ctx, p.unitId) };
   }
 
+  /** As agendas ativas da unidade: a duração é a do primeiro turno de hora marcada da versão em vigor (nula só com fichas). */
   private async agendasDaUnidade(ctx: RequestContext, unitId: string) {
-    const schedules = await ctx.db.schedule.findMany({ where: { unitId, active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, cbo: true, slotMinutes: true, professionalId: true } });
+    const schedules = await this.scheduling.listSchedules(ctx, unitId);
     const users = new Map((await ctx.db.user.findMany({ where: { id: { in: schedules.map((s) => s.professionalId) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
     const sys = { tenant: ctx.tenant, db: ctx.db, session: ctx.session };
     const out = [];
     for (const s of schedules) {
-      const proximos = await this.scheduling.nextFreeSlots(sys, s.id, 3);
+      const proximos = await this.scheduling.nextFreeSlots(sys, s.id, 3, new Date(), { tipo: 'PRIMEIRA_CONSULTA' });
       out.push({
         id: s.id,
         name: s.name,
@@ -849,7 +850,7 @@ export class RegulationService {
     const sys = { tenant: ctx.tenant, db: ctx.db, session: ctx.session };
     const appt = await this.scheduling.book(
       sys,
-      { scheduleId: schedule.id, patientId: r.patientId, startsAt: input.startsAt, kind: 'PRIMEIRA_CONSULTA', notes: `Regulação ${r.protocol} · ${r.procedureName}` },
+      { scheduleId: schedule.id, patientId: r.patientId, startsAt: input.startsAt, kind: 'PRIMEIRA_CONSULTA', notes: `Regulação ${r.protocol} · ${r.procedureName}`, canal: 'REGULACAO', solicitanteId: r.unitId },
       ctx.session.userId,
     );
     const unit = await ctx.db.unit.findUnique({ where: { id: schedule.unitId }, select: { name: true } });
@@ -867,7 +868,7 @@ export class RegulationService {
     if (!atual) throw notFound('Agendamento');
     this.exigirExecutante(ctx, r, atual.unitId);
     const sys = { tenant: ctx.tenant, db: ctx.db, session: ctx.session };
-    const novo = await this.scheduling.reschedule(sys, atual.id, input.startsAt, ctx.session.userId);
+    const novo = await this.scheduling.reschedule(sys, atual.id, input.startsAt, ctx.session.userId, { canal: 'REGULACAO', motivo: `Remarcação pela regulação (${r.protocol})` });
     await ctx.db.$transaction(async (tx) => {
       await tx.regulationRequest.update({ where: { id }, data: { appointmentId: novo.id, scheduledAt: novo.startsAt } });
       await this.rnds(ctx, tx, id, 'AGENDADA', 'REMARCADA');

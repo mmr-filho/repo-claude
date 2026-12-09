@@ -10,7 +10,9 @@ import { ditadoLigado } from '@/components/clinical/use-dictation';
 
 const DESCRIPTIONS: Record<string, string> = {
   '/recepcao': 'Cadastro com leitura de documentos, CADSUS, senhas e acolhimento.',
-  '/agenda': 'Agendas eletivas, cotas, faltas, lista de espera e confirmações por WhatsApp.',
+  '/agenda': 'Agendamentos do dia, marcação, faltas, lista de espera e confirmações por WhatsApp.',
+  '/agenda/gerar': 'Agendas da unidade: a grade de cada dia da semana, cotas por tipo e por unidade solicitante, versões e prévia das vagas.',
+  '/agenda/manutencao': 'Feriados, bloqueios, férias e ausências do profissional, e os agendados afetados para remanejar ou avisar.',
   '/triagem': 'Acolhimento com classificação de risco, sinais vitais e mapa da dor.',
   '/atendimentos': 'Fila por gravidade, prontuário SOAP com ditado e prescrição com copiloto.',
   '/pessoas': 'Cadastro e busca de pessoas (nome, CPF, CNS, nascimento, mãe, telefone e código antigo), óbito, situação e a ficha com a linha do tempo na rede.',

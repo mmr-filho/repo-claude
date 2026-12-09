@@ -9,7 +9,7 @@ export class DirectoryController {
   @Authenticated()
   @Get('directory')
   async directory(@Ctx() ctx: RequestContext, @Query('unitId') unitId?: string) {
-    const units = await ctx.db.unit.findMany({ where: { active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true, cnes: true } });
+    const units = await ctx.db.unit.findMany({ where: { active: true, external: false }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true, cnes: true } });
     const assignments = await ctx.db.userAssignment.findMany({
       where: { active: true, user: { active: true }, ...(unitId ? { unitId } : {}) },
       include: { user: { select: { id: true, name: true } } },

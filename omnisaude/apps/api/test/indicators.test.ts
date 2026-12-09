@@ -172,14 +172,30 @@ describe.runIf(enabled)('Indicadores do cofinanciamento da APS: cálculo manual 
     const schedule = (
       await t
         .http()
-        .post('/api/scheduling/schedules')
+        .post('/api/agenda/agendas')
         .set(auth(gestora))
         .send({
-          professionalId: medicaId,
-          name: 'Agenda de indicadores',
+          profissionalId: medicaId,
+          nome: 'Agenda de indicadores',
           cbo: '225125',
-          slotMinutes: 30,
-          rules: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '08:00', endTime: '18:00', firstVisitQuota: 20, returnQuota: 20 })),
+          grade: {
+            vigenciaDe: hoje,
+            vigenciaAte: null,
+            turnos: [0, 1, 2, 3, 4, 5, 6].map((diaSemana) => ({
+              diaSemana,
+              inicio: '08:00',
+              fim: '18:00',
+              modo: 'HORA_MARCADA',
+              duracaoMin: 30,
+              vagasPorHorario: 1,
+              fichas: null,
+              cotas: [
+                { tipo: 'PRIMEIRA_CONSULTA', cota: 20 },
+                { tipo: 'RETORNO', cota: 20 },
+              ],
+              reservas: [],
+            })),
+          },
         })
         .expect(201)
     ).body;

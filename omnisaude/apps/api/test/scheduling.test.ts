@@ -57,28 +57,55 @@ describe.runIf(enabled)('agenda e confirmação por WhatsApp', () => {
 
   it('marca, respeita cotas e bloqueios', async () => {
     const date = nextWeekday(6);
+    // A agenda e o bloqueio se criam em /agenda (etapa AGENDAS); a marcação antiga confere com a grade versionada.
     const created = await t
       .http()
-      .post('/api/scheduling/schedules')
+      .post('/api/agenda/agendas')
       .set(auth(gestora))
       .send({
-        professionalId: (await t.http().get('/api/scheduling/schedules').set(auth(recepcao))).body[0].professionalId,
-        name: 'Agenda teste de cotas',
+        profissionalId: (await t.http().get('/api/scheduling/schedules').set(auth(recepcao))).body[0].professionalId,
+        nome: 'Agenda teste de cotas',
         cbo: '225125',
-        slotMinutes: 30,
-        rules: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startTime: '13:00', endTime: '15:00', firstVisitQuota: 0, returnQuota: 1 })),
+        grade: {
+          vigenciaDe: localDateString(new Date()),
+          vigenciaAte: null,
+          turnos: [0, 1, 2, 3, 4, 5, 6].map((diaSemana) => ({
+            diaSemana,
+            inicio: '13:00',
+            fim: '15:00',
+            modo: 'HORA_MARCADA',
+            duracaoMin: 30,
+            vagasPorHorario: 1,
+            fichas: null,
+            cotas: [
+              { tipo: 'PRIMEIRA_CONSULTA', cota: 0 },
+              { tipo: 'RETORNO', cota: 1 },
+            ],
+            reservas: [],
+          })),
+        },
       })
       .expect(201);
     const slots = (await t.http().get(`/api/scheduling/schedules/${created.body.id}/slots?date=${date}`).set(auth(recepcao))).body.slots;
     const thiago = await patient('thiago');
     const pedro = await patient('pedro henrique');
-    await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: created.body.id, patientId: thiago.id, startsAt: slots[0].startsAt, kind: 'PRIMEIRA_CONSULTA' }).expect(422);
+    // Cota esgotada depende do que os outros marcaram: 409 (outra vaga resolve).
+    const zero = await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: created.body.id, patientId: thiago.id, startsAt: slots[0].startsAt, kind: 'PRIMEIRA_CONSULTA' }).expect(409);
+    expect(zero.body.code).toBe('COTA_ESGOTADA');
     await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: created.body.id, patientId: thiago.id, startsAt: slots[0].startsAt, kind: 'RETORNO' }).expect(201);
-    const full = await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: created.body.id, patientId: pedro.id, startsAt: slots[1].startsAt, kind: 'RETORNO' }).expect(422);
+    const full = await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: created.body.id, patientId: pedro.id, startsAt: slots[1].startsAt, kind: 'RETORNO' }).expect(409);
     expect(full.body.code).toBe('COTA_ESGOTADA');
-    await t.http().post(`/api/scheduling/schedules/${created.body.id}/blocks`).set(auth(gestora)).send({ startsAt: slots[2].startsAt, endsAt: slots[3].endsAt, reason: 'Reunião de equipe' }).expect(201);
+    await t
+      .http()
+      .post('/api/agenda/bloqueios')
+      .set(auth(gestora))
+      .send({ escopo: 'AGENDA', agendaId: created.body.id, tipo: 'BLOQUEIO', diaInteiro: false, de: date, ate: date, horaInicio: '14:00', horaFim: '15:00', motivo: 'Reunião de equipe' })
+      .expect(201);
     const after = (await t.http().get(`/api/scheduling/schedules/${created.body.id}/slots?date=${date}`).set(auth(recepcao))).body.slots;
     expect(after.map((s: { status: string }) => s.status)).toEqual(['OCUPADO', 'LIVRE', 'BLOQUEADO', 'BLOQUEADO']);
+    // As rotas antigas de criar agenda e bloqueio saíram.
+    await t.http().post('/api/scheduling/schedules').set(auth(gestora)).send({}).expect(404);
+    await t.http().post(`/api/scheduling/schedules/${created.body.id}/blocks`).set(auth(gestora)).send({}).expect(404);
   });
 
   it('agenda a confirmação 48h antes, envia fora da janela de silêncio e processa a resposta assinada', async () => {

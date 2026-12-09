@@ -3,6 +3,7 @@ import { CoreModule } from './core/core.module';
 import { AccessibilityModule } from './modules/accessibility/accessibility.module';
 import { AcsModule } from './modules/acs/acs.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { AgendaModule } from './modules/agenda/agenda.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BedsModule } from './modules/beds/beds.module';
 import { BiModule } from './modules/bi/bi.module';
@@ -42,6 +43,7 @@ import { TriageModule } from './modules/triage/triage.module';
     AdminModule,
     IntegrationsModule,
     PatientsModule,
+    AgendaModule,
     SchedulingModule,
     ReceptionModule,
     TriageModule,

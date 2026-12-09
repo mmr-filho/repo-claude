@@ -567,7 +567,7 @@ export class BedRegulationService {
 
   /** Mapa de leitos da rede: por hospital/UPA, totais por situação e vagos por tipo de leito. */
   async mapa(ctx: RequestContext) {
-    const units = await ctx.db.unit.findMany({ where: { active: true, type: { in: ['HOSPITAL', 'UPA'] } }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true, cnes: true } });
+    const units = await ctx.db.unit.findMany({ where: { active: true, external: false, type: { in: ['HOSPITAL', 'UPA'] } }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true, cnes: true } });
     const pendentesDestino = await ctx.db.bedRequest.groupBy({ by: ['destinationUnitId'], where: { status: { in: ['AUTORIZADA', 'EM_TRANSFERENCIA'] } }, _count: { _all: true } });
     const aCaminho = new Map(pendentesDestino.map((p) => [p.destinationUnitId, p._count._all]));
     const unidades = [];

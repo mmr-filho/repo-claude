@@ -5,6 +5,11 @@ import { Dialog as D } from 'radix-ui';
 import { useLayoutEffect, useRef } from 'react';
 import { cn } from '@/lib/cn';
 
+/** Ctrl+Enter (Cmd+Enter no Mac), fora da composição de texto (o acento do teclado do celular): salvar o diálogo. */
+export function atalhoDeSalvar(e: { key: string; ctrlKey: boolean; metaKey: boolean; isComposing?: boolean }): boolean {
+  return e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing;
+}
+
 export function Dialog({
   open,
   onOpenChange,
@@ -13,6 +18,8 @@ export function Dialog({
   children,
   footer,
   size = 'md',
+  onSubmitShortcut,
+  fullScreenOnMobile,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -21,6 +28,10 @@ export function Dialog({
   children: React.ReactNode;
   footer?: React.ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  /** Ctrl+Enter (Cmd+Enter no Mac) dentro do diálogo: salva o formulário aberto (o botão mostra o atalho). */
+  onSubmitShortcut?: () => void;
+  /** No celular, o diálogo ocupa a tela (formulário longo). */
+  fullScreenOnMobile?: boolean;
 }) {
   const width = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' }[size];
   // Quem abriu o diálogo (o botão da tela): o foco volta para ele ao fechar. O diálogo aberto pelo estado da tela não
@@ -34,7 +45,17 @@ export function Dialog({
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px]" />
         <D.Content
-          className={cn('fixed left-1/2 top-1/2 z-50 flex max-h-[92dvh] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl bg-white shadow-xl', width)}
+          className={cn(
+            'fixed left-1/2 top-1/2 z-50 flex max-h-[92dvh] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl bg-white shadow-xl',
+            width,
+            fullScreenOnMobile && 'max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none',
+          )}
+          onKeyDown={(e) => {
+            if (onSubmitShortcut && atalhoDeSalvar({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing })) {
+              e.preventDefault();
+              onSubmitShortcut();
+            }
+          }}
           onCloseAutoFocus={(e) => {
             const alvo = abriu.current;
             if (alvo?.isConnected && alvo !== document.body) {

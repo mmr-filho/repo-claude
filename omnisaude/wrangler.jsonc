@@ -46,8 +46,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OmniApi"] }],
   "triggers": {
     // Horários em UTC. A cada 5 min: confirmações do WhatsApp e envio à RNDS. 09:00 UTC (06:00 em
-    // Brasília): conferência da SIGTAP, que só sincroniza no primeiro dia útil do mês.
-    "crons": ["*/5 * * * *", "0 9 * * *"]
+    // Brasília): conferência da SIGTAP, que só sincroniza no primeiro dia útil do mês. De hora em hora:
+    // a agenda garante e recalcula as vagas dos dias até o horizonte.
+    "crons": ["*/5 * * * *", "0 9 * * *", "0 * * * *"]
   },
   "vars": {
     "PUBLIC_ORIGIN": "https://mm.api.br",

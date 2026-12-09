@@ -107,7 +107,7 @@ export class OmbudsmanController {
   @Get('unidades')
   @RequirePermission('ouvidoria.ler')
   unidades(@Ctx() ctx: RequestContext) {
-    return ctx.db.unit.findMany({ where: { active: true }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true } });
+    return ctx.db.unit.findMany({ where: { active: true, external: false }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true } });
   }
 
   @Get('satisfacao')

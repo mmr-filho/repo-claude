@@ -3,6 +3,7 @@ import {
   ageInYears,
   aprazar,
   componentesDaVacina,
+  horarioParaPaciente,
   localDateString,
   mascararTelefone,
   podeCancelarAgendamento,
@@ -107,7 +108,16 @@ export class CitizenService {
       },
       unidadeReferencia: unidade,
       proximoAgendamento: proximo
-        ? { id: proximo.id, servico: proximo.schedule.name, quando: proximo.startsAt.toISOString(), unidade: unidadeProximo?.name ?? null, status: proximo.status, statusLabel: STATUS_AGENDAMENTO_CIDADAO[proximo.status] }
+        ? {
+            id: proximo.id,
+            servico: proximo.schedule.name,
+            quando: proximo.startsAt.toISOString(),
+            ficha: proximo.ticket,
+            horario: horarioParaPaciente({ inicio: proximo.startsAt, ficha: proximo.ticket }, c.tenant.timeZone),
+            unidade: unidadeProximo?.name ?? null,
+            status: proximo.status,
+            statusLabel: STATUS_AGENDAMENTO_CIDADAO[proximo.status],
+          }
         : null,
       pendencias: { examesNovos, vacinasAtrasadas: atrasadas, solicitacoesEmAndamento: regAbertas + leitosAbertos + tfdAbertos },
       senhaHoje: senha,
@@ -141,6 +151,9 @@ export class CitizenService {
         servico: r.schedule.name,
         tipo: r.kind,
         quando: r.startsAt.toISOString(),
+        // Na ordem de chegada, a hora de chegar é o começo do turno, com a ficha: a posição de 1 minuto não serve.
+        ficha: r.ticket,
+        horario: horarioParaPaciente({ inicio: r.startsAt, ficha: r.ticket }, c.tenant.timeZone),
         fim: r.endsAt.toISOString(),
         unidade: u ? { id: u.id, nome: u.name, endereco: u.address, telefone: u.phone } : null,
         profissional: profissionais.get(r.professionalId) ?? null,
@@ -168,7 +181,7 @@ export class CitizenService {
   async confirmarAgendamento(c: CitizenContext, id: string) {
     const a = await this.agendamentoDoCidadao(c, id);
     if (!podeConfirmarAgendamento(a.status, a.startsAt)) throw new DomainError('NAO_CONFIRMAVEL', 'Este agendamento não pode mais ser confirmado', HttpStatus.UNPROCESSABLE_ENTITY);
-    await this.scheduling.confirm({ tenant: c.tenant, db: c.db }, id, 'APP');
+    await this.scheduling.confirm({ tenant: c.tenant, db: c.db }, id, 'APLICATIVO');
     return this.agenda(c);
   }
 
@@ -444,7 +457,7 @@ export class CitizenService {
   /** Unidades de saúde da rede com endereço, telefone e horários. */
   async unidades(c: CitizenContext) {
     const rows = await c.db.unit.findMany({
-      where: { active: true, type: { in: [...TIPOS_ABERTOS_AO_PUBLICO] } },
+      where: { active: true, external: false, type: { in: [...TIPOS_ABERTOS_AO_PUBLICO] } },
       orderBy: { name: 'asc' },
       select: { id: true, name: true, type: true, address: true, phone: true, openingHours: true, latitude: true, longitude: true },
     });

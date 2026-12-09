@@ -4,10 +4,9 @@ import { CalendarDays, ExternalLink, FlaskConical, MapPin, MessageSquareText, Ph
 import Link from 'next/link';
 import { CardItem, CitizenShell, Section } from '@/components/citizen/shell';
 import { useCitizen } from '@/components/citizen/hooks';
-import type { Avaliacao, MeuSusDigital, Eu } from '@/components/citizen/types';
+import { quandoDoAgendamento, type Avaliacao, type MeuSusDigital, type Eu } from '@/components/citizen/types';
 import { Badge } from '@/components/ui/badge';
 import { Alert, Spinner } from '@/components/ui/misc';
-import { fmtDateTime } from '@/lib/format';
 
 export default function CitizenHomePage() {
   const { data, error, loading } = useCitizen<Eu>('/cidadao/eu');
@@ -53,7 +52,7 @@ export default function CitizenHomePage() {
                     <CalendarDays className="mt-0.5 h-6 w-6 text-brand-600" />
                     <div className="flex-1">
                       <p className="font-medium">{data.proximoAgendamento.servico}</p>
-                      <p className="text-sm text-slate-600">{fmtDateTime(data.proximoAgendamento.quando)}</p>
+                      <p className="text-sm text-slate-600">{quandoDoAgendamento(data.proximoAgendamento)}</p>
                       {data.proximoAgendamento.unidade && <p className="text-sm text-slate-500">{data.proximoAgendamento.unidade}</p>}
                     </div>
                     <Badge tone={data.proximoAgendamento.status === 'CONFIRMADO' ? 'green' : 'blue'}>{data.proximoAgendamento.statusLabel}</Badge>

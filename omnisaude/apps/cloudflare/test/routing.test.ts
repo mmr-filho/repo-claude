@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   CONTAINER_ENTRYPOINT,
@@ -129,5 +130,15 @@ describe('tarefas agendadas', () => {
   it('a cada 5 minutos dispara WhatsApp, RNDS e vigilância (escalonamento ao plantão e prazo vencido)', () => {
     expect(CRON_JOBS['*/5 * * * *']!.split(',')).toEqual(expect.arrayContaining(['whatsapp', 'rnds', 'vigilancia']));
     expect(CRON_JOBS['0 9 * * *']).toBe('sigtap');
+  });
+
+  it('de hora em hora dispara a tarefa da agenda (as vagas dos dias até o horizonte)', () => {
+    expect(CRON_JOBS['0 * * * *']).toBe('agenda');
+  });
+
+  it('todo cron do wrangler.jsonc tem tarefa e toda tarefa tem cron', () => {
+    const wrangler = readFileSync(new URL('../../../wrangler.jsonc', import.meta.url), 'utf8');
+    const crons = JSON.parse(/"crons"\s*:\s*(\[[^\]]*\])/.exec(wrangler)![1]!) as string[];
+    expect([...crons].sort()).toEqual(Object.keys(CRON_JOBS).sort());
   });
 });

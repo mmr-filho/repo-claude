@@ -17,7 +17,9 @@ import type { Me, PatientSummary } from '@/lib/types';
 const SINONIMOS: Record<string, readonly string[]> = {
   '/pessoas': ['pacientes', 'cadastro', 'cidadão', 'prontuário'],
   '/recepcao': ['acolhimento', 'senha', 'chegada', 'novo cadastro'],
-  '/agenda': ['agendamento', 'consulta', 'marcar', 'lista de espera'],
+  '/agenda': ['agendamento', 'consulta', 'marcar', 'lista de espera', 'encaixe'],
+  '/agenda/gerar': ['grade', 'vagas', 'cotas', 'turno', 'fichas', 'nova agenda'],
+  '/agenda/manutencao': ['feriado', 'bloqueio', 'férias', 'ausência', 'remanejar', 'afetados', 'encaixe'],
   '/atendimentos': ['prontuário', 'consulta', 'fila', 'soap'],
   '/regulacao': ['encaminhamento', 'especialidade', 'exame'],
   '/administracao': ['unidades', 'profissionais', 'usuários', 'cnes'],

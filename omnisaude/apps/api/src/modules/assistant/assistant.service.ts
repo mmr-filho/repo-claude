@@ -18,7 +18,7 @@ import {
   type Intencao,
 } from '@omnisaude/ai-engine';
 import { encodeAssistantPayload, normalizeBrazilPhone, type InteractiveButtonsMessage } from '@omnisaude/messaging';
-import { ESCALA_SATISFACAO, inferirAssuntoManifestacao, localDateString, inferirTipoManifestacao, manifestacaoTemConteudo, mascararTelefone, pedeAnonimato, TIPO_MANIFESTACAO, UNIT_TYPE_LABELS } from '@omnisaude/shared';
+import { ESCALA_SATISFACAO, horarioParaPaciente, inferirAssuntoManifestacao, localDateString, inferirTipoManifestacao, manifestacaoTemConteudo, mascararTelefone, pedeAnonimato, TIPO_MANIFESTACAO, UNIT_TYPE_LABELS } from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import type { CitizenContext, RequestContext } from '../../core/context';
 import { DomainError, notFound } from '../../core/errors';
@@ -39,7 +39,8 @@ const telefoneMascarado = (phone: string) => mascararTelefone(phone.replace(/^55
 interface Contexto {
   patientId?: string;
   chosenAt?: string;
-  ofertas?: { scheduleId: string; startsAt: string }[];
+  /** Os horários ofertados, com o tipo de vaga calculado antes da oferta (primeira consulta ou retorno) e a ficha. */
+  ofertas?: { scheduleId: string; startsAt: string; tipo?: string; ficha?: number | null }[];
   /** Pesquisa respondida por botão: a próxima mensagem livre (até o prazo) vira comentário. */
   pesquisaComentario?: string;
   pesquisaComentarioAte?: string;
@@ -316,17 +317,25 @@ export class AssistantService implements OnModuleInit {
 
   // ───────────────────────────── agenda ─────────────────────────────
 
-  private quando(sys: SystemContext, d: Date | string) {
-    return new Intl.DateTimeFormat('pt-BR', { timeZone: sys.tenant.timeZone, weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-      .format(new Date(d))
-      .replace('.,', '')
-      .replace(',', ' às');
+  /** O dia e o horário como a pessoa lê; na ordem de chegada, o começo do turno e a ficha (horarioParaPaciente). */
+  private quando(sys: SystemContext, d: Date | string, ficha: number | null = null) {
+    const inicio = new Date(d);
+    const dia = new Intl.DateTimeFormat('pt-BR', { timeZone: sys.tenant.timeZone, weekday: 'short', day: '2-digit', month: '2-digit' }).format(inicio).replace('.,', '').replace(',', '');
+    return `${dia} às ${horarioParaPaciente({ inicio, ficha }, sys.tenant.timeZone)}`;
+  }
+
+  /** Título do botão (até 20 caracteres): sem o "às"; com a ficha, sem o dia da semana se não couber. */
+  private titulo(sys: SystemContext, d: Date | string, ficha: number | null = null) {
+    const t = this.quando(sys, d, ficha).replace(' às', '');
+    if (t.length <= 20) return t;
+    const semDia = t.replace(/^\S+ /, '');
+    return (semDia.length <= 20 ? semDia : semDia.replace(', ficha ', ' f.')).slice(0, 20);
   }
 
   private async agenda(sys: SystemContext, pessoa: Pessoa): Promise<Resposta> {
     const a = await this.citizen.agenda(this.cctx(sys, pessoa.id));
     if (!a.proximos.length) return { texto: 'Você não tem consultas marcadas. Quer marcar uma? Responda MARCAR (ou 2).', intent: 'AGENDA_VAZIA' };
-    const linhas = a.proximos.slice(0, 3).map((p) => `• ${this.quando(sys, p.quando)}: ${p.servico}${p.profissional ? ` com ${p.profissional}` : ''}, ${p.unidade?.nome ?? ''} (${p.statusLabel.toLowerCase()})`);
+    const linhas = a.proximos.slice(0, 3).map((p) => `• ${this.quando(sys, p.quando, p.ficha)}: ${p.servico}${p.profissional ? ` com ${p.profissional}` : ''}, ${p.unidade?.nome ?? ''} (${p.statusLabel.toLowerCase()})`);
     const primeiro = a.proximos[0]!;
     const buttons = [
       ...(primeiro.podeConfirmar ? [{ id: encodeAssistantPayload('CONFIRM', primeiro.id), title: 'Confirmar presença' }] : []),
@@ -344,7 +353,7 @@ export class AssistantService implements OnModuleInit {
   private async ofertarHorarios(sys: SystemContext, conversationId: string, ctx: Contexto, pessoa: Pessoa): Promise<Resposta> {
     const eu = await this.citizen.eu(this.cctx(sys, pessoa.id));
     // Unidades candidatas: a de referência (se for UBS) e depois as UBS com agenda ativa, em ordem de nome.
-    const comAgenda = await sys.db.unit.findMany({ where: { active: true, type: 'UBS', schedules: { some: { active: true } } }, orderBy: { name: 'asc' }, select: { id: true, name: true } });
+    const comAgenda = await sys.db.unit.findMany({ where: { active: true, external: false, type: 'UBS', schedules: { some: { active: true } } }, orderBy: { name: 'asc' }, select: { id: true, name: true } });
     const candidatas = [...(eu.unidadeReferencia ? comAgenda.filter((u) => u.id === eu.unidadeReferencia!.id) : []), ...comAgenda.filter((u) => u.id !== eu.unidadeReferencia?.id)];
     if (!candidatas.length) return { texto: 'Ainda não há unidade com agenda aberta para marcar por aqui. Procure a recepção da sua unidade de saúde.', intent: 'AGENDAR_SEM_UNIDADE' };
     for (const unit of candidatas.slice(0, 3)) {
@@ -362,17 +371,22 @@ export class AssistantService implements OnModuleInit {
           })
         ).map((a) => `${a.scheduleId}|${localDateString(a.startsAt, sys.tenant.timeZone)}`),
       );
-      const ofertas: { scheduleId: string; startsAt: Date; profissional: string; servico: string }[] = [];
+      const ofertas: { scheduleId: string; startsAt: Date; ficha: number | null; tipo: string; profissional: string; servico: string }[] = [];
       for (const s of ordenadas.slice(0, 4)) {
-        const slots = (await this.scheduling.nextFreeSlots(sys, s.id, 8)).filter((slot) => !ocupados.has(`${s.id}|${localDateString(slot.startsAt, sys.tenant.timeZone)}`)).slice(0, 2);
-        for (const slot of slots) ofertas.push({ scheduleId: s.id, startsAt: slot.startsAt, profissional: profissionais.get(s.professionalId) ?? 'profissional da unidade', servico: s.name });
+        // O tipo de vaga vem antes da oferta: retorno de quem foi atendido nesta agenda nos últimos 180 dias, senão primeira consulta.
+        const tipo = (await this.atendidoNaAgenda(sys, pessoa.id, s.id)) ? 'RETORNO' : 'PRIMEIRA_CONSULTA';
+        // A ficha entra uma vez por turno (a menor livre); os dias em que a pessoa já tem horário na agenda ficam de fora.
+        const slots = (await this.scheduling.nextFreeSlots(sys, s.id, 8, new Date(), { tipo, pacienteId: pessoa.id, solicitanteId: unit.id }))
+          .filter((slot) => !ocupados.has(`${s.id}|${localDateString(slot.startsAt, sys.tenant.timeZone)}`))
+          .slice(0, 2);
+        for (const slot of slots) ofertas.push({ scheduleId: s.id, startsAt: slot.startsAt, ficha: slot.ficha, tipo, profissional: profissionais.get(s.professionalId) ?? 'profissional da unidade', servico: s.name });
       }
       ofertas.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
       const tres = ofertas.slice(0, 3);
       if (!tres.length) continue;
-      await this.salvarContexto(sys, conversationId, ctx, { ofertas: tres.map((o) => ({ scheduleId: o.scheduleId, startsAt: o.startsAt.toISOString() })) });
-      const buttons = tres.map((o) => ({ id: encodeAssistantPayload('SLOT', `${o.scheduleId}_${Math.floor(o.startsAt.getTime() / 1000)}`), title: this.quando(sys, o.startsAt).replace(' às', '').slice(0, 20) }));
-      const body = `Horários livres na ${unit.name}:\n${tres.map((o) => `• ${this.quando(sys, o.startsAt)}: ${o.servico} (${o.profissional})`).join('\n')}\nToque no horário para marcar.`;
+      await this.salvarContexto(sys, conversationId, ctx, { ofertas: tres.map((o) => ({ scheduleId: o.scheduleId, startsAt: o.startsAt.toISOString(), tipo: o.tipo, ficha: o.ficha })) });
+      const buttons = tres.map((o) => ({ id: encodeAssistantPayload('SLOT', `${o.scheduleId}_${Math.floor(o.startsAt.getTime() / 1000)}`), title: this.titulo(sys, o.startsAt, o.ficha) }));
+      const body = `Horários livres na ${unit.name}:\n${tres.map((o) => `• ${this.quando(sys, o.startsAt, o.ficha)}: ${o.servico} (${o.profissional})`).join('\n')}\nToque no horário para marcar.`;
       return { botoes: { body, buttons }, intent: 'AGENDAR_OFERTA', extra: { unidade: unit.name, ofertas: tres.length } };
     }
     return { texto: `Não encontrei horários livres nos próximos 30 dias na ${candidatas[0]!.name}. Procure a recepção da unidade ou responda 9 para falar com um atendente.`, intent: 'AGENDAR_SEM_VAGA' };
@@ -385,16 +399,17 @@ export class AssistantService implements OnModuleInit {
     const schedule = await sys.db.schedule.findUnique({ where: { id: oferta.scheduleId }, include: { unit: true } });
     const profissional = schedule ? await sys.db.user.findUnique({ where: { id: schedule.professionalId }, select: { name: true, socialName: true } }) : null;
     if (!schedule) return { texto: 'Essa agenda não está mais disponível. Responda MARCAR para ver outras opções.', intent: 'SLOT_INVALIDO' };
-    const retorno = (await sys.db.appointment.count({ where: { patientId: pessoa.id, scheduleId: schedule.id, status: 'ATENDIDO', startsAt: { gte: new Date(Date.now() - 180 * DIA) } } })) > 0;
+    const tipo = oferta.tipo ?? ((await this.atendidoNaAgenda(sys, pessoa.id, schedule.id)) ? 'RETORNO' : 'PRIMEIRA_CONSULTA');
     try {
+      // Pelo WhatsApp, sem autor (quem marca é o cidadão); a solicitante é a unidade da agenda.
       const appt = await this.scheduling.book(
         sys,
-        { scheduleId: schedule.id, patientId: pessoa.id, startsAt: oferta.startsAt, kind: retorno ? 'RETORNO' : 'PRIMEIRA_CONSULTA', notes: NOTA_AGENDAMENTO },
-        schedule.professionalId,
+        { scheduleId: schedule.id, patientId: pessoa.id, startsAt: oferta.startsAt, kind: tipo, notes: NOTA_AGENDAMENTO, canal: 'WHATSAPP', solicitanteId: schedule.unitId },
+        null,
       );
       await this.salvarContexto(sys, conversationId, ctx, { ofertas: [] });
       return {
-        texto: `Pronto! Consulta marcada para ${this.quando(sys, appt.startsAt)} com ${profissional?.socialName ?? profissional?.name ?? 'a equipe'}, na ${schedule.unit.name}${schedule.unit.address ? ` (${schedule.unit.address})` : ''}.\nChegue 15 minutos antes com documento com foto e cartão do SUS. Para mudar, responda REMARCAR ou CANCELAR.`,
+        texto: `Pronto! Consulta marcada para ${this.quando(sys, appt.startsAt, appt.ticket)} com ${profissional?.socialName ?? profissional?.name ?? 'a equipe'}, na ${schedule.unit.name}${schedule.unit.address ? ` (${schedule.unit.address})` : ''}.\nChegue 15 minutos antes com documento com foto e cartão do SUS. Para mudar, responda REMARCAR ou CANCELAR.`,
         intent: 'AGENDADO',
         extra: { appointmentId: appt.id },
       };
@@ -402,6 +417,11 @@ export class AssistantService implements OnModuleInit {
       const msg = err instanceof DomainError ? err.message : 'não foi possível marcar';
       return { texto: `Esse horário não está mais disponível (${msg.toLowerCase()}). Responda MARCAR para ver outras opções.`, intent: 'AGENDAR_FALHOU', extra: { erro: msg } };
     }
+  }
+
+  /** A pessoa foi atendida nesta agenda nos últimos 180 dias (a vaga é de retorno). */
+  private async atendidoNaAgenda(sys: SystemContext, pacienteId: string, agendaId: string) {
+    return (await sys.db.appointment.count({ where: { patientId: pacienteId, scheduleId: agendaId, status: 'ATENDIDO', startsAt: { gte: new Date(Date.now() - 180 * DIA) } } })) > 0;
   }
 
   private async proximoAgendamento(sys: SystemContext, pessoa: Pessoa, id?: string) {
@@ -415,9 +435,9 @@ export class AssistantService implements OnModuleInit {
   private async confirmar(sys: SystemContext, pessoa: Pessoa, id?: string): Promise<Resposta> {
     const a = await this.proximoAgendamento(sys, pessoa, id);
     if (!a) return { texto: 'Não encontrei consulta futura para confirmar. Responda 1 para ver sua agenda.', intent: 'CONFIRMAR_NADA' };
-    if (a.status === 'CONFIRMADO') return { texto: `Sua consulta de ${this.quando(sys, a.startsAt)} na ${a.schedule.unit.name} já está confirmada. Até lá!`, intent: 'CONFIRMAR_JA' };
+    if (a.status === 'CONFIRMADO') return { texto: `Sua consulta de ${this.quando(sys, a.startsAt, a.ticket)} na ${a.schedule.unit.name} já está confirmada. Até lá!`, intent: 'CONFIRMAR_JA' };
     await this.scheduling.confirm(sys, a.id, 'WHATSAPP');
-    return { texto: `Presença confirmada para ${this.quando(sys, a.startsAt)} (${a.schedule.name}, ${a.schedule.unit.name}). Obrigado!`, intent: 'CONFIRMADO', extra: { appointmentId: a.id } };
+    return { texto: `Presença confirmada para ${this.quando(sys, a.startsAt, a.ticket)} (${a.schedule.name}, ${a.schedule.unit.name}). Obrigado!`, intent: 'CONFIRMADO', extra: { appointmentId: a.id } };
   }
 
   private async perguntarCancelamento(sys: SystemContext, pessoa: Pessoa): Promise<Resposta> {
@@ -432,7 +452,7 @@ export class AssistantService implements OnModuleInit {
       const a = futuros[0]!;
       return {
         botoes: {
-          body: `Cancelar a consulta de ${this.quando(sys, a.startsAt)} na ${a.schedule.unit.name}? A vaga será liberada para outra pessoa.`,
+          body: `Cancelar a consulta de ${this.quando(sys, a.startsAt, a.ticket)} na ${a.schedule.unit.name}? A vaga será liberada para outra pessoa.`,
           buttons: [
             { id: encodeAssistantPayload('CANCEL', a.id), title: 'Sim, cancelar' },
             { id: encodeAssistantPayload('MENU', '0'), title: 'Manter' },
@@ -442,7 +462,7 @@ export class AssistantService implements OnModuleInit {
       };
     }
     return {
-      botoes: { body: 'Qual consulta você quer cancelar?', buttons: futuros.map((a) => ({ id: encodeAssistantPayload('CANCEL', a.id), title: this.quando(sys, a.startsAt).replace(' às', '').slice(0, 20) })) },
+      botoes: { body: 'Qual consulta você quer cancelar?', buttons: futuros.map((a) => ({ id: encodeAssistantPayload('CANCEL', a.id), title: this.titulo(sys, a.startsAt, a.ticket) })) },
       intent: 'CANCELAR_PERGUNTA',
     };
   }
@@ -451,13 +471,13 @@ export class AssistantService implements OnModuleInit {
     const a = await this.proximoAgendamento(sys, pessoa, id);
     if (!a) return { texto: 'Essa consulta não está mais ativa.', intent: 'CANCELAR_NADA' };
     await this.scheduling.cancel(sys, a.id, 'Cancelado pelo cidadão pelo assistente do WhatsApp');
-    return { texto: `Consulta de ${this.quando(sys, a.startsAt)} cancelada. Quando quiser marcar outra, responda MARCAR.`, intent: 'CANCELADO', extra: { appointmentId: a.id } };
+    return { texto: `Consulta de ${this.quando(sys, a.startsAt, a.ticket)} cancelada. Quando quiser marcar outra, responda MARCAR.`, intent: 'CANCELADO', extra: { appointmentId: a.id } };
   }
 
   private async remarcar(sys: SystemContext, conversationId: string, pessoa: Pessoa, id?: string): Promise<Resposta> {
     const a = await this.proximoAgendamento(sys, pessoa, id);
     if (!a) return { texto: 'Não encontrei consulta futura para remarcar. Responda MARCAR para marcar uma nova.', intent: 'REMARCAR_NADA' };
-    const slots = await this.scheduling.nextFreeSlots(sys, a.scheduleId, 3, new Date(a.startsAt.getTime() + 1));
+    const slots = await this.scheduling.nextFreeSlots(sys, a.scheduleId, 3, new Date(a.startsAt.getTime() + 1), { tipo: a.kind, solicitanteId: a.requestingUnitId });
     const outros = slots.filter((s) => s.startsAt.getTime() !== a.startsAt.getTime());
     if (!outros.length) return { texto: `Não há outros horários livres nessa agenda nos próximos 30 dias. Se precisar, responda CANCELAR ou procure a ${a.schedule.unit.name}.`, intent: 'REMARCAR_SEM_VAGA' };
     const message = this.messaging.buildRescheduleMessage(a.id, outros, a.schedule.unit.name, sys.tenant.timeZone);
@@ -525,7 +545,7 @@ export class AssistantService implements OnModuleInit {
   }
 
   private async unidadesPublicas(sys: SystemContext): Promise<(AssistantUnidade & { type: string })[]> {
-    const rows = await sys.db.unit.findMany({ where: { active: true, type: { in: [...TIPOS_PUBLICO] } }, orderBy: { name: 'asc' }, select: { name: true, type: true, address: true, phone: true, openingHours: true } });
+    const rows = await sys.db.unit.findMany({ where: { active: true, external: false, type: { in: [...TIPOS_PUBLICO] } }, orderBy: { name: 'asc' }, select: { name: true, type: true, address: true, phone: true, openingHours: true } });
     return rows.map((u) => ({ nome: u.name, tipo: UNIT_TYPE_LABELS[u.type] ?? u.type, type: u.type, endereco: u.address, telefone: u.phone, horario: u.openingHours }));
   }
 
@@ -663,7 +683,7 @@ export class AssistantService implements OnModuleInit {
         primeiroNome: eu.cidadao.primeiroNome,
         resumo: [
           eu.proximoAgendamento
-            ? `Próxima consulta: ${this.quando(sys, eu.proximoAgendamento.quando)}, ${eu.proximoAgendamento.servico}, ${eu.proximoAgendamento.unidade ?? ''} (${eu.proximoAgendamento.statusLabel})`
+            ? `Próxima consulta: ${this.quando(sys, eu.proximoAgendamento.quando, eu.proximoAgendamento.ficha)}, ${eu.proximoAgendamento.servico}, ${eu.proximoAgendamento.unidade ?? ''} (${eu.proximoAgendamento.statusLabel})`
             : 'Sem consulta marcada',
           eu.unidadeReferencia ? `Unidade de referência: ${eu.unidadeReferencia.name}` : 'Sem unidade de referência',
           `Resultados novos de exames: ${eu.pendencias.examesNovos}; vacinas atrasadas: ${eu.pendencias.vacinasAtrasadas}; pedidos na regulação/TFD: ${eu.pendencias.solicitacoesEmAndamento}`,

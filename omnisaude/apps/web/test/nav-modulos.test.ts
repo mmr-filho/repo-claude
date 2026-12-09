@@ -44,6 +44,28 @@ describe('menu por módulos da instituição', () => {
     expect(itens).not.toContain('/ouvidoria');
   });
 
+  it('a agenda tem três itens no módulo agenda, cada um pela permissão (entrega 2)', () => {
+    const daAgenda = NAV.filter((n) => moduloDoMenu(n.href) === 'agenda');
+    expect(caminhos(daAgenda)).toEqual(['/agenda', '/agenda/gerar', '/agenda/manutencao']);
+    expect(daAgenda.map((n) => n.label)).toEqual(['Agendamentos', 'Gerar agenda', 'Manutenção da agenda']);
+    expect(NAV.find((n) => n.href === '/agenda/gerar')?.any).toEqual(['agenda.gerir']);
+    // A gestão vê os três; a recepção marca e lê a manutenção, mas não gera agenda; quem não lê a agenda não vê nenhum.
+    const gestor = caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, MODULOS_FASE_1)));
+    expect(gestor).toEqual(expect.arrayContaining(['/agenda', '/agenda/gerar', '/agenda/manutencao']));
+    const recepcao = caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.RECEPCAO, MODULOS_FASE_1)));
+    expect(recepcao).toEqual(expect.arrayContaining(['/agenda', '/agenda/manutencao']));
+    expect(recepcao).not.toContain('/agenda/gerar');
+    for (const papel of ['MEDICO', 'NIR', 'SERVICO_SOCIAL'] as const) {
+      const itens = caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS[papel], MODULOS_FASE_1)));
+      expect(itens, papel).toContain('/agenda/manutencao');
+      expect(itens, papel).not.toContain('/agenda/gerar');
+    }
+    expect(caminhos(itensDoMenu(sessao(['paciente.cadastrar'], MODULOS_FASE_1))).filter((h) => h.startsWith('/agenda'))).toEqual([]);
+    // Com o módulo agenda desligado, nenhum dos três aparece, nem para a gestão.
+    const semAgenda = MODULOS_FASE_1.filter((m) => m !== 'agenda');
+    expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, semAgenda))).filter((h) => h.startsWith('/agenda'))).toEqual([]);
+  });
+
   it('sem nenhum módulo, ficam só os itens sempre visíveis', () => {
     expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, [])))).toEqual(NAV.filter((n) => MENU_SEMPRE_VISIVEL.includes(n.href)).map((n) => n.href));
   });

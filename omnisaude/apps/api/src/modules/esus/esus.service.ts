@@ -230,7 +230,7 @@ export class EsusService {
   }
 
   async units(ctx: RequestContext) {
-    return ctx.db.unit.findMany({ where: { active: true }, orderBy: [{ type: 'asc' }, { name: 'asc' }], select: { id: true, name: true, cnes: true, type: true, ibgeCode: true } });
+    return ctx.db.unit.findMany({ where: { active: true, external: false }, orderBy: [{ type: 'asc' }, { name: 'asc' }], select: { id: true, name: true, cnes: true, type: true, ibgeCode: true } });
   }
 
   async list(ctx: RequestContext, unitId?: string) {

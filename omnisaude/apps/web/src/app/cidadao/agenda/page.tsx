@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { citizenApi } from '@/components/citizen/api';
 import { useCitizen } from '@/components/citizen/hooks';
 import { CardItem, CitizenShell, Section } from '@/components/citizen/shell';
-import type { Agenda, Agendamento } from '@/components/citizen/types';
+import { quandoDoAgendamento, type Agenda, type Agendamento } from '@/components/citizen/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -14,7 +14,6 @@ import { Field, Textarea } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
-import { fmtDateTime } from '@/lib/format';
 
 const TONE: Record<string, 'blue' | 'green' | 'red' | 'amber' | 'slate' | 'violet'> = { AGENDADO: 'blue', CONFIRMADO: 'green', CANCELADO: 'red', FALTOU: 'amber', ATENDIDO: 'slate', REMARCADO: 'violet' };
 
@@ -86,7 +85,7 @@ export default function CitizenAgendaPage() {
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="font-medium">{a.servico}</p>
-          <p className="text-sm text-slate-700">{fmtDateTime(a.quando)}</p>
+          <p className="text-sm text-slate-700">{quandoDoAgendamento(a)}</p>
           {a.profissional && <p className="text-sm text-slate-500">{a.profissional}</p>}
           {a.unidade && (
             <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
@@ -159,7 +158,7 @@ export default function CitizenAgendaPage() {
         open={!!cancelando}
         onOpenChange={(o) => !o && setCancelando(null)}
         title="Cancelar agendamento"
-        description={cancelando ? `${cancelando.servico} em ${fmtDateTime(cancelando.quando)}. A vaga será oferecida a outra pessoa.` : undefined}
+        description={cancelando ? `${cancelando.servico} em ${quandoDoAgendamento(cancelando)}. A vaga será oferecida a outra pessoa.` : undefined}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCancelando(null)}>

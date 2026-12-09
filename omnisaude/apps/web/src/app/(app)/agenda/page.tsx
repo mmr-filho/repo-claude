@@ -1,14 +1,15 @@
 'use client';
 
-import { CalendarPlus, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CalendarCog, CalendarX, ChevronLeft, ChevronRight } from 'lucide-react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { PatientSearch } from '@/components/patients/patient-search';
 import { AppointmentsList, type Appointment } from '@/components/scheduling/appointments-list';
-import { BlockDialog, NewScheduleDialog } from '@/components/scheduling/schedule-form';
 import { SlotPicker, type Slot } from '@/components/scheduling/slot-picker';
 import { Waitlist } from '@/components/scheduling/waitlist';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Card, CardBody, CardHeader, EmptyState, PageHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
@@ -27,7 +28,8 @@ interface Schedule {
   id: string;
   name: string;
   cbo: string;
-  slotMinutes: number;
+  /** Duração do primeiro turno de hora marcada da versão em vigor; nula na agenda só de fichas (ordem de chegada). */
+  slotMinutes: number | null;
   professionalId: string;
   rules: { weekday: number; startTime: string; endTime: string; firstVisitQuota: number; returnQuota: number }[];
 }
@@ -38,12 +40,17 @@ function shift(date: string, days: number) {
   return d.toISOString().slice(0, 10);
 }
 
-export default function AgendaPage() {
+/** A agenda e o dia do endereço (?agenda=&data=, o link dos agendados afetados da Manutenção da agenda). */
+function AgendaPage() {
   const session = useSession();
   const toast = useToast();
+  const params = useSearchParams();
   const schedules = useApi<Schedule[]>('/scheduling/schedules');
-  const [scheduleId, setScheduleId] = useState('');
-  const [date, setDate] = useState(todayIso());
+  const [scheduleId, setScheduleId] = useState(() => params.get('agenda') ?? '');
+  const [date, setDate] = useState(() => {
+    const d = params.get('data');
+    return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : todayIso();
+  });
   const [tab, setTab] = useState('dia');
   const [refresh, setRefresh] = useState(0);
   const [booking, setBooking] = useState<Slot | null>(null);
@@ -51,15 +58,14 @@ export default function AgendaPage() {
   const [kind, setKind] = useState<'PRIMEIRA_CONSULTA' | 'RETORNO'>('RETORNO');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
-  const [newOpen, setNewOpen] = useState(false);
-  const [blockOpen, setBlockOpen] = useState(false);
   const [from, setFrom] = useState(todayIso(-30));
   const [to, setTo] = useState(todayIso(1));
   const appts = useApi<Appointment[]>(scheduleId ? `/scheduling/appointments?date=${date}&scheduleId=${scheduleId}` : null, [refresh]);
   const absent = useApi<{ scheduleId: string; schedule: string; total: number; noShow: number; attended: number; noShowRate: number }[]>(tab === 'faltas' ? `/scheduling/absenteeism?from=${from}&to=${to}` : null);
 
   useEffect(() => {
-    if (!scheduleId && schedules.data?.[0]) setScheduleId(schedules.data[0].id);
+    // Sem agenda escolhida (ou com a do endereço que não está na lista), a primeira.
+    if (schedules.data?.[0] && !schedules.data.some((s) => s.id === scheduleId)) setScheduleId(schedules.data[0].id);
   }, [schedules.data, scheduleId]);
   useRealtime('agenda.vaga_liberada', () => setRefresh((r) => r + 1));
 
@@ -89,28 +95,26 @@ export default function AgendaPage() {
   return (
     <>
       <PageHeader
-        title="Agenda"
+        title="Agendamentos"
         description={session.me?.context.unitName}
         actions={
-          session.can('agenda.gerir') && (
-            <>
-              <Button variant="secondary" onClick={() => setNewOpen(true)}>
-                <CalendarPlus className="h-4 w-4" /> Nova agenda
-              </Button>
-              {scheduleId && (
-                <Button variant="secondary" onClick={() => setBlockOpen(true)}>
-                  <Lock className="h-4 w-4" /> Bloquear horários
-                </Button>
-              )}
-            </>
-          )
+          <>
+            {session.can('agenda.gerir') && (
+              <Link href="/agenda/gerar" className={buttonClass({ variant: 'secondary' })}>
+                <CalendarCog className="h-4 w-4" aria-hidden /> Gerar agenda
+              </Link>
+            )}
+            <Link href="/agenda/manutencao" className={buttonClass({ variant: 'secondary' })}>
+              <CalendarX className="h-4 w-4" aria-hidden /> Manutenção da agenda
+            </Link>
+          </>
         }
       />
       {schedules.error && <Alert tone="error">{schedules.error}</Alert>}
       {schedules.loading && !schedules.data ? (
         <Spinner />
       ) : !schedules.data?.length ? (
-        <EmptyState title="Nenhuma agenda nesta unidade" description={session.can('agenda.gerir') ? 'Crie uma agenda em “Nova agenda”.' : 'Peça à gestão para configurar as agendas.'} />
+        <EmptyState title="Nenhuma agenda nesta unidade" description={session.can('agenda.gerir') ? 'Crie uma agenda em “Gerar agenda”.' : 'Peça à gestão para configurar as agendas.'} />
       ) : (
         <Tabs
           value={tab}
@@ -150,7 +154,10 @@ export default function AgendaPage() {
             {schedule && (
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <Card>
-                  <CardHeader title={`Horários · ${fmtDate(date)}`} description={`${schedule.slotMinutes} min por horário. Toque num horário livre para marcar.`} />
+                  <CardHeader
+                    title={`Horários · ${fmtDate(date)}`}
+                    description={schedule.slotMinutes ? `${schedule.slotMinutes} min por horário. Toque num horário livre para marcar.` : 'Fichas por ordem de chegada. Toque numa ficha livre para marcar.'}
+                  />
                   <CardBody>
                     <SlotPicker scheduleId={schedule.id} date={date} refreshKey={refresh} onPick={session.can('agenda.marcar') ? setBooking : undefined} />
                   </CardBody>
@@ -242,8 +249,14 @@ export default function AgendaPage() {
           <p className="text-xs text-slate-500">Pacientes que aceitam WhatsApp recebem a confirmação 48h antes (nunca entre 22h e 6h).</p>
         </div>
       </Dialog>
-      <NewScheduleDialog open={newOpen} onOpenChange={setNewOpen} onCreated={() => void schedules.reload()} />
-      {scheduleId && <BlockDialog scheduleId={scheduleId} date={date} open={blockOpen} onOpenChange={setBlockOpen} onDone={bump} />}
     </>
+  );
+}
+
+export default function AgendaRoute() {
+  return (
+    <Suspense fallback={<Spinner />}>
+      <AgendaPage />
+    </Suspense>
   );
 }
