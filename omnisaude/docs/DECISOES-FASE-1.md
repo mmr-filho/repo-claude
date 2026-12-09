@@ -258,3 +258,54 @@ Decisões de execução:
   `migracoes-publicadas.json` recusa migração nova com nome menor que a última publicada.
 - O A6 das telas (qual vaga foi oferecida na lista de espera) e os outros menores ficaram em `PENDENCIAS.md`; as
   perguntas da agenda (seção 15 de `AGENDA.md`) seguem para a UNIRG com os prints do legado.
+
+### Motor de relatórios (segunda frente)
+
+Decisões das etapas da segunda frente (contrato, API, tela, verificação e correção, 08 e 09/12/2026). A lista completa,
+com os detalhes, está em [`RELATORIOS.md`](RELATORIOS.md) (Decisões).
+
+- Contrato: o relatório é uma especificação JSON versionada (`v: 1`), sem SQL, sobre um catálogo fechado de 6 fontes
+  (pessoas, agendamentos, vagas, atendimentos, encaminhamentos e a conferência, que existe para o AG09). O SQL de cada
+  campo fica só na API. O campo que o sistema ainda não grava fica no contrato como pendente, fora do catálogo do
+  usuário, para os AG e os modelos não mudarem de forma quando o dado chegar.
+- Escopo e permissões pela tela equivalente: a unidade da sessão (a rede só com `relatorios.rede`); o campo pessoal pede
+  `paciente.ler` e o clínico `prontuario.ler`; nenhum texto clínico livre entra em fonte nenhuma. Cinco permissões
+  novas: a recepção lê e baixa os relatórios prontos e os modelos compartilhados; a gestão também monta, compartilha e vê
+  a rede. Baixar pede também a leitura equivalente, então a recepção não exporta relatório avulso.
+- Auditoria: toda execução (inclusive a troca de página) e toda exportação, também as que falham, vão para
+  `report_runs` e para a trilha; a trilha não leva os valores dos filtros pessoais e clínicos. O prazo de guarda da
+  especificação em `report_runs` fica para a UNIRG decidir.
+- Totais sempre de todas as linhas, mesmo com a tela cortada em 10.000; o arquivo nunca é cortado: acima do teto do
+  formato (PDF 30.000, XLSX 100.000 e CSV 200.000 linhas), a exportação é recusada com a mensagem. Exportação síncrona,
+  em lotes de 1.000; em segundo plano só se os tetos não bastarem.
+- XLSX com o fflate e PDF com o pdf-lib, sem dependência nova; CSV com BOM, ponto e vírgula e proteção contra fórmula.
+- Os AG são definições em código (especificação, formulário e layout), registradas na entrega 4 depois da conferência
+  com os PDFs do legado. Esta frente provou o contrato com rascunhos dos sete; os relatórios de teste ficam só nos
+  testes, e o registro de produção continua vazio.
+- API: execução na réplica, no papel `omni_bi`, em views `bi.rel_*` com grant explícito (o BI conversacional não as
+  alcança), com o guarda de SQL como segunda barreira; no máximo 2 relatórios por instituição ao mesmo tempo, 15 s na
+  tela e 60 s na exportação. A migração `0035_relatorios` só cria (2 tabelas, 7 views e os 4 índices que o `EXPLAIN`
+  justificou), sem mudar as tabelas que existem.
+- Tela: duas abas, "Relatórios" e "Relatórios Personalizados", cada uma com busca; o construtor fica na segunda ("Novo
+  relatório") e o histórico, num painel. A prévia só roda pelo botão (cada execução vai para a auditoria); os atalhos de
+  período ficam relativos no modelo salvo; a ordem das listas muda por botões de subir e descer, sem arrastar.
+- O zod fica no pacote compartilhado (a tela valida com o mesmo esquema da API); o peso dele na web se resolve na
+  integração.
+
+Decisões da correção (09/12/2026, achados da verificação; os 4 graves e os 12 menores foram corrigidos):
+
+- Um retrato só do banco por execução (`REPEATABLE READ READ ONLY`): a contagem, os grupos, os totais e as linhas veem os
+  mesmos dados, mesmo com a agenda gravando no meio.
+- A página da tela vai até 50 (as 10.000 linhas da tela em páginas de 200) e a do histórico até 10.000, recusadas no
+  pedido, sem leitura. Se a execução não fica registrada, a resposta é o erro genérico: o que a consulta apurou não sai
+  sem registro.
+- PDF: o cabeçalho de cada página tem altura limitada (os filtros em até duas linhas; a lista inteira sai uma vez, na
+  primeira página) e o corte com reticências mede só o que pode caber (antes, um texto longo parava a API). XLSX: a
+  célula vai até 32.767 caracteres, o teto do Excel.
+- O guarda de SQL ganhou um limite de nós por chamada: os relatórios usam 20.000 (a maior especificação válida mede
+  5.685), e o BI continua com 5.000.
+- O nome padrão de um total diz as condições e numera o repetido ("Quantidade (Situação é Faltou)", "Quantidade (2)").
+  Sem critério de ordem, as linhas saem pela data do período, como a tela promete; a ordem pelo campo de um grupo por
+  mês ou ano continua valendo dentro do grupo.
+- O teto do tamanho do motivo do cancelamento fica com a entrega 2, que mexe na agenda: os arquivos dos relatórios já
+  cortam o texto longo ([`PENDENCIAS.md`](PENDENCIAS.md)).
