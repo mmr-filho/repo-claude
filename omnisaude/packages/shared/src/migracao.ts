@@ -15,15 +15,50 @@ import { cnsFromBase, completeCpf } from './documents';
 /**
  * Entidades do legado, na ordem em que a migração anda (cada entrega importa a parte que cobre). Só as `disponivel`
  * aceitam arquivo; as outras aparecem no assistente com a entrega em que chegam. As chaves ficam gravadas nas
- * importações e nos vínculos (legacy_imports.entity, legacy_links.entity): não se renomeiam.
+ * importações e nos vínculos (legacy_imports.entity, legacy_links.entity): não se renomeiam. `depende`: a entidade que
+ * precisa estar aplicada antes, no mesmo sistema (PESSOAS, AGENDAS, as cotas do dia se houver, e AGENDAMENTOS);
+ * `singular` e `plural`: o que cada item da prévia é (a agenda reúne as linhas dos turnos dela).
  */
 export const ENTIDADES_MIGRACAO = {
-  PESSOAS: { rotulo: 'Pessoas', descricao: 'Cadastro das pessoas atendidas: identificação, documentos, contato, endereço, situação e óbito.', disponivel: true, entrega: 1 },
-  AGENDAS: { rotulo: 'Agendas', descricao: 'Grades de horário dos profissionais, com vigência e vagas.', disponivel: false, entrega: 2 },
-  AGENDAMENTOS: { rotulo: 'Agendamentos', descricao: 'Consultas marcadas, confirmadas, canceladas, faltas e remarcações.', disponivel: false, entrega: 2 },
-  ATENDIMENTOS: { rotulo: 'Atendimentos', descricao: 'Histórico dos atendimentos do Ambulatório.', disponivel: false, entrega: 3 },
-  ENCAMINHAMENTOS: { rotulo: 'Encaminhamentos', descricao: 'Encaminhamentos e guias emitidos.', disponivel: false, entrega: 3 },
-} as const;
+  PESSOAS: {
+    rotulo: 'Pessoas',
+    descricao: 'Cadastro das pessoas atendidas: identificação, documentos, contato, endereço, situação e óbito.',
+    disponivel: true,
+    entrega: 1,
+    depende: null,
+    singular: 'cadastro',
+    plural: 'cadastros',
+  },
+  AGENDAS: {
+    rotulo: 'Agendas',
+    descricao: 'Grades de horário dos profissionais, com vigência, vagas, cotas por tipo de vaga e reservas por unidade solicitante.',
+    disponivel: true,
+    entrega: 2,
+    depende: 'PESSOAS',
+    singular: 'agenda',
+    plural: 'agendas',
+  },
+  COTAS_DIA: {
+    rotulo: 'Cotas do dia',
+    descricao: 'Opcional: as cotas de cada dia que já passou (o AG04 do sistema anterior), com as unidades solicitantes.',
+    disponivel: true,
+    entrega: 2,
+    depende: 'AGENDAS',
+    singular: 'dia',
+    plural: 'dias',
+  },
+  AGENDAMENTOS: {
+    rotulo: 'Agendamentos',
+    descricao: 'Consultas marcadas, confirmadas, atendidas, faltas, cancelamentos e remarcações, do passado e de hoje em diante.',
+    disponivel: true,
+    entrega: 2,
+    depende: 'AGENDAS',
+    singular: 'agendamento',
+    plural: 'agendamentos',
+  },
+  ATENDIMENTOS: { rotulo: 'Atendimentos', descricao: 'Histórico dos atendimentos do Ambulatório.', disponivel: false, entrega: 3, depende: 'AGENDAMENTOS', singular: 'atendimento', plural: 'atendimentos' },
+  ENCAMINHAMENTOS: { rotulo: 'Encaminhamentos', descricao: 'Encaminhamentos e guias emitidos.', disponivel: false, entrega: 3, depende: 'PESSOAS', singular: 'encaminhamento', plural: 'encaminhamentos' },
+} as const satisfies Record<string, { rotulo: string; descricao: string; disponivel: boolean; entrega: number; depende: string | null; singular: string; plural: string }>;
 export type EntidadeMigracao = keyof typeof ENTIDADES_MIGRACAO;
 export const ENTIDADES_DISPONIVEIS = (Object.keys(ENTIDADES_MIGRACAO) as EntidadeMigracao[]).filter((e) => ENTIDADES_MIGRACAO[e].disponivel);
 
@@ -31,9 +66,27 @@ export function isEntidadeMigracao(value: unknown): value is EntidadeMigracao {
   return typeof value === 'string' && Object.hasOwn(ENTIDADES_MIGRACAO, value);
 }
 
+/** A entidade que precisa estar aplicada antes desta, no mesmo sistema (null: nenhuma). */
+export function dependenciaDaEntidade(entidade: EntidadeMigracao): EntidadeMigracao | null {
+  return ENTIDADES_MIGRACAO[entidade].depende as EntidadeMigracao | null;
+}
+
 // ─── Colunas do modelo ────────────────────────────────────────────────────────
 
-export type GrupoColuna = 'Identificação' | 'Documentos' | 'Contato' | 'Endereço' | 'Situação' | 'Responsável legal';
+export type GrupoColuna =
+  | 'Identificação'
+  | 'Documentos'
+  | 'Contato'
+  | 'Endereço'
+  | 'Situação'
+  | 'Responsável legal'
+  | 'Agenda'
+  | 'Vigência e turno'
+  | 'Cotas e reservas'
+  | 'Cotas do dia'
+  | 'Agendamento'
+  | 'Solicitante e digitação'
+  | 'Cancelamento e remarcação';
 
 /** Coluna do modelo de uma entidade: o cabeçalho (`campo`), a explicação, o exemplo e os cabeçalhos reconhecidos. */
 export interface ColunaModelo {
@@ -444,11 +497,484 @@ export const COLUNAS_PESSOAS: readonly ColunaModelo[] = [
   },
 ];
 
+/**
+ * Colunas do modelo de agendas: uma linha por turno de uma versão da grade (docs/AGENDA.md, seção 12). As linhas com o
+ * mesmo código formam a agenda; com o mesmo começo de vigência, a versão. Os campos exatos do Assessor Público só virão
+ * com os prints da tela da agenda: um campo do legado que faltar entra aqui (com o sinônimo) e na leitura da API
+ * (modules/migracao/agendas.ts). O dia da semana e os tipos de vaga das cotas passam pelo de-para da prévia.
+ */
+export const COLUNAS_AGENDAS: readonly ColunaModelo[] = [
+  {
+    campo: 'codigo_agenda',
+    rotulo: 'Código da agenda no sistema anterior',
+    grupo: 'Agenda',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'A chave da agenda: as linhas com o mesmo código são os turnos da mesma agenda. Reimportar o mesmo código atualiza a mesma agenda, sem duplicar. O número vira o código da agenda no OmniSaúde, se estiver livre.',
+    exemplo: `${PREFIXO_EXEMPLO}AG1`,
+    sinonimos: ['codigo', 'cod_agenda', 'codigo_da_agenda', 'id_agenda', 'agenda', 'cod'],
+  },
+  {
+    campo: 'unidade',
+    rotulo: 'Unidade realizadora',
+    grupo: 'Agenda',
+    obrigatoria: true,
+    formato: 'Código da unidade no sistema anterior ou CNES (7 dígitos)',
+    descricao: 'Onde a agenda atende. Procurada pelo código do sistema anterior já gravado na unidade ou pelo CNES. A unidade precisa estar cadastrada na Administração.',
+    exemplo: '0001',
+    sinonimos: ['unidade_realizadora', 'cod_unidade', 'codigo_unidade', 'unidade_executante', 'estabelecimento', 'local'],
+  },
+  {
+    campo: 'unidade_cnes',
+    rotulo: 'CNES da unidade realizadora',
+    grupo: 'Agenda',
+    obrigatoria: false,
+    formato: '7 dígitos',
+    descricao: 'Quando a coluna da unidade traz o código do sistema anterior: o CNES acha a unidade na primeira importação, e o código fica gravado nela para as próximas.',
+    exemplo: '',
+    sinonimos: ['cnes', 'cnes_unidade', 'cnes_realizadora'],
+  },
+  {
+    campo: 'cpf_profissional',
+    rotulo: 'CPF do profissional',
+    grupo: 'Agenda',
+    obrigatoria: true,
+    formato: '11 dígitos, com ou sem pontuação',
+    descricao: 'O profissional da agenda, procurado pelo CPF entre os usuários do OmniSaúde. Quem não estiver cadastrado entra na Administração (inativo, se já saiu) antes de importar de novo.',
+    exemplo: CPF_EXEMPLO,
+    sinonimos: ['cpf', 'cpf_medico', 'cpf_do_profissional', 'profissional_cpf'],
+  },
+  {
+    campo: 'codigo_profissional',
+    rotulo: 'Código do profissional no sistema anterior',
+    grupo: 'Agenda',
+    obrigatoria: false,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'Fica guardado no vínculo do profissional (os relatórios do legado mostram este código).',
+    exemplo: '0042',
+    sinonimos: ['cod_profissional', 'id_profissional', 'codigo_medico', 'cod_medico'],
+  },
+  {
+    campo: 'nome_profissional',
+    rotulo: 'Nome do profissional',
+    grupo: 'Agenda',
+    obrigatoria: false,
+    formato: 'Texto',
+    descricao: 'Só para as pendências: diz quem cadastrar quando o CPF não é de nenhum usuário. O nome que vale é o do cadastro do usuário.',
+    exemplo: 'Profissional Exemplo',
+    sinonimos: ['profissional', 'nome_medico', 'medico', 'nome_do_profissional'],
+  },
+  {
+    campo: 'cbo',
+    rotulo: 'CBO (especialidade)',
+    grupo: 'Agenda',
+    obrigatoria: true,
+    formato: '6 dígitos',
+    descricao: 'A ocupação da agenda (Classificação Brasileira de Ocupações).',
+    exemplo: '225125',
+    sinonimos: ['codigo_cbo', 'cbo_profissional', 'especialidade', 'ocupacao'],
+  },
+  {
+    campo: 'nome',
+    rotulo: 'Nome da agenda',
+    grupo: 'Agenda',
+    obrigatoria: false,
+    formato: 'Texto, até 150 caracteres',
+    descricao: 'Sem ele, a agenda fica com a especialidade e o nome do profissional.',
+    exemplo: 'Clínica médica - manhã',
+    sinonimos: ['nome_agenda', 'descricao', 'descricao_agenda'],
+  },
+  {
+    campo: 'situacao',
+    rotulo: 'Situação da agenda',
+    grupo: 'Agenda',
+    obrigatoria: false,
+    formato: 'Ativa ou inativa (também A/I, S/N)',
+    descricao: 'A agenda inativa no sistema anterior entra encerrada (sem vagas de hoje em diante). Sem a coluna, entra ativa.',
+    exemplo: 'Ativa',
+    sinonimos: ['situacao_agenda', 'ativa', 'status'],
+  },
+  {
+    campo: 'vigencia_de',
+    rotulo: 'Início da vigência',
+    grupo: 'Vigência e turno',
+    obrigatoria: true,
+    formato: 'dd/mm/aaaa (também aaaa-mm-dd ou célula de data)',
+    descricao: 'Começo da versão da grade. As linhas da agenda com o mesmo começo formam a mesma versão; o passado entra como estava.',
+    exemplo: '02/02/2026',
+    sinonimos: ['inicio_vigencia', 'data_inicio', 'vigencia_inicial', 'dt_inicio', 'vigencia'],
+  },
+  {
+    campo: 'vigencia_ate',
+    rotulo: 'Fim da vigência',
+    grupo: 'Vigência e turno',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa ou vazio (sem fim)',
+    descricao: 'Último dia da versão. Vazio: vale até a próxima versão da agenda (ou sem fim, na última).',
+    exemplo: '',
+    sinonimos: ['fim_vigencia', 'data_fim', 'vigencia_final', 'dt_fim'],
+  },
+  {
+    campo: 'dia_semana',
+    rotulo: 'Dia da semana',
+    grupo: 'Vigência e turno',
+    obrigatoria: true,
+    formato: 'Nome do dia (segunda, seg...) ou o número do sistema anterior',
+    descricao: 'O dia do turno. Os nomes são reconhecidos; os números (1 é domingo ou segunda?) são escolhidos no de-para da prévia.',
+    exemplo: 'Segunda',
+    sinonimos: ['dia', 'dia_da_semana', 'diasemana', 'dia_atendimento'],
+  },
+  {
+    campo: 'inicio',
+    rotulo: 'Início do turno',
+    grupo: 'Vigência e turno',
+    obrigatoria: true,
+    formato: 'HH:MM',
+    descricao: 'Hora em que o turno começa.',
+    exemplo: '07:00',
+    sinonimos: ['hora_inicio', 'hora_inicial', 'horario_inicio', 'inicio_turno'],
+  },
+  {
+    campo: 'fim',
+    rotulo: 'Fim do turno',
+    grupo: 'Vigência e turno',
+    obrigatoria: true,
+    formato: 'HH:MM (até 24:00)',
+    descricao: 'Hora em que o turno termina.',
+    exemplo: '11:00',
+    sinonimos: ['hora_fim', 'hora_final', 'horario_fim', 'fim_turno', 'termino'],
+  },
+  {
+    campo: 'duracao_min',
+    rotulo: 'Duração do horário (minutos)',
+    grupo: 'Vigência e turno',
+    obrigatoria: false,
+    formato: 'Número de 1 a 240',
+    descricao: 'Hora marcada: a duração de cada horário. O turno tem a duração ou as fichas, um dos dois.',
+    exemplo: '20',
+    sinonimos: ['duracao', 'intervalo', 'tempo_consulta', 'minutos', 'tempo_atendimento'],
+  },
+  {
+    campo: 'fichas',
+    rotulo: 'Fichas (ordem de chegada)',
+    grupo: 'Vigência e turno',
+    obrigatoria: false,
+    formato: 'Número de 1 a 500',
+    descricao: 'Ordem de chegada: quantas fichas o turno tem. O turno tem a duração ou as fichas, um dos dois.',
+    exemplo: '',
+    sinonimos: ['qtd_fichas', 'quantidade_fichas', 'numero_fichas'],
+  },
+  {
+    campo: 'vagas_por_horario',
+    rotulo: 'Vagas por horário',
+    grupo: 'Vigência e turno',
+    obrigatoria: false,
+    formato: 'Número de 1 a 50 (vazio: 1)',
+    descricao: 'Hora marcada: quantas pessoas no mesmo horário.',
+    exemplo: '1',
+    sinonimos: ['vagas', 'pacientes_por_horario', 'qtd_por_horario'],
+  },
+  {
+    campo: 'cotas',
+    rotulo: 'Cotas por tipo de vaga',
+    grupo: 'Cotas e reservas',
+    obrigatoria: false,
+    formato: 'Tipo:quantidade separados por ponto e vírgula (o tipo sem quantidade não tem teto)',
+    descricao: 'Os tipos de vaga do turno e a cota de cada um. Vazio: primeira consulta e retorno, sem teto. Os nomes dos tipos passam pelo de-para da prévia.',
+    exemplo: 'Primeira consulta:8, Retorno:4',
+    sinonimos: ['cota', 'tipos_vaga', 'tipos_de_vaga', 'cotas_tipo'],
+  },
+  {
+    campo: 'reservas',
+    rotulo: 'Reservas por unidade solicitante',
+    grupo: 'Cotas e reservas',
+    obrigatoria: false,
+    formato: 'Unidade:vagas separados por ponto e vírgula (a unidade pelo código no sistema anterior ou CNES)',
+    descricao: 'Vagas do turno guardadas para unidades solicitantes; o resto fica aberto a todas. A unidade que não existe entra como externa, com um nome provisório.',
+    exemplo: '',
+    sinonimos: ['reserva', 'unidades_solicitantes', 'solicitantes', 'cotas_solicitantes'],
+  },
+];
+
+/**
+ * Colunas do modelo das cotas do dia (opcional, se o legado exportar o AG04 em planilha): grava a linha do dia dos dias
+ * passados com as cotas do sistema anterior, no lugar da que veio da grade.
+ */
+export const COLUNAS_COTAS_DIA: readonly ColunaModelo[] = [
+  {
+    campo: 'codigo_agenda',
+    rotulo: 'Código da agenda no sistema anterior',
+    grupo: 'Cotas do dia',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'A agenda já importada. A agenda e a data são a chave: reimportar atualiza o mesmo dia.',
+    exemplo: `${PREFIXO_EXEMPLO}AG1`,
+    sinonimos: ['codigo', 'cod_agenda', 'agenda', 'id_agenda'],
+  },
+  {
+    campo: 'data',
+    rotulo: 'Data',
+    grupo: 'Cotas do dia',
+    obrigatoria: true,
+    formato: 'dd/mm/aaaa (antes de hoje)',
+    descricao: 'O dia das cotas. Só os dias que já passaram entram: de hoje em diante, as vagas vêm da grade.',
+    exemplo: '02/02/2026',
+    sinonimos: ['dia', 'data_agenda', 'dt_agenda'],
+  },
+  {
+    campo: 'cotas',
+    rotulo: 'Cotas',
+    grupo: 'Cotas do dia',
+    obrigatoria: true,
+    formato: 'Número (0 ou mais)',
+    descricao: 'As vagas oferecidas no dia (a coluna "Cotas" do AG04).',
+    exemplo: '12',
+    sinonimos: ['cota', 'vagas', 'qtd_cotas', 'quantidade'],
+  },
+  {
+    campo: 'solicitantes',
+    rotulo: 'Unidades solicitantes',
+    grupo: 'Cotas do dia',
+    obrigatoria: false,
+    formato: 'Unidade:vagas separados por ponto e vírgula (a unidade pelo código no sistema anterior ou CNES)',
+    descricao: 'As unidades solicitantes com vagas no dia (a coluna "Unidades Solicitantes" do AG04). Vazio: o dia era aberto a todas.',
+    exemplo: '',
+    sinonimos: ['unidades_solicitantes', 'reservas', 'solicitante'],
+  },
+];
+
+/**
+ * Colunas do modelo de agendamentos: um por linha, do passado e de hoje em diante (docs/AGENDA.md, seção 12). O tipo de
+ * vaga e a situação passam pelo de-para da prévia. Os campos exatos do Assessor Público só virão com os prints.
+ */
+export const COLUNAS_AGENDAMENTOS: readonly ColunaModelo[] = [
+  {
+    campo: 'codigo_agendamento',
+    rotulo: 'Código do agendamento no sistema anterior',
+    grupo: 'Agendamento',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'A chave do agendamento: reimportar o mesmo código não duplica (a situação que mudou no legado é atualizada). O número vira o código do agendamento no OmniSaúde, se estiver livre.',
+    exemplo: `${PREFIXO_EXEMPLO}0001`,
+    sinonimos: ['codigo', 'cod_agendamento', 'id_agendamento', 'numero_agendamento', 'agendamento', 'cod'],
+  },
+  {
+    campo: 'codigo_agenda',
+    rotulo: 'Código da agenda no sistema anterior',
+    grupo: 'Agendamento',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'A agenda já importada (a importação de agendas vem antes).',
+    exemplo: `${PREFIXO_EXEMPLO}AG1`,
+    sinonimos: ['cod_agenda', 'agenda', 'id_agenda', 'codigo_da_agenda'],
+  },
+  {
+    campo: 'codigo_paciente',
+    rotulo: 'Código da pessoa no sistema anterior',
+    grupo: 'Agendamento',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'A pessoa já importada (pelo código do sistema anterior da importação de pessoas).',
+    exemplo: `${PREFIXO_EXEMPLO}0001`,
+    sinonimos: ['cod_paciente', 'paciente', 'codigo_pessoa', 'cod_pessoa', 'id_paciente', 'codigo_legado'],
+  },
+  {
+    campo: 'data',
+    rotulo: 'Data agendada',
+    grupo: 'Agendamento',
+    obrigatoria: true,
+    formato: 'dd/mm/aaaa (também aaaa-mm-dd ou célula de data)',
+    descricao: 'O dia da consulta. Antes de hoje entra como aconteceu; de hoje em diante passa pela trava do dia e confere a vaga.',
+    exemplo: '02/02/2026',
+    sinonimos: ['data_agendada', 'data_agendamento', 'dt_agendamento', 'data_consulta', 'dia'],
+  },
+  {
+    campo: 'hora_inicio',
+    rotulo: 'Hora inicial',
+    grupo: 'Agendamento',
+    obrigatoria: true,
+    formato: 'HH:MM',
+    descricao: 'O horário do agendamento (na ordem de chegada, o horário da ficha).',
+    exemplo: '07:00',
+    sinonimos: ['hora', 'horario', 'hora_inicial', 'hora_agendada', 'inicio'],
+  },
+  {
+    campo: 'hora_fim',
+    rotulo: 'Hora final',
+    grupo: 'Agendamento',
+    obrigatoria: false,
+    formato: 'HH:MM',
+    descricao: 'Fim do horário. Vazio: a duração do horário na grade (na ficha, 1 minuto).',
+    exemplo: '07:20',
+    sinonimos: ['hora_final', 'fim', 'horario_fim'],
+  },
+  {
+    campo: 'ficha',
+    rotulo: 'Ficha',
+    grupo: 'Agendamento',
+    obrigatoria: false,
+    formato: 'Número (1 ou mais)',
+    descricao: 'Ordem de chegada: o número da ficha.',
+    exemplo: '',
+    sinonimos: ['numero_ficha', 'n_ficha', 'senha', 'ordem'],
+  },
+  {
+    campo: 'tipo',
+    rotulo: 'Tipo de vaga',
+    grupo: 'Agendamento',
+    obrigatoria: false,
+    formato: 'O tipo do sistema anterior (de-para na prévia)',
+    descricao: 'Primeira consulta, retorno ou outro tipo cadastrado na agenda. Os valores do arquivo são ligados aos tipos do OmniSaúde no de-para da prévia.',
+    exemplo: 'Primeira consulta',
+    sinonimos: ['tipo_vaga', 'tipo_de_vaga', 'tipo_agendamento', 'tipo_consulta', 'modalidade'],
+  },
+  {
+    campo: 'situacao',
+    rotulo: 'Situação',
+    grupo: 'Agendamento',
+    obrigatoria: true,
+    formato: 'A situação do sistema anterior (de-para na prévia)',
+    descricao: 'Agendado, confirmado, atendido, faltou, cancelado ou remarcado. Os valores do arquivo são ligados às situações do OmniSaúde no de-para da prévia.',
+    exemplo: 'Atendido',
+    sinonimos: ['status', 'situacao_agendamento', 'status_agendamento', 'estado'],
+  },
+  {
+    campo: 'encaixe',
+    rotulo: 'Encaixe',
+    grupo: 'Agendamento',
+    obrigatoria: false,
+    formato: 'S ou N (também Sim ou Não)',
+    descricao: 'Vaga extra, fora das posições e das cotas. Entra com quem importa como autorizador e o motivo "Encaixe importado do sistema anterior".',
+    exemplo: 'N',
+    sinonimos: ['extra', 'e_encaixe', 'vaga_extra'],
+  },
+  {
+    campo: 'observacao',
+    rotulo: 'Observação',
+    grupo: 'Agendamento',
+    obrigatoria: false,
+    formato: 'Texto, até 500 caracteres',
+    descricao: 'Observação do agendamento.',
+    exemplo: '',
+    sinonimos: ['observacoes', 'obs', 'anotacao'],
+  },
+  {
+    campo: 'prontuario',
+    rotulo: 'Prontuário',
+    grupo: 'Agendamento',
+    obrigatoria: false,
+    formato: 'Texto, até 30 caracteres',
+    descricao: 'O número do prontuário da pessoa na unidade realizadora (o AG02 mostra). Fica no prontuário da pessoa na unidade.',
+    exemplo: '12345',
+    sinonimos: ['numero_prontuario', 'n_prontuario', 'prontuario_unidade'],
+  },
+  {
+    campo: 'solicitante',
+    rotulo: 'Unidade solicitante',
+    grupo: 'Solicitante e digitação',
+    obrigatoria: false,
+    formato: 'Código da unidade no sistema anterior ou CNES',
+    descricao: 'Quem mandou a pessoa. A unidade que não existe entra como externa (com o nome e o CNES das colunas seguintes). Vazio: a própria unidade da agenda.',
+    exemplo: '0001',
+    sinonimos: ['unidade_solicitante', 'cod_solicitante', 'codigo_solicitante', 'origem'],
+  },
+  {
+    campo: 'solicitante_cnes',
+    rotulo: 'CNES da unidade solicitante',
+    grupo: 'Solicitante e digitação',
+    obrigatoria: false,
+    formato: '7 dígitos',
+    descricao: 'Acha a unidade solicitante pelo CNES (e cria a externa com ele).',
+    exemplo: '',
+    sinonimos: ['cnes_solicitante'],
+  },
+  {
+    campo: 'solicitante_nome',
+    rotulo: 'Nome da unidade solicitante',
+    grupo: 'Solicitante e digitação',
+    obrigatoria: false,
+    formato: 'Texto, até 150 caracteres',
+    descricao: 'O nome da unidade externa criada pela importação.',
+    exemplo: '',
+    sinonimos: ['nome_solicitante', 'unidade_solicitante_nome'],
+  },
+  {
+    campo: 'data_digitacao',
+    rotulo: 'Data de digitação',
+    grupo: 'Solicitante e digitação',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa ou dd/mm/aaaa HH:MM',
+    descricao: 'Quando o agendamento foi feito no sistema anterior (o AG02 mostra). Vazio: a data da importação.',
+    exemplo: '20/01/2026 09:15',
+    sinonimos: ['digitacao', 'data_marcacao', 'data_cadastro', 'dt_digitacao', 'data_inclusao'],
+  },
+  {
+    campo: 'usuario_cpf',
+    rotulo: 'CPF de quem marcou',
+    grupo: 'Solicitante e digitação',
+    obrigatoria: false,
+    formato: '11 dígitos',
+    descricao: 'O usuário que marcou: com o CPF de um usuário do OmniSaúde, ele fica como autor; senão, o nome e o CPF ficam guardados no histórico do agendamento.',
+    exemplo: '',
+    sinonimos: ['cpf_usuario', 'cpf_atendente', 'usuario_cpf_marcacao'],
+  },
+  {
+    campo: 'usuario_nome',
+    rotulo: 'Nome de quem marcou',
+    grupo: 'Solicitante e digitação',
+    obrigatoria: false,
+    formato: 'Texto',
+    descricao: 'O nome do usuário que marcou no sistema anterior.',
+    exemplo: 'Recepção Exemplo',
+    sinonimos: ['usuario', 'atendente', 'nome_usuario', 'agendado_por', 'marcado_por'],
+  },
+  {
+    campo: 'cancelado_em',
+    rotulo: 'Data do cancelamento',
+    grupo: 'Cancelamento e remarcação',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa ou dd/mm/aaaa HH:MM',
+    descricao: 'Quando foi cancelado (na situação cancelado). Vazio: a data de digitação.',
+    exemplo: '',
+    sinonimos: ['data_cancelamento', 'dt_cancelamento'],
+  },
+  {
+    campo: 'motivo_cancelamento',
+    rotulo: 'Motivo do cancelamento',
+    grupo: 'Cancelamento e remarcação',
+    obrigatoria: false,
+    formato: 'Texto, até 500 caracteres',
+    descricao: 'Por que foi cancelado. Vazio: "Cancelado no sistema anterior".',
+    exemplo: '',
+    sinonimos: ['motivo', 'justificativa_cancelamento'],
+  },
+  {
+    campo: 'remarcado_de',
+    rotulo: 'Código do agendamento de origem',
+    grupo: 'Cancelamento e remarcação',
+    obrigatoria: false,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'Na remarcação: o código do agendamento que este substituiu (no mesmo arquivo ou importado antes). Os dois ficam ligados.',
+    exemplo: '',
+    sinonimos: ['codigo_origem', 'agendamento_origem', 'remarcacao_de', 'cod_agendamento_anterior'],
+  },
+];
+
 /** CPF e CNS sintéticos da linha de exemplo do modelo. */
 export const EXEMPLO_DOCUMENTOS = { cpf: CPF_EXEMPLO, cns: CNS_EXEMPLO } as const;
 
 /** Colunas do modelo de cada entidade disponível (as outras ganham as colunas na entrega delas). */
-export const COLUNAS_DA_ENTIDADE: Partial<Record<EntidadeMigracao, readonly ColunaModelo[]>> = { PESSOAS: COLUNAS_PESSOAS };
+export const COLUNAS_DA_ENTIDADE: Partial<Record<EntidadeMigracao, readonly ColunaModelo[]>> = {
+  PESSOAS: COLUNAS_PESSOAS,
+  AGENDAS: COLUNAS_AGENDAS,
+  COTAS_DIA: COLUNAS_COTAS_DIA,
+  AGENDAMENTOS: COLUNAS_AGENDAMENTOS,
+};
+
+/** Os grupos das colunas da entidade, na ordem em que aparecem no modelo (as telas agrupam o modelo e o mapeamento). */
+export function gruposDaEntidade(colunas: readonly ColunaModelo[]): GrupoColuna[] {
+  return [...new Set(colunas.map((c) => c.grupo))];
+}
 
 export function colunasDaEntidade(entidade: EntidadeMigracao): readonly ColunaModelo[] {
   return COLUNAS_DA_ENTIDADE[entidade] ?? [];
@@ -563,6 +1089,26 @@ export const MOTIVOS_RECUSA = {
   CNS_DE_OUTRA_PESSOA_NO_ARQUIVO: 'CNS igual ao de outra pessoa do arquivo',
   CPF_DE_OUTRA_PESSOA: 'CPF já está no cadastro de outra pessoa no OmniSaúde',
   CNS_DE_OUTRA_PESSOA: 'CNS já está no cadastro de outra pessoa no OmniSaúde',
+  // Agendas, cotas do dia e agendamentos (entrega 2).
+  VALOR_INVALIDO: 'Valor fora do formato da coluna',
+  DATA_INVALIDA: 'Data inválida',
+  HORARIO_INVALIDO: 'Horário inválido (HH:MM)',
+  VALOR_SEM_DE_PARA: 'Valor sem correspondência no de-para: escolha na prévia o que ele é no OmniSaúde',
+  UNIDADE_NAO_ENCONTRADA: 'Unidade realizadora não encontrada pelo código do sistema anterior nem pelo CNES: cadastre-a na Administração',
+  PROFISSIONAL_NAO_ENCONTRADO: 'Nenhum usuário do OmniSaúde com este CPF: cadastre o profissional na Administração (inativo, se já saiu) e importe de novo',
+  CBO_INVALIDO: 'CBO inválido (6 dígitos)',
+  MODO_DO_TURNO: 'O turno precisa da duração do horário ou das fichas (um dos dois)',
+  GRADE_INVALIDA: 'Grade inválida',
+  AGENDA_INCONSISTENTE: 'As linhas da mesma agenda discordam (unidade, profissional, CBO, nome, situação ou fim da vigência)',
+  VERSOES_SOBREPOSTAS: 'Vigências que se sobrepõem na mesma agenda',
+  AGENDA_COM_ERRO: 'Outra linha da mesma agenda tem erro: a agenda inteira fica de fora',
+  AGENDA_COM_OUTRO_DONO: 'A agenda já importada tem outra unidade, outro profissional ou outro CBO: a importação não muda isso',
+  SITUACAO_DA_AGENDA_INVALIDA: 'Situação da agenda diferente de ativa ou inativa',
+  AGENDA_NAO_IMPORTADA: 'Agenda não importada: o código não está nas agendas importadas deste sistema',
+  PESSOA_NAO_IMPORTADA: 'Pessoa não importada: o código não está nas pessoas importadas deste sistema',
+  PESSOA_FALECIDA: 'Pessoa com óbito registrado: o agendamento ativo de hoje em diante não entra',
+  SITUACAO_FUTURA_INVALIDA: 'Atendido ou falta numa data depois de hoje',
+  COTAS_DE_DIA_FUTURO: 'Cotas de hoje em diante: as vagas desses dias vêm da grade (só os dias que passaram entram)',
 } as const;
 export type MotivoRecusa = keyof typeof MOTIVOS_RECUSA;
 
@@ -584,6 +1130,18 @@ export const MOTIVOS_AVISO = {
   TEXTO_CORTADO: 'Texto maior que o campo: entrou cortado',
   OUTRO_CODIGO_NO_CADASTRO: 'O cadastro do OmniSaúde já tem outro código do sistema anterior: o código desta linha ficou só no vínculo',
   DOCUMENTO_EM_OUTRO_CADASTRO: 'O CPF ou o CNS desta linha está em outro cadastro do OmniSaúde: o cadastro vinculado ficou sem ele (confira e unifique)',
+  // Agendas, cotas do dia e agendamentos (entrega 2).
+  VERSAO_PASSADA_MUDOU: 'A versão da grade que já passou mudou no sistema anterior: o passado não muda (só a parte de hoje em diante vira versão nova)',
+  UNIDADE_SOLICITANTE_CRIADA: 'Unidade solicitante que não existia: entrou como unidade externa (confira o nome na Administração)',
+  FORA_DA_GRADE: 'Horário fora da grade da agenda neste dia: entrou e aparece nos afetados da agenda',
+  VAGA_FECHADA: 'Horário fechado (feriado, ausência, bloqueio ou agenda encerrada): entrou e aparece nos afetados da agenda',
+  ACIMA_DAS_VAGAS: 'Horário sem vaga livre: entrou numa posição a mais',
+  TIPO_NAO_ACEITO: 'O turno não aceita este tipo de vaga: entrou assim mesmo',
+  COTA_ESGOTADA: 'Cota do tipo de vaga ou da unidade solicitante esgotada: entrou assim mesmo',
+  PACIENTE_JA_MARCADO_NO_DIA: 'A pessoa já tem outro horário nesta agenda neste dia: entrou assim mesmo',
+  MUDOU_SEM_EFEITO: 'O agendamento já importado mudou no sistema anterior além da situação: só a situação é atualizada',
+  PRONTUARIO_DE_OUTRA_PESSOA: 'O número do prontuário já é de outra pessoa nesta unidade: entrou sem o prontuário',
+  DIGITACAO_DESCONHECIDA: 'Sem a data de digitação: ficou a data da importação',
 } as const;
 export type MotivoAviso = keyof typeof MOTIVOS_AVISO;
 
@@ -710,6 +1268,75 @@ export interface ContagensMigracao {
   motivosAviso: Partial<Record<MotivoAviso, number>>;
   criteriosDuplicado: Partial<Record<CriterioIdentidade, number>>;
   criteriosVinculo: Partial<Record<CriterioIdentidade, number>>;
+  /** Números próprios da entidade (EXTRAS_MIGRACAO): os agendamentos do passado e de hoje em diante, os conflitos... */
+  extras?: Partial<Record<ExtraMigracao, number>>;
+}
+
+/** Números próprios das entidades da agenda, com o rótulo e a dica da tela. */
+export const EXTRAS_MIGRACAO = {
+  linhasDeTurno: { rotulo: 'Turnos', dica: 'Linhas das agendas aceitas (uma por turno de cada versão)' },
+  versoesNovas: { rotulo: 'Versões novas da grade', dica: 'Grades que entram (as das agendas novas e as que mudaram de hoje em diante)' },
+  encerradas: { rotulo: 'Agendas inativas', dica: 'Entram encerradas: sem vagas de hoje em diante' },
+  passados: { rotulo: 'Do passado', dica: 'Antes de hoje: entram como aconteceram, sem conferir a vaga' },
+  futuros: { rotulo: 'De hoje em diante', dica: 'Passam pela trava do dia e conferem a vaga' },
+  conflitos: { rotulo: 'Com conflito', dica: 'Fora da grade, acima das vagas ou da cota: entram e ficam nas pendências' },
+  encaixes: { rotulo: 'Encaixes', dica: 'Vagas extras, fora das posições e das cotas' },
+  unidadesNovas: { rotulo: 'Unidades externas novas', dica: 'Solicitantes que não existiam: entram como unidade externa' },
+  afetados: { rotulo: 'Agendados afetados', dica: 'A grade nova deixou fora: aparecem na Manutenção da agenda' },
+  remarcacoesLigadas: { rotulo: 'Remarcações ligadas', dica: 'Ligadas ao agendamento de origem' },
+  remarcacoesSemOrigem: { rotulo: 'Remarcações sem origem', dica: 'O agendamento de origem não foi importado: ficaram sem a ligação' },
+  diasAtualizados: { rotulo: 'Dias atualizados', dica: 'Dias que já tinham linha (da grade ou de outra importação)' },
+} as const;
+export type ExtraMigracao = keyof typeof EXTRAS_MIGRACAO;
+
+/** Lista própria da entidade na prévia (as agendas novas, as unidades externas que serão criadas...). */
+export interface ListaDaPrevia {
+  chave: string;
+  rotulo: string;
+  /** O que a lista mostra (a legenda da tabela). */
+  descricao: string;
+  colunas: string[];
+  itens: { linha: number; codigo: string | null; valores: (string | number | null)[] }[];
+  /** Quantos itens a lista teria sem o teto (MAX_AMOSTRAS_MIGRACAO). */
+  total: number;
+}
+
+/** Um valor do arquivo num campo com de-para: a chave (sem acento nem caixa), um exemplo do texto, quantas linhas e o código escolhido. */
+export interface ValorDePara {
+  chave: string;
+  exemplo: string;
+  linhas: number;
+  /** O código no OmniSaúde (null: sem correspondência, e a linha é recusada). */
+  codigo: string | null;
+  /** Reconhecido sozinho (nome inequívoco); o escolhido na prévia ou guardado da instituição: false. */
+  automatico: boolean;
+}
+
+/** O de-para de um campo na prévia: as opções do OmniSaúde e os valores que o arquivo trouxe. */
+export interface CampoDePara {
+  campo: string;
+  rotulo: string;
+  opcoes: { codigo: string; rotulo: string }[];
+  valores: ValorDePara[];
+}
+
+/** De-para escolhido: campo → chave do valor → código (null: sem correspondência). */
+export type DeParaValores = Record<string, Record<string, string | null>>;
+
+/**
+ * Chave reservada do mapeamento (o da importação e o guardado da instituição) onde fica o de-para dos valores. O
+ * mapeamento sugerido só lê as colunas do modelo: a chave não atrapalha.
+ */
+export const CHAVE_DE_PARA = '@dePara';
+
+/** A chave de um valor no de-para: sem acento, maiúsculas e espaços simples ("Segunda-feira" → "SEGUNDA-FEIRA"). */
+export function chaveDoValor(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Amostras da prévia (até `MAX_AMOSTRAS_MIGRACAO` por lista) e as listas completas de recusas, duplicados e avisos. */
@@ -723,6 +1350,10 @@ export interface PreviaMigracao {
   avisos: AvisoMigracao[];
   /** Listas cortadas (o CSV de pendências tem até `MAX_PENDENCIAS_MIGRACAO` de cada). */
   cortadas: boolean;
+  /** Listas próprias da entidade (agendas e agendamentos), no lugar das listas de pessoas. */
+  listas?: ListaDaPrevia[];
+  /** O de-para dos valores (tipo de vaga, situação, dia da semana): o que o arquivo trouxe e o que foi escolhido. */
+  dePara?: CampoDePara[];
 }
 
 export const MAX_AMOSTRAS_MIGRACAO = 200;
@@ -796,7 +1427,8 @@ export interface LinhaConferencia {
 }
 
 export interface QuebraConferencia {
-  dimensao: DimensaoConferencia;
+  /** DimensaoConferencia nas pessoas; nas entidades da agenda, a dimensão delas (MES, SITUACAO, UNIDADE...). */
+  dimensao: DimensaoConferencia | string;
   rotulo: string;
   linhas: LinhaConferencia[];
 }
@@ -818,8 +1450,23 @@ export interface TotaisConferencia {
   naoExplicada: number;
   /** A diferença está toda explicada. */
   confere: boolean;
-  /** Todas as pessoas no OmniSaúde (sem os cadastros unificados), para comparar com o total do legado. */
-  pessoasNaBase: number;
+  /** Todas as pessoas no OmniSaúde (sem os cadastros unificados), para comparar com o total do legado (só nas pessoas). */
+  pessoasNaBase?: number;
+}
+
+/**
+ * Tabela de totais do OmniSaúde para comparar com um relatório do legado (os agendamentos por mês e situação; as cotas
+ * e as utilizadas do AG04): a tela tem, ao lado de cada número, o campo para o número do relatório do legado.
+ */
+export interface TabelaConferencia {
+  chave: string;
+  titulo: string;
+  descricao: string;
+  /** Rótulo da coluna das linhas ("Mês"). */
+  rotuloLinha: string;
+  colunas: { chave: string; rotulo: string; dica?: string }[];
+  linhas: { chave: string; rotulo: string; valores: (number | null)[] }[];
+  total: (number | null)[];
 }
 
 export interface ConferenciaMigracao {
@@ -828,6 +1475,10 @@ export interface ConferenciaMigracao {
   referencia: string;
   totais: TotaisConferencia;
   quebras: QuebraConferencia[];
+  /** O que a origem e o destino contam (sem: as linhas do arquivo e as pessoas do OmniSaúde). */
+  rotulos?: { origem: string; destino: string };
+  /** Totais do OmniSaúde para comparar com os relatórios do legado (agendamentos e cotas por mês). */
+  tabelas?: TabelaConferencia[];
 }
 
 // ─── Arquivo e importação ─────────────────────────────────────────────────────
@@ -944,7 +1595,13 @@ export interface EntidadeMigracaoInfo {
   descricao: string;
   disponivel: boolean;
   entrega: number;
+  /** A entidade que precisa estar aplicada antes, no mesmo sistema. */
+  depende: EntidadeMigracao | null;
+  singular: string;
+  plural: string;
   colunas: ColunaModelo[];
+  /** Sistemas em que a dependência já foi aplicada (a tela avisa antes do envio). */
+  dependenciaAplicadaEm?: string[];
 }
 
 /** Prazo da prévia e do arquivo recebido: depois disso, a importação é descartada e o arquivo apagado. */
