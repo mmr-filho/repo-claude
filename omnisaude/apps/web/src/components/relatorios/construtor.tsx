@@ -1,0 +1,657 @@
+'use client';
+
+import {
+  campoDaFonte,
+  colunasDoResultado,
+  descreverFiltros,
+  descreverPeriodo,
+  LIMITES_RELATORIO,
+  MODOS_RELATORIO,
+  ROTULOS_MODO_RELATORIO,
+  type ErroEspecificacao,
+  type EspecificacaoRelatorio,
+  type FontePermitida,
+  type FormatoExportacao,
+  type ModeloRelatorio,
+  type RespostaCatalogo,
+  type ResultadoRelatorio,
+} from '@omnisaude/shared';
+import { ArrowLeft, Play, Plus, Save } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { Field, Input, Select } from '@/components/ui/input';
+import { Alert } from '@/components/ui/misc';
+import { useToast } from '@/components/ui/toast';
+import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
+import {
+  alvoDoCaminho,
+  blocoDoCaminho,
+  camposDeFiltro,
+  camposDeGrupo,
+  camposDePeriodo,
+  conferirConstrutor,
+  erroDoCaminho,
+  especificacaoMudou,
+  estadoInicial,
+  mapaDeErros,
+  mensagemNoCampo,
+  mover,
+  novoFiltro,
+  novoTotalizador,
+  novoUid,
+  opcoesDeOrdem,
+  periodoDoAtalho,
+  type EstadoConstrutor,
+  type PeriodoTela,
+} from './construtor-estado';
+import { EscolherColunas, LinhaColuna, LinhaGrupo, LinhaOrdem, LinhaTotal } from './construtor-partes';
+import { AtalhosDePeriodo, IntervaloDeDatas } from './controles';
+import { LinhaFiltro, type ErroNoCampo } from './filtro';
+import { chaveDoRelativo, erroDoRelatorio, intervaloDoAtalho } from './relatorios-regras';
+import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
+import { DialogoSalvarModelo } from './salvar-modelo';
+
+/** Como o construtor abre: vazio (escolher a fonte), com um modelo para alterar ou com uma especificação do histórico. */
+export interface AberturaConstrutor {
+  estado?: EstadoConstrutor;
+  modelo?: ModeloRelatorio;
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+/**
+ * Construtor de relatórios: fonte, período, colunas (ordem por botões, sem arrastar), filtros por tipo, grupos,
+ * totais e ordenação, com a validação do contrato em tempo real (o erro no próprio campo, depois que a pessoa mexe nele,
+ * ou em todos ao gerar), a prévia na tela, os arquivos e o modelo salvo.
+ */
+export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }: { catalogo: RespostaCatalogo; hoje: string; abertura: AberturaConstrutor; onFechar: () => void; onModeloSalvo: () => void }) {
+  const toast = useToast();
+  const [estado, setEstado] = useState<EstadoConstrutor | null>(abertura.estado ?? null);
+  const [modelo, setModelo] = useState<ModeloRelatorio | null>(abertura.modelo ?? null);
+  const [tocados, setTocados] = useState<ReadonlySet<string>>(() => new Set());
+  const [mostrarTodos, setMostrarTodos] = useState(false);
+  const [errosDaApi, setErrosDaApi] = useState<ErroEspecificacao[]>([]);
+  const [nomes, setNomes] = useState<Record<string, string>>({});
+  const [colunasAberto, setColunasAberto] = useState(false);
+  const [salvar, setSalvar] = useState<'novo' | 'alterar' | null>(null);
+  const [executado, setExecutado] = useState<{ especificacao: EspecificacaoRelatorio; titulo: string } | null>(null);
+  const [aviso, setAviso] = useState('');
+  const resumo = useRef<HTMLDivElement>(null);
+  const execucao = useExecucao();
+  const exportacao = useExportacao(hoje);
+  const pode = catalogo.pode;
+
+  const fonte: FontePermitida | undefined = estado ? catalogo.fontes.find((f) => f.chave === estado.fonte) : undefined;
+  const conf = useMemo(() => (estado ? conferirConstrutor(estado, catalogo.fontes, hoje) : null), [estado, catalogo.fontes, hoje]);
+  const erros = useMemo(() => [...(conf?.erros ?? []), ...errosDaApi], [conf, errosDaApi]);
+  const mapa = useMemo(() => mapaDeErros(erros), [erros]);
+  const onNome = useCallback((id: string, nome: string) => setNomes((n) => (n[id] === nome ? n : { ...n, [id]: nome })), []);
+  const titulo = estado?.titulo.trim() || fonte?.rotulo || 'Relatório';
+  const alterado = !!modelo && !!conf && especificacaoMudou(modelo.especificacao, conf.especificacao);
+  const desatualizado = !!executado && !!conf && (executado.titulo !== titulo || especificacaoMudou(executado.especificacao, conf.especificacao));
+
+  const erro: ErroNoCampo = (caminho, exato = false, rotulo) => {
+    if (!estado || !(mostrarTodos || tocados.has(blocoDoCaminho(caminho, estado)))) return undefined;
+    const m = erroDoCaminho(mapa, caminho, exato);
+    return m ? mensagemNoCampo(m, rotulo) : undefined;
+  };
+  const mudar = (f: (e: EstadoConstrutor) => EstadoConstrutor, ...blocos: string[]) => {
+    setEstado((e) => (e ? f(e) : e));
+    setErrosDaApi([]);
+    if (blocos.length) setTocados((t) => new Set([...t, ...blocos]));
+  };
+  const focarResumo = () => setTimeout(() => resumo.current?.focus(), 0);
+  const mostrarErros = () => {
+    setMostrarTodos(true);
+    focarResumo();
+  };
+
+  const escolherFonte = (f: FontePermitida) => {
+    if (estado?.fonte === f.chave) return;
+    if (estado && (estado.filtros.length || estado.agrupamentos.length || estado.totalizadores.length) && !window.confirm('Trocar a fonte recomeça as colunas, os filtros, os grupos e os totais. Continuar?')) return;
+    const anterior = estado ? catalogo.fontes.find((x) => x.chave === estado.fonte) : undefined;
+    const novo = estadoInicial(f);
+    setEstado({ ...novo, titulo: estado && estado.titulo.trim() && estado.titulo !== anterior?.rotulo ? estado.titulo : novo.titulo });
+    setTocados(new Set());
+    setMostrarTodos(false);
+    setErrosDaApi([]);
+  };
+
+  /** A especificação pronta para a API, ou null (e os erros à mostra). */
+  const pronto = (): { especificacao: EspecificacaoRelatorio; titulo: string } | null => {
+    if (!conf?.normalizada) {
+      mostrarErros();
+      return null;
+    }
+    return { especificacao: conf.especificacao, titulo };
+  };
+  const executar = (p: { especificacao: EspecificacaoRelatorio; titulo: string }, pagina: number) =>
+    execucao.executar(async () => {
+      try {
+        return await api.post<ResultadoRelatorio>('/relatorios/executar', { especificacao: p.especificacao, pagina, titulo: p.titulo, origem: 'AVULSO' });
+      } catch (err) {
+        const e = erroDoRelatorio(err);
+        if (e.erros.length) {
+          setErrosDaApi(e.erros);
+          setMostrarTodos(true);
+        }
+        throw err;
+      }
+    });
+  const gerar = () => {
+    const p = pronto();
+    if (!p) return;
+    setExecutado(p);
+    void executar(p, 1);
+  };
+  const baixar = (formato: FormatoExportacao) => {
+    const p = pronto();
+    if (p) void exportacao.baixar(formato, p.titulo, '/relatorios/exportar', { especificacao: p.especificacao, titulo: p.titulo, origem: 'AVULSO' });
+  };
+  const abrirSalvar = (modo: 'novo' | 'alterar') => {
+    if (pronto()) setSalvar(modo);
+  };
+  const salvo = (m: ModeloRelatorio) => {
+    toast.success(salvar === 'alterar' ? 'Alterações salvas no modelo.' : `Modelo "${m.nome}" salvo.`);
+    setModelo(m);
+    setSalvar(null);
+    onModeloSalvo();
+  };
+  const fechar = () => {
+    const pendente = modelo ? alterado : !!estado && tocados.size > 0;
+    if (pendente && !window.confirm('Sair do construtor sem salvar? As mudanças se perdem.')) return;
+    onFechar();
+  };
+  const anunciarPosicao = (nome: string, posicao: number, total: number) => setAviso(`${nome}: posição ${posicao} de ${total}.`);
+
+  // Período: o atalho ativo, "Intervalo" ou "Sem período".
+  const periodo = estado?.periodo;
+  const atalhoAtivo = !periodo ? null : periodo.tipo === 'nenhum' ? 'nenhum' : periodo.tipo === 'absoluto' ? 'intervalo' : chaveDoRelativo(periodo);
+  const mudarPeriodo = (p: PeriodoTela) => mudar((e) => ({ ...e, periodo: p }), 'periodo');
+  let descricaoPeriodo = '';
+  try {
+    descricaoPeriodo = periodo && periodo.tipo !== 'nenhum' ? descreverPeriodo({ ...periodo }, hoje) : 'Sem período: todos os registros que os filtros pegarem.';
+  } catch {
+    descricaoPeriodo = '';
+  }
+
+  const usadosEmGrupo = estado?.agrupamentos.map((g) => g.campo) ?? [];
+  const grupoLivre = fonte ? camposDeGrupo(fonte).find((c) => !usadosEmGrupo.includes(c.chave)) : undefined;
+  const opcoesOrdem = estado && fonte ? opcoesDeOrdem(estado, fonte) : [];
+  const ordemLivre = opcoesOrdem.find((o) => !estado?.ordenacao.some((x) => x.campo === o.valor));
+  const filtraveis = fonte ? camposDeFiltro(fonte) : [];
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-slate-900">{modelo ? `Alterar modelo: ${modelo.nome}` : 'Novo relatório'}</h2>
+          <p className="text-sm text-slate-600">Escolha a fonte, o período, as colunas e os filtros. Gere a prévia, baixe o arquivo ou salve como modelo.</p>
+          {modelo && alterado && (
+            <Badge tone="amber" className="mt-1">
+              Alterações não salvas
+            </Badge>
+          )}
+        </div>
+        <Button variant="ghost" onClick={fechar}>
+          <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar aos modelos
+        </Button>
+      </div>
+      <p role="status" aria-live="polite" className="sr-only">
+        {aviso}
+      </p>
+
+      {mostrarTodos && erros.length > 0 && estado && (
+        <div ref={resumo} tabIndex={-1} role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600">
+          <p className="font-semibold">{erros.length === 1 ? 'Corrija 1 item para gerar o relatório:' : `Corrija ${erros.length} itens para gerar o relatório:`}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {erros.slice(0, 12).map((e, i) => (
+              <li key={`${e.caminho}-${i}`}>
+                <button type="button" className="text-left underline underline-offset-2 hover:no-underline" onClick={() => document.getElementById(alvoDoCaminho(e.caminho, estado))?.focus()}>
+                  {e.mensagem}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {erros.length > 12 && <p className="mt-1">E mais {erros.length - 12}.</p>}
+        </div>
+      )}
+
+      <Card>
+        <CardBody className="flex flex-col gap-4">
+          <fieldset className="min-w-0">
+            <legend className="text-sm font-semibold text-slate-900">Fonte de dados</legend>
+            <p className="text-xs text-slate-600">O relatório só mostra o que a tela equivalente mostraria ao seu papel.</p>
+            {catalogo.fontes.length === 0 ? (
+              <Alert tone="warn" className="mt-2">
+                Seu papel não tem acesso a nenhuma fonte de dados de relatório.
+              </Alert>
+            ) : (
+              <div id="construtor-fonte" tabIndex={-1} className="mt-2 grid gap-2 focus:outline-none sm:grid-cols-2 lg:grid-cols-3">
+                {catalogo.fontes.map((f) => {
+                  const ativa = estado?.fonte === f.chave;
+                  return (
+                    <label key={f.chave} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3', ativa ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50')}>
+                      <input type="radio" name="construtor-fonte" className="mt-1 h-4 w-4 shrink-0 accent-brand-700" checked={ativa} onChange={() => escolherFonte(f)} />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+                          {f.rotulo}
+                          <Badge tone={f.escopo === 'rede' ? 'blue' : 'slate'}>{f.escopo === 'rede' ? 'Rede' : 'Sua unidade'}</Badge>
+                        </span>
+                        <span className="mt-0.5 block text-xs text-slate-600">{f.descricao}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            {estado && erro('fonte', true) && <p className="mt-1 text-xs font-medium text-red-700">{erro('fonte', true)}</p>}
+          </fieldset>
+          {estado && (
+            <Field label="Título do relatório" htmlFor="construtor-titulo" hint="Sai no alto da tela, do PDF e no nome do arquivo." error={erro('titulo', true)}>
+              <Input id="construtor-titulo" value={estado.titulo} maxLength={LIMITES_RELATORIO.titulo + 20} onChange={(e) => mudar((x) => ({ ...x, titulo: e.target.value }), 'titulo')} autoComplete="off" />
+            </Field>
+          )}
+        </CardBody>
+      </Card>
+
+      {estado && fonte && periodo && (
+        <>
+          <Card>
+            <CardHeader title="Período" description={fonte.periodoObrigatorio ? `Obrigatório em ${fonte.rotulo}. Os atalhos acompanham o dia em que o relatório roda.` : 'Opcional. Os atalhos acompanham o dia em que o relatório roda.'} />
+            <CardBody className="flex flex-col gap-3">
+              {camposDePeriodo(fonte).length > 1 && (
+                <Field label="Data usada no período" htmlFor="construtor-periodo-campo" error={erro('periodo.campo', true)} className="sm:max-w-xs">
+                  <Select id="construtor-periodo-campo" value={periodo.campo} onChange={(e) => mudarPeriodo({ ...periodo, campo: e.target.value })}>
+                    {camposDePeriodo(fonte).map((c) => (
+                      <option key={c.chave} value={c.chave}>
+                        {c.rotulo}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <AtalhosDePeriodo
+                id="construtor-periodo"
+                rotulo="Período"
+                ativo={atalhoAtivo}
+                onAtalho={(chave) => {
+                  const p = periodoDoAtalho(chave, periodo.campo);
+                  if (p) mudarPeriodo(p);
+                }}
+                onIntervalo={() => {
+                  const atual = periodo.tipo === 'relativo' && atalhoAtivo ? intervaloDoAtalho(atalhoAtivo, hoje) : null;
+                  mudarPeriodo({ tipo: 'absoluto', campo: periodo.campo, de: periodo.tipo === 'absoluto' ? periodo.de : (atual?.de ?? hoje), ate: periodo.tipo === 'absoluto' ? periodo.ate : (atual?.ate ?? hoje) });
+                }}
+                extra={fonte.periodoObrigatorio ? undefined : { chave: 'nenhum', rotulo: 'Sem período', onEscolher: () => mudarPeriodo({ tipo: 'nenhum', campo: periodo.campo }) }}
+              />
+              {periodo.tipo === 'absoluto' && (
+                <IntervaloDeDatas
+                  id="construtor-periodo"
+                  de={periodo.de}
+                  ate={periodo.ate}
+                  obrigatorio
+                  onChange={(v) => mudarPeriodo({ ...periodo, ...v })}
+                  erroDe={erro('periodo.de', true)}
+                  erroAte={erro('periodo.ate', true)}
+                />
+              )}
+              {descricaoPeriodo && <p className="text-sm text-slate-700">{descricaoPeriodo}</p>}
+              {erro('periodo', true) && <p className="text-xs font-medium text-red-700">{erro('periodo', true)}</p>}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader title="Tipo e colunas" />
+            <CardBody className="flex flex-col gap-4">
+              <fieldset id="construtor-modo" tabIndex={-1} className="min-w-0 focus:outline-none">
+                <legend className="text-sm font-medium text-slate-700">Tipo de relatório</legend>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {MODOS_RELATORIO.map((m) => (
+                    <label key={m} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3', estado.modo === m ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50')}>
+                      <input type="radio" name="construtor-modo" className="mt-1 h-4 w-4 shrink-0 accent-brand-700" checked={estado.modo === m} onChange={() => mudar((e) => ({ ...e, modo: m }), 'modo')} />
+                      <span>
+                        <span className="font-medium text-slate-900">{ROTULOS_MODO_RELATORIO[m]}</span>
+                        <span className="block text-xs text-slate-600">{m === 'analitico' ? 'Lista os registros, com as quebras e os subtotais dos grupos.' : 'Mostra uma linha por grupo do último nível, com os totais.'}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {estado.modo === 'analitico' ? (
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900">Colunas ({estado.colunas.length})</h3>
+                    <Button id="construtor-colunas" variant="secondary" size="sm" onClick={() => setColunasAberto(true)} disabled={estado.colunas.length >= LIMITES_RELATORIO.colunas}>
+                      <Plus className="h-4 w-4" aria-hidden /> Adicionar colunas
+                    </Button>
+                  </div>
+                  {erro('colunas', true) && <p className="mt-1 text-xs font-medium text-red-700">{erro('colunas', true)}</p>}
+                  <ol className="mt-2 flex flex-col gap-2" aria-label="Colunas do relatório, na ordem">
+                    {estado.colunas.map((c, i) => (
+                      <LinhaColuna
+                        key={c.uid}
+                        coluna={c}
+                        fonte={fonte}
+                        indice={i}
+                        total={estado.colunas.length}
+                        prefixo={`colunas.${i}`}
+                        erro={erro}
+                        onChange={(nova) => mudar((e) => ({ ...e, colunas: e.colunas.map((x) => (x.uid === nova.uid ? nova : x)) }), `coluna:${c.uid}`)}
+                        onMover={(d) => {
+                          mudar((e) => ({ ...e, colunas: mover(e.colunas, i, d) }), 'colunas');
+                          anunciarPosicao(campoDaFonte(fonte, c.campo)?.rotulo ?? c.campo, i + d + 1, estado.colunas.length);
+                        }}
+                        onRemover={() => {
+                          mudar((e) => ({ ...e, colunas: e.colunas.filter((x) => x.uid !== c.uid) }), 'colunas');
+                          setAviso(`Coluna ${campoDaFonte(fonte, c.campo)?.rotulo ?? c.campo} tirada.`);
+                          setTimeout(() => document.getElementById('construtor-colunas')?.focus(), 0);
+                        }}
+                      />
+                    ))}
+                  </ol>
+                  <EscolherColunas
+                    aberto={colunasAberto}
+                    onFechar={() => setColunasAberto(false)}
+                    fonte={fonte}
+                    usadas={estado.colunas.map((c) => c.campo)}
+                    onAdicionar={(campos) => {
+                      mudar((e) => ({ ...e, colunas: [...e.colunas, ...campos.map((campo) => ({ uid: novoUid('c'), campo, rotulo: '' }))] }), 'colunas');
+                      setAviso(`${plural(campos.length, 'coluna adicionada', 'colunas adicionadas')} no fim da lista.`);
+                    }}
+                  />
+                </div>
+              ) : (
+                <Alert tone="info">No sintético, cada linha é um grupo do último nível, com os totais. Escolha os grupos e os totais abaixo; sem total, o relatório conta as linhas (Quantidade).</Alert>
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader title="Filtros" description="Todos os filtros valem juntos. Num mesmo filtro, os valores escolhidos valem um ou outro." />
+            <CardBody className="flex flex-col gap-3">
+              {estado.filtros.length > 0 && (
+                <ol className="flex flex-col gap-3">
+                  {estado.filtros.map((f, i) => (
+                    <li key={f.uid}>
+                      <LinhaFiltro
+                        filtro={f}
+                        fonte={fonte.chave}
+                        campos={filtraveis}
+                        prefixo={`filtros.${i}`}
+                        erro={erro}
+                        hoje={hoje}
+                        legenda={`Filtro ${i + 1}`}
+                        rotuloRemover={`Tirar o filtro ${i + 1}`}
+                        onChange={(novo) => mudar((e) => ({ ...e, filtros: e.filtros.map((x) => (x.uid === novo.uid ? novo : x)) }), `filtro:${f.uid}`)}
+                        onRemover={() => {
+                          mudar((e) => ({ ...e, filtros: e.filtros.filter((x) => x.uid !== f.uid) }), 'filtros');
+                          setTimeout(() => document.getElementById('construtor-filtros')?.focus(), 0);
+                        }}
+                        nomes={nomes}
+                        onNome={onNome}
+                      />
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  id="construtor-filtros"
+                  variant="secondary"
+                  size="sm"
+                  disabled={estado.filtros.length >= LIMITES_RELATORIO.filtros || !filtraveis[0]}
+                  onClick={() => {
+                    const novo = filtraveis[0] ? novoFiltro(filtraveis[0]) : null;
+                    if (!novo) return;
+                    mudar((e) => ({ ...e, filtros: [...e.filtros, novo] }));
+                    setTimeout(() => document.getElementById(`filtro-${novo.uid}-campo`)?.focus(), 0);
+                  }}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Adicionar filtro
+                </Button>
+                {erro('filtros', true) && <p className="text-xs font-medium text-red-700">{erro('filtros', true)}</p>}
+              </div>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader title="Grupos e totais" description="Quebre o relatório em até 4 níveis, cada um com cabeçalho e subtotal, como nos relatórios do sistema anterior." />
+            <CardBody className="flex flex-col gap-4">
+              {estado.agrupamentos.length > 0 && (
+                <ol className="flex flex-col gap-3">
+                  {estado.agrupamentos.map((g, i) => (
+                    <LinhaGrupo
+                      key={g.uid}
+                      grupo={g}
+                      fonte={fonte}
+                      indice={i}
+                      total={estado.agrupamentos.length}
+                      usados={usadosEmGrupo}
+                      periodo={estado.periodo}
+                      prefixo={`agrupamentos.${i}`}
+                      erro={erro}
+                      onChange={(novo) => mudar((e) => ({ ...e, agrupamentos: e.agrupamentos.map((x) => (x.uid === novo.uid ? novo : x)) }), `grupo:${g.uid}`)}
+                      onMover={(d) => {
+                        mudar((e) => ({ ...e, agrupamentos: mover(e.agrupamentos, i, d) }), 'agrupamentos');
+                        anunciarPosicao(`Grupo ${campoDaFonte(fonte, g.campo)?.rotulo ?? g.campo}`, i + d + 1, estado.agrupamentos.length);
+                      }}
+                      onRemover={() => {
+                        mudar((e) => ({ ...e, agrupamentos: e.agrupamentos.filter((x) => x.uid !== g.uid) }), 'agrupamentos');
+                        setTimeout(() => document.getElementById('construtor-grupos')?.focus(), 0);
+                      }}
+                    />
+                  ))}
+                </ol>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  id="construtor-grupos"
+                  variant="secondary"
+                  size="sm"
+                  disabled={estado.agrupamentos.length >= LIMITES_RELATORIO.niveisGrupo || !grupoLivre}
+                  onClick={() => {
+                    if (!grupoLivre) return;
+                    const uid = novoUid('g');
+                    mudar((e) => ({ ...e, agrupamentos: [...e.agrupamentos, { uid, campo: grupoLivre.chave, granularidade: 'dia', exibir: [], rotulo: '', incluirVazios: false }] }), `grupo:${uid}`);
+                    setTimeout(() => document.getElementById(`grupo-${uid}-campo`)?.focus(), 0);
+                  }}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Adicionar nível de grupo
+                </Button>
+                {erro('agrupamentos', true) && <p className="text-xs font-medium text-red-700">{erro('agrupamentos', true)}</p>}
+              </div>
+              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                {estado.agrupamentos.length > 0 && (
+                  <label className="flex items-center gap-2 text-sm text-slate-800">
+                    <input type="checkbox" className="h-4 w-4 accent-brand-700" checked={estado.subtotais} onChange={(e) => mudar((x) => ({ ...x, subtotais: e.target.checked }), 'subtotais')} />
+                    Subtotal no fim de cada grupo
+                  </label>
+                )}
+                <label className="flex items-center gap-2 text-sm text-slate-800">
+                  <input id="construtor-total-geral" type="checkbox" className="h-4 w-4 accent-brand-700" checked={estado.totalGeral} onChange={(e) => mudar((x) => ({ ...x, totalGeral: e.target.checked }), 'totalGeral')} />
+                  Total geral no fim
+                </label>
+              </div>
+              {erro('totalGeral', true) && <p className="text-xs font-medium text-red-700">{erro('totalGeral', true)}</p>}
+
+              <div className="flex flex-col gap-3 border-t border-slate-100 pt-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Totais</h3>
+                  <p className="text-sm text-slate-600">
+                    Calculados em cada grupo e no total geral{estado.modo === 'sintetico' ? ', e em cada linha' : ''}: quantidade, soma, média, contagem com condição (como "não compareceram") e cálculo entre totais (como "restante = cotas menos usadas").
+                  </p>
+                </div>
+                {estado.totalizadores.length > 0 && (
+                  <ol className="flex flex-col gap-3">
+                    {estado.totalizadores.map((t, i) => (
+                      <LinhaTotal
+                        key={t.uid}
+                        total={t}
+                        todos={estado.totalizadores}
+                        fonte={fonte}
+                        indice={i}
+                        prefixo={`totalizadores.${i}`}
+                        erro={erro}
+                        hoje={hoje}
+                        onChange={(novo) => mudar((e) => ({ ...e, totalizadores: e.totalizadores.map((x) => (x.uid === novo.uid ? novo : x)) }), `total:${t.uid}`)}
+                        onRemover={() => {
+                          mudar((e) => ({ ...e, totalizadores: e.totalizadores.filter((x) => x.uid !== t.uid) }), 'totalizadores');
+                          setTimeout(() => document.getElementById('construtor-totais')?.focus(), 0);
+                        }}
+                        nomes={nomes}
+                        onNome={onNome}
+                      />
+                    ))}
+                  </ol>
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    id="construtor-totais"
+                    variant="secondary"
+                    size="sm"
+                    disabled={estado.totalizadores.length >= LIMITES_RELATORIO.totalizadores}
+                    onClick={() => {
+                      const novo = novoTotalizador(estado.totalizadores);
+                      mudar((e) => ({ ...e, totalizadores: [...e.totalizadores, novo] }), `total:${novo.uid}`);
+                      setTimeout(() => document.getElementById(`total-${novo.uid}-funcao`)?.focus(), 0);
+                    }}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden /> Adicionar total
+                  </Button>
+                  {erro('totalizadores', true) && <p className="text-xs font-medium text-red-700">{erro('totalizadores', true)}</p>}
+                </div>
+              </div>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader title="Ordem e limite" />
+            <CardBody className="flex flex-col gap-3">
+              {estado.ordenacao.length > 0 && (
+                <ol className="flex flex-col gap-2">
+                  {estado.ordenacao.map((o, i) => (
+                    <LinhaOrdem
+                      key={o.uid}
+                      ordem={o}
+                      opcoes={opcoesOrdem}
+                      indice={i}
+                      total={estado.ordenacao.length}
+                      prefixo={`ordenacao.${i}`}
+                      erro={erro}
+                      onChange={(novo) => mudar((e) => ({ ...e, ordenacao: e.ordenacao.map((x) => (x.uid === novo.uid ? novo : x)) }), `ordem:${o.uid}`)}
+                      onMover={(d) => {
+                        mudar((e) => ({ ...e, ordenacao: mover(e.ordenacao, i, d) }), 'ordenacao');
+                        anunciarPosicao(`Critério ${opcoesOrdem.find((x) => x.valor === o.campo)?.rotulo ?? o.campo}`, i + d + 1, estado.ordenacao.length);
+                      }}
+                      onRemover={() => {
+                        mudar((e) => ({ ...e, ordenacao: e.ordenacao.filter((x) => x.uid !== o.uid) }), 'ordenacao');
+                        setTimeout(() => document.getElementById('construtor-ordem')?.focus(), 0);
+                      }}
+                    />
+                  ))}
+                </ol>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  id="construtor-ordem"
+                  variant="secondary"
+                  size="sm"
+                  disabled={estado.ordenacao.length >= LIMITES_RELATORIO.ordenacao || !ordemLivre}
+                  onClick={() => {
+                    if (!ordemLivre) return;
+                    const uid = novoUid('o');
+                    mudar((e) => ({ ...e, ordenacao: [...e.ordenacao, { uid, campo: ordemLivre.valor, direcao: 'asc' }] }), `ordem:${uid}`);
+                    setTimeout(() => document.getElementById(`ordem-${uid}-campo`)?.focus(), 0);
+                  }}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Adicionar critério de ordem
+                </Button>
+                <p className="text-xs text-slate-600">Sem critério, a ordem segue os grupos e a data.</p>
+              </div>
+              <Field label="Limite de linhas" htmlFor="construtor-limite" hint="Opcional. Ex.: 100 para os cem primeiros pela ordem acima." error={erro('limite', true)} className="sm:max-w-xs">
+                <Input id="construtor-limite" inputMode="numeric" value={estado.limite} maxLength={8} onChange={(e) => mudar((x) => ({ ...x, limite: e.target.value }), 'limite')} autoComplete="off" />
+              </Field>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader title="Como vai sair" description="As colunas do resultado (na tela, no Excel e no CSV) e os filtros, em português." />
+            <CardBody className="flex flex-col gap-3">
+              {conf?.normalizada ? (
+                <>
+                  <ol aria-label="Colunas do resultado" className="flex flex-wrap gap-1.5">
+                    {colunasDoResultado(conf.normalizada).map((c) => (
+                      <li key={c.chave} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800">
+                        {c.rotulo}
+                        {c.origem === 'grupo' ? ' (grupo)' : c.origem === 'totalizador' ? ' (total)' : ''}
+                      </li>
+                    ))}
+                  </ol>
+                  <ul className="flex flex-col gap-0.5 text-sm text-slate-700" aria-label="Período e filtros">
+                    {descreverFiltros(conf.normalizada, { hoje, nomes }).map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                  {conf.avisos.map((a) => (
+                    <Alert key={a} tone="warn">
+                      {a}
+                    </Alert>
+                  ))}
+                </>
+              ) : (
+                <p className="text-sm text-slate-600">Corrija os itens marcados para ver as colunas do resultado.</p>
+              )}
+            </CardBody>
+          </Card>
+        </>
+      )}
+
+      {estado && (
+        <div className="sticky bottom-0 z-10 -mx-3 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={gerar} loading={execucao.carregando}>
+              {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar prévia
+            </Button>
+            {pode.personalizar && (
+              <Button variant="secondary" onClick={() => abrirSalvar(modelo ? 'alterar' : 'novo')}>
+                <Save className="h-4 w-4" aria-hidden /> {modelo ? 'Salvar alterações' : 'Salvar como modelo'}
+              </Button>
+            )}
+            {modelo && pode.personalizar && (
+              <Button variant="ghost" onClick={() => abrirSalvar('novo')}>
+                Salvar como novo
+              </Button>
+            )}
+            {pode.exportar && <BotoesExportar formatos={catalogo.formatos} baixando={exportacao.baixando} onBaixar={baixar} />}
+            {conf && conf.erros.length > 0 && !mostrarTodos && (
+              <Button variant="link" className="text-amber-800" onClick={mostrarErros}>
+                {plural(conf.erros.length, 'item a corrigir', 'itens a corrigir')}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {exportacao.erro && (
+        <Alert tone="error" title="Não foi possível baixar o arquivo">
+          {exportacao.erro.mensagem}
+        </Alert>
+      )}
+      <AreaDoResultado execucao={execucao} onPagina={(n) => executado && void executar(executado, n)} desatualizado={desatualizado} />
+
+      <DialogoSalvarModelo
+        aberto={salvar !== null}
+        modo={salvar ?? 'novo'}
+        modelo={modelo}
+        nomeInicial={titulo}
+        podeCompartilhar={pode.compartilhar}
+        especificacao={conf?.especificacao ?? null}
+        onFechar={() => setSalvar(null)}
+        onSalvo={salvo}
+      />
+    </div>
+  );
+}
