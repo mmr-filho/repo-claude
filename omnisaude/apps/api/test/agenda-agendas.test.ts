@@ -26,6 +26,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PERMISSION_KEY, type RequestContext } from '../src/core/context';
 import { TenantsService } from '../src/core/database';
+import { AgendamentosService } from '../src/modules/agenda/agendamentos.service';
 import { AgendasController } from '../src/modules/agenda/agendas.controller';
 import { ManutencaoController } from '../src/modules/agenda/manutencao.controller';
 import { VagasController } from '../src/modules/agenda/vagas.controller';
@@ -33,7 +34,6 @@ import { VagasService } from '../src/modules/agenda/vagas.service';
 import { AssistantService } from '../src/modules/assistant/assistant.service';
 import { CitizenService } from '../src/modules/citizen/citizen.service';
 import { MessagingService } from '../src/modules/integrations/messaging.service';
-import { SchedulingService } from '../src/modules/scheduling/scheduling.service';
 import { NegativaService } from '../src/modules/vigilancia/negativa.service';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 
@@ -170,8 +170,8 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     return r.body.id as string;
   }
 
-  const marcar = (agendaId: string, pacienteId: string, startsAt: string, kind = 'PRIMEIRA_CONSULTA') =>
-    t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: agendaId, patientId: pacienteId, startsAt, kind });
+  const marcar = (agendaId: string, pacienteId: string, inicio: string, tipo = 'PRIMEIRA_CONSULTA') =>
+    t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId, pacienteId, inicio, tipo });
 
   async function vagasDoDia(agendaId: string, data: string, token = recepcao) {
     const r = await t.http().get(`/api/agenda/agendas/${agendaId}/vagas?data=${data}`).set(auth(token));
@@ -671,7 +671,8 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     const afetados = (await t.http().get(`/api/agenda/afetados?agendaId=${a.id}`).set(auth(recepcao)).expect(200)).body;
     expect(afetadosDa(a.id, afetados.afetados)).toEqual([[ag.id, 'PROFISSIONAL_INATIVO']]);
     expect((await t.http().get(`/api/agenda/vagas-livres?agendaId=${a.id}&tipo=PRIMEIRA_CONSULTA`).set(auth(recepcao)).expect(200)).body).toEqual([]);
-    expect((await marcar(a.id, await pessoa('Paciente Recusada pela Inativa'), instante(d, '09:00')).expect(422)).body.code).toBe('VAGA_FECHADA');
+    // A agenda que não oferece vagas (profissional desativado) recusa antes de olhar a vaga.
+    expect((await marcar(a.id, await pessoa('Paciente Recusada pela Inativa'), instante(d, '09:00')).expect(422)).body.code).toBe('AGENDA_SEM_VAGAS');
     // A Administração não recalcula as agendas: a tarefa de hora em hora grava o fechamento nas linhas de hoje em diante.
     expect((await linha()).offered).toBe(4);
     await tarefa();
@@ -706,11 +707,11 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
         .expect(200)
     ).body[0].id as string;
     const outros = [await pessoa('Paciente Ficha Dois'), await pessoa('Paciente Ficha Tres')];
-    const marcados: { id: string; ticket: number; startsAt: string }[] = [];
+    const marcados: { id: string; ficha: number; inicio: string }[] = [];
     // Qualquer ficha pedida do turno leva a menor livre: a ordem é a da marcação.
     for (const [i, p] of [luana, ...outros].entries()) marcados.push((await marcar(a.id, p, instante(d, i === 2 ? '07:05' : '07:00')).expect(201)).body);
-    expect(marcados.map((m) => m.ticket)).toEqual([1, 2, 3]);
-    expect(marcados.map((m) => m.startsAt)).toEqual([instante(d, '07:00'), instante(d, '07:01'), instante(d, '07:02')]);
+    expect(marcados.map((m) => m.ficha)).toEqual([1, 2, 3]);
+    expect(marcados.map((m) => m.inicio)).toEqual([instante(d, '07:00'), instante(d, '07:01'), instante(d, '07:02')]);
     // Fora das posições do turno (10:59 não é ficha): 422 FORA_DA_GRADE.
     expect((await marcar(a.id, await pessoa('Paciente Ficha Fora'), instante(d, '10:59')).expect(422)).body.code).toBe('FORA_DA_GRADE');
     // A confirmação do WhatsApp diz o começo do turno e a ficha; o aplicativo traz o mesmo horário.
@@ -742,8 +743,8 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
       [terceiro, 1, 'Ficha 1'],
     ]);
     expect(livres[0]).not.toHaveProperty('agendaId');
-    // O mesmo no WhatsApp e no assistente (nextFreeSlots), com o começo do turno e a ficha no botão.
-    const slots = await t.app.get(SchedulingService).nextFreeSlots({ tenant, db }, a.id, 3, instanteLocal(d, '00:00', FUSO));
+    // O mesmo no WhatsApp e no assistente (proximosHorarios), com o começo do turno e a ficha no botão.
+    const slots = await t.app.get(AgendamentosService).proximosHorarios({ tenant, db }, a.id, { limite: 3, tipo: 'PRIMEIRA_CONSULTA', aPartirDe: instanteLocal(d, '00:00', FUSO) });
     expect(slots.map((s) => [localDateString(s.startsAt, FUSO), s.ficha])).toEqual(livres.map((v: { data: string; ficha: number }) => [v.data, v.ficha]));
     const botoes = t.app
       .get(MessagingService)
@@ -761,20 +762,24 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     });
     const d = proximo(2, somarDias(hoje, 4));
     const p = await Promise.all([1, 2, 3, 4, 5].map((n) => pessoa(`Paciente Vaga ${n}`)));
-    expect((await marcar(a.id, p[0]!, instante(d, '08:00')).expect(201)).body.seat).toBe(1);
-    expect((await marcar(a.id, p[1]!, instante(d, '08:00')).expect(201)).body.seat).toBe(2);
+    expect((await marcar(a.id, p[0]!, instante(d, '08:00')).expect(201)).body.posicao).toBe(1);
+    expect((await marcar(a.id, p[1]!, instante(d, '08:00')).expect(201)).body.posicao).toBe(2);
     expect((await marcar(a.id, p[2]!, instante(d, '08:00')).expect(409)).body.code).toBe('VAGA_OCUPADA');
-    expect((await marcar(a.id, p[2]!, instante(d, '08:30')).expect(201)).body.seat).toBe(1);
+    expect((await marcar(a.id, p[2]!, instante(d, '08:30')).expect(201)).body.posicao).toBe(1);
     expect((await marcar(a.id, p[0]!, instante(d, '08:30')).expect(409)).body.code).toBe('PACIENTE_JA_MARCADO_NO_DIA');
     expect((await marcar(a.id, p[3]!, instante(d, '08:10')).expect(422)).body.code).toBe('FORA_DA_GRADE');
 
     // 2 vagas à tarde, 1 reservada à UBS Jardim das Flores: a UBS Centro usa só a aberta.
     await marcar(a.id, p[3]!, instante(d, '14:00')).expect(201);
     expect((await marcar(a.id, p[4]!, instante(d, '14:30')).expect(409)).body.code).toBe('COTA_SOLICITANTE_ESGOTADA');
+    const sessaoDaGestora = { tenantId: tenant.id, tenantSlug: t.slug, userId: id.gestora, unitId: id.ubs, role: 'GESTOR' as const, mfa: false };
     const reservada = await t.app
-      .get(SchedulingService)
-      .book({ tenant, db }, { scheduleId: a.id, patientId: p[4]!, startsAt: instante(d, '14:30'), kind: 'PRIMEIRA_CONSULTA', canal: 'REGULACAO', solicitanteId: id.ubs2 }, id.gestora);
-    expect(reservada.requestingUnitId).toBe(id.ubs2);
+      .get(AgendamentosService)
+      .marcar(
+        { tenant, db, session: sessaoDaGestora },
+        { agendaId: a.id, pacienteId: p[4]!, inicio: instante(d, '14:30'), tipo: 'PRIMEIRA_CONSULTA', canal: 'REGULACAO', solicitanteId: id.ubs2 },
+      );
+    expect((await db.appointment.findUniqueOrThrow({ where: { id: reservada.id } })).requestingUnitId).toBe(id.ubs2);
     expect(await db.appointmentEvent.findFirstOrThrow({ where: { appointmentId: reservada.id } })).toMatchObject({ kind: 'MARCADO', channel: 'REGULACAO' });
 
     const dia = await vagasDoDia(a.id, d);
@@ -980,48 +985,6 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     expect(await db.scheduleDay.count({ where: { scheduleId: a.id } })).toBe(21);
     const corrigida = await db.scheduleDay.findUniqueOrThrow({ where: { scheduleId_date: { scheduleId: a.id, date: dataDb(alvo) } } });
     expect([corrigida.capacity, corrigida.offered, corrigida.source]).toEqual([4, 4, 'GRADE']);
-  });
-
-  it('as respostas antigas de /scheduling com uma agenda mista (fichas de manhã, hora marcada à tarde)', async () => {
-    const d = proximo(3, somarDias(hoje, 3));
-    const a = await criarAgenda({
-      turnos: [
-        turnoFichas(3, '07:00', '09:00', 4),
-        turnoHM(3, '13:00', '14:00', 20, {
-          cotas: [
-            { tipo: 'PRIMEIRA_CONSULTA', cota: 2 },
-            { tipo: 'RETORNO', cota: null },
-          ],
-        }),
-      ],
-      nome: 'Agenda mista de teste',
-    });
-    const antigas = (await t.http().get('/api/scheduling/schedules').set(auth(recepcao)).expect(200)).body as {
-      id: string;
-      slotMinutes: number | null;
-      rules: { weekday: number; startTime: string; firstVisitQuota: number; returnQuota: number; tickets: number | null }[];
-    }[];
-    const mista = antigas.find((x) => x.id === a.id)!;
-    expect(mista.slotMinutes).toBe(20);
-    expect(mista.rules.map((r) => [r.weekday, r.startTime, r.tickets, r.firstVisitQuota, r.returnQuota])).toEqual([
-      [3, '07:00', 4, 4, 4],
-      [3, '13:00', null, 2, 3],
-    ]);
-    const slots = (await t.http().get(`/api/scheduling/schedules/${a.id}/slots?date=${d}`).set(auth(recepcao)).expect(200)).body;
-    expect(slots.slots.map((s: { startsAt: string; ficha: number | null; status: string }) => [s.startsAt, s.ficha, s.status])).toEqual([
-      [instante(d, '07:00'), 1, 'LIVRE'],
-      [instante(d, '07:01'), 2, 'LIVRE'],
-      [instante(d, '07:02'), 3, 'LIVRE'],
-      [instante(d, '07:03'), 4, 'LIVRE'],
-      [instante(d, '13:00'), null, 'LIVRE'],
-      [instante(d, '13:20'), null, 'LIVRE'],
-      [instante(d, '13:40'), null, 'LIVRE'],
-    ]);
-    expect(slots.quotas.map((q: { window: string; firstVisit: { quota: number } }) => [q.window, q.firstVisit.quota])).toEqual([
-      ['07:00-09:00', 4],
-      ['13:00-14:00', 2],
-    ]);
-    await t.http().get(`/api/scheduling/schedules/${a.id}/slots?date=2026-02-30`).set(auth(recepcao)).expect(400);
   });
 
   it('o AG04 de ontem não muda com feriado, bloqueio ou versão nova', async () => {

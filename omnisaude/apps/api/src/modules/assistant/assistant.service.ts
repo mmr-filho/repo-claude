@@ -39,11 +39,14 @@ import { AiService } from '../integrations/ai.service';
 import { MessagingService, type AssistantEvent, type SystemContext } from '../integrations/messaging.service';
 import { OmbudsmanService } from '../ombudsman/ombudsman.service';
 import { SatisfactionService } from '../ombudsman/satisfaction.service';
-import { SchedulingService } from '../scheduling/scheduling.service';
+import { AgendamentosService } from '../agenda/agendamentos.service';
+import { semSessao } from '../agenda/eventos';
 
 const DIA = 86_400_000;
 const TIPOS_PUBLICO = ['UBS', 'UPA', 'POLICLINICA', 'HOSPITAL', 'CEO', 'CAPS', 'FARMACIA_CENTRAL'] as const;
 const NOTA_AGENDAMENTO = 'Agendado pelo cidadão pelo assistente do WhatsApp';
+/** As recusas da marcação por causa de outra pessoa (a vaga, a cota ou a reserva que acabou entre a oferta e o toque). */
+const VAGA_TOMADA = new Set(['VAGA_OCUPADA', 'COTA_ESGOTADA', 'COTA_SOLICITANTE_ESGOTADA']);
 /** Telefone guardado com o DDI (5563...): mostra só o DDD e o fim do número. */
 const telefoneMascarado = (phone: string) => mascararTelefone(phone.replace(/^55(?=\d{10,11}$)/, ''));
 
@@ -90,7 +93,7 @@ export class AssistantService implements OnModuleInit {
 
   constructor(
     private readonly messaging: MessagingService,
-    private readonly scheduling: SchedulingService,
+    private readonly agendamentos: AgendamentosService,
     private readonly citizen: CitizenService,
     private readonly ai: AiService,
     private readonly realtime: RealtimeService,
@@ -387,7 +390,7 @@ export class AssistantService implements OnModuleInit {
         // O tipo de vaga vem antes da oferta: retorno de quem foi atendido nesta agenda nos últimos 180 dias, senão primeira consulta.
         const tipo = (await this.atendidoNaAgenda(sys, pessoa.id, s.id)) ? 'RETORNO' : 'PRIMEIRA_CONSULTA';
         // A ficha entra uma vez por turno (a menor livre); os dias em que a pessoa já tem horário na agenda ficam de fora.
-        const slots = (await this.scheduling.nextFreeSlots(sys, s.id, 8, new Date(), { tipo, pacienteId: pessoa.id, solicitanteId: unit.id }))
+        const slots = (await this.agendamentos.proximosHorarios(sys, s.id, { limite: 8, tipo, pacienteId: pessoa.id, solicitanteId: unit.id }))
           .filter((slot) => !ocupados.has(`${s.id}|${localDateString(slot.startsAt, sys.tenant.timeZone)}`))
           .slice(0, 2);
         for (const slot of slots) ofertas.push({ scheduleId: s.id, startsAt: slot.startsAt, ficha: slot.ficha, tipo, profissional: profissionais.get(s.professionalId) ?? 'profissional da unidade', servico: s.name });
@@ -413,19 +416,30 @@ export class AssistantService implements OnModuleInit {
     const tipo = oferta.tipo ?? ((await this.atendidoNaAgenda(sys, pessoa.id, schedule.id)) ? 'RETORNO' : 'PRIMEIRA_CONSULTA');
     try {
       // Pelo WhatsApp, sem autor (quem marca é o cidadão); a solicitante é a unidade da agenda.
-      const appt = await this.scheduling.book(
-        sys,
-        { scheduleId: schedule.id, patientId: pessoa.id, startsAt: oferta.startsAt, kind: tipo, notes: NOTA_AGENDAMENTO, canal: 'WHATSAPP', solicitanteId: schedule.unitId },
-        null,
-      );
+      const appt = await this.agendamentos.marcar(semSessao(sys), {
+        agendaId: schedule.id,
+        pacienteId: pessoa.id,
+        inicio: oferta.startsAt,
+        tipo,
+        solicitanteId: schedule.unitId,
+        canal: 'WHATSAPP',
+        observacao: NOTA_AGENDAMENTO,
+      });
       await this.salvarContexto(sys, conversationId, ctx, { ofertas: [] });
       return {
-        texto: `Pronto! Consulta marcada para ${this.quando(sys, appt.startsAt, appt.ticket)} com ${profissional?.socialName ?? profissional?.name ?? 'a equipe'}, na ${schedule.unit.name}${schedule.unit.address ? ` (${schedule.unit.address})` : ''}.\nChegue 15 minutos antes com documento com foto e cartão do SUS. Para mudar, responda REMARCAR ou CANCELAR.`,
+        texto: `Pronto! Consulta marcada para ${this.quando(sys, appt.inicio, appt.ficha)} com ${profissional?.socialName ?? profissional?.name ?? 'a equipe'}, na ${schedule.unit.name}${schedule.unit.address ? ` (${schedule.unit.address})` : ''}.\nChegue 15 minutos antes com documento com foto e cartão do SUS. Para mudar, responda REMARCAR ou CANCELAR.`,
         intent: 'AGENDADO',
         extra: { appointmentId: appt.id },
       };
     } catch (err) {
       const msg = err instanceof DomainError ? err.message : 'não foi possível marcar';
+      // A vaga que outra pessoa levou entre a oferta e o toque (409 da marcação): as ofertas de agora.
+      if (err instanceof DomainError && VAGA_TOMADA.has(err.code)) {
+        const novas = await this.ofertarHorarios(sys, conversationId, ctx, pessoa);
+        const aviso = 'Esse horário acabou de ser ocupado.';
+        const extra = { ...novas.extra, erro: msg };
+        return 'botoes' in novas ? { ...novas, botoes: { ...novas.botoes, body: `${aviso} ${novas.botoes.body}` }, extra } : { ...novas, texto: `${aviso} ${novas.texto}`, extra };
+      }
       return { texto: `Esse horário não está mais disponível (${msg.toLowerCase()}). Responda MARCAR para ver outras opções.`, intent: 'AGENDAR_FALHOU', extra: { erro: msg } };
     }
   }
@@ -447,7 +461,7 @@ export class AssistantService implements OnModuleInit {
     const a = await this.proximoAgendamento(sys, pessoa, id);
     if (!a) return { texto: 'Não encontrei consulta futura para confirmar. Responda 1 para ver sua agenda.', intent: 'CONFIRMAR_NADA' };
     if (a.status === 'CONFIRMADO') return { texto: `Sua consulta de ${this.quando(sys, a.startsAt, a.ticket)} na ${a.schedule.unit.name} já está confirmada. Até lá!`, intent: 'CONFIRMAR_JA' };
-    await this.scheduling.confirm(sys, a.id, 'WHATSAPP');
+    await this.agendamentos.confirmar(semSessao(sys), a.id, 'WHATSAPP');
     return { texto: `Presença confirmada para ${this.quando(sys, a.startsAt, a.ticket)} (${a.schedule.name}, ${a.schedule.unit.name}). Obrigado!`, intent: 'CONFIRMADO', extra: { appointmentId: a.id } };
   }
 
@@ -481,14 +495,14 @@ export class AssistantService implements OnModuleInit {
   private async cancelar(sys: SystemContext, pessoa: Pessoa, id: string): Promise<Resposta> {
     const a = await this.proximoAgendamento(sys, pessoa, id);
     if (!a) return { texto: 'Essa consulta não está mais ativa.', intent: 'CANCELAR_NADA' };
-    await this.scheduling.cancel(sys, a.id, 'Cancelado pelo cidadão pelo assistente do WhatsApp');
+    await this.agendamentos.cancelar(semSessao(sys), a.id, { motivo: 'Cancelado pelo cidadão pelo assistente do WhatsApp', canal: 'WHATSAPP' });
     return { texto: `Consulta de ${this.quando(sys, a.startsAt, a.ticket)} cancelada. Quando quiser marcar outra, responda MARCAR.`, intent: 'CANCELADO', extra: { appointmentId: a.id } };
   }
 
   private async remarcar(sys: SystemContext, conversationId: string, pessoa: Pessoa, id?: string): Promise<Resposta> {
     const a = await this.proximoAgendamento(sys, pessoa, id);
     if (!a) return { texto: 'Não encontrei consulta futura para remarcar. Responda MARCAR para marcar uma nova.', intent: 'REMARCAR_NADA' };
-    const slots = await this.scheduling.nextFreeSlots(sys, a.scheduleId, 3, new Date(a.startsAt.getTime() + 1), { tipo: a.kind, solicitanteId: a.requestingUnitId });
+    const slots = await this.agendamentos.proximosHorarios(sys, a.scheduleId, { limite: 3, aPartirDe: new Date(a.startsAt.getTime() + 1), tipo: a.kind, solicitanteId: a.requestingUnitId });
     const outros = slots.filter((s) => s.startsAt.getTime() !== a.startsAt.getTime());
     if (!outros.length) return { texto: `Não há outros horários livres nessa agenda nos próximos 30 dias. Se precisar, responda CANCELAR ou procure a ${a.schedule.unit.name}.`, intent: 'REMARCAR_SEM_VAGA' };
     const message = this.messaging.buildRescheduleMessage(a.id, outros, a.schedule.unit.name, sys.tenant.timeZone);

@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { useApi } from '@/lib/hooks';
 import { CartaoDoAgendado } from './acoes-agendamento';
-import { fmtDiaLongo, rotuloDosModos } from './agenda-regras';
+import { rotuloDosModos } from './agenda-regras';
 import {
   MAX_AGENDAS_JUNTAS,
   motivoSemMarcacao,
@@ -93,10 +93,10 @@ function Turno({ t, dia, podeMarcar, onMarcar }: { t: TurnoNaTela; dia: VagasDoD
   return (
     <section aria-labelledby={`${base}-titulo`} className="flex flex-col gap-2 border-t border-slate-100 pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 id={`${base}-titulo`} className="text-sm font-semibold text-slate-900">
+        <h4 id={`${base}-titulo`} className="text-sm font-semibold text-slate-900">
           Turno {t.janela}
           <span className="font-normal text-slate-600"> · {t.fichas ? MODOS_AGENDA.ORDEM_CHEGADA.toLowerCase() : MODOS_AGENDA.HORA_MARCADA.toLowerCase()}</span>
-        </h3>
+        </h4>
         {t.fechamento && <Badge tone="amber">Fechado: {t.fechamento}</Badge>}
       </div>
       {t.uso && <UsoDoTurno uso={t.uso} />}
@@ -135,7 +135,7 @@ function Turno({ t, dia, podeMarcar, onMarcar }: { t: TurnoNaTela; dia: VagasDoD
       )}
       {t.encaixes.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Encaixes do turno</h4>
+          <h5 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Encaixes do turno</h5>
           <Agendados lista={t.encaixes} />
         </div>
       )}
@@ -144,7 +144,7 @@ function Turno({ t, dia, podeMarcar, onMarcar }: { t: TurnoNaTela; dia: VagasDoD
 }
 
 /**
- * Um dia de uma agenda (presentacional): o aviso de quando não se marca, o resumo (oferecidas, ocupadas, restantes,
+ * Um dia de uma agenda (presentacional), abaixo do título da visão (h2): a agenda em h3, os turnos em h4. O aviso de quando não se marca, o resumo (oferecidas, ocupadas, restantes,
  * encaixes), o "Próximo horário livre" do dia e os turnos (por turno, as cotas e as reservas; as linhas por horário ou
  * ficha, com os agendados e as vagas livres; os encaixes), os encaixes fora dos turnos e os que ficaram fora da grade.
  */
@@ -155,7 +155,6 @@ export function GradeDoDia({
   agora,
   podeMarcar,
   onMarcar,
-  tituloComData,
 }: {
   dia: VagasDoDia;
   filtros: Pick<FiltrosRapidos, 'situacao' | 'solicitanteId'>;
@@ -163,7 +162,6 @@ export function GradeDoDia({
   agora: Date;
   podeMarcar: boolean;
   onMarcar: (v: VagaEscolhida) => void;
-  tituloComData?: boolean;
 }) {
   const base = useId();
   const tela = turnosNaTela(dia, filtros);
@@ -176,10 +174,9 @@ export function GradeDoDia({
     <section aria-labelledby={`${base}-agenda`} className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 id={`${base}-agenda`} className="text-base font-semibold text-slate-900">
+          <h3 id={`${base}-agenda`} className="text-base font-semibold text-slate-900">
             {dia.agenda.codigo} · {dia.agenda.nome}
-            {tituloComData ? ` · ${fmtDiaLongo(dia.data)}` : ''}
-          </h2>
+          </h3>
           <p className="text-sm text-slate-600">
             {[dia.agenda.profissional.nome, dia.agenda.ocupacao, dia.modos.length ? rotuloDosModos(dia.modos) : null, dia.versao ? `grade versão ${dia.versao}` : null].filter(Boolean).join(' · ')}
           </p>
@@ -223,17 +220,17 @@ export function GradeDoDia({
       ))}
       {tela.encaixesSemTurno.length > 0 && (
         <section aria-labelledby={`${base}-encaixes`} className="flex flex-col gap-2 border-t border-slate-100 pt-3">
-          <h3 id={`${base}-encaixes`} className="text-sm font-semibold text-slate-900">
+          <h4 id={`${base}-encaixes`} className="text-sm font-semibold text-slate-900">
             Encaixes fora dos turnos
-          </h3>
+          </h4>
           <Agendados lista={tela.encaixesSemTurno} />
         </section>
       )}
       {dia.foraDaGrade.length > 0 && (
         <section aria-labelledby={`${base}-fora`} className="flex flex-col gap-2 border-t border-slate-100 pt-3">
-          <h3 id={`${base}-fora`} className="text-sm font-semibold text-slate-900">
+          <h4 id={`${base}-fora`} className="text-sm font-semibold text-slate-900">
             Fora da grade ({dia.foraDaGrade.length})
-          </h3>
+          </h4>
           <p className="text-sm text-slate-700">
             A grade mudou depois da marcação: remarque ou remaneje{' '}
             <Link href={`/agenda/manutencao?aba=afetados&agenda=${encodeURIComponent(dia.agenda.id)}`} className="font-medium text-brand-700 underline underline-offset-2">

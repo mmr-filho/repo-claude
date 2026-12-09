@@ -13,7 +13,7 @@ import {
   type ResumoAgenda,
   type SituacaoAgendamento,
 } from '@omnisaude/shared';
-import { ChevronDown, Printer, Stethoscope } from 'lucide-react';
+import { ChevronDown, Stethoscope } from 'lucide-react';
 import Link from 'next/link';
 import { DropdownMenu } from 'radix-ui';
 import { createContext, useContext, useMemo, useRef, useState } from 'react';
@@ -30,11 +30,13 @@ import { useSession } from '@/lib/session';
 import { ATALHO_SALVAR, OPCOES_CANAL, errosDoPedido } from './agenda-regras';
 import {
   ERROS_DA_MARCACAO,
+  MAX_OBSERVACAO,
   ROTULOS_DAS_ACOES,
   TOM_DA_SITUACAO,
   acoesDoMenu,
   corpoDaRemarcacao,
   corpoDoCancelamento,
+  corpoDoDesfazerFalta,
   descricaoDaVaga,
   horarioDoAgendamento,
   nomeDoAgendamento,
@@ -49,7 +51,7 @@ import {
   type RemarcarForm,
   type VagaEscolhida,
 } from './agendamentos-regras';
-import { useComprovante } from './comprovante';
+import { BotoesDoComprovante, useComprovante } from './comprovante';
 import { useTiposVaga, useUnidadesSolicitantes } from './dados';
 import { HistoricoDialog } from './historico';
 import { VagasPicker } from './vagas-picker';
@@ -120,6 +122,7 @@ export function AcoesDosAgendamentos({
       gatilho.current = el;
       if (acao === 'chegada') return void chegada(a);
       if (acao === 'comprovante') return void comprovante.imprimir(a.id);
+      if (acao === 'comprovantePdf') return void comprovante.baixar(a.id, a.codigo);
       setAberto({ acao, a, chave: Date.now() });
     },
     ocupado: chegando ?? comprovante.carregando,
@@ -133,7 +136,7 @@ export function AcoesDosAgendamentos({
       {aberto?.acao === 'cancelar' && <CancelarDialog key={aberto.chave} {...comum} />}
       {aberto?.acao === 'falta' && <FaltaDialog key={aberto.chave} {...comum} />}
       {aberto?.acao === 'desfazerFalta' && <DesfazerFaltaDialog key={aberto.chave} {...comum} />}
-      {aberto?.acao === 'remarcar' && <RemarcarDialog key={aberto.chave} {...comum} agendas={agendas ?? []} imprimir={comprovante.imprimir} />}
+      {aberto?.acao === 'remarcar' && <RemarcarDialog key={aberto.chave} {...comum} agendas={agendas ?? []} comprovante={comprovante} />}
       {aberto?.acao === 'historico' && <HistoricoDialog key={aberto.chave} agendamentoId={aberto.a.id} open onOpenChange={(o) => !o && fechar()} returnFocusFallback={fallback} />}
       {comprovante.portal}
     </Contexto.Provider>
@@ -147,7 +150,11 @@ export function useAcoes(): Acoes | null {
 
 // ─── Menu e cartão ────────────────────────────────────────────────────────────
 
-const ITEM = 'flex cursor-pointer select-none items-center gap-2 rounded-md px-3 py-2 text-sm text-slate-800 outline-none data-[highlighted]:bg-brand-50 data-[highlighted]:text-brand-900 data-[highlighted]:ring-2 data-[highlighted]:ring-inset data-[highlighted]:ring-brand-600';
+/** As ações que não abrem diálogo: o foco fica no botão do menu. */
+const ACOES_SEM_DIALOGO: readonly AcaoDoAgendamento[] = ['chegada', 'comprovante', 'comprovantePdf'];
+
+const ITEM =
+  'flex cursor-pointer select-none items-center gap-2 rounded-md px-3 py-2 text-sm text-slate-800 outline-none data-[highlighted]:bg-brand-50 data-[highlighted]:text-brand-900 data-[highlighted]:ring-2 data-[highlighted]:ring-inset data-[highlighted]:ring-brand-600';
 
 /**
  * O menu do agendamento: as ações que a API permite (com a permissão da sessão), o comprovante e o histórico. Teclado: Enter
@@ -183,7 +190,7 @@ export function MenuDoAgendamento({ a, className }: { a: ItemAgendamento; classN
               key={acao}
               className={ITEM}
               onSelect={() => {
-                abrindo.current = acao !== 'chegada' && acao !== 'comprovante';
+                abrindo.current = !ACOES_SEM_DIALOGO.includes(acao);
                 acoes.executar(acao, a, botao.current);
               }}
             >
@@ -481,7 +488,7 @@ function DesfazerFaltaDialog({ a, onFechar, onFeito, fallback }: PropsDoDialogo)
     if (local.motivo) return focar('desf-motivo');
     form.setSalvando(true);
     try {
-      await api.post<DetalheAgendamento>(`/agenda/agendamentos/${encodeURIComponent(a.id)}/desfazer-falta`, { motivo: form.f.motivo.trim() });
+      await api.post<DetalheAgendamento>(`/agenda/agendamentos/${encodeURIComponent(a.id)}/desfazer-falta`, corpoDoDesfazerFalta(form.f.motivo) as unknown as Record<string, unknown>);
       toast.success(`Falta de ${a.paciente.nome} desfeita.`);
       onFeito();
       onFechar();
@@ -535,7 +542,7 @@ const ORDEM_DA_REMARCACAO: [string, string][] = [
  * solicitante (o novo herda os do anterior), o motivo e o canal (obrigatórios). O anterior fica REMARCADO e ligado ao
  * novo; depois, o comprovante do novo.
  */
-function RemarcarDialog({ a, onFechar, onFeito, fallback, agendas, imprimir }: PropsDoDialogo & { agendas: readonly ResumoAgenda[]; imprimir: (id: string) => Promise<void> }) {
+function RemarcarDialog({ a, onFechar, onFeito, fallback, agendas, comprovante }: PropsDoDialogo & { agendas: readonly ResumoAgenda[]; comprovante: ReturnType<typeof useComprovante> }) {
   const toast = useToast();
   const fuso = useFuso();
   const session = useSession();
@@ -591,9 +598,7 @@ function RemarcarDialog({ a, onFechar, onFeito, fallback, agendas, imprimir }: P
       footer={
         feito ? (
           <>
-            <Button variant="secondary" onClick={() => void imprimir(feito.novo.id)}>
-              <Printer className="h-4 w-4" aria-hidden /> Imprimir comprovante
-            </Button>
+            <BotoesDoComprovante agendamentoId={feito.novo.id} codigo={feito.novo.codigo} comprovante={comprovante} />
             <Button onClick={onFechar}>Fechar</Button>
           </>
         ) : (
@@ -681,8 +686,8 @@ function RemarcarDialog({ a, onFechar, onFeito, fallback, agendas, imprimir }: P
           />
           <CampoMotivo id="rem-motivo" value={form.f.motivo} onChange={(motivo) => form.mudar({ motivo })} onBlur={() => form.tocar('motivo')} error={erros.motivo} label="Motivo da remarcação" />
           <CampoCanal id="rem-canal" value={form.f.canal} onChange={(canal) => form.mudar({ canal }, 'canal')} error={erros.canal} />
-          <Field label="Observação" htmlFor="rem-obs" error={erros.observacao}>
-            <Textarea id="rem-obs" rows={2} maxLength={500} value={form.f.observacao} onChange={(e) => form.mudar({ observacao: e.target.value }, 'observacao')} />
+          <Field label="Observação" htmlFor="rem-obs" error={erros.observacao} hint="A do agendamento atual passa para o novo; mude ou apague aqui.">
+            <Textarea id="rem-obs" rows={2} maxLength={MAX_OBSERVACAO} value={form.f.observacao} onChange={(e) => form.mudar({ observacao: e.target.value }, 'observacao')} />
           </Field>
         </div>
       )}

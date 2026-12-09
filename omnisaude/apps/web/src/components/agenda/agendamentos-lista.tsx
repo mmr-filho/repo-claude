@@ -208,7 +208,7 @@ export function AgendamentosLista({ agendas, data, agendaId, versao }: { agendas
           <Input id={`${base}-ate`} type="date" value={f.ate} min={f.de} onChange={(e) => mudar({ ate: e.target.value })} />
         </Field>
         <Field label="Buscar" htmlFor={`${base}-texto`} hint="Nome, CNS, CPF ou número do agendamento." className="min-w-0 flex-1 basis-56">
-          <Input id={`${base}-texto`} type="search" autoComplete="off" value={f.texto} onChange={(e) => mudar({ texto: e.target.value })} />
+          <Input id={`${base}-texto`} type="search" autoComplete="off" maxLength={100} value={f.texto} onChange={(e) => mudar({ texto: e.target.value })} />
         </Field>
         <Button variant="secondary" className="lg:hidden" aria-expanded={filtrosAbertos} aria-controls={`${base}-filtros`} onClick={() => setFiltrosAbertos((v) => !v)}>
           <Filter className="h-4 w-4" aria-hidden /> Filtros{ligados - (f.texto.trim() ? 1 : 0) > 0 ? ` (${ligados - (f.texto.trim() ? 1 : 0)})` : ''}
@@ -286,19 +286,19 @@ export function AgendamentosLista({ agendas, data, agendaId, versao }: { agendas
       <p className="text-sm text-slate-700" aria-live="polite">
         {!consulta ? 'Corrija o período para buscar.' : lista ? anuncioDosAgendamentos(lista.total, lista.pagina, paginas) : ''}
       </p>
-      {r.error ? (
+      {!consulta ? null : r.error ? (
         <Alert tone="error">
           {r.error}{' '}
           <Button variant="link" size="sm" onClick={() => void r.reload()}>
             Tentar de novo
           </Button>
         </Alert>
-      ) : !lista && consulta ? (
+      ) : !lista ? (
         <Spinner label="Carregando os agendamentos…" />
-      ) : lista && lista.itens.length > 0 ? (
+      ) : lista.itens.length > 0 ? (
         <TabelaDeAgendamentos itens={lista.itens} larga={larga} fuso={fuso} legenda="Agendamentos" />
       ) : null}
-      {lista && paginas > 1 && (
+      {consulta && lista && paginas > 1 && (
         <nav className="flex flex-wrap items-center justify-between gap-2" aria-label="Páginas dos agendamentos">
           <Button variant="secondary" size="sm" disabled={pagina <= 1} onClick={() => setPagina((p) => p - 1)}>
             Anterior
@@ -321,20 +321,24 @@ export function AgendamentosLista({ agendas, data, agendaId, versao }: { agendas
  * A aba "Agendados hoje" da recepção (GET /agenda/agendamentos de hoje, sem os cancelados e remarcados): a busca, os
  * números (aguardando, chegaram, faltaram) e cada agendado com "Registrar chegada" e o menu das ações.
  */
-export function AgendadosHoje() {
+export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
   const fuso = useFuso();
   const base = useId();
   const titulo = useRef<HTMLHeadingElement>(null);
   const hoje = localDateString(new Date(), fuso);
   const r = useApi<ListaAgendamentos>(consultaDaRecepcao(hoje));
   const agendas = useApi<ResumoAgenda[]>('/agenda/agendas');
-  useRealtime('agenda.alterada', () => void r.reload());
+  const mudou = () => {
+    void r.reload();
+    onMudou?.();
+  };
+  useRealtime('agenda.alterada', mudou);
   const [texto, setTexto] = useState('');
   const itens = useMemo(() => [...(r.data?.itens ?? [])].sort((a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime() || a.agenda.codigo - b.agenda.codigo), [r.data]);
   const achados = buscarAgendados(itens, texto);
   const resumo = resumoDaRecepcao(itens);
   return (
-    <AcoesDosAgendamentos onMudou={() => void r.reload()} agendas={agendas.data ?? []} focoDeVolta={() => titulo.current}>
+    <AcoesDosAgendamentos onMudou={mudou} agendas={agendas.data ?? []} focoDeVolta={() => titulo.current}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -375,7 +379,11 @@ export function AgendadosHoje() {
             ))}
           </ul>
         )}
-        {r.data && r.data.total > r.data.itens.length && <Alert tone="info">Mostrando {r.data.itens.length} de {r.data.total}: busque pelo nome para achar os outros na tela de Agendamentos.</Alert>}
+        {r.data && r.data.total > r.data.itens.length && (
+          <Alert tone="info">
+            Mostrando {r.data.itens.length} de {r.data.total}: busque pelo nome para achar os outros na tela de Agendamentos.
+          </Alert>
+        )}
       </div>
     </AcoesDosAgendamentos>
   );

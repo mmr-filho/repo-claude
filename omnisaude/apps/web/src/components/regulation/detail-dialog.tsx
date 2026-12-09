@@ -3,18 +3,19 @@
 import { PRIORIDADES, type PrioridadeRegulacao } from '@omnisaude/shared';
 import { CalendarCheck, Paperclip } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { SlotPicker, type Slot } from '@/components/scheduling/slot-picker';
+import { recusaDeConflito, type VagaEscolhida } from '@/components/agenda/agendamentos-regras';
+import { VagasPicker } from '@/components/agenda/vagas-picker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Field, Input, Select, Textarea } from '@/components/ui/input';
+import { Field, Select, Textarea } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
-import { fmtDate, fmtDateTime, todayIso } from '@/lib/format';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useSession } from '@/lib/session';
-import { EVENTO_LABEL, PRIORIDADE_TONE, STATUS_TONE, type AgendaPrestador, type Oferta, type SolicitacaoDetalhe } from './types';
+import { EVENTO_LABEL, PRIORIDADE_TONE, STATUS_TONE, type Oferta, type SolicitacaoDetalhe } from './types';
 
 type Acao = 'autorizar' | 'devolver' | 'negar' | 'complementar' | 'cancelar' | 'mensagem' | 'agendar' | 'remarcar' | 'desmarcar' | 'realizar';
 
@@ -52,9 +53,8 @@ export function DetailDialog({ id, onClose, onChanged }: { id: string | null; on
   const [texto, setTexto] = useState('');
   const [prioridade, setPrioridade] = useState<PrioridadeRegulacao | ''>('');
   const [prestador, setPrestador] = useState('');
-  const [agenda, setAgenda] = useState('');
-  const [data, setData] = useState(todayIso(1));
-  const [slot, setSlot] = useState<Slot | null>(null);
+  const [vaga, setVaga] = useState<VagaEscolhida | null>(null);
+  const [versaoDasVagas, setVersaoDasVagas] = useState(0);
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const s = det.data;
@@ -65,31 +65,18 @@ export function DetailDialog({ id, onClose, onChanged }: { id: string | null; on
   const executante = !!s?.providerUnit && s.providerUnit.id === session.me?.context.unitId && marca;
   const naFila = s?.status === 'PENDENTE' || s?.status === 'EM_ANALISE';
   const ofertas = useApi<{ competencia: string; prestadores: Oferta[] }>(s && acao === 'autorizar' && regula ? `/regulacao/ofertas?kind=${s.kind}&specialty=${s.specialty}&unitId=${s.unit.id}` : null, [acao, s?.id]);
-  const agendas = useApi<{ unitId: string | null; agendas: AgendaPrestador[] }>(s && (acao === 'agendar' || acao === 'remarcar') && s.provider ? `/regulacao/prestadores/${s.provider.id}/agendas` : null, [
-    acao,
-    s?.provider?.id,
-  ]);
-  const agendasUnidade = useApi<{ id: string; name: string }[]>(s && (acao === 'agendar' || acao === 'remarcar') && !s.provider && s.providerUnit ? `/scheduling/schedules?unitId=${s.providerUnit.id}` : null, [
-    acao,
-    s?.providerUnit?.id,
-  ]);
 
   useEffect(() => {
     setAcao(null);
     setTexto('');
     setPrioridade('');
     setPrestador('');
-    setAgenda('');
-    setSlot(null);
+    setVaga(null);
     setErro(null);
   }, [id]);
   useEffect(() => {
-    if (acao === 'remarcar' && s?.agendamento) setAgenda(s.agendamento.schedule.id);
-    if (acao === 'agendar' || acao === 'remarcar') {
-      setSlot(null);
-      setData(todayIso(1));
-    }
-  }, [acao, s?.agendamento]);
+    if (acao === 'agendar' || acao === 'remarcar') setVaga(null);
+  }, [acao]);
 
   async function executar() {
     if (!s || !acao) return;
@@ -100,11 +87,11 @@ export function DetailDialog({ id, onClose, onChanged }: { id: string | null; on
       else if (acao === 'complementar') await api.post(`/regulacao/solicitacoes/${s.id}/complementar`, { notes: texto.trim(), priority: prioridade || undefined });
       else if (acao === 'mensagem') await api.post(`/regulacao/solicitacoes/${s.id}/mensagem`, { notes: texto.trim() });
       else if (acao === 'agendar') {
-        if (!agenda || !slot) throw new Error('Escolha a agenda e um horário livre');
-        await api.post(`/regulacao/solicitacoes/${s.id}/agendar`, { scheduleId: agenda, startsAt: slot.startsAt });
+        if (!vaga) throw new Error('Escolha um horário livre');
+        await api.post(`/regulacao/solicitacoes/${s.id}/agendar`, { scheduleId: vaga.agenda.id, startsAt: vaga.inicio });
       } else if (acao === 'remarcar') {
-        if (!slot) throw new Error('Escolha um horário livre');
-        await api.post(`/regulacao/solicitacoes/${s.id}/remarcar`, { startsAt: slot.startsAt });
+        if (!vaga) throw new Error('Escolha um horário livre');
+        await api.post(`/regulacao/solicitacoes/${s.id}/remarcar`, { startsAt: vaga.inicio, motivo: texto.trim() });
       } else if (acao === 'realizar') await api.post(`/regulacao/solicitacoes/${s.id}/realizar`, { notes: texto.trim() || null });
       else await api.post(`/regulacao/solicitacoes/${s.id}/${acao}`, { reason: texto.trim() });
       toast.success(SUCESSO[acao]);
@@ -114,6 +101,11 @@ export function DetailDialog({ id, onClose, onChanged }: { id: string | null; on
       onChanged();
     } catch (err) {
       setErro(errorMessage(err));
+      // A vaga foi ocupada (ou a cota acabou) enquanto se escolhia: os horários voltam atualizados.
+      if (recusaDeConflito(err)) {
+        setVaga(null);
+        setVersaoDasVagas((v) => v + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -134,8 +126,7 @@ export function DetailDialog({ id, onClose, onChanged }: { id: string | null; on
     }
   }
 
-  const listaAgendas = agendas.data?.agendas ?? (agendasUnidade.data ?? []).map((a) => ({ id: a.id, name: a.name, cbo: '', slotMinutes: 0, profissional: null, proximos: [] }));
-  const precisaMotivo = acao === 'devolver' || acao === 'negar' || acao === 'cancelar' || acao === 'desmarcar' || acao === 'complementar' || acao === 'mensagem';
+  const precisaMotivo = acao === 'devolver' || acao === 'negar' || acao === 'cancelar' || acao === 'desmarcar' || acao === 'complementar' || acao === 'mensagem' || acao === 'remarcar';
 
   return (
     <Dialog
@@ -266,50 +257,33 @@ export function DetailDialog({ id, onClose, onChanged }: { id: string | null; on
               )}
               {(acao === 'agendar' || acao === 'remarcar') && (
                 <div className="mb-2 flex flex-col gap-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Agenda" htmlFor="reg-acao-agenda">
-                      <Select id="reg-acao-agenda" value={agenda} disabled={acao === 'remarcar'} onChange={(e) => setAgenda(e.target.value)}>
-                        <option value="">Escolha…</option>
-                        {listaAgendas.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                            {a.profissional ? ` · ${a.profissional}` : ''}
-                            {a.proximos[0] ? ` · próximo ${fmtDateTime(a.proximos[0].startsAt)}` : ''}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    <Field label="Dia" htmlFor="reg-acao-dia">
-                      <Input
-                        id="reg-acao-dia"
-                        type="date"
-                        value={data}
-                        onChange={(e) => {
-                          setData(e.target.value);
-                          setSlot(null);
-                        }}
-                      />
-                    </Field>
-                  </div>
                   {!s.provider && !s.providerUnit && <Alert tone="warn">A solicitação foi autorizada sem prestador: defina o prestador (autorização) para listar as agendas.</Alert>}
-                  {agenda && <SlotPicker scheduleId={agenda} date={data} onPick={setSlot} />}
-                  {slot && (
-                    <p className="text-sm">
-                      Horário escolhido: <b>{fmtDateTime(slot.startsAt)}</b>
-                    </p>
-                  )}
+                  <VagasPicker
+                    id="reg-acao-horario"
+                    legenda={acao === 'remarcar' ? 'Novo horário' : 'Horário'}
+                    fonte={{ tipo: 'regulacao', solicitacaoId: s.id, solicitanteId: s.unit.id, agendaFixa: acao === 'remarcar' ? (s.agendamento?.schedule.id ?? null) : null }}
+                    valor={vaga}
+                    onChange={setVaga}
+                    versao={versaoDasVagas}
+                  />
                 </div>
               )}
               {(precisaMotivo || acao === 'autorizar' || acao === 'realizar') && (
-                <Field label={acao === 'autorizar' || acao === 'realizar' ? 'Orientações (opcional)' : acao === 'mensagem' ? 'Mensagem' : 'Motivo'} htmlFor="reg-acao-texto">
-                  <Textarea id="reg-acao-texto" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} />
+                <Field label={acao === 'autorizar' || acao === 'realizar' ? 'Orientações (opcional)' : acao === 'mensagem' ? 'Mensagem' : acao === 'remarcar' ? 'Motivo da remarcação' : 'Motivo'} htmlFor="reg-acao-texto">
+                  <Textarea id="reg-acao-texto" rows={3} maxLength={acao === 'remarcar' ? 500 : undefined} value={texto} onChange={(e) => setTexto(e.target.value)} />
                 </Field>
               )}
               <div className="mt-2 flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setAcao(null)} disabled={busy}>
                   Voltar
                 </Button>
-                <Button onClick={executar} loading={busy} variant={acao === 'negar' || acao === 'cancelar' ? 'danger' : 'primary'} id="reg-acao-confirmar" disabled={precisaMotivo && texto.trim().length < 5}>
+                <Button
+                  onClick={executar}
+                  loading={busy}
+                  variant={acao === 'negar' || acao === 'cancelar' ? 'danger' : 'primary'}
+                  id="reg-acao-confirmar"
+                  disabled={(precisaMotivo && texto.trim().length < 5) || ((acao === 'agendar' || acao === 'remarcar') && !vaga)}
+                >
                   Confirmar
                 </Button>
               </div>

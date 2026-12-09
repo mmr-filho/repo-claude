@@ -1,7 +1,7 @@
 'use client';
 
 import { CANAIS_AGENDAMENTO, cboLabel, type AgendamentosDoPaciente, type CanalDaEquipe, type DetalheAgendamento, type ResumoAgenda } from '@omnisaude/shared';
-import { CalendarSearch, Printer } from 'lucide-react';
+import { CalendarSearch } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
@@ -19,6 +19,7 @@ import type { PatientSummary } from '@/lib/types';
 import { ATALHO_SALVAR, OPCOES_CANAL, errosDoPedido, linkDoDia } from './agenda-regras';
 import {
   ERROS_DA_MARCACAO,
+  MAX_OBSERVACAO,
   avisosDaPessoa,
   cadastroQueFicou,
   corpoDaMarcacao,
@@ -29,7 +30,7 @@ import {
   type MarcarForm,
   type VagaEscolhida,
 } from './agendamentos-regras';
-import { useComprovante } from './comprovante';
+import { BotoesDoComprovante, useComprovante } from './comprovante';
 import { useTiposVaga, useUnidadesSolicitantes } from './dados';
 import { VagasPicker } from './vagas-picker';
 
@@ -113,7 +114,8 @@ export function MarcarDialog({
   const [feito, setFeito] = useState<DetalheAgendamento | null>(null);
 
   const doPaciente = useApi<AgendamentosDoPaciente>(pessoa ? `/agenda/pacientes/${encodeURIComponent(pessoa.id)}/agendamentos` : null);
-  const historico = doPaciente.data && pessoa && [...doPaciente.data.proximos, ...doPaciente.data.anteriores].every((a) => a.paciente.id === pessoa.id) ? doPaciente.data : null;
+  // Ao trocar a pessoa, a resposta anterior fica até chegar a nova: nada dela aparece como se fosse desta.
+  const historico = doPaciente.data && pessoa && !doPaciente.loading && [...doPaciente.data.proximos, ...doPaciente.data.anteriores].every((a) => a.paciente.id === pessoa.id) ? doPaciente.data : null;
   const avisos = pessoa ? avisosDaPessoa(pessoa, historico, fuso) : [];
 
   const ativas = useMemo(() => agendas.filter((a) => a.situacao === 'ATIVA' && a.ofereceVagas), [agendas]);
@@ -140,7 +142,7 @@ export function MarcarDialog({
     setServidor({ campos: {}, geral: null, unificadoEm: null });
     try {
       const r = await api.post<DetalheAgendamento>('/agenda/agendamentos', corpoDaMarcacao(form, vaga) as unknown as Record<string, unknown>);
-      toast.success(`${r.paciente.nome} marcada para ${descricaoDaVaga(r, fuso)}.`);
+      toast.success(`Agendamento de ${r.paciente.nome} marcado: ${descricaoDaVaga(r, fuso)}.`);
       setFeito(r);
       onMarcado?.(r);
     } catch (err) {
@@ -171,9 +173,7 @@ export function MarcarDialog({
       footer={
         feito ? (
           <>
-            <Button variant="secondary" loading={comprovante.carregando === feito.id} onClick={() => void comprovante.imprimir(feito.id)}>
-              <Printer className="h-4 w-4" aria-hidden /> Imprimir comprovante
-            </Button>
+            <BotoesDoComprovante agendamentoId={feito.id} codigo={feito.codigo} comprovante={comprovante} />
             <Button onClick={() => onOpenChange(false)}>Fechar</Button>
           </>
         ) : (
@@ -350,7 +350,7 @@ export function MarcarDialog({
             </Field>
           </div>
           <Field label="Observação" htmlFor="mar-obs" error={erros.observacao}>
-            <Textarea id="mar-obs" rows={2} maxLength={500} value={f.observacao} onChange={(e) => mudar({ observacao: e.target.value }, 'observacao')} />
+            <Textarea id="mar-obs" rows={2} maxLength={MAX_OBSERVACAO} value={f.observacao} onChange={(e) => mudar({ observacao: e.target.value }, 'observacao')} />
           </Field>
         </div>
       )}

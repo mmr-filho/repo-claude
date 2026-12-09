@@ -108,19 +108,16 @@ describe.runIf(enabled)('App do cidadão (CID-1)', () => {
   });
 
   it('agenda: lista, confirma, cancela (só os futuros) e controla o lembrete por WhatsApp', async () => {
-    const schedules = (await t.http().get('/api/scheduling/schedules').set(auth(recepcao)).expect(200)).body as { id: string; name: string }[];
-    const schedule = schedules[0]!;
     const dia = new Date(Date.now() + 3 * 86_400_000);
     while ([0, 6].includes(dia.getUTCDay())) dia.setUTCDate(dia.getUTCDate() + 1);
-    const slots = (
-      await t
-        .http()
-        .get(`/api/scheduling/schedules/${schedule.id}/slots?date=${dia.toISOString().slice(0, 10)}`)
-        .set(auth(recepcao))
-        .expect(200)
-    ).body.slots as { startsAt: string; status: string }[];
-    const livres = slots.filter((s) => s.status === 'LIVRE');
-    const a1 = (await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: schedule.id, patientId: pacienteId, startsAt: livres[0]!.startsAt, kind: 'RETORNO' }).expect(201)).body;
+    // Os próximos horários livres de retorno na unidade (a agenda do primeiro e mais um horário dela).
+    const livres = (await t.http().get(`/api/agenda/vagas-livres?tipo=RETORNO&aPartirDe=${dia.toISOString().slice(0, 10)}&limite=20`).set(auth(recepcao)).expect(200)).body as {
+      agenda: { id: string; nome: string };
+      inicio: string;
+    }[];
+    const schedule = { id: livres[0]!.agenda.id, name: livres[0]!.agenda.nome };
+    const daAgenda = livres.filter((v) => v.agenda.id === schedule.id);
+    const a1 = (await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: schedule.id, pacienteId, inicio: daAgenda[0]!.inicio, tipo: 'RETORNO' }).expect(201)).body;
     const agenda = (await t.http().get('/api/cidadao/agenda').set(auth(token)).expect(200)).body;
     expect(agenda.proximos).toHaveLength(1);
     expect(agenda.proximos[0]).toMatchObject({ id: a1.id, servico: schedule.name, status: 'AGENDADO', podeCancelar: true, podeConfirmar: true, unidade: { nome: 'UBS Centro' } });
@@ -131,14 +128,16 @@ describe.runIf(enabled)('App do cidadão (CID-1)', () => {
     const canc = (await t.http().post(`/api/cidadao/agenda/${a1.id}/cancelar`).set(auth(token)).send({ motivo: 'Vou viajar' }).expect(200)).body;
     expect(canc.proximos).toHaveLength(0);
     expect(canc.historico[0]).toMatchObject({ id: a1.id, status: 'CANCELADO' });
-    const appt = (
-      await t
-        .http()
-        .get(`/api/scheduling/appointments?scheduleId=${schedule.id}&date=${dia.toISOString().slice(0, 10)}`)
-        .set(auth(recepcao))
-        .expect(200)
-    ).body as { id: string; cancelReason: string | null }[];
-    expect(appt.find((a) => a.id === a1.id)?.cancelReason).toContain('cidadão');
+    // O cancelamento pelo app: canal APLICATIVO, sem autor da equipe, com o motivo do cidadão; o histórico diz o mesmo.
+    const appt = (await t.http().get(`/api/agenda/agendamentos/${a1.id}`).set(auth(recepcao)).expect(200)).body;
+    expect(appt).toMatchObject({ situacao: 'CANCELADO', canalConfirmacao: 'APLICATIVO', canalCancelamento: 'APLICATIVO', canceladoPor: null });
+    expect(appt.motivoCancelamento).toContain('cidadão');
+    expect(appt.motivoCancelamento).toContain('Vou viajar');
+    expect(appt.eventos.map((e: { tipo: string; canal: string; usuario: unknown; papel: unknown }) => [e.tipo, e.canal, e.usuario, e.papel])).toEqual([
+      ['MARCADO', 'RECEPCAO', expect.objectContaining({ nome: expect.any(String) }), 'RECEPCAO'],
+      ['CONFIRMADO', 'APLICATIVO', null, null],
+      ['CANCELADO', 'APLICATIVO', null, null],
+    ]);
     // Agendamento de outra pessoa não aparece nem pode ser cancelado.
     const outro = (
       await t
@@ -148,7 +147,7 @@ describe.runIf(enabled)('App do cidadão (CID-1)', () => {
         .send({ name: 'Otavio Cidadao Teste', birthDate: '1975-02-02', sex: 'M', cpf: completeCpf('477000702'), cns: cnsFromBase('27700000702'), motherName: 'Mae Otavio Teste', address })
         .expect(201)
     ).body;
-    const a2 = (await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId: schedule.id, patientId: outro.id, startsAt: livres[1]!.startsAt, kind: 'RETORNO' }).expect(201)).body;
+    const a2 = (await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: schedule.id, pacienteId: outro.id, inicio: daAgenda[1]!.inicio, tipo: 'RETORNO' }).expect(201)).body;
     await t.http().post(`/api/cidadao/agenda/${a2.id}/cancelar`).set(auth(token)).send({}).expect(404);
     const pref = (await t.http().patch('/api/cidadao/preferencias').set(auth(token)).send({ whatsappOptIn: false }).expect(200)).body;
     expect(pref.whatsapp).toBe(false);

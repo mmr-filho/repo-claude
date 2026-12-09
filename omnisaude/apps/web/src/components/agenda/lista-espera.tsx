@@ -2,7 +2,7 @@
 
 import { cboLabel, type ItemListaEspera, type ResumoAgenda } from '@omnisaude/shared';
 import { CalendarPlus, UserPlus } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { PatientSearch, PersonStatusBadges } from '@/components/patients/patient-search';
 import { Badge } from '@/components/ui/badge';
@@ -13,25 +13,53 @@ import { Alert, Spinner } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { fmtDateTimeTz } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
 import { useRealtime } from '@/lib/realtime';
 import { useSession } from '@/lib/session';
 import type { PatientSummary } from '@/lib/types';
 import { ATALHO_SALVAR, errosDoPedido } from './agenda-regras';
-import { SITUACOES_ESPERA, TOM_DA_ESPERA, corpoDaEspera, especialidadesDasAgendas, validarEspera, type EsperaForm, type SituacaoEspera } from './agendamentos-regras';
+import {
+  FILTROS_DA_ESPERA,
+  SITUACOES_ESPERA,
+  TOM_DA_ESPERA,
+  consultasDaEspera,
+  corpoDaEspera,
+  especialidadesDasAgendas,
+  juntarListasDeEspera,
+  validarEspera,
+  type EsperaForm,
+  type FiltroDaEspera,
+  type SituacaoEspera,
+} from './agendamentos-regras';
 
-/** O filtro da situação da lista de espera (a query `situacao`, separada por vírgula). */
-const FILTROS: [string, string][] = [
-  ['AGUARDANDO,OFERTADO', 'Aguardando e com vaga oferecida'],
-  ['AGUARDANDO', SITUACOES_ESPERA.AGUARDANDO],
-  ['OFERTADO', SITUACOES_ESPERA.OFERTADO],
-  ['AGENDADO', SITUACOES_ESPERA.AGENDADO],
-  ['DESISTIU', SITUACOES_ESPERA.DESISTIU],
-  ['', 'Todas'],
-];
-
-function nomeDaEspecialidade(cbo: string, agendas: readonly ResumoAgenda[]): string {
+function nomeDaEspecialidade(cbo: string, agendas: readonly Pick<ResumoAgenda, 'cbo' | 'ocupacao'>[]): string {
   return agendas.find((a) => a.cbo === cbo)?.ocupacao ?? cboLabel(cbo) ?? `CBO ${cbo}`;
+}
+
+interface EstadoDaEspera {
+  /** O filtro buscado: ao recarregar o mesmo (tempo real, inclusão, desistência), a lista de antes fica à vista. */
+  filtro: FiltroDaEspera | null;
+  itens: ItemListaEspera[];
+  carregando: boolean;
+  erro: string | null;
+}
+
+/** A lista do filtro (GET /agenda/lista-espera, uma situação por pedido: os ativos são dois, juntos na ordem da oferta). */
+function useListaDeEspera(filtro: FiltroDaEspera, versao: string) {
+  const [estado, setEstado] = useState<EstadoDaEspera>({ filtro: null, itens: [], carregando: true, erro: null });
+  const [tentativa, setTentativa] = useState(0);
+  useEffect(() => {
+    const controle = new AbortController();
+    setEstado((s) => ({ ...s, carregando: true, erro: null }));
+    Promise.all(consultasDaEspera(filtro).map((c) => api.get<ItemListaEspera[]>(c, { signal: controle.signal })))
+      .then((listas) => setEstado({ filtro, itens: juntarListasDeEspera(listas), carregando: false, erro: null }))
+      .catch((err) => {
+        if ((err as Error).name === 'AbortError') return;
+        setEstado((s) => ({ ...s, carregando: false, erro: errorMessage(err) }));
+      });
+    return () => controle.abort();
+  }, [filtro, versao, tentativa]);
+  const atual = estado.filtro === filtro;
+  return { itens: atual ? estado.itens : null, carregando: !atual || estado.carregando, erro: estado.erro, recarregar: () => setTentativa((n) => n + 1) };
 }
 
 /**
@@ -41,12 +69,11 @@ function nomeDaEspecialidade(cbo: string, agendas: readonly ResumoAgenda[]): str
  */
 export function ListaEspera({ agendas, versao, onAgendar }: { agendas: readonly ResumoAgenda[]; versao: number; onAgendar: (item: ItemListaEspera, gatilho: HTMLElement | null) => void }) {
   const session = useSession();
-  const fuso = useFuso();
   const base = useId();
   const titulo = useRef<HTMLHeadingElement>(null);
-  const [situacao, setSituacao] = useState(FILTROS[0]![0]);
+  const [filtro, setFiltro] = useState<FiltroDaEspera>('ATIVOS');
   const [mudancas, setMudancas] = useState(0);
-  const r = useApi<ItemListaEspera[]>(`/agenda/lista-espera${situacao ? `?situacao=${situacao}` : ''}`, [versao, mudancas]);
+  const lista = useListaDeEspera(filtro, `${versao}|${mudancas}`);
   useRealtime('agenda.vaga_liberada', () => setMudancas((n) => n + 1));
   const [incluir, setIncluir] = useState(0);
   const [desistir, setDesistir] = useState<ItemListaEspera | null>(null);
@@ -62,9 +89,9 @@ export function ListaEspera({ agendas, versao, onAgendar }: { agendas: readonly 
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <Field label="Situação" htmlFor={`${base}-situacao`}>
-            <Select id={`${base}-situacao`} value={situacao} onChange={(e) => setSituacao(e.target.value)}>
-              {FILTROS.map(([v, rotulo]) => (
-                <option key={v || 'todas'} value={v}>
+            <Select id={`${base}-situacao`} value={filtro} onChange={(e) => setFiltro(e.target.value as FiltroDaEspera)}>
+              {FILTROS_DA_ESPERA.map(([v, rotulo]) => (
+                <option key={v} value={v}>
                   {rotulo}
                 </option>
               ))}
@@ -77,49 +104,18 @@ export function ListaEspera({ agendas, versao, onAgendar }: { agendas: readonly 
           )}
         </div>
       </div>
-      {r.error ? (
-        <Alert tone="error">
-          {r.error}{' '}
-          <Button variant="link" size="sm" onClick={() => void r.reload()}>
+      {lista.erro && (
+        <Alert tone={lista.itens ? 'warn' : 'error'}>
+          {lista.itens ? `Não foi possível atualizar a lista de espera (${lista.erro}): ela pode estar desatualizada.` : lista.erro}{' '}
+          <Button variant="link" size="sm" onClick={lista.recarregar}>
             Tentar de novo
           </Button>
         </Alert>
-      ) : !r.data ? (
-        <Spinner label="Carregando a lista de espera…" />
-      ) : !r.data.length ? (
-        <p className="text-sm text-slate-700">Ninguém na lista com esta situação.</p>
+      )}
+      {lista.itens ? (
+        <ItensDaEspera itens={lista.itens} agendas={agendas} carregando={lista.carregando} marca={marca} onAgendar={onAgendar} onDesistir={setDesistir} />
       ) : (
-        <ul className="flex flex-col gap-2" aria-label="Pessoas na lista de espera">
-          {r.data.map((item) => {
-            const ativo = item.situacao === 'AGUARDANDO' || item.situacao === 'OFERTADO';
-            return (
-              <li key={item.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-slate-900">{item.paciente.nome}</span>
-                    <span className="text-slate-600">{item.paciente.idade} anos</span>
-                    <Badge tone={TOM_DA_ESPERA[item.situacao as SituacaoEspera]}>{SITUACOES_ESPERA[item.situacao as SituacaoEspera]}</Badge>
-                    {item.prioridade > 0 && <Badge tone="amber">Prioridade {item.prioridade}</Badge>}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    {nomeDaEspecialidade(item.cbo, agendas)} · na lista desde {fmtDateTimeTz(item.criadoEm, fuso)}
-                  </p>
-                  {item.motivo && <p className="break-words text-xs text-slate-700">Motivo: {item.motivo}</p>}
-                </div>
-                {marca && ativo && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={(e) => onAgendar(item, e.currentTarget)} aria-label={`Agendar ${item.paciente.nome}`}>
-                      <CalendarPlus className="h-4 w-4" aria-hidden /> Agendar
-                    </Button>
-                    <Button variant="secondary" size="sm" onClick={() => setDesistir(item)} aria-label={`Tirar da lista ${item.paciente.nome}`}>
-                      Tirar da lista
-                    </Button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        !lista.erro && <Spinner label="Carregando a lista de espera…" />
       )}
       {incluir > 0 && (
         <IncluirNaEsperaDialog
@@ -144,6 +140,62 @@ export function ListaEspera({ agendas, versao, onAgendar }: { agendas: readonly 
         />
       )}
     </div>
+  );
+}
+
+/**
+ * As pessoas da lista (presentacional): a situação, a prioridade, a especialidade, desde quando e o motivo; "Agendar" e
+ * "Tirar da lista" só para quem aguarda ou tem a vaga oferecida, com agenda.marcar.
+ */
+export function ItensDaEspera({
+  itens,
+  agendas,
+  carregando = false,
+  marca,
+  onAgendar,
+  onDesistir,
+}: {
+  itens: readonly ItemListaEspera[];
+  agendas: readonly Pick<ResumoAgenda, 'cbo' | 'ocupacao'>[];
+  carregando?: boolean;
+  marca: boolean;
+  onAgendar: (item: ItemListaEspera, gatilho: HTMLElement | null) => void;
+  onDesistir: (item: ItemListaEspera) => void;
+}) {
+  const fuso = useFuso();
+  if (!itens.length) return <p className="text-sm text-slate-700">Ninguém na lista com esta situação.</p>;
+  return (
+    <ul className="flex flex-col gap-2" aria-label="Pessoas na lista de espera" aria-busy={carregando}>
+      {itens.map((item) => {
+        const ativo = item.situacao === 'AGUARDANDO' || item.situacao === 'OFERTADO';
+        return (
+          <li key={item.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-slate-900">{item.paciente.nome}</span>
+                <span className="text-slate-600">{item.paciente.idade} anos</span>
+                <Badge tone={TOM_DA_ESPERA[item.situacao as SituacaoEspera]}>{SITUACOES_ESPERA[item.situacao as SituacaoEspera]}</Badge>
+                {item.prioridade > 0 && <Badge tone="amber">Prioridade {item.prioridade}</Badge>}
+              </p>
+              <p className="text-xs text-slate-600">
+                {nomeDaEspecialidade(item.cbo, agendas)} · na lista desde {fmtDateTimeTz(item.criadoEm, fuso)}
+              </p>
+              {item.motivo && <p className="break-words text-xs text-slate-700">Motivo: {item.motivo}</p>}
+            </div>
+            {marca && ativo && (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={(e) => onAgendar(item, e.currentTarget)} aria-label={`Agendar ${item.paciente.nome}`}>
+                  <CalendarPlus className="h-4 w-4" aria-hidden /> Agendar
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => onDesistir(item)} aria-label={`Tirar da lista ${item.paciente.nome}`}>
+                  Tirar da lista
+                </Button>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -227,7 +279,7 @@ export function IncluirNaEsperaDialog({ agendas, onFechar, onFeito }: { agendas:
     setSalvando(true);
     try {
       const r = await api.post<ItemListaEspera>('/agenda/lista-espera', corpoDaEspera(f) as unknown as Record<string, unknown>);
-      toast.success(`${r.paciente.nome} incluída na lista de espera.`);
+      toast.success(`${r.paciente.nome} entrou na lista de espera.`);
       onFeito();
     } catch (err) {
       setServidor(errosDoPedido(err, { PACIENTE_FALECIDO: 'pacienteId', PACIENTE_UNIFICADO: 'pacienteId' }));

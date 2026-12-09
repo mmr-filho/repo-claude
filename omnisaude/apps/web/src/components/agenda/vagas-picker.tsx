@@ -78,7 +78,10 @@ export function VagasPicker({
   const [dia, setDia] = useState(valor?.data ?? hoje);
   const [agendaDoDia, setAgendaDoDia] = useState(valor?.agenda.id ?? '');
 
-  const caminhoLivres = fonte.tipo === 'agenda' ? consultaDasVagasLivres({ agendaId: fonte.agendaId, cbo: fonte.cbo, profissionalId: fonte.profissionalId, tipo: fonte.tipoVaga, solicitanteId: fonte.solicitanteId, pacienteId: fonte.pacienteId, limite }) : null;
+  const caminhoLivres =
+    fonte.tipo === 'agenda'
+      ? consultaDasVagasLivres({ agendaId: fonte.agendaId, cbo: fonte.cbo, profissionalId: fonte.profissionalId, tipo: fonte.tipoVaga, solicitanteId: fonte.solicitanteId, pacienteId: fonte.pacienteId, limite })
+      : null;
   const livres = useApi<VagaLivre[]>(caminhoLivres, [versao]);
   const solicitacao = useApi<AgendasDaSolicitacao>(fonte.tipo === 'regulacao' ? `/regulacao/solicitacoes/${encodeURIComponent(fonte.solicitacaoId)}/agendas` : null, [versao]);
 
@@ -106,7 +109,8 @@ export function VagasPicker({
   const tipoVaga = fonte.tipo === 'agenda' ? fonte.tipoVaga : (fonte.tipoVaga ?? solicitacao.data?.tipo ?? '');
   const solicitanteId = fonte.solicitanteId ?? '';
   const opcoes = diaCarregado ? opcoesDoDia(diaCarregado, { tipo: tipoVaga, solicitanteId }) : [];
-  const pacientesDoDia = diaCarregado && 'encaixes' in diaCarregado ? pacientesAtivosDoDia(diaCarregado) : null;
+  // Na regulação, o dia vem sem quem está marcado (a API confere a pessoa no dia).
+  const pacientesDoDia = fonte.tipo === 'agenda' && diaCarregado ? pacientesAtivosDoDia(diaCarregado as VagasDoDia) : null;
 
   const semTipo = fonte.tipo === 'agenda' && !fonte.tipoVaga;
   const semAgenda = fonte.tipo === 'agenda' && !fonte.agendaId && !fonte.cbo;
@@ -134,9 +138,7 @@ export function VagasPicker({
         </Button>
       </div>
 
-      {fonte.tipo === 'regulacao' && solicitacao.data && !solicitacao.data.executante && (
-        <Alert tone="warn">A solicitação foi autorizada sem prestador: defina o prestador (autorização) para listar as agendas.</Alert>
-      )}
+      {fonte.tipo === 'regulacao' && solicitacao.data && !solicitacao.data.executante && <Alert tone="warn">A solicitação foi autorizada sem prestador: defina o prestador (autorização) para listar as agendas.</Alert>}
       {fonte.tipo === 'regulacao' && solicitacao.data?.executante && !daSolicitacao.length && <Alert tone="warn">A unidade executante não tem agenda ativa que aceite este tipo de vaga.</Alert>}
 
       {modo === 'proximas' ? (
@@ -151,8 +153,9 @@ export function VagasPicker({
         ) : !proximas.length ? (
           <p className="text-sm text-slate-700">Nenhum horário livre nos próximos dias para este tipo de vaga e esta solicitante. Escolha outro tipo, outra agenda, ou veja um dia.</p>
         ) : (
-          <div className="flex flex-col gap-2">
-            <Button className="self-start" onClick={() => onChange(vagaDaLista(proximas[0]!))}>
+          // Enquanto a lista recarrega (outro tipo, outra solicitante, a vaga ocupada), a anterior fica à vista, mas não se escolhe nela.
+          <div className="flex flex-col gap-2" aria-busy={carregandoProximas}>
+            <Button className="self-start" disabled={carregandoProximas} onClick={() => onChange(vagaDaLista(proximas[0]!))}>
               <Zap className="h-4 w-4" aria-hidden /> Próximo horário livre
             </Button>
             <div role="radiogroup" aria-label="Próximos horários livres" className="flex flex-col gap-1">
@@ -165,7 +168,7 @@ export function VagasPicker({
                     htmlFor={opcaoId}
                     className={cn('flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm', escolhida ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50')}
                   >
-                    <input id={opcaoId} type="radio" name={`${base}-livres`} className="mt-0.5 h-4 w-4 shrink-0" checked={escolhida} onChange={() => onChange(vagaDaLista(v))} />
+                    <input id={opcaoId} type="radio" name={`${base}-livres`} className="mt-0.5 h-4 w-4 shrink-0" checked={escolhida} disabled={carregandoProximas} onChange={() => onChange(vagaDaLista(v))} />
                     <span className="min-w-0 break-words">{rotuloDaVagaLivre(v, fuso)}</span>
                   </label>
                 );

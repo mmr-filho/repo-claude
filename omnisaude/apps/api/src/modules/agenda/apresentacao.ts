@@ -146,6 +146,27 @@ const INCLUDE_ITEM = {
 } as const;
 
 /**
+ * Dos agendamentos pedidos, os da regulação que a solicitação não acompanha mais (AcoesDoAgendamento.foraDaSolicitacao):
+ * na cadeia das remarcações (ele e os anteriores, pelo rescheduled_from_id) há um marcado pela regulação, e nenhuma
+ * solicitação AGENDADA aponta para um deles. A remarcação feita pela agenda (recepção, WhatsApp, lote) segue da
+ * regulação: a solicitação a acompanha pela cadeia até voltar a autorizada (falta ou cancelamento) ou a regulação agendar
+ * outro horário.
+ */
+export async function foraDasSolicitacoes(db: Db, ids: readonly string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    WITH RECURSIVE cadeia AS (
+      SELECT a.id AS origem, a.id, a.rescheduled_from_id, a.channel, 0 AS passo FROM appointments a WHERE a.id = ANY(${[...new Set(ids)]}::uuid[])
+      UNION ALL
+      SELECT c.origem, p.id, p.rescheduled_from_id, p.channel, c.passo + 1 FROM cadeia c JOIN appointments p ON p.id = c.rescheduled_from_id WHERE c.passo < 50
+    )
+    SELECT c.origem::text AS id FROM cadeia c GROUP BY c.origem
+    HAVING bool_or(c.channel = 'REGULACAO')
+       AND NOT EXISTS (SELECT 1 FROM regulation_requests r JOIN cadeia c2 ON c2.id = r.appointment_id WHERE c2.origem = c.origem AND r.status = 'AGENDADA')`;
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
  * Os agendamentos como as listas os mostram (ItemAgendamento), pelo id, na ordem pedida. `fimDoTurno` dá o fim do turno
  * da ficha na grade do dia (a falta da ficha só se lança depois dele; sem ele, só depois do dia); sem agenda.marcar, as
  * ações vêm todas falsas.
@@ -155,7 +176,7 @@ export async function itensDeAgendamento(db: Db, ids: readonly string[], opcoes:
   if (!unicos.length) return [];
   const rows = await db.appointment.findMany({ where: { id: { in: unicos } }, include: INCLUDE_ITEM });
   const profissionais = [...new Set(rows.map((r) => r.professionalId))];
-  const [usuarios, lotacoes, prontuarios, solicitacoes] = await Promise.all([
+  const [usuarios, lotacoes, prontuarios, foraDaRegulacao] = await Promise.all([
     db.user.findMany({ where: { id: { in: profissionais } }, select: { id: true, name: true, socialName: true, active: true } }),
     db.userAssignment.findMany({ where: { userId: { in: profissionais }, active: true, unitId: { in: [...new Set(rows.map((r) => r.unitId))] } }, select: { userId: true, unitId: true } }),
     db.patientRecord.findMany({
@@ -163,15 +184,15 @@ export async function itensDeAgendamento(db: Db, ids: readonly string[], opcoes:
       orderBy: [{ createdAt: 'asc' }, { number: 'asc' }],
       select: { patientId: true, unitId: true, number: true },
     }),
-    rows.some((r) => r.channel === 'REGULACAO')
-      ? db.regulationRequest.findMany({ where: { appointmentId: { in: rows.filter((r) => r.channel === 'REGULACAO').map((r) => r.id) }, status: 'AGENDADA' }, select: { appointmentId: true } })
-      : [],
+    foraDasSolicitacoes(
+      db,
+      rows.map((r) => r.id),
+    ),
   ]);
   const usuario = new Map(usuarios.map((u) => [u.id, u]));
   const lotado = new Set(lotacoes.map((l) => `${l.userId}|${l.unitId}`));
   const prontuario = new Map<string, string>();
   for (const p of prontuarios) if (!prontuario.has(`${p.patientId}|${p.unitId}`)) prontuario.set(`${p.patientId}|${p.unitId}`, p.number);
-  const acompanhados = new Set(solicitacoes.map((s) => s.appointmentId));
   const hoje = localDateString(opcoes.agora, opcoes.fuso);
   const porId = new Map(
     rows.map((r) => {
@@ -188,7 +209,7 @@ export async function itensDeAgendamento(db: Db, ids: readonly string[], opcoes:
               fimDoTurno: opcoes.fimDoTurno?.get(r.id) ?? null,
               temAtendimento: !!r.encounter,
               remarcacaoAtiva,
-              foraDaSolicitacao: r.channel === 'REGULACAO' && !acompanhados.has(r.id),
+              foraDaSolicitacao: foraDaRegulacao.has(r.id),
             },
             opcoes.agora,
             hoje,

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { useApi } from '@/lib/hooks';
-import { periodoPadraoDoAbsenteismo, taxaDeFaltas, totaisDoAbsenteismo, validarPeriodoDaLista } from './agendamentos-regras';
+import { avisoSemBaixa, fraseDoAbsenteismo, periodoPadraoDoAbsenteismo, taxaDeFaltas, totaisDoAbsenteismo, validarPeriodoDaLista } from './agendamentos-regras';
 import { useTelaLarga } from './hooks';
 
 /** O período do absenteísmo vai até um ano. */
@@ -21,8 +21,10 @@ export function Absenteismo({ hoje, versao }: { hoje: string; versao: number }) 
   const larga = useTelaLarga(768);
   const [periodo, setPeriodo] = useState(() => periodoPadraoDoAbsenteismo(hoje));
   const erros = validarPeriodoDaLista(periodo.de, periodo.ate, MAX_DIAS);
-  const r = useApi<LinhaAbsenteismo[]>(Object.keys(erros).length ? null : `/agenda/absenteismo?de=${periodo.de}&ate=${periodo.ate}`, [versao]);
-  const linhas = r.data ?? [];
+  const valido = !Object.keys(erros).length;
+  const r = useApi<LinhaAbsenteismo[]>(valido ? `/agenda/absenteismo?de=${periodo.de}&ate=${periodo.ate}` : null, [versao]);
+  // Com o período errado, nada do período anterior fica à vista.
+  const linhas = valido ? (r.data ?? []) : [];
   const total = totaisDoAbsenteismo(linhas);
   return (
     <div className="flex flex-col gap-4">
@@ -34,7 +36,7 @@ export function Absenteismo({ hoje, versao }: { hoje: string; versao: number }) 
           <Input id={`${base}-ate`} type="date" value={periodo.ate} min={periodo.de} onChange={(e) => setPeriodo((p) => ({ ...p, ate: e.target.value }))} />
         </Field>
       </div>
-      {r.error ? (
+      {!valido ? null : r.error ? (
         <Alert tone="error">
           {r.error}{' '}
           <Button variant="link" size="sm" onClick={() => void r.reload()}>
@@ -104,14 +106,12 @@ export function Absenteismo({ hoje, versao }: { hoje: string; versao: number }) 
           {[...linhas.map((l) => ({ chave: l.agenda.id, nome: `${l.agenda.codigo} · ${l.agenda.nome}`, l })), { chave: 'total', nome: 'Total', l: total }].map(({ chave, nome, l }) => (
             <li key={chave} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
               <p className="font-medium text-slate-900">{nome}</p>
-              <p className="text-slate-700">
-                {l.total} agendados · {l.faltas} faltas ({taxaDeFaltas(l)}) · {l.atendidos} chegaram · {l.semBaixa} sem baixa
-              </p>
+              <p className="text-slate-700">{fraseDoAbsenteismo(l)}</p>
             </li>
           ))}
         </ul>
       )}
-      {total.semBaixa > 0 && <Alert tone="warn">{total.semBaixa} agendados de dias que passaram ainda sem a falta lançada: use a baixa de faltas do dia.</Alert>}
+      {total.semBaixa > 0 && <Alert tone="warn">{avisoSemBaixa(total.semBaixa)}</Alert>}
     </div>
   );
 }

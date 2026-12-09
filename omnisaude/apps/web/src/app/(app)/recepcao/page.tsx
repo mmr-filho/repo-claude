@@ -1,25 +1,28 @@
 'use client';
 
-import { ExternalLink, IdCard, LogIn, MonitorPlay, Printer, Ticket as TicketIcon, X } from 'lucide-react';
+import { localDateString, type ListaAgendamentos } from '@omnisaude/shared';
+import { CalendarPlus, ExternalLink, IdCard, LogIn, MonitorPlay, Printer, Ticket as TicketIcon, X } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { AgendadosHoje } from '@/components/agenda/agendamentos-lista';
+import { consultaDaRecepcao, linkParaAgendar } from '@/components/agenda/agendamentos-regras';
+import { useFuso } from '@/components/consolidacao/fuso';
 import { PrintPortal, printSoon } from '@/components/patients/print-portal';
 import { PatientSearch, PersonStatusBadges } from '@/components/patients/patient-search';
 import type { Wristband } from '@/components/patients/types';
 import { WristbandLabel } from '@/components/patients/wristband';
 import { NewPatientForm } from '@/components/reception/patient-form';
 import { TicketsPanel, type Ticket } from '@/components/reception/tickets-panel';
-import { AppointmentsList, type Appointment } from '@/components/scheduling/appointments-list';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Card, CardBody, CardHeader, PageHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
-import { Alert, Spinner } from '@/components/ui/misc';
+import { Alert } from '@/components/ui/misc';
 import { TabPanel, Tabs } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import { api, ApiError, BASE_PATH, errorMessage } from '@/lib/api';
-import { fmtDate, formatCns, todayIso } from '@/lib/format';
+import { fmtDate, formatCns } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useSession } from '@/lib/session';
 import type { PatientSummary } from '@/lib/types';
@@ -35,7 +38,9 @@ export default function ReceptionPage() {
   const [checkInMsg, setCheckInMsg] = useState<string | null>(null);
   const [band, setBand] = useState<Wristband | null>(null);
   const [panelUrl, setPanelUrl] = useState<string | null>(null);
-  const today = useApi<Appointment[]>(session.can('agenda.ler') ? `/scheduling/appointments?date=${todayIso()}` : null);
+  const fuso = useFuso();
+  // A contagem da aba (a lista vem do componente da aba, com as ações).
+  const today = useApi<ListaAgendamentos>(session.can('agenda.ler') ? consultaDaRecepcao(localDateString(new Date(), fuso)) : null);
 
   async function checkIn() {
     if (!patient) return;
@@ -92,7 +97,7 @@ export default function ReceptionPage() {
           tabs={[
             { value: 'atendimento', label: 'Acolhimento' },
             { value: 'cadastro', label: 'Novo cadastro' },
-            { value: 'agenda', label: `Agendados hoje${today.data ? ` (${today.data.length})` : ''}` },
+            ...(session.can('agenda.ler') ? [{ value: 'agenda', label: `Agendados hoje${today.data ? ` (${today.data.total})` : ''}` }] : []),
           ]}
         >
           <TabPanel value="atendimento" className="flex flex-col gap-4">
@@ -150,6 +155,11 @@ export default function ReceptionPage() {
                           <Printer className="h-4 w-4" /> Imprimir pulseira
                         </Button>
                       )}
+                      {session.can('agenda.marcar') && !patient.deceasedAt && (
+                        <Link href={linkParaAgendar(patient.id)} className={buttonClass({ variant: 'secondary' })}>
+                          <CalendarPlus className="h-4 w-4" aria-hidden /> Agendar
+                        </Link>
+                      )}
                       {session.can('paciente.ler') && (
                         <Link href={`/paciente?id=${patient.id}`} className={buttonClass({ variant: 'ghost' })}>
                           <IdCard className="h-4 w-4" aria-hidden /> Cadastro completo
@@ -173,12 +183,15 @@ export default function ReceptionPage() {
               <Alert tone="info">Seu papel não cadastra pacientes.</Alert>
             )}
           </TabPanel>
-          <TabPanel value="agenda">
-            <Card>
-              <CardHeader title="Consultas agendadas para hoje" description="Confirme presença, registre a chegada (abre o atendimento) ou a falta." />
-              <CardBody>{today.loading && !today.data ? <Spinner /> : <AppointmentsList items={today.data ?? []} onChanged={() => void today.reload()} />}</CardBody>
-            </Card>
-          </TabPanel>
+          {session.can('agenda.ler') && (
+            <TabPanel value="agenda">
+              <Card>
+                <CardBody>
+                  <AgendadosHoje onMudou={() => void today.reload()} />
+                </CardBody>
+              </Card>
+            </TabPanel>
+          )}
         </Tabs>
         {session.can('fila.chamar') && (
           <TicketsPanel

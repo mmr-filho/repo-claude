@@ -22,7 +22,6 @@ import { PlatformModule } from './modules/platform/platform.module';
 import { PopsModule } from './modules/pops/pops.module';
 import { ReceptionModule } from './modules/reception/reception.module';
 import { RegulationModule } from './modules/regulation/regulation.module';
-import { SchedulingModule } from './modules/scheduling/scheduling.module';
 import { SignaturesModule } from './modules/signatures/signatures.module';
 import { BedRegulationModule } from './modules/bed-regulation/bed-regulation.module';
 import { AssistantModule } from './modules/assistant/assistant.module';
@@ -44,7 +43,6 @@ import { TriageModule } from './modules/triage/triage.module';
     IntegrationsModule,
     PatientsModule,
     AgendaModule,
-    SchedulingModule,
     ReceptionModule,
     TriageModule,
     ClinicalModule,

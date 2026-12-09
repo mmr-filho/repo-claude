@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { fromZonedParts, MOTIVOS_RECUSA, personNameKey, type CriterioIdentidade, type MotivoAviso, type PessoaCitada, type RecusaMigracao } from '@omnisaude/shared';
 import { TenantPrisma } from '@omnisaude/database';
+import { cancelarPorObito } from '../agenda/eventos';
 import { suspenderMensagensDeFalecidos } from '../integrations/mensagens-falecido';
 import { recusa, type Acumulador, type LinhaDuplicada, type LinhaValida } from './processamento';
 import {
@@ -35,7 +36,6 @@ import {
  */
 
 export const ENTIDADE_PESSOAS = 'PESSOAS';
-const MOTIVO_OBITO = 'Óbito registrado no cadastro';
 
 type Db = TenantPrisma.TransactionClient;
 
@@ -474,7 +474,7 @@ export async function gravarLote(tx: Db, args: { importacao: string; sistema: st
       WHERE l.id = x.id::uuid`;
   }
 
-  if (obitos.length) await efeitosDoObito(tx, obitos, args.fuso, quem.agora);
+  if (obitos.length) await efeitosDoObito(tx, obitos, args.fuso, quem);
   return { destinos, auditoria, obitosNovos: obitos.length };
 }
 
@@ -483,11 +483,13 @@ export async function gravarLote(tx: Db, args: { importacao: string; sistema: st
  * (PatientsService.registrarObito): os agendamentos a partir do dia do óbito são cancelados, as mensagens agendadas
  * suspensas (a resposta da ouvidoria continua) e a pessoa sai da lista de espera.
  */
-async function efeitosDoObito(tx: Db, obitos: { id: string; data: string }[], fuso: string, agora: Date) {
+async function efeitosDoObito(tx: Db, obitos: { id: string; data: string }[], fuso: string, quem: QuemImporta) {
+  // O cancelamento com o evento CANCELADO (canal SISTEMA e quem importou), como o registro na ficha.
+  const autor = { usuarioId: quem.userId, papel: quem.papel ?? null, unidadeId: quem.unidadeId ?? null };
   for (const o of obitos) {
     const [y, m, d] = o.data.split('-').map(Number) as [number, number, number];
     const inicio = fromZonedParts({ year: y, month: m, day: d, hour: 0, minute: 0, second: 0 }, fuso);
-    await tx.appointment.updateMany({ where: { patientId: o.id, status: { in: ['AGENDADO', 'CONFIRMADO'] }, startsAt: { gte: inicio } }, data: { status: 'CANCELADO', cancelledAt: agora, cancelReason: MOTIVO_OBITO } });
+    await cancelarPorObito(tx, { pacienteId: o.id, desde: inicio, agora: quem.agora, autor });
   }
   const ids = obitos.map((o) => o.id);
   await suspenderMensagensDeFalecidos(tx, ids);

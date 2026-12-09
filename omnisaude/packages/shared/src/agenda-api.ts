@@ -795,8 +795,8 @@ export interface ResultadoBaixaDeFaltas {
 
 /**
  * O texto pronto e os telefones de quem avisar depois de um remanejamento ou cancelamento. O texto leva a data, o horário,
- * o nome do profissional, a unidade e o motivo, sem a especialidade nem o tipo de vaga (a mensagem pode ser lida por
- * outra pessoa no telefone de recado).
+ * a unidade e o motivo, sem o profissional, a especialidade nem o tipo de vaga (a mensagem pode ser lida por outra pessoa
+ * no telefone de recado).
  */
 export interface Aviso {
   agendamentoId: string;
@@ -841,8 +841,9 @@ export interface AgendamentosDoPaciente {
 }
 
 /**
- * GET /agenda/agendamentos/:id/comprovante: os dados da página de impressão (PrintPortal). Sem CPF nem telefone da
- * pessoa (o papel sai da unidade com ela); cada emissão vai para a trilha de auditoria (agenda.comprovante).
+ * GET /agenda/agendamentos/:id/comprovante: os dados da página de impressão (PrintPortal); com `?formato=pdf`, o mesmo
+ * conteúdo num PDF pronto (application/pdf). Sem CPF nem telefone da pessoa (o papel sai da unidade com ela); cada
+ * emissão vai para a trilha de auditoria (agenda.comprovante).
  */
 export interface ComprovanteAgendamento {
   instituicao: string;
@@ -1003,7 +1004,7 @@ export const ROTAS_AGENDA: readonly RotaAgenda[] = [
   rota('AGENDAMENTOS', 'POST', '/agenda/agendamentos/:id/chegada', ['agenda.marcar'], null, 'ResultadoChegada', 200, 'Registra a chegada e abre o atendimento'),
   rota('AGENDAMENTOS', 'POST', '/agenda/agendamentos/:id/remarcar', ['agenda.marcar'], 'RemarcarAgendamento', 'ResultadoRemarcacao', 201, 'Remarca (motivo e canal)'),
   rota('AGENDAMENTOS', 'GET', '/agenda/agendamentos/:id/historico', ['agenda.ler'], null, 'EventoDoAgendamento[]', 200, 'Histórico do agendamento'),
-  rota('AGENDAMENTOS', 'GET', '/agenda/agendamentos/:id/comprovante', ['agenda.ler'], null, 'ComprovanteAgendamento', 200, 'Dados do comprovante'),
+  rota('AGENDAMENTOS', 'GET', '/agenda/agendamentos/:id/comprovante', ['agenda.ler'], '{ formato?: "pdf" }', 'ComprovanteAgendamento', 200, 'Dados do comprovante (ou o PDF)'),
   rota('AGENDAMENTOS', 'POST', '/agenda/faltas', ['agenda.marcar'], 'BaixaDeFaltas', 'ResultadoBaixaDeFaltas', 200, 'Baixa das faltas do dia'),
   rota('AGENDAMENTOS', 'POST', '/agenda/encaixes', ['agenda.encaixar'], 'Encaixe', 'DetalheAgendamento', 201, 'Encaixe (vaga extra)'),
   rota('AGENDAMENTOS', 'POST', '/agenda/lotes/remanejar', ['agenda.gerir', 'agenda.marcar'], 'RemanejarLote', 'ResultadoLote', 200, 'Remaneja os afetados'),

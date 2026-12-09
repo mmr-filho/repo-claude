@@ -25,6 +25,7 @@ import { AuditService } from '../../core/audit.service';
 import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { DomainError, notFound } from '../../core/errors';
+import { autorDaSessao, cancelarPorObito } from '../agenda/eventos';
 import { ehConflitoPassageiro } from '../endemias/erros-banco';
 import { suspenderMensagensDeFalecidos } from '../integrations/mensagens-falecido';
 import { TerritorioService } from '../territorio/territorio.service';
@@ -70,9 +71,6 @@ const campoInvalido = (path: string, message: string) => new DomainError('VALIDA
 /** Data civil (AAAA-MM-DD) como a coluna date a grava: meia-noite UTC. */
 const dataCivil = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const fmtData = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/');
-
-/** Motivo gravado nos agendamentos cancelados pelo registro do óbito. */
-const MOTIVO_OBITO = 'Óbito registrado no cadastro';
 
 /** Repetições da unificação que o banco desfez por impasse com outra unificação simultânea. */
 const NOVAS_TENTATIVAS_UNIFICACAO = 3;
@@ -501,10 +499,8 @@ export class PatientsService {
         data: { deceasedAt: data, deceasedSource: input.fonte, deceasedNotes: input.observacao?.trim() || null, deceasedRecordedAt: agora, deceasedRecordedBy: ctx.session.userId },
       });
       if (!gravado.count) throw new DomainError('OBITO_JA_REGISTRADO', 'O cadastro acabou de mudar (óbito registrado ou unificação): abra de novo', HttpStatus.CONFLICT);
-      const agendamentos = await tx.appointment.findMany({ where: { patientId: id, status: { in: ['AGENDADO', 'CONFIRMADO'] }, startsAt: { gte: inicioDoDia } }, select: { id: true } });
-      if (agendamentos.length) {
-        await tx.appointment.updateMany({ where: { id: { in: agendamentos.map((a) => a.id) } }, data: { status: 'CANCELADO', cancelledAt: agora, cancelReason: MOTIVO_OBITO } });
-      }
+      // Depois do UPDATE da pessoa (a trava da marcação): cancela com o evento CANCELADO (canal SISTEMA, quem registrou).
+      const agendamentos = await cancelarPorObito(tx, { pacienteId: id, desde: inicioDoDia, agora, autor: autorDaSessao(ctx.session) });
       const mensagens = await suspenderMensagensDeFalecidos(tx, [id]);
       const espera = await tx.waitlistEntry.updateMany({ where: { patientId: id, status: { in: ['AGUARDANDO', 'OFERTADO'] } }, data: { status: 'DESISTIU' } });
       const resultado = { agendamentosCancelados: agendamentos.length, mensagensSuspensas: mensagens.length, saiuDaListaDeEspera: espera.count };
@@ -512,7 +508,7 @@ export class PatientsService {
         action: 'paciente.obito.registrar',
         entityType: 'Patient',
         entityId: id,
-        payload: { data: input.data, fonte: input.fonte, observacao: input.observacao ?? null, ...resultado, agendamentos: agendamentos.map((a) => a.id) },
+        payload: { data: input.data, fonte: input.fonte, observacao: input.observacao ?? null, ...resultado, agendamentos },
       });
       return resultado;
     });
@@ -869,6 +865,8 @@ export class PatientsService {
       moved.allergies = (await tx.patientAllergy.updateMany(where)).count;
       moved.conditions = (await tx.patientCondition.updateMany(where)).count;
       moved.documents = (await tx.patientDocument.updateMany(where)).count;
+      // Os prontuários de cada unidade (o número é da unidade: o do duplicado continua valendo para a pessoa).
+      moved.patientRecords = (await tx.patientRecord.updateMany(where)).count;
       moved.appointments = (await tx.appointment.updateMany(where)).count;
       moved.waitlist = (await tx.waitlistEntry.updateMany(where)).count;
       moved.tickets = (await tx.ticket.updateMany(where)).count;

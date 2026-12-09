@@ -210,26 +210,17 @@ describe.runIf(enabled)('pessoa: cadastro, óbito, situação e busca', () => {
     const p = (await criar({ name: 'Sebastiana Obito Teste', birthDate: '1940-05-05', sex: 'F', cpf: cpf(9), phone: '(63) 99999-0909', whatsappOptIn: true }).expect(201)).body;
 
     // Um agendamento futuro, uma mensagem agendada e a lista de espera.
-    const scheduleId = (await t.http().get('/api/scheduling/schedules').set(auth(recepcao)).expect(200)).body[0].id as string;
-    let livre: { startsAt: string } | undefined;
-    for (let days = 3; days < 20 && !livre; days++) {
-      const slots = (
-        await t
-          .http()
-          .get(`/api/scheduling/schedules/${scheduleId}/slots?date=${nextWeekday(days)}`)
-          .set(auth(recepcao))
-      ).body.slots as { status: string; startsAt: string }[];
-      livre = slots.find((s) => s.status === 'LIVRE');
-    }
+    const [livre] = (await t.http().get(`/api/agenda/vagas-livres?tipo=RETORNO&aPartirDe=${nextWeekday(3)}&limite=1`).set(auth(recepcao)).expect(200)).body as { agenda: { id: string }; inicio: string }[];
     if (!livre) throw new Error('Nenhum horário livre nas próximas semanas');
-    const appt = await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId, patientId: p.id, startsAt: livre.startsAt, kind: 'RETORNO' }).expect(201);
+    const scheduleId = livre.agenda.id;
+    const appt = await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: scheduleId, pacienteId: p.id, inicio: livre.inicio, tipo: 'RETORNO' }).expect(201);
     await sys.db.messageLog.create({ data: { patientId: p.id, phone: '5563999990909', kind: 'LEMBRETE_MEDICACAO', scheduledFor: new Date(Date.now() + 86_400_000), payload: {} } });
     // A resposta da ouvidoria continua (a manifestação pode ter sido aberta pela família).
     const caso = await sys.db.ombudsmanCase.create({
       data: { protocol: 'OUV-TESTE-F1-0001', kind: 'RECLAMACAO', channel: 'TELEFONE', subject: 'Atendimento', text: 'Manifestação de teste', patientId: p.id, dueAt: new Date(Date.now() + 30 * 86_400_000) },
     });
     const ouvidoria = await sys.db.messageLog.create({ data: { patientId: p.id, phone: '5563999990909', kind: 'AVISO', refId: caso.id, scheduledFor: new Date(Date.now() + 3_600_000), payload: {} } });
-    await t.http().post('/api/scheduling/waitlist').set(auth(recepcao)).send({ patientId: p.id, cbo: '225142' }).expect(201);
+    await t.http().post('/api/agenda/lista-espera').set(auth(recepcao)).send({ pacienteId: p.id, cbo: '225142' }).expect(201);
 
     // Regras da data.
     const amanha = localDateString(new Date(Date.now() + 2 * 86_400_000), tenant.timeZone);
@@ -246,14 +237,18 @@ describe.runIf(enabled)('pessoa: cadastro, óbito, situação e busca', () => {
     expect(reg.body).toMatchObject({ agendamentosCancelados: 1, mensagensSuspensas: agendadas, saiuDaListaDeEspera: 1 });
     expect(reg.body.patient.deceased).toMatchObject({ date: hoje, source: 'DECLARACAO_OBITO', notes: 'DO nº 123456', recordedBy: { name: 'Ana Paula Recepção' } });
     const agendamento = await sys.db.appointment.findUniqueOrThrow({ where: { id: appt.body.id } });
-    expect(agendamento).toMatchObject({ status: 'CANCELADO', cancelReason: 'Óbito registrado no cadastro' });
+    expect(agendamento).toMatchObject({ status: 'CANCELADO', cancelReason: 'Óbito registrado no cadastro', cancelChannel: 'SISTEMA', cancelledBy: reg.body.patient.deceased.recordedBy.id });
+    // O histórico do agendamento: CANCELADO pelo sistema, com quem registrou o óbito (papel e unidade da sessão).
+    const evento = await sys.db.appointmentEvent.findFirstOrThrow({ where: { appointmentId: appt.body.id, kind: 'CANCELADO' } });
+    expect(evento).toMatchObject({ channel: 'SISTEMA', reason: 'Óbito registrado no cadastro', role: 'RECEPCAO', userId: reg.body.patient.deceased.recordedBy.id });
+    expect(evento.data).toMatchObject({ obito: true });
     expect((await sys.db.messageLog.findMany({ where: { patientId: p.id, status: 'AGENDADA' } })).map((m) => m.id)).toEqual([ouvidoria.id]);
     expect(await sys.db.waitlistEntry.count({ where: { patientId: p.id, status: 'AGUARDANDO' } })).toBe(0);
 
     // Não recebe novo agendamento nem volta à lista de espera.
-    const recusa = await t.http().post('/api/scheduling/appointments').set(auth(recepcao)).send({ scheduleId, patientId: p.id, startsAt: livre.startsAt, kind: 'RETORNO' }).expect(422);
+    const recusa = await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: scheduleId, pacienteId: p.id, inicio: livre.inicio, tipo: 'RETORNO' }).expect(422);
     expect(recusa.body.code).toBe('PACIENTE_FALECIDO');
-    expect((await t.http().post('/api/scheduling/waitlist').set(auth(recepcao)).send({ patientId: p.id, cbo: '225142' }).expect(422)).body.code).toBe('PACIENTE_FALECIDO');
+    expect((await t.http().post('/api/agenda/lista-espera').set(auth(recepcao)).send({ pacienteId: p.id, cbo: '225142' }).expect(422)).body.code).toBe('PACIENTE_FALECIDO');
     expect((await t.http().post(`/api/patients/${p.id}/obito`).set(auth(recepcao)).send({ data: hoje, fonte: 'FAMILIA' }).expect(409)).body.code).toBe('OBITO_JA_REGISTRADO');
 
     // A mensagem que entrar depois não sai: o envio a cancela.

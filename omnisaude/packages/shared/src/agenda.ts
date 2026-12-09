@@ -1123,9 +1123,10 @@ export interface AgendamentoParaAcoes {
   /** Há agendamento novo ligado a este (rescheduled_from_id) numa situação que ocupa a vaga. */
   remarcacaoAtiva?: boolean;
   /**
-   * Agendamento da regulação (canal REGULACAO) que a solicitação não acompanha mais: nenhuma solicitação AGENDADA aponta
-   * para ele (a regulação lançou a falta ou desmarcou, e a solicitação voltou a autorizada). Quem agenda de novo é a
-   * regulação: a agenda não o remarca nem desfaz a falta dele.
+   * Agendamento da regulação (canal REGULACAO, ou a remarcação de um deles feita pela agenda) que a solicitação não
+   * acompanha mais: nenhuma solicitação AGENDADA aponta para ele nem para um anterior dele na cadeia das remarcações (a
+   * regulação lançou a falta ou desmarcou, e a solicitação voltou a autorizada). Quem agenda de novo é a regulação: a
+   * agenda não o remarca nem desfaz a falta dele.
    */
   foraDaSolicitacao?: boolean;
 }

@@ -491,7 +491,7 @@ Regras:
 | `POST /agenda/agendamentos/:id/chegada` | `agenda.marcar` | → `ResultadoChegada` | `SITUACAO_NAO_PERMITE`, `CHEGADA_FORA_DO_DIA` |
 | `POST /agenda/agendamentos/:id/remarcar` (201) | `agenda.marcar` | `RemarcarAgendamento` → `ResultadoRemarcacao` | `SITUACAO_NAO_PERMITE`, `JA_REMARCADO` e os da marcação |
 | `GET /agenda/agendamentos/:id/historico` | `agenda.ler` | → `EventoDoAgendamento[]` | |
-| `GET /agenda/agendamentos/:id/comprovante` | `agenda.ler` | → `ComprovanteAgendamento` | |
+| `GET /agenda/agendamentos/:id/comprovante` | `agenda.ler` | `{ formato?: "pdf" }` → `ComprovanteAgendamento` (com `formato=pdf`, o PDF) | `SITUACAO_NAO_PERMITE` (só o agendado ou confirmado) |
 | `POST /agenda/faltas` | `agenda.marcar` | `BaixaDeFaltas` → `ResultadoBaixaDeFaltas` | `DIA_PASSADO` (data futura) |
 | `POST /agenda/encaixes` (201) | `agenda.encaixar` | `Encaixe` → `DetalheAgendamento` | os da marcação e as recusas de `RECUSAS_ENCAIXE` |
 | `POST /agenda/lotes/remanejar` | `agenda.gerir` ou `agenda.marcar` | `RemanejarLote` → `ResultadoLote` | `LOTE_GRANDE`; por item, em `recusados` |
@@ -554,8 +554,9 @@ Regras:
   oferece para copiar ou abrir no WhatsApp.
 - **Comprovante**: dados para a página de impressão (instituição, unidade com endereço e telefone, código, data e
   horário (`horarioParaPaciente`: na ficha, o começo do turno e a ficha), o modo da vaga, tipo, encaixe, profissional com o conselho, a pessoa com nome, CNS, nascimento e
-  prontuário, sem CPF nem telefone, orientações da agenda, quem emitiu). Impressão no navegador (`PrintPortal`), sem
-  PDF no servidor; cada emissão vai para a trilha de auditoria (`agenda.comprovante`).
+  prontuário, sem CPF nem telefone, orientações da agenda, quem emitiu). Impressão no navegador (`PrintPortal`); com
+  `?formato=pdf`, o mesmo conteúdo num PDF feito no servidor (`pdf-lib`), para baixar ou mandar; só do agendado ou
+  confirmado; cada emissão vai para a trilha de auditoria (`agenda.comprovante`, com o formato).
 - **Lista**: `data` ou `de`/`ate` (até 92 dias; padrão hoje), filtros e `porSituacao` (contagem sem o filtro de
   situação, para as abas); `texto` acha nome, CNS, CPF, código anterior da pessoa ou código do agendamento (a lista não
   devolve o CPF nem os telefones: `PacienteRef`).
@@ -594,9 +595,10 @@ Todo caminho que muda um agendamento passa pelo `AgendamentosService`, com o eve
   (`no_show_count + 1`) e grava o evento `REMARCADA` ("faltou em ...; remarcado para ..."), e continua agendada;
   `FALTOU` sem remarcação → volta a autorizada com a falta somada, como hoje.
 - **Agendamento da regulação que a solicitação não acompanha mais** (`foraDaSolicitacao` em `acoesDoAgendamento`:
-  canal `REGULACAO` e nenhuma solicitação agendada aponta para ele, porque a regulação lançou a falta ou desmarcou): a
-  agenda não o remarca nem desfaz a falta dele (409 `SITUACAO_NAO_PERMITE`); quem agenda de novo é a regulação. Assim
-  não ficam dois horários para a mesma solicitação.
+  canal `REGULACAO`, ou a remarcação de um deles feita pela agenda, e nenhuma solicitação agendada aponta para ele nem
+  para um anterior dele na cadeia das remarcações, porque a regulação lançou a falta ou desmarcou): a agenda não o
+  remarca nem desfaz a falta dele (409 `SITUACAO_NAO_PERMITE`); quem agenda de novo é a regulação. Assim não ficam dois
+  horários para a mesma solicitação.
 - **Assistente do WhatsApp**: calcula o tipo antes de ofertar (retorno se a pessoa foi atendida na agenda nos últimos
   180 dias, como hoje) e oferta só vagas desse tipo (`vagasLivres` com `tipo` e `pacienteId`); a vaga tomada entre a
   oferta e o toque (409 da marcação) responde "esse horário acabou de ser ocupado" com ofertas novas. Continua
@@ -1046,7 +1048,8 @@ usuário digita do relatório do legado. Os números reais de conferência não 
 13. Bloqueio com período contínuo (dia inteiro ou do começo ao fim); o passado do bloqueio não muda.
 14. Conversão da `0036` no fuso da instituição (`omni.fuso`, que o executor das migrações passa do banco mestre; sem
     ele, `America/Sao_Paulo`); nada se perde (marcação dupla antiga vira posições seguidas).
-15. Comprovante impresso pelo navegador (`PrintPortal`); aviso do lote como texto e telefones (sem envio automático).
+15. Comprovante impresso pelo navegador (`PrintPortal`) ou baixado em PDF (`?formato=pdf`, feito no servidor com o
+    mesmo conteúdo); aviso do lote como texto e telefones (sem envio automático).
 16. Lote: até 200, um agendamento por transação, com recusas por item.
 17. Prontuário por unidade (`patient_records`), vindo da importação; a numeração automática fica para depois.
 18. O modo é do turno, não da versão: a mesma agenda tem fichas e hora marcada (o banco deriva o modo de `tickets`,

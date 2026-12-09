@@ -31,6 +31,8 @@ import {
   validarEncaixe,
   type EncaixeForm,
 } from './agenda-regras';
+import { numaLinha } from './agendamentos-regras';
+import { BotoesDoComprovante, useComprovante } from './comprovante';
 import { useTiposVaga, useUnidadesSolicitantes } from './dados';
 
 const ORDEM: [keyof EncaixeForm, string][] = [
@@ -57,8 +59,24 @@ function focar(id: string) {
  * Encaixe (POST /agenda/encaixes, agenda.encaixar): a vaga extra, fora das cotas, com a pessoa, a agenda, a data, a
  * hora (em branco, o início do turno que ainda não acabou), o tipo, o solicitante, o canal e o motivo; mostra o uso do
  * limite de encaixes do dia ("2 de 3 encaixes neste dia") e os turnos do dia. Quem faz o encaixe é quem o autoriza.
+ * Da tela de Agendamentos, abre com o dia aberto (e a pessoa, quando vem dela); depois, o comprovante.
  */
-export function EncaixeDialog({ open, onOpenChange, agendaInicial }: { open: boolean; onOpenChange: (o: boolean) => void; agendaInicial?: string | null }) {
+export function EncaixeDialog({
+  open,
+  onOpenChange,
+  agendaInicial,
+  dataInicial,
+  pessoaInicial,
+  onFeito,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  agendaInicial?: string | null;
+  /** O dia aberto na tela (o de hoje, se já passou). */
+  dataInicial?: string | null;
+  pessoaInicial?: PatientSummary | null;
+  onFeito?: (d: DetalheAgendamento) => void;
+}) {
   const session = useSession();
   const toast = useToast();
   const fuso = useFuso();
@@ -68,8 +86,12 @@ export function EncaixeDialog({ open, onOpenChange, agendaInicial }: { open: boo
   const agendas = useApi<ResumoAgenda[]>('/agenda/agendas');
   const abertas = useMemo(() => (agendas.data ?? []).filter((a) => a.situacao === 'ATIVA' && a.ofereceVagas), [agendas.data]);
   const unidadeId = session.me?.context.unitId ?? '';
-  const [f, setF] = useState<EncaixeForm>(() => encaixeVazio(hoje, unidadeId, '', agendaInicial ?? ''));
-  const [pessoa, setPessoa] = useState<PatientSummary | null>(null);
+  const [f, setF] = useState<EncaixeForm>(() => ({
+    ...encaixeVazio(dataInicial && dataInicial > hoje ? dataInicial : hoje, unidadeId, '', agendaInicial ?? ''),
+    pacienteId: pessoaInicial?.id ?? '',
+  }));
+  const [pessoa, setPessoa] = useState<PatientSummary | null>(pessoaInicial ?? null);
+  const comprovante = useComprovante();
   const [tocados, setTocados] = useState<Set<string>>(new Set());
   const [enviado, setEnviado] = useState(false);
   const [servidor, setServidor] = useState<{ campos: Record<string, string>; geral: string | null }>({ campos: {}, geral: null });
@@ -98,9 +120,11 @@ export function EncaixeDialog({ open, onOpenChange, agendaInicial }: { open: boo
     setSalvando(true);
     setServidor({ campos: {}, geral: null });
     try {
-      const r = await api.post<DetalheAgendamento>('/agenda/encaixes', corpoDoEncaixe(form) as unknown as Record<string, unknown>);
+      // O motivo vai numa linha só (a API recusa a quebra de linha no motivo).
+      const r = await api.post<DetalheAgendamento>('/agenda/encaixes', corpoDoEncaixe({ ...form, motivo: numaLinha(form.motivo) }) as unknown as Record<string, unknown>);
       toast.success(`Encaixe de ${r.paciente.nome} marcado.`);
       setFeito(r);
+      onFeito?.(r);
     } catch (err) {
       const e = errosDoPedido(err, ERROS_DO_ENCAIXE);
       setServidor(e);
@@ -123,7 +147,10 @@ export function EncaixeDialog({ open, onOpenChange, agendaInicial }: { open: boo
       onSubmitShortcut={feito ? undefined : salvar}
       footer={
         feito ? (
-          <Button onClick={() => onOpenChange(false)}>Fechar</Button>
+          <>
+            <BotoesDoComprovante agendamentoId={feito.id} codigo={feito.codigo} comprovante={comprovante} />
+            <Button onClick={() => onOpenChange(false)}>Fechar</Button>
+          </>
         ) : (
           <>
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
@@ -145,9 +172,10 @@ export function EncaixeDialog({ open, onOpenChange, agendaInicial }: { open: boo
           <p className="text-slate-700">
             {feito.tipo.rotulo} · solicitante: {feito.solicitante.nome} · canal: {CANAIS_AGENDAMENTO[feito.canal]}
           </p>
-          <Link href={linkDoDia(feito)} className="self-start font-medium text-brand-700 underline underline-offset-2">
+          <Link href={linkDoDia(feito)} className="self-start font-medium text-brand-700 underline underline-offset-2" onClick={() => onOpenChange(false)}>
             Abrir o dia na agenda
           </Link>
+          {comprovante.portal}
         </div>
       ) : (
         <div className="flex flex-col gap-4">

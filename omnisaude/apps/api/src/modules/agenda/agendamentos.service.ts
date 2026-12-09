@@ -39,7 +39,7 @@ import { MessagingService, type AppointmentReply, type SystemContext } from '../
 import type { EncaixeEntrada, FiltroAgendamentosEntrada } from './agendamentos.schemas';
 import { AgendasService, OPCOES_TX } from './agendas.service';
 import { comprovanteDoAgendamento, detalhesDeAgendamento, eventosDosAgendamentos, itensListaEspera, pdfDoComprovante } from './apresentacao-agendamentos';
-import { agendaRef, itensDeAgendamento, motivoSemVagas, nomeDe, resumoAgenda } from './apresentacao';
+import { agendaRef, foraDasSolicitacoes, itensDeAgendamento, motivoSemVagas, nomeDe, resumoAgenda } from './apresentacao';
 import { auditar, autorDaSessao, registrarEvento, registrarEventos, semSessao, type Ator } from './eventos';
 import { ListaEsperaService } from './lista-espera.service';
 import { chaveDoDia, esbarrouNaVaga, VagasService, type AgendaCarregada, type Db } from './vagas.service';
@@ -52,7 +52,7 @@ export const erroAgenda = (codigo: CodigoErroAgenda, mensagem?: string, details?
 const campoInvalido = (path: string, message: string) => new DomainError('VALIDACAO', 'Dados inválidos', HttpStatus.BAD_REQUEST, [{ path, message }]);
 
 /** A situação que não permite a ação, com a situação de agora na mensagem (o segundo pedido simultâneo vê a do primeiro). */
-function situacaoNaoPermite(a: { status: string; date: Date }, hoje?: string): DomainError {
+export function situacaoNaoPermite(a: { status: string; date: Date }, hoje?: string): DomainError {
   const passou = hoje !== undefined && ativa(a.status) && dataTexto(a.date) < hoje;
   const agora = passou ? 'de um dia que já passou' : (SITUACOES_AGENDAMENTO[a.status as SituacaoAgendamento] ?? a.status).toLowerCase();
   return erroAgenda('SITUACAO_NAO_PERMITE', `${ERROS_AGENDA.SITUACAO_NAO_PERMITE.mensagem} (agendamento ${agora})`);
@@ -171,7 +171,8 @@ export class AgendamentosService implements OnModuleInit {
     return gravado;
   }
 
-  private async marcarNaTransacao(
+  /** A marcação dentro da transação de quem chama (marcar, remarcar e cada item do remanejamento). */
+  async marcarNaTransacao(
     tx: Db,
     ator: Ator,
     p: PedidoDeMarcacao,
@@ -248,7 +249,7 @@ export class AgendamentosService implements OnModuleInit {
   }
 
   /** A transação da marcação: o índice único da vaga (23505) vira 409 VAGA_OCUPADA. */
-  private async emTransacao<T>(db: TenantClient, fn: (tx: Db) => Promise<T>): Promise<T> {
+  async emTransacao<T>(db: TenantClient, fn: (tx: Db) => Promise<T>): Promise<T> {
     try {
       return await db.$transaction(fn, OPCOES_TX);
     } catch (err) {
@@ -321,27 +322,29 @@ export class AgendamentosService implements OnModuleInit {
   // ─── Ações ──────────────────────────────────────────────────────────────────
 
   /** Trava os agendamentos (FOR NO KEY UPDATE, em ordem de id) e os lê de novo depois da trava. */
-  private async travarAgendamentos(tx: Db, ids: readonly string[]) {
+  async travarAgendamentos(tx: Db, ids: readonly string[]) {
     if (!ids.length) return [];
     await tx.$queryRaw`SELECT id::text AS id FROM appointments WHERE id = ANY(${[...ids]}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
     return tx.appointment.findMany({ where: { id: { in: [...ids] } } });
   }
 
-  private async travarAgendamento(tx: Db, id: string, escopo: Escopo) {
+  async travarAgendamento(tx: Db, id: string, escopo: Escopo) {
     const [a] = await this.travarAgendamentos(tx, [id]);
     if (!a || (escopo.unidadeId && a.unitId !== escopo.unidadeId)) throw notFound('Agendamento');
     return a;
   }
 
   /** Há agendamento novo ligado a este numa situação que ocupa vaga (a remarcação ativa). */
-  private async remarcacaoAtiva(tx: Db, id: string): Promise<boolean> {
+  async remarcacaoAtiva(tx: Db, id: string): Promise<boolean> {
     return (await tx.appointment.count({ where: { rescheduledFromId: id, status: { in: [...SITUACOES_QUE_OCUPAM] } } })) > 0;
   }
 
-  /** Agendamento da regulação que nenhuma solicitação agendada acompanha mais: quem agenda de novo é a regulação. */
-  private async foraDaSolicitacao(tx: Db, a: { id: string; channel: string }): Promise<boolean> {
-    if (a.channel !== 'REGULACAO') return false;
-    return (await tx.regulationRequest.count({ where: { appointmentId: a.id, status: 'AGENDADA' } })) === 0;
+  /**
+   * Agendamento da regulação que a solicitação não acompanha mais (foraDasSolicitacoes, pela cadeia das remarcações):
+   * quem agenda de novo é a regulação.
+   */
+  async foraDaSolicitacao(tx: Db, a: { id: string }): Promise<boolean> {
+    return (await foraDasSolicitacoes(tx, [a.id])).has(a.id);
   }
 
   /** Confirma o agendado de hoje em diante (a equipe com o canal escolhido, o WhatsApp, o aplicativo). */
@@ -748,11 +751,11 @@ export class AgendamentosService implements OnModuleInit {
   /** Os próximos horários livres de uma agenda (vagasLivres: sem os dias e as vagas fechados por feriado, ausência ou bloqueio). */
   async proximosHorarios(
     sys: { tenant: TenantInfo; db: TenantClient },
-    agendaId: string,
+    agendaOuId: string | AgendaCarregada,
     o: { limite: number; tipo: string; solicitanteId?: string | null; pacienteId?: string | null; aPartirDe?: Date | null },
   ): Promise<HorarioLivre[]> {
     const fuso = sys.tenant.timeZone;
-    const agenda = await this.vagas.carregarAgenda(sys.db, agendaId, fuso);
+    const agenda = typeof agendaOuId === 'string' ? await this.vagas.carregarAgenda(sys.db, agendaOuId, fuso) : agendaOuId;
     const livres = await this.vagas.vagasLivres(sys.db, {
       agendas: [agenda],
       tipo: o.tipo,

@@ -55,7 +55,7 @@ function sqlstates(e: unknown): string[] {
 }
 
 /** Impasse ou falha de serialização: P2034 do Prisma, o 'TransactionWriteConflict' do adaptador ou o SQLSTATE. */
-function operacaoSimultanea(e: unknown): boolean {
+export function operacaoSimultanea(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
   const x = e as ErroDoBanco;
   if (x.code === 'P2034' || x.meta?.driverAdapterError?.cause?.kind === 'TransactionWriteConflict' || x.cause?.kind === 'TransactionWriteConflict') return true;

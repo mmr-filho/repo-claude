@@ -1,11 +1,13 @@
 'use client';
 
 import { MODOS_AGENDA, mascaraTelefone, type ComprovanteAgendamento } from '@omnisaude/shared';
+import { FileDown, Printer } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { PrintPortal, printSoon } from '@/components/patients/print-portal';
+import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
-import { api, errorMessage } from '@/lib/api';
+import { api, errorMessage, saveBlob } from '@/lib/api';
 import { fmtDateTimeTz, formatCns } from '@/lib/format';
 import { fmtData, fmtDiaLongo } from './agenda-regras';
 import { instrucaoDoHorario } from './agendamentos-regras';
@@ -61,9 +63,10 @@ export function ComprovanteImpresso({ c, fuso }: { c: ComprovanteAgendamento; fu
 }
 
 /**
- * Imprimir o comprovante: busca os dados (cada emissão vai para a trilha de auditoria, por isso só no clique), monta a
- * área de impressão e chama a impressão do navegador; depois de imprimir, a área sai da página (assim nunca há duas).
- * Devolve a função, o agendamento sendo buscado e a área para pôr na tela.
+ * O comprovante: imprimir (busca os dados, monta a área de impressão e chama a impressão do navegador; depois de imprimir,
+ * a área sai da página, assim nunca há duas) ou baixar o PDF feito no servidor (?formato=pdf, para guardar ou mandar à
+ * pessoa). Cada emissão vai para a trilha de auditoria, por isso só no clique. Devolve as duas funções, o agendamento
+ * sendo buscado e a área para pôr na tela.
  */
 export function useComprovante() {
   const toast = useToast();
@@ -77,10 +80,22 @@ export function useComprovante() {
     window.addEventListener('afterprint', limpar, { once: true });
     return () => window.removeEventListener('afterprint', limpar);
   }, [dados]);
+  const caminho = (agendamentoId: string) => `/agenda/agendamentos/${encodeURIComponent(agendamentoId)}/comprovante`;
   async function imprimir(agendamentoId: string) {
     setCarregando(agendamentoId);
     try {
-      setDados(await api.get<ComprovanteAgendamento>(`/agenda/agendamentos/${encodeURIComponent(agendamentoId)}/comprovante`));
+      setDados(await api.get<ComprovanteAgendamento>(caminho(agendamentoId)));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setCarregando(null);
+    }
+  }
+  async function baixar(agendamentoId: string, codigo?: number) {
+    setCarregando(agendamentoId);
+    try {
+      const { blob, fileName } = await api.download(`${caminho(agendamentoId)}?formato=pdf`);
+      saveBlob(blob, fileName ?? `comprovante-agendamento${codigo ? `-${codigo}` : ''}.pdf`);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -92,5 +107,20 @@ export function useComprovante() {
       <ComprovanteImpresso c={dados} fuso={fuso} />
     </PrintPortal>
   ) : null;
-  return { imprimir, carregando, portal };
+  return { imprimir, baixar, carregando, portal };
+}
+
+/** Os botões do comprovante depois de marcar, remarcar ou encaixar: imprimir agora ou baixar o PDF. */
+export function BotoesDoComprovante({ agendamentoId, codigo, comprovante }: { agendamentoId: string; codigo?: number; comprovante: ReturnType<typeof useComprovante> }) {
+  const ocupado = comprovante.carregando === agendamentoId;
+  return (
+    <>
+      <Button variant="secondary" disabled={ocupado} onClick={() => void comprovante.baixar(agendamentoId, codigo)}>
+        <FileDown className="h-4 w-4" aria-hidden /> Baixar PDF
+      </Button>
+      <Button variant="secondary" loading={ocupado} onClick={() => void comprovante.imprimir(agendamentoId)}>
+        <Printer className="h-4 w-4" aria-hidden /> Imprimir comprovante
+      </Button>
+    </>
+  );
 }

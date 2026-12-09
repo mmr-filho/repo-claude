@@ -642,7 +642,14 @@ export class MigracaoService {
     const impl = this.implementacao(imp.entity);
     const classificador = impl.classificador({ hoje, planilha: tabela.formato === 'XLSX' }, referencia);
     const reivindicados = new Map<string, string>();
-    const quem: QuemImporta = { userId: ctx.session.userId, agora: new Date(), sistema: imp.source, rotuloSistema: SISTEMA_LEGADO[imp.source as keyof typeof SISTEMA_LEGADO] ?? imp.source };
+    const quem: QuemImporta = {
+      userId: ctx.session.userId,
+      papel: ctx.session.role,
+      unidadeId: ctx.session.unitId,
+      agora: new Date(),
+      sistema: imp.source,
+      rotuloSistema: SISTEMA_LEGADO[imp.source as keyof typeof SISTEMA_LEGADO] ?? imp.source,
+    };
     const cursor = progresso.processados;
     let lote: { validas: LinhaValida[]; duplicadas: LinhaDuplicada[]; acc: Acumulador } = { validas: [], duplicadas: [], acc: new Acumulador(false) };
     let ordem = 0;

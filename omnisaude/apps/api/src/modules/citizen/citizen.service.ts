@@ -29,7 +29,8 @@ import {
 } from '@omnisaude/shared';
 import type { CitizenContext } from '../../core/context';
 import { DomainError, notFound } from '../../core/errors';
-import { SchedulingService } from '../scheduling/scheduling.service';
+import { AgendamentosService } from '../agenda/agendamentos.service';
+import { semSessao } from '../agenda/eventos';
 import { renderDocument } from '../signatures/pdf';
 import { certificadoVacinacaoModel } from '../vaccines/certificate';
 
@@ -42,7 +43,7 @@ const TIPOS_ABERTOS_AO_PUBLICO = ['UBS', 'UPA', 'POLICLINICA', 'HOSPITAL', 'CEO'
 /** O que o cidadão vê no app: agenda, exames, vacinas, medicamentos, regulação/TFD, senha do dia e unidades. */
 @Injectable()
 export class CitizenService {
-  constructor(private readonly scheduling: SchedulingService) {}
+  constructor(private readonly agendamentos: AgendamentosService) {}
 
   private async paciente(c: CitizenContext) {
     const p = await c.db.patient.findUnique({ where: { id: c.patientId }, include: { family: { include: { household: { select: { unitId: true } } } } } });
@@ -181,14 +182,15 @@ export class CitizenService {
   async confirmarAgendamento(c: CitizenContext, id: string) {
     const a = await this.agendamentoDoCidadao(c, id);
     if (!podeConfirmarAgendamento(a.status, a.startsAt)) throw new DomainError('NAO_CONFIRMAVEL', 'Este agendamento não pode mais ser confirmado', HttpStatus.UNPROCESSABLE_ENTITY);
-    await this.scheduling.confirm({ tenant: c.tenant, db: c.db }, id, 'APLICATIVO');
+    // O cidadão confirma pelo app: canal APLICATIVO, sem autor da equipe.
+    await this.agendamentos.confirmar(semSessao(c, c.ip), id, 'APLICATIVO');
     return this.agenda(c);
   }
 
   async cancelarAgendamento(c: CitizenContext, id: string, motivo?: string | null) {
     const a = await this.agendamentoDoCidadao(c, id);
     if (!podeCancelarAgendamento(a.status, a.startsAt)) throw new DomainError('NAO_CANCELAVEL', 'Este agendamento não pode mais ser cancelado pelo app; procure a unidade', HttpStatus.UNPROCESSABLE_ENTITY);
-    await this.scheduling.cancel({ tenant: c.tenant, db: c.db }, id, `Cancelado pelo cidadão no app${motivo?.trim() ? `: ${motivo.trim()}` : ''}`);
+    await this.agendamentos.cancelar(semSessao(c, c.ip), id, { motivo: `Cancelado pelo cidadão no app${motivo?.trim() ? `: ${motivo.trim()}` : ''}`, canal: 'APLICATIVO' });
     return this.agenda(c);
   }
 

@@ -27,9 +27,11 @@ import {
   type CanalDaEquipe,
   type CancelarAgendamento,
   type ComprovanteAgendamento,
+  type DesfazerFalta,
   type DiasDaAgenda,
   type EventoDoAgendamento,
   type ItemAgendamento,
+  type ItemListaEspera,
   type LinhaAbsenteismo,
   type MarcarAgendamento,
   type NovoItemListaEspera,
@@ -232,7 +234,10 @@ const porInicio = <T extends { inicio: string }>(a: T, b: T) => new Date(a.inici
  * turno: listar as livres uma a uma só repetiria a mesma). Os encaixes ficam no turno da hora deles. Com a situação ou
  * a solicitante escolhidas, só as linhas e os encaixes com agendados que passam (e `escondidas` conta as outras linhas).
  */
-export function turnosNaTela(dia: Pick<VagasDoDia, 'turnos' | 'vagas' | 'encaixes'>, f: Pick<FiltrosRapidos, 'situacao' | 'solicitanteId'>): { turnos: TurnoNaTela[]; encaixesSemTurno: ItemAgendamento[]; escondidas: number } {
+export function turnosNaTela(
+  dia: Pick<VagasDoDia, 'turnos' | 'vagas' | 'encaixes'>,
+  f: Pick<FiltrosRapidos, 'situacao' | 'solicitanteId'>,
+): { turnos: TurnoNaTela[]; encaixesSemTurno: ItemAgendamento[]; escondidas: number } {
   const filtrando = filtraAgendados(f);
   const janelas: string[] = [];
   for (const v of dia.vagas) if (!janelas.includes(v.turno)) janelas.push(v.turno);
@@ -445,7 +450,16 @@ export function opcoesDoDia(dia: { vagas: readonly Omit<VagaDto, 'agendamentos'>
 }
 
 /** A consulta do próximo horário livre (GET /agenda/vagas-livres), ou null sem o tipo ou sem a agenda e a especialidade. */
-export function consultaDasVagasLivres(p: { agendaId?: string | null; cbo?: string | null; profissionalId?: string | null; tipo: string; solicitanteId?: string | null; pacienteId?: string | null; aPartirDe?: string | null; limite?: number }): string | null {
+export function consultaDasVagasLivres(p: {
+  agendaId?: string | null;
+  cbo?: string | null;
+  profissionalId?: string | null;
+  tipo: string;
+  solicitanteId?: string | null;
+  pacienteId?: string | null;
+  aPartirDe?: string | null;
+  limite?: number;
+}): string | null {
   if (!p.tipo || (!p.agendaId && !p.cbo)) return null;
   const q = new URLSearchParams();
   if (p.agendaId) q.set('agendaId', p.agendaId);
@@ -511,6 +525,9 @@ export function marcacaoVazia(solicitanteId: string, extra: Partial<MarcarForm> 
   return { pacienteId: '', tipo: '', solicitanteId, canal: 'RECEPCAO', observacao: '', listaEsperaId: null, ...extra };
 }
 
+/** A observação do agendamento (a da API): pode ter várias linhas. */
+export const MAX_OBSERVACAO = 2000;
+
 /**
  * Confere a marcação na tela, em tempo real: a pessoa (a falecida não marca), o tipo, o horário, e, com o dia
  * carregado, a pessoa já marcada no dia e as regras do turno (o tipo aceito, a cota, a reserva da solicitante).
@@ -527,7 +544,7 @@ export function validarMarcacao(f: MarcarForm, ctx: { vaga: VagaEscolhida | null
     if (recusa) erros[recusa.campo] ??= recusa.mensagem;
   }
   if (!OPCOES_CANAL.includes(f.canal)) erros.canal = 'Escolha o canal';
-  if (f.observacao.length > 500) erros.observacao = 'Observação com até 500 letras';
+  if (f.observacao.trim().length > MAX_OBSERVACAO) erros.observacao = `Observação com até ${MAX_OBSERVACAO} letras`;
   return erros;
 }
 
@@ -545,6 +562,17 @@ export function corpoDaMarcacao(f: MarcarForm, vaga: Pick<VagaEscolhida, 'agenda
   };
 }
 
+// ─── Motivo ───────────────────────────────────────────────────────────────────
+
+/**
+ * O texto numa linha só: o motivo das ações da equipe (o da lista de espera também) não aceita a quebra de linha nem
+ * outro caractere de controle (400 VALIDACAO), e o campo é de várias linhas. As quebras, as tabulações e os espaços
+ * repetidos viram um espaço.
+ */
+export function numaLinha(texto: string): string {
+  return texto.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+}
+
 // ─── Remarcar ─────────────────────────────────────────────────────────────────
 
 export interface RemarcarForm {
@@ -555,9 +583,12 @@ export interface RemarcarForm {
   observacao: string;
 }
 
-/** O formulário da remarcação: o tipo e a solicitante do agendamento (o novo os herda), o canal da recepção. */
-export function remarcacaoVazia(a: Pick<ItemAgendamento, 'tipo' | 'solicitante'>): RemarcarForm {
-  return { tipo: a.tipo.codigo, solicitanteId: a.solicitante.id, motivo: '', canal: 'RECEPCAO', observacao: '' };
+/**
+ * O formulário da remarcação: o tipo, a solicitante e a observação do agendamento (o novo os herda), o canal da
+ * recepção.
+ */
+export function remarcacaoVazia(a: Pick<ItemAgendamento, 'tipo' | 'solicitante' | 'observacao'>): RemarcarForm {
+  return { tipo: a.tipo.codigo, solicitanteId: a.solicitante.id, motivo: '', canal: 'RECEPCAO', observacao: a.observacao ?? '' };
 }
 
 /**
@@ -579,20 +610,24 @@ export function validarRemarcacao(f: RemarcarForm, ctx: { vaga: VagaEscolhida | 
   const motivo = validarMotivo(f.motivo);
   if (motivo) erros.motivo = motivo;
   if (!OPCOES_CANAL.includes(f.canal)) erros.canal = 'Escolha o canal';
-  if (f.observacao.length > 500) erros.observacao = 'Observação com até 500 letras';
+  if (f.observacao.trim().length > MAX_OBSERVACAO) erros.observacao = `Observação com até ${MAX_OBSERVACAO} letras`;
   return erros;
 }
 
-/** O corpo do POST /agenda/agendamentos/:id/remarcar: o tipo e a solicitante só quando mudam (senão, o novo herda). */
-export function corpoDaRemarcacao(f: RemarcarForm, vaga: Pick<VagaEscolhida, 'agenda' | 'inicio'>, original: Pick<ItemAgendamento, 'tipo' | 'solicitante'>): RemarcarAgendamento {
+/**
+ * O corpo do POST /agenda/agendamentos/:id/remarcar: o tipo, a solicitante e a observação só quando mudam (senão, o
+ * novo herda os do anterior; a observação apagada vai null e o novo fica sem).
+ */
+export function corpoDaRemarcacao(f: RemarcarForm, vaga: Pick<VagaEscolhida, 'agenda' | 'inicio'>, original: Pick<ItemAgendamento, 'tipo' | 'solicitante' | 'observacao'>): RemarcarAgendamento {
+  const observacao = f.observacao.trim();
   return {
     agendaId: vaga.agenda.id,
     inicio: vaga.inicio,
     ...(f.tipo !== original.tipo.codigo ? { tipo: f.tipo } : {}),
     ...(f.solicitanteId !== original.solicitante.id ? { solicitanteId: f.solicitanteId } : {}),
-    motivo: f.motivo.trim(),
+    motivo: numaLinha(f.motivo),
     canal: f.canal,
-    observacao: f.observacao.trim() || null,
+    ...(observacao !== (original.observacao ?? '').trim() ? { observacao: observacao || null } : {}),
   };
 }
 
@@ -607,7 +642,7 @@ export function validarCancelamento(f: { motivo: string; canal: string }): Recor
 }
 
 export function corpoDoCancelamento(f: { motivo: string; canal: CanalDaEquipe }): CancelarAgendamento {
-  return { motivo: f.motivo.trim(), canal: f.canal };
+  return { motivo: numaLinha(f.motivo), canal: f.canal };
 }
 
 export function validarDesfazerFalta(motivo: string): Record<string, string> {
@@ -615,9 +650,13 @@ export function validarDesfazerFalta(motivo: string): Record<string, string> {
   return m ? { motivo: m } : {};
 }
 
+export function corpoDoDesfazerFalta(motivo: string): DesfazerFalta {
+  return { motivo: numaLinha(motivo) };
+}
+
 // ─── Menu de ações ────────────────────────────────────────────────────────────
 
-export type AcaoDoAgendamento = 'confirmar' | 'chegada' | 'falta' | 'desfazerFalta' | 'remarcar' | 'cancelar' | 'comprovante' | 'historico';
+export type AcaoDoAgendamento = 'confirmar' | 'chegada' | 'falta' | 'desfazerFalta' | 'remarcar' | 'cancelar' | 'comprovante' | 'comprovantePdf' | 'historico';
 
 export const ROTULOS_DAS_ACOES: Record<AcaoDoAgendamento, string> = {
   confirmar: 'Confirmar presença',
@@ -627,17 +666,18 @@ export const ROTULOS_DAS_ACOES: Record<AcaoDoAgendamento, string> = {
   remarcar: 'Remarcar',
   cancelar: 'Cancelar',
   comprovante: 'Imprimir comprovante',
+  comprovantePdf: 'Baixar comprovante (PDF)',
   historico: 'Histórico',
 };
 
 /**
  * As ações do menu do agendamento: as que a API devolve em `acoes` (com a permissão da sessão aplicada: sem
- * agenda.marcar, nenhuma), o comprovante do agendado ou confirmado e o histórico (agenda.ler).
+ * agenda.marcar, nenhuma), o comprovante do agendado ou confirmado (imprimir ou baixar o PDF) e o histórico (agenda.ler).
  */
 export function acoesDoMenu(a: Pick<ItemAgendamento, 'acoes' | 'situacao'>): AcaoDoAgendamento[] {
   const out: AcaoDoAgendamento[] = [];
   for (const k of ['confirmar', 'chegada', 'falta', 'desfazerFalta', 'remarcar', 'cancelar'] as const) if (a.acoes[k]) out.push(k);
-  if (SITUACOES_ATIVAS.includes(a.situacao)) out.push('comprovante');
+  if (SITUACOES_ATIVAS.includes(a.situacao)) out.push('comprovante', 'comprovantePdf');
   out.push('historico');
   return out;
 }
@@ -702,7 +742,8 @@ export function consultaDosAgendamentos(f: FiltroDosAgendamentos, opcoes: { situ
   if (f.solicitanteId) q.set('solicitanteId', f.solicitanteId);
   if (f.canal) q.set('canal', f.canal);
   if (f.encaixe) q.set('encaixe', f.encaixe === 'sim' ? 'true' : 'false');
-  if (f.texto.trim()) q.set('texto', f.texto.trim());
+  const texto = numaLinha(f.texto);
+  if (texto) q.set('texto', texto);
   if (opcoes.situacao?.length) q.set('situacao', opcoes.situacao.join(','));
   if (opcoes.pagina && opcoes.pagina > 1) q.set('pagina', String(opcoes.pagina));
   if (opcoes.porPagina && opcoes.porPagina !== POR_PAGINA) q.set('porPagina', String(opcoes.porPagina));
@@ -911,7 +952,7 @@ export interface AvisoDaPessoa {
  * Os avisos da pessoa na marcação: a falecida (não marca), o cadastro inativo (só o aviso: a decisão da entrega 1), as
  * faltas dos últimos 12 meses e os próximos agendamentos na unidade.
  */
-export function avisosDaPessoa(p: Pick<PatientSummary, 'deceasedAt' | 'status' | 'sex'>, r: AgendamentosDoPaciente | null, fuso: string): AvisoDaPessoa[] {
+export function avisosDaPessoa(p: Pick<PatientSummary, 'deceasedAt' | 'status'>, r: AgendamentosDoPaciente | null, fuso: string): AvisoDaPessoa[] {
   const out: AvisoDaPessoa[] = [];
   if (p.deceasedAt) out.push({ tom: 'error', texto: `Pessoa com óbito registrado em ${fmtData(p.deceasedAt.slice(0, 10))}: não recebe agendamento.` });
   if (p.status === 'INATIVO') out.push({ tom: 'warn', texto: 'Cadastro inativo: confira os dados da pessoa antes de marcar (a marcação não é impedida).' });
@@ -957,7 +998,36 @@ export function validarEspera(f: EsperaForm): Record<string, string> {
 }
 
 export function corpoDaEspera(f: EsperaForm): NovoItemListaEspera {
-  return { pacienteId: f.pacienteId, cbo: f.cbo, prioridade: f.prioridade.trim() ? Number(f.prioridade) : 0, motivo: f.motivo.trim() || null };
+  return { pacienteId: f.pacienteId, cbo: f.cbo, prioridade: f.prioridade.trim() ? Number(f.prioridade) : 0, motivo: numaLinha(f.motivo) || null };
+}
+
+/** O filtro da lista de espera: os ativos (com a vaga oferecida e aguardando) ou uma situação. */
+export type FiltroDaEspera = 'ATIVOS' | SituacaoEspera;
+
+export const FILTROS_DA_ESPERA: readonly (readonly [FiltroDaEspera, string])[] = [
+  ['ATIVOS', 'Aguardando e com vaga oferecida'],
+  ['AGUARDANDO', SITUACOES_ESPERA.AGUARDANDO],
+  ['OFERTADO', SITUACOES_ESPERA.OFERTADO],
+  ['AGENDADO', SITUACOES_ESPERA.AGENDADO],
+  ['DESISTIU', SITUACOES_ESPERA.DESISTIU],
+];
+
+/**
+ * As consultas do filtro (GET /agenda/lista-espera?situacao=): a API lê uma situação por pedido (sem ela, só os que
+ * aguardam), e os ativos são dois pedidos, os com a vaga oferecida primeiro (a vaga liberada espera a ligação).
+ */
+export function consultasDaEspera(filtro: FiltroDaEspera): string[] {
+  const situacoes: SituacaoEspera[] = filtro === 'ATIVOS' ? ['OFERTADO', 'AGUARDANDO'] : [filtro];
+  return situacoes.map((s) => `/agenda/lista-espera?situacao=${s}`);
+}
+
+/**
+ * Junta as respostas das consultas na ordem delas (cada uma já vem na ordem da oferta: a maior prioridade, depois o mais
+ * antigo). Um item repetido (que mudou de situação entre os dois pedidos) fica uma vez só, na primeira.
+ */
+export function juntarListasDeEspera(listas: readonly (readonly ItemListaEspera[])[]): ItemListaEspera[] {
+  const vistos = new Set<string>();
+  return listas.flat().filter((i) => !vistos.has(i.id) && !!vistos.add(i.id));
 }
 
 /** As especialidades (CBO) das agendas ativas da unidade, para a lista de espera. */
@@ -977,6 +1047,16 @@ export function taxaDeFaltas(l: Pick<LinhaAbsenteismo, 'total' | 'faltas'>): str
 
 export function totaisDoAbsenteismo(linhas: readonly LinhaAbsenteismo[]): Pick<LinhaAbsenteismo, 'total' | 'faltas' | 'atendidos' | 'semBaixa'> {
   return linhas.reduce((s, l) => ({ total: s.total + l.total, faltas: s.faltas + l.faltas, atendidos: s.atendidos + l.atendidos, semBaixa: s.semBaixa + l.semBaixa }), { total: 0, faltas: 0, atendidos: 0, semBaixa: 0 });
+}
+
+/** A linha do absenteísmo em frase (no celular): "8 agendados · 1 falta (12,5%) · 6 chegaram · 1 sem baixa". */
+export function fraseDoAbsenteismo(l: Pick<LinhaAbsenteismo, 'total' | 'faltas' | 'atendidos' | 'semBaixa'>): string {
+  return `${l.total} ${l.total === 1 ? 'agendado' : 'agendados'} · ${l.faltas} ${l.faltas === 1 ? 'falta' : 'faltas'} (${taxaDeFaltas(l)}) · ${l.atendidos} ${l.atendidos === 1 ? 'chegou' : 'chegaram'} · ${l.semBaixa} sem baixa`;
+}
+
+/** O aviso dos agendados de dias que passaram sem a falta lançada (a taxa parece menor do que é). */
+export function avisoSemBaixa(n: number): string {
+  return n === 1 ? '1 agendado de um dia que passou está sem a falta lançada: use a baixa de faltas do dia.' : `${n} agendados de dias que passaram estão sem a falta lançada: use a baixa de faltas do dia.`;
 }
 
 /** O período padrão do absenteísmo: os últimos 30 dias, até hoje. */

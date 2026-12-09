@@ -654,6 +654,9 @@ export function camposAlterados(antes: Pessoa, depois: Pessoa): string[] {
 
 export interface QuemImporta {
   userId: string;
+  /** O papel e a unidade da sessão (o evento do cancelamento pelo óbito leva quem importou). */
+  papel?: string | null;
+  unidadeId?: string | null;
   agora: Date;
   sistema: string;
   rotuloSistema: string;

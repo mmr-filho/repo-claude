@@ -24,6 +24,7 @@ import {
 import { useTelaLarga } from './hooks';
 
 interface EstadoDaSemana {
+  /** O que foi buscado (as agendas, a semana e o filtro): ao recarregar o mesmo, os números de antes ficam à vista. */
   chave: string;
   linhas: CelulaDaSemana[][];
   carregando: boolean;
@@ -40,7 +41,8 @@ function useSemana(agendas: readonly ResumoAgenda[], datas: readonly string[], f
   const de = datas[0]!;
   const ate = datas[datas.length - 1]!;
   const filtrando = filtraAgendados(filtros);
-  const chave = [agendas.map((a) => a.id).join(','), de, ate, versao, filtros.situacao, filtros.solicitanteId, filtros.cbo].join('|');
+  const base = [agendas.map((a) => a.id).join(','), de, ate, filtros.situacao, filtros.solicitanteId, filtros.cbo].join('|');
+  const chave = `${base}|${versao}`;
   const [estado, setEstado] = useState<EstadoDaSemana>({ chave: '', linhas: [], carregando: true, erro: null, parcial: false });
   useEffect(() => {
     if (!agendas.length) return;
@@ -59,7 +61,7 @@ function useSemana(agendas: readonly ResumoAgenda[], datas: readonly string[], f
     ])
       .then(([dias, lista]) => {
         const contagem = lista ? contagemPorAgendaEDia(lista.itens, filtros) : null;
-        setEstado({ chave, linhas: dias.map((d, i) => celulasDaSemana(d.dias, datas, contagem, agendas[i]!.id)), carregando: false, erro: null, parcial: !!lista && lista.total > lista.itens.length });
+        setEstado({ chave: base, linhas: dias.map((d, i) => celulasDaSemana(d.dias, datas, contagem, agendas[i]!.id)), carregando: false, erro: null, parcial: !!lista && lista.total > lista.itens.length });
       })
       .catch((err) => {
         if ((err as Error).name === 'AbortError') return;
@@ -68,8 +70,8 @@ function useSemana(agendas: readonly ResumoAgenda[], datas: readonly string[], f
     return () => controle.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chave]);
-  const atual = estado.chave === chave;
-  return { chave, linhas: atual ? estado.linhas : [], carregando: !atual || estado.carregando, erro: estado.erro, parcial: atual && estado.parcial };
+  const atual = estado.chave === base;
+  return { chave: base, linhas: atual ? estado.linhas : [], carregando: !atual || estado.carregando, erro: estado.erro, parcial: atual && estado.parcial };
 }
 
 function ConteudoDaCelula({ c }: { c: CelulaDaSemana }) {
@@ -81,12 +83,20 @@ function ConteudoDaCelula({ c }: { c: CelulaDaSemana }) {
           {x}
         </span>
       ))}
+      {c.fechado && <span className="block text-xs">{c.fechado}</span>}
     </>
   );
 }
 
 const CELULA = 'w-full rounded-md border px-2 py-1.5 text-left text-sm transition-colors hover:bg-slate-50';
-const tomDaCelula = (c: CelulaDaSemana) => (c.fechado ? 'border-amber-200 bg-amber-50 text-amber-900' : !c.oferecidas ? 'border-slate-200 bg-slate-50 text-slate-700' : c.livres ? 'border-emerald-200 bg-white text-slate-900' : 'border-slate-200 bg-white text-slate-900');
+const tomDaCelula = (c: CelulaDaSemana) =>
+  c.fechado
+    ? 'border-amber-200 bg-amber-50 text-amber-900'
+    : !c.oferecidas
+      ? 'border-slate-200 bg-slate-50 text-slate-700'
+      : c.livres
+        ? 'border-emerald-200 bg-white text-slate-900'
+        : 'border-slate-200 bg-white text-slate-900';
 
 /**
  * A semana (presentacional): no computador, uma tabela com as agendas nas linhas e os sete dias nas colunas (as livres e
@@ -174,7 +184,6 @@ export function SemanaTabela({
                       {a.codigo} · {a.nome}
                     </span>
                     <ConteudoDaCelula c={c} />
-                    {c.fechado && <span className="block text-xs">{c.fechado}</span>}
                   </button>
                 </li>
               );
@@ -217,6 +226,14 @@ export function Semana({
   if (!s.linhas.length) return <Spinner label="Carregando a semana…" />;
   return (
     <div className="flex flex-col gap-3">
+      {s.erro && (
+        <Alert tone="warn">
+          Não foi possível atualizar a semana ({s.erro}): os números podem estar desatualizados.{' '}
+          <Button variant="link" size="sm" onClick={() => setTentativa((t) => t + 1)}>
+            Tentar de novo
+          </Button>
+        </Alert>
+      )}
       {s.parcial && <Alert tone="info">Mais de 200 agendados no filtro: os números do filtro contam só os 200 primeiros.</Alert>}
       <SemanaTabela agendas={agendas} linhas={s.linhas} datas={datas} hoje={hoje} larga={larga} onAbrir={onAbrir} />
     </div>
