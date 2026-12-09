@@ -152,6 +152,10 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 
 ## Verificação feita
 
+- Fase 1 da UNIRG, entrega 2, agenda (09/12/2026, das 17h56 às 18h06 de Brasília, cluster de testes UTF8): 2.099
+  testes em 221 arquivos (bibliotecas 549, web 670, API 880), todos passando; teste de fumaça na exportação estática
+  com a API compilada e a instituição de demonstração criada do zero (27 telas de 13 papéis, entre elas Agendamentos,
+  Gerar agenda e Manutenção da agenda) ([`FASE-1.md`](FASE-1.md)).
 - Fase 1 da UNIRG, entregas 0 e 1 (08/12/2026, cluster de testes UTF8): 1.858 testes em 213 arquivos (bibliotecas 511,
   web 527, API 820), todos passando, salvo o envio de 60 mil linhas da vigilância, que estoura a espera quando roda
   junto com os outros e passa sozinho; teste de fumaça na exportação estática (25 telas de 13 papéis) e o caminho da

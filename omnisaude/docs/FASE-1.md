@@ -220,6 +220,12 @@ e 549 testes, web 49 arquivos e 670 testes, API 110 arquivos e 880 testes, todos
 segunda depois da última mudança da `0036`). Cada grave da verificação tem um teste regular que falha no código de
 antes e passa no de agora.
 
+**Publicação (09/12/2026):** conferida de novo antes de publicar, das 17h56 às 18h06 de Brasília: tipos sem erro;
+2.099 testes em 221 arquivos (bibliotecas 549, web 670, API 880), todos passando; exportação estática gerada; teste de
+fumaça com a API compilada, a partida da instituição de demonstração do zero e a exportação estática servida como no
+Worker: 27 telas de 13 papéis, entre elas Agendamentos, Gerar agenda e Manutenção da agenda. A `0036` entrou em
+`migracoes-publicadas.json`.
+
 **O que falta para o uso real da agenda:**
 
 - Os prints das três telas do legado (campos e filtros exatos) e as respostas das perguntas de
