@@ -1090,6 +1090,7 @@ export const MOTIVOS_RECUSA = {
   CPF_DE_OUTRA_PESSOA: 'CPF já está no cadastro de outra pessoa no OmniSaúde',
   CNS_DE_OUTRA_PESSOA: 'CNS já está no cadastro de outra pessoa no OmniSaúde',
   // Agendas, cotas do dia e agendamentos (entrega 2).
+  CAMPO_OBRIGATORIO: 'Campo obrigatório vazio',
   VALOR_INVALIDO: 'Valor fora do formato da coluna',
   DATA_INVALIDA: 'Data inválida',
   HORARIO_INVALIDO: 'Horário inválido (HH:MM)',
@@ -1141,7 +1142,9 @@ export const MOTIVOS_AVISO = {
   PACIENTE_JA_MARCADO_NO_DIA: 'A pessoa já tem outro horário nesta agenda neste dia: entrou assim mesmo',
   MUDOU_SEM_EFEITO: 'O agendamento já importado mudou no sistema anterior além da situação: só a situação é atualizada',
   PRONTUARIO_DE_OUTRA_PESSOA: 'O número do prontuário já é de outra pessoa nesta unidade: entrou sem o prontuário',
-  DIGITACAO_DESCONHECIDA: 'Sem a data de digitação: ficou a data da importação',
+  DIGITACAO_DESCONHECIDA: 'Sem a data de digitação (ou inválida): ficou a data da importação',
+  PRONTUARIO_INVALIDO: 'Prontuário com mais de 30 caracteres: entrou sem o prontuário',
+  PROFISSIONAL_SEM_LOTACAO: 'O profissional está inativo ou sem lotação ativa na unidade: a agenda entra, mas não oferece vagas de hoje em diante até a lotação ser acertada',
 } as const;
 export type MotivoAviso = keyof typeof MOTIVOS_AVISO;
 
@@ -1530,6 +1533,11 @@ export interface ResultadoMigracao extends ContagensMigracao {
    * banco pode ter mudado entre as duas (até 1.000).
    */
   recusadosNaAplicacao: RecusaMigracao[];
+  /**
+   * Os avisos decididos contra o banco na aplicação (agendas e agendamentos: os conflitos dos futuros com a vaga, a
+   * unidade externa criada...): valem no lugar dos da prévia (até 5.000).
+   */
+  avisosNaAplicacao?: AvisoMigracao[];
   lotes: number;
 }
 

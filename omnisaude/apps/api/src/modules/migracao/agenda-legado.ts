@@ -6,6 +6,7 @@ import {
   isValidCpf,
   MOTIVOS_RECUSA,
   PREFIXO_EXEMPLO,
+  SEM_DATA_VALIDA,
   type CampoDePara,
   type DeParaValores,
   type MotivoAviso,
@@ -13,7 +14,7 @@ import {
   type RecusaMigracao,
 } from '@omnisaude/shared';
 import { canonicalJson, type TenantPrisma } from '@omnisaude/database';
-import { lerDataDoLegado } from './pessoas';
+import { lerDataDoLegado, type Categoria } from './pessoas';
 import { uuidv7 } from './pessoas-banco';
 import { recusa } from './processamento';
 
@@ -164,6 +165,8 @@ export interface DefinicaoDePara {
   opcoes: { codigo: string; rotulo: string }[];
   /** O código do valor reconhecido sozinho (o nome inequívoco); null: a pessoa escolhe na prévia. */
   automatico(chave: string): string | null;
+  /** O código do valor vazio (a coluna opcional sem valor), quando há um padrão; sem ele, o vazio também se escolhe. */
+  padraoDoVazio?: string;
 }
 
 /**
@@ -202,7 +205,7 @@ export class DeParaDoArquivo {
       // A escolha que não é mais uma opção (o tipo de vaga desativado) vale como sem escolha.
       if (c === null || def.opcoes.some((o) => o.codigo === c)) return c ?? null;
     }
-    return chave ? def.automatico(chave) : null;
+    return chave ? def.automatico(chave) : (def.padraoDoVazio ?? null);
   }
 
   /** O de-para de cada campo com os valores que o arquivo trouxe (para a prévia), do mais frequente ao menos. */
@@ -407,12 +410,18 @@ export function codigoNumerico(codigo: string): number | null {
 }
 
 /**
- * Acerta a sequência dos códigos depois do lote, na mesma transação: o próximo código dado pelo sistema não esbarra
- * num importado (o nextval não sabe dos códigos gravados à mão; docs/AGENDA.md, seção 12).
+ * Acerta a sequência dos códigos na transação do lote: o próximo código dado pelo sistema fica depois do maior gravado e
+ * de `minimo` (o maior código do legado que o lote vai gravar à mão), sem voltar atrás. Antes do INSERT, o código dado
+ * pelo sistema a outra linha do mesmo lote não esbarra num do legado; depois, o próximo não esbarra num importado (o
+ * nextval não sabe dos códigos gravados à mão; docs/AGENDA.md, seção 12).
  */
-export async function acertarSequencia(tx: Db, tabela: 'schedules' | 'appointments'): Promise<void> {
-  if (tabela === 'schedules') await tx.$executeRaw`SELECT setval('schedules_code_seq', GREATEST((SELECT max(code) FROM schedules), (SELECT last_value FROM schedules_code_seq)) + 1, false)`;
-  else await tx.$executeRaw`SELECT setval('appointments_code_seq', GREATEST((SELECT max(code) FROM appointments), (SELECT last_value FROM appointments_code_seq)) + 1, false)`;
+export async function acertarSequencia(tx: Db, tabela: 'schedules' | 'appointments', minimo = 0): Promise<void> {
+  if (tabela === 'schedules')
+    await tx.$executeRaw`SELECT setval('schedules_code_seq', GREATEST(${minimo}::int + 1, COALESCE((SELECT max(code) FROM schedules), 0) + 1,
+      (SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM schedules_code_seq)), false)`;
+  else
+    await tx.$executeRaw`SELECT setval('appointments_code_seq', GREATEST(${minimo}::int + 1, COALESCE((SELECT max(code) FROM appointments), 0) + 1,
+      (SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM appointments_code_seq)), false)`;
 }
 
 /** Os códigos (dos pedidos) que já estão em uso na tabela. */
@@ -427,3 +436,85 @@ export async function codigosEmUso(db: Db, tabela: 'schedules' | 'appointments',
 
 /** Mensagem do motivo com um detalhe ("Grade inválida: ..."). */
 export const comDetalhe = (motivo: MotivoRecusa, detalhe: string) => `${MOTIVOS_RECUSA[motivo]}: ${detalhe}`;
+
+// ─── Categorias da conferência ────────────────────────────────────────────────
+
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+/** A categoria do mês de uma data (AAAA-MM, "mar/2026"); sem data válida, a sua. */
+export function categoriaDoMes(data: string | null): Categoria {
+  if (!data) return { chave: SEM_DATA_VALIDA, rotulo: 'Sem data válida' };
+  const mes = data.slice(0, 7);
+  return { chave: mes, rotulo: rotuloDoMes(mes) };
+}
+
+/** "2026-03" → "mar/2026". */
+export function rotuloDoMes(mes: string): string {
+  const [a, m] = mes.split('-');
+  return `${MESES[Number(m) - 1] ?? m}/${a}`;
+}
+
+/** A categoria da unidade (pelo id, com o nome); sem unidade, a da agenda não importada. */
+export function categoriaDaUnidade(u: { id: string; nome: string } | null | undefined, semUnidade: Categoria = { chave: 'SEM_AGENDA', rotulo: 'Agenda não importada' }): Categoria {
+  return u ? { chave: u.id, rotulo: u.nome } : semUnidade;
+}
+
+// ─── O que a passada lê do banco antes (preparar) ─────────────────────────────
+
+/** Um tipo de vaga do catálogo (as opções do de-para do tipo). */
+export interface TipoDeVaga {
+  codigo: string;
+  rotulo: string;
+  ativo: boolean;
+}
+
+export async function lerTiposDeVaga(db: Db): Promise<TipoDeVaga[]> {
+  const rows = await db.slotType.findMany({ orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }], select: { code: true, label: true, active: true } });
+  return rows.map((r) => ({ codigo: r.code, rotulo: r.label, ativo: r.active }));
+}
+
+/** O de-para do tipo de vaga: as opções são os tipos ativos; o código ou o nome do tipo é reconhecido sozinho. */
+export function deParaDoTipo(campo: string, rotulo: string, tipos: readonly TipoDeVaga[], padraoDoVazio?: string): DefinicaoDePara {
+  const ativos = tipos.filter((t) => t.ativo);
+  const porChave = new Map<string, string>();
+  for (const t of ativos) for (const k of [t.codigo, t.codigo.replace(/_/g, ' '), t.rotulo]) porChave.set(chaveDoValor(k), t.codigo);
+  return { campo, rotulo, opcoes: ativos.map((t) => ({ codigo: t.codigo, rotulo: t.rotulo })), automatico: (k) => porChave.get(k) ?? null, ...(padraoDoVazio ? { padraoDoVazio } : {}) };
+}
+
+/** Uma unidade como as categorias da conferência a mostram. */
+export interface UnidadeResumida {
+  id: string;
+  nome: string;
+}
+
+/** As unidades pelo código do legado (do sistema) e pelo CNES: a categoria da unidade da linha na passada. */
+export interface MapaDeUnidades {
+  porCodigo: Map<string, UnidadeResumida>;
+  porCnes: Map<string, UnidadeResumida>;
+}
+
+export async function lerMapaDeUnidades(db: Db, sistema: string): Promise<MapaDeUnidades> {
+  const rows = await db.unit.findMany({ select: { id: true, name: true, cnes: true, legacySource: true, legacyCode: true } });
+  const m: MapaDeUnidades = { porCodigo: new Map(), porCnes: new Map() };
+  for (const r of rows) {
+    const u = { id: r.id, nome: r.name };
+    if (r.legacySource === sistema && r.legacyCode) m.porCodigo.set(r.legacyCode, u);
+    m.porCnes.set(r.cnes, u);
+  }
+  return m;
+}
+
+/** A unidade da referência no mapa (o código do legado; senão, o CNES). */
+export function unidadeDoMapa(m: MapaDeUnidades, ref: RefDeUnidade | null): UnidadeResumida | null {
+  if (!ref) return null;
+  return (ref.codigo ? m.porCodigo.get(ref.codigo) : undefined) ?? (ref.cnes ? m.porCnes.get(ref.cnes) : undefined) ?? (ref.codigo ? m.porCnes.get(ref.codigo) : undefined) ?? null;
+}
+
+/** A unidade realizadora de cada agenda importada do sistema (pelo código da agenda no legado). */
+export async function lerUnidadesDasAgendas(db: Db, sistema: string): Promise<Map<string, UnidadeResumida>> {
+  const rows = await db.$queryRaw<{ codigo: string; id: string; nome: string }[]>`
+    SELECT l.legacy_code AS codigo, u.id::text AS id, u.name AS nome
+      FROM legacy_links l JOIN schedules s ON s.id = l.target_id JOIN units u ON u.id = s.unit_id
+     WHERE l.entity = 'AGENDAS' AND l.source = ${sistema}`;
+  return new Map(rows.map((r) => [r.codigo, { id: r.id, nome: r.nome }]));
+}

@@ -1,5 +1,16 @@
 import { HttpStatus } from '@nestjs/common';
-import { ENTIDADES_MIGRACAO, type ConferenciaMigracao, type ContagensMigracao, type DeParaValores, type EntidadeMigracao, type ExtraMigracao, type RecusaMigracao } from '@omnisaude/shared';
+import {
+  ENTIDADES_MIGRACAO,
+  type AvisoMigracao,
+  type CampoDePara,
+  type ConferenciaMigracao,
+  type ContagensMigracao,
+  type DeParaValores,
+  type EntidadeMigracao,
+  type ExtraMigracao,
+  type MapeamentoColunas,
+  type RecusaMigracao,
+} from '@omnisaude/shared';
 import type { TenantPrisma } from '@omnisaude/database';
 import { DomainError } from '../../core/errors';
 import type { VagasService } from '../agenda/vagas.service';
@@ -32,6 +43,8 @@ export const MAX_RECUSAS_APLICACAO = 1000;
 
 /** O que a passada e o banco de cada entidade recebem além da linha: o dia, o fuso, o de-para, as vagas da agenda. */
 export interface ContextoDaEntidade extends ContextoNormalizacao {
+  /** A importação (os vínculos e as unidades criadas levam o id dela). */
+  importacao: string;
   fuso: string;
   agora: Date;
   /** Na prévia nada é gravado; na aplicação, o lote roda dentro da transação dele (com as travas). */
@@ -52,7 +65,7 @@ export interface ClassificadorDaEntidade<V, Dup extends DuplicadaDoArquivo> {
   classificar(linha: number, ordem: number, valores: Record<string, string>): LinhaClassificada<V, Dup>;
   fim?(): LinhaClassificada<V, Dup>[];
   /** O de-para dos valores que o arquivo trouxe (para a prévia). */
-  dePara?(): import('@omnisaude/shared').CampoDePara[];
+  dePara?(): CampoDePara[];
 }
 
 export interface ItemDeAuditoria {
@@ -74,14 +87,24 @@ export interface ImplementacaoDaEntidade<D, V = LinhaValida, Dup extends Duplica
    * do lote e pode travar (a pessoa, a linha do dia) antes de decidir, na ordem de docs/AGENDA.md (seção 4).
    */
   resolverLote(db: Db, sistema: string, lote: V[], reivindicados: Map<string, string>, ctx: ContextoDaEntidade): Promise<D[]>;
-  /** Conta as decisões no acumulador (e guarda as recusas decididas contra o banco). */
-  contarDecisoes(acc: Acumulador, decisoes: D[], referencia: string, recusasDoBanco?: RecusaMigracao[]): void;
+  /** Conta as decisões no acumulador (e guarda as recusas e os avisos decididos contra o banco). */
+  contarDecisoes(acc: Acumulador, decisoes: D[], referencia: string, recusasDoBanco?: RecusaMigracao[], avisosDoBanco?: AvisoMigracao[]): void;
+  /**
+   * Os motivos decididos contra o banco (não pelo arquivo): depois de começar a aplicação, as pendências desses motivos
+   * são as da aplicação, no lugar das da prévia (o banco pode ter mudado entre as duas).
+   */
+  motivosDoBanco: { recusas: ReadonlySet<string>; avisos: ReadonlySet<string> };
+  /** Avisos gerais da prévia (a coluna opcional que não veio no arquivo, por exemplo). */
+  avisosDaPrevia?(contagens: ContagensMigracao, mapeamento: MapeamentoColunas): string[];
   /** Grava o lote, dentro da transação dele: os registros, os vínculos e o que vai para a trilha. */
   gravarLote(
     tx: Db,
     args: { importacao: string; sistema: string; quem: QuemImporta; fuso: string; decisoes: D[]; duplicadas: Dup[]; ctx: ContextoDaEntidade },
   ): Promise<{ auditoria: ItemDeAuditoria[] }>;
-  /** Depois do último lote, na transação que fecha a aplicação (as remarcações cuja origem veio depois no arquivo). */
+  /**
+   * Depois do último lote: na aplicação, numa transação (as remarcações cuja origem veio depois no arquivo); na prévia,
+   * só conta (ctx.modo).
+   */
   finalizar?(tx: Db, args: { importacao: string; sistema: string; quem: QuemImporta; ctx: ContextoDaEntidade }): Promise<{ auditoria: ItemDeAuditoria[]; extras?: Partial<Record<ExtraMigracao, number>> }>;
   /** Conferência de totais origem × destino da importação aplicada. */
   conferencia(
@@ -92,6 +115,7 @@ export interface ImplementacaoDaEntidade<D, V = LinhaValida, Dup extends Duplica
 
 const PESSOAS: ImplementacaoDaEntidade<Decisao> = {
   rotulosDosCampos: ROTULO_CAMPO,
+  motivosDoBanco: { recusas: new Set(['CPF_DE_OUTRA_PESSOA', 'CNS_DE_OUTRA_PESSOA']), avisos: new Set() },
   classificador: (ctx, referencia) => new ClassificadorDoArquivo(ctx, referencia),
   resolverLote: (db, sistema, lote, reivindicados) => resolverLote(db, sistema, lote, reivindicados),
   contarDecisoes: (acc, decisoes, referencia, recusas) => contarDecisoes(acc, decisoes, referencia, recusas, MAX_RECUSAS_APLICACAO),
