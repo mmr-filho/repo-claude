@@ -28,12 +28,16 @@
 ALTER TABLE units
   -- Unidade externa: só manda pacientes (unidade solicitante dos agendamentos), sem lotação, agenda nem produção. Tem o
   -- CNES de verdade (units.cnes continua obrigatório e único; a sentinela 0000000 é só da unidade própria sem CNES).
+  -- Sem o CNES conhecido, recebe um provisório "X" + 6 dígitos (units_provisional_cnes_seq), que só a externa pode ter
+  -- e que se troca pelo de verdade quando ele aparecer.
   ADD COLUMN external boolean NOT NULL DEFAULT false,
   -- Código da unidade no sistema anterior (SISTEMA_LEGADO): o de-para da importação das agendas e dos agendamentos.
   ADD COLUMN legacy_source varchar(20),
   ADD COLUMN legacy_code varchar(40),
-  ADD CONSTRAINT units_legado_com_origem CHECK ((legacy_code IS NULL) = (legacy_source IS NULL));
+  ADD CONSTRAINT units_legado_com_origem CHECK ((legacy_code IS NULL) = (legacy_source IS NULL)),
+  ADD CONSTRAINT units_cnes_provisorio CHECK (cnes !~ '^X' OR (external AND cnes ~ '^X[0-9]{6}$'));
 CREATE UNIQUE INDEX units_legacy_source_legacy_code_key ON units (legacy_source, legacy_code);
+CREATE SEQUENCE units_provisional_cnes_seq MAXVALUE 999999;
 
 -- ─── Tipos de vaga ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -214,6 +218,18 @@ CREATE TABLE schedule_days (
 );
 CREATE UNIQUE INDEX schedule_days_schedule_id_date_key ON schedule_days (schedule_id, date);
 CREATE INDEX schedule_days_date_idx ON schedule_days (date);
+
+-- As unidades solicitantes das cotas do dia (a coluna "Unidades Solicitantes" do AG04) e quantas vagas cada uma tem
+-- reservadas: a soma das reservas dos turnos abertos (GRADE) ou o que veio do sistema anterior (LEGADO). Retrato do
+-- dia, como schedule_days: não muda depois que o dia passa. Sem linha, o dia é aberto a qualquer solicitante.
+CREATE TABLE schedule_day_requesters (
+  day_id uuid NOT NULL REFERENCES schedule_days(id) ON DELETE CASCADE,
+  requesting_unit_id uuid NOT NULL REFERENCES units(id),
+  quota integer NOT NULL,
+  PRIMARY KEY (day_id, requesting_unit_id),
+  CONSTRAINT schedule_day_requesters_cota CHECK (quota >= 0)
+);
+CREATE INDEX schedule_day_requesters_requesting_unit_id_idx ON schedule_day_requesters (requesting_unit_id);
 
 -- ─── Feriados cadastrados ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -456,7 +472,7 @@ CREATE INDEX appointments_rescheduled_from_id_idx ON appointments (rescheduled_f
 -- Histórico do agendamento (base do AG08): quem fez (usuário, papel e unidade da sessão; nulo quando foi o cidadão ou o
 -- sistema), por qual canal, com que motivo e o que mudou (data: de/para, a vaga, o lote do remanejamento, a fila de
 -- espera). O motivo é obrigatório no cancelamento, na remarcação, no remanejamento, no encaixe e na falta desfeita
--- feitos pela equipe (recepção, telefone ou regulação).
+-- feitos por um usuário da equipe (user_id preenchido, qualquer que seja o canal); o cidadão e o sistema podem não ter.
 CREATE TABLE appointment_events (
   id uuid PRIMARY KEY,
   appointment_id uuid NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
@@ -471,7 +487,7 @@ CREATE TABLE appointment_events (
   CONSTRAINT appointment_events_tipo CHECK (kind IN ('MARCADO', 'ENCAIXE', 'CONFIRMADO', 'CANCELADO', 'FALTA', 'FALTA_DESFEITA', 'CHEGADA', 'REMARCADO', 'REMANEJADO', 'IMPORTADO')),
   CONSTRAINT appointment_events_canal CHECK (channel IN ('RECEPCAO', 'TELEFONE', 'WHATSAPP', 'APLICATIVO', 'REGULACAO', 'IMPORTACAO', 'SISTEMA')),
   CONSTRAINT appointment_events_motivo CHECK (
-    kind NOT IN ('CANCELADO', 'REMARCADO', 'REMANEJADO', 'ENCAIXE', 'FALTA_DESFEITA') OR channel NOT IN ('RECEPCAO', 'TELEFONE', 'REGULACAO') OR nullif(btrim(reason), '') IS NOT NULL
+    kind NOT IN ('CANCELADO', 'REMARCADO', 'REMANEJADO', 'ENCAIXE', 'FALTA_DESFEITA') OR user_id IS NULL OR nullif(btrim(reason), '') IS NOT NULL
   )
 );
 CREATE INDEX appointment_events_appointment_id_at_idx ON appointment_events (appointment_id, at);

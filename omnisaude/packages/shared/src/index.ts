@@ -1,5 +1,7 @@
 export * from './accr';
 export * from './acs';
+export * from './agenda';
+export * from './agenda-api';
 export * from './aps-indicadores';
 export * from './aps-programas';
 export * from './cbo';

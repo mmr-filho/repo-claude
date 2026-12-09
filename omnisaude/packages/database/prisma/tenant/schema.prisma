@@ -50,7 +50,8 @@ model Unit {
   cnesUpdatedAt DateTime? @map("cnes_updated_at")
   /// MANUAL (cadastrada pela gestão) ou CNES (importada).
   source    String   @default("MANUAL")
-  /// Externa: só solicitante (manda pacientes para as agendas da rede), sem lotação, agenda nem produção; tem o CNES real.
+  /// Externa: só solicitante (manda pacientes para as agendas da rede), sem lotação, agenda nem produção; tem o CNES real
+  /// ou, sem ele, um provisório "X" + 6 dígitos (sequência units_provisional_cnes_seq; CHECK units_cnes_provisorio).
   external  Boolean  @default(false)
   /// Código no sistema anterior (de-para da importação da agenda).
   legacySource String? @map("legacy_source") @db.VarChar(20)
@@ -68,6 +69,7 @@ model Unit {
   holidays       Holiday[]
   requestedAppointments  Appointment[]           @relation("UnidadeSolicitante")
   scheduleRuleRequesters ScheduleRuleRequester[]
+  scheduleDayRequesters  ScheduleDayRequester[]
   patientRecords         PatientRecord[]
   tickets        Ticket[]
   encounters     Encounter[]
@@ -1034,13 +1036,30 @@ model ScheduleDay {
   source       String   @default("GRADE") @db.VarChar(10)
   computedAt   DateTime @default(now()) @map("computed_at")
 
-  schedule     Schedule         @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
-  version      ScheduleVersion? @relation(fields: [versionId], references: [id], onDelete: NoAction)
+  schedule     Schedule               @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  version      ScheduleVersion?       @relation(fields: [versionId], references: [id], onDelete: NoAction)
+  requesters   ScheduleDayRequester[]
   appointments Appointment[]
 
   @@unique([scheduleId, date])
   @@index([date])
   @@map("schedule_days")
+}
+
+/// Unidades solicitantes das cotas do dia (coluna "Unidades Solicitantes" do AG04) e as vagas reservadas para cada uma:
+/// a soma das reservas dos turnos abertos (GRADE) ou o que veio do sistema anterior (LEGADO). Retrato do dia, como
+/// ScheduleDay. Sem linha, o dia é aberto a qualquer solicitante.
+model ScheduleDayRequester {
+  dayId            String @map("day_id") @db.Uuid
+  requestingUnitId String @map("requesting_unit_id") @db.Uuid
+  quota            Int
+
+  day            ScheduleDay @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  requestingUnit Unit        @relation(fields: [requestingUnitId], references: [id])
+
+  @@id([dayId, requestingUnitId])
+  @@index([requestingUnitId])
+  @@map("schedule_day_requesters")
 }
 
 /// Feriado estadual, municipal ou da instituição, ou ponto facultativo (closes diz se fecha a agenda). Os nacionais são
