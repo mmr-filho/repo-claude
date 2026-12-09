@@ -47,8 +47,7 @@ import { chaveDoDia, esbarrouNaVaga, VagasService, type AgendaCarregada, type Db
 const dataDb = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const dataTexto = (d: Date) => d.toISOString().slice(0, 10);
 const ativa = (s: string) => SITUACOES_ATIVAS.includes(s as SituacaoAgendamento);
-export const erroAgenda = (codigo: CodigoErroAgenda, mensagem?: string, details?: unknown) =>
-  new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
+export const erroAgenda = (codigo: CodigoErroAgenda, mensagem?: string, details?: unknown) => new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
 const campoInvalido = (path: string, message: string) => new DomainError('VALIDACAO', 'Dados inválidos', HttpStatus.BAD_REQUEST, [{ path, message }]);
 
 /** A situação que não permite a ação, com a situação de agora na mensagem (o segundo pedido simultâneo vê a do primeiro). */

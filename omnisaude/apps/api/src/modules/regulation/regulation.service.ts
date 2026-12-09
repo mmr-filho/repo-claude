@@ -940,7 +940,13 @@ export class RegulationService {
       await tx.regulationRequest.update({ where: { id }, data: { appointmentId: novo.id, scheduledAt: novo.inicio } });
       await this.rnds(ctx, tx, id, 'AGENDADA', 'REMARCADA');
       await tx.regulationEvent.create({
-        data: { requestId: id, kind: 'REMARCADA', userId: ctx.session.userId, role: ctx.session.role, notes: `${this.quando(atual.startsAt, ctx)} → ${this.quando(novo.inicio, ctx)} · ${atual.schedule.name}: ${input.motivo.trim()}` },
+        data: {
+          requestId: id,
+          kind: 'REMARCADA',
+          userId: ctx.session.userId,
+          role: ctx.session.role,
+          notes: `${this.quando(atual.startsAt, ctx)} → ${this.quando(novo.inicio, ctx)} · ${atual.schedule.name}: ${input.motivo.trim()}`,
+        },
       });
       await this.audit.record(ctx, tx, { action: 'regulacao.remarcar', entityType: 'RegulationRequest', entityId: id, payload: { protocol: r.protocol, de: atual.id, para: novo.id } });
     });

@@ -210,7 +210,13 @@ describe.runIf(enabled)('pessoa: cadastro, óbito, situação e busca', () => {
     const p = (await criar({ name: 'Sebastiana Obito Teste', birthDate: '1940-05-05', sex: 'F', cpf: cpf(9), phone: '(63) 99999-0909', whatsappOptIn: true }).expect(201)).body;
 
     // Um agendamento futuro, uma mensagem agendada e a lista de espera.
-    const [livre] = (await t.http().get(`/api/agenda/vagas-livres?tipo=RETORNO&aPartirDe=${nextWeekday(3)}&limite=1`).set(auth(recepcao)).expect(200)).body as { agenda: { id: string }; inicio: string }[];
+    const [livre] = (
+      await t
+        .http()
+        .get(`/api/agenda/vagas-livres?tipo=RETORNO&aPartirDe=${nextWeekday(3)}&limite=1`)
+        .set(auth(recepcao))
+        .expect(200)
+    ).body as { agenda: { id: string }; inicio: string }[];
     if (!livre) throw new Error('Nenhum horário livre nas próximas semanas');
     const scheduleId = livre.agenda.id;
     const appt = await t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId: scheduleId, pacienteId: p.id, inicio: livre.inicio, tipo: 'RETORNO' }).expect(201);

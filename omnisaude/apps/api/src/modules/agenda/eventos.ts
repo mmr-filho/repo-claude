@@ -45,13 +45,13 @@ export interface NovoEvento {
   motivo?: string | null;
   /** Só ids, datas, horários, posições e códigos (nenhum dado pessoal). */
   dados?: Record<string, unknown>;
-  /** O instante (padrão: o do banco). */
-  em?: Date;
 }
 
 /**
  * Grava os eventos (appointment_events). Com usuário (a equipe), o cancelamento, a remarcação, o remanejamento, o
- * encaixe e a falta desfeita exigem o motivo (CHECK appointment_events_motivo): sem ele, 400 antes do banco.
+ * encaixe e a falta desfeita exigem o motivo (CHECK appointment_events_motivo): sem ele, 400 antes do banco. O instante
+ * é o da gravação, depois das travas (o now() do Prisma em cada comando), nunca o do começo do pedido: a ação que
+ * esperou a trava fica depois, no histórico, da que a segurava.
  */
 export async function registrarEventos(tx: Db, autor: AutorDoEvento, eventos: readonly NovoEvento[]): Promise<void> {
   if (!eventos.length) return;
@@ -64,7 +64,6 @@ export async function registrarEventos(tx: Db, autor: AutorDoEvento, eventos: re
     data: eventos.map((e) => ({
       appointmentId: e.agendamentoId,
       kind: e.tipo,
-      ...(e.em ? { at: e.em } : {}),
       userId: autor.usuarioId,
       role: autor.papel,
       unitId: autor.unidadeId,
@@ -106,7 +105,7 @@ export async function cancelarPorObito(tx: Db, args: { pacienteId: string; desde
   await registrarEventos(
     tx,
     args.autor,
-    cancelados.map((a) => ({ agendamentoId: a.id, tipo: 'CANCELADO' as const, canal: 'SISTEMA' as const, motivo: MOTIVO_OBITO, dados: { obito: true, lote: null, ofertadaA: null }, em: args.agora })),
+    cancelados.map((a) => ({ agendamentoId: a.id, tipo: 'CANCELADO' as const, canal: 'SISTEMA' as const, motivo: MOTIVO_OBITO, dados: { obito: true, lote: null, ofertadaA: null } })),
   );
   return cancelados.map((a) => a.id);
 }

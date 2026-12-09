@@ -66,11 +66,7 @@ export async function eventosDosAgendamentos(db: Db, ids: readonly string[]): Pr
  * O agendamento com a pessoa (telefones e nome civil), quem marcou, o encaixe, o cancelamento, a falta, a solicitação
  * da regulação, o código anterior e o histórico, na ordem pedida.
  */
-export async function detalhesDeAgendamento(
-  db: Db,
-  ids: readonly string[],
-  opcoes: { fuso: string; agora: Date; podeMarcar: boolean; fimDoTurno?: ReadonlyMap<string, Date | null> },
-): Promise<DetalheAgendamento[]> {
+export async function detalhesDeAgendamento(db: Db, ids: readonly string[], opcoes: { fuso: string; agora: Date; podeMarcar: boolean; fimDoTurno?: ReadonlyMap<string, Date | null> }): Promise<DetalheAgendamento[]> {
   const unicos = [...new Set(ids)];
   if (!unicos.length) return [];
   const [itens, rows, eventos, solicitacoes] = await Promise.all([
@@ -180,10 +176,7 @@ function quandoParaPaciente(v: { inicio: Date; ficha: number | null }, fuso: str
  * O texto do aviso do remanejamento ou do cancelamento em lote: a data e a hora de antes e de depois, a unidade e o
  * motivo, sem o profissional, a especialidade nem o tipo de vaga (o telefone de recado pode ser de outra pessoa).
  */
-export function textoDoAviso(
-  a: { unidade: string; antes: { inicio: Date; ficha: number | null }; depois: { inicio: Date; ficha: number | null } | null; motivo: string },
-  fuso: string,
-): string {
+export function textoDoAviso(a: { unidade: string; antes: { inicio: Date; ficha: number | null }; depois: { inicio: Date; ficha: number | null } | null; motivo: string }, fuso: string): string {
   const de = `Sua consulta de ${quandoParaPaciente(a.antes, fuso)} na ${a.unidade}`;
   const motivo = `Motivo: ${semPontoFinal(a.motivo)}.`;
   if (a.depois) return `${de} foi remarcada para ${quandoParaPaciente(a.depois, fuso)}. ${motivo}`;

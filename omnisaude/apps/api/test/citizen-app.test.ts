@@ -111,7 +111,13 @@ describe.runIf(enabled)('App do cidadão (CID-1)', () => {
     const dia = new Date(Date.now() + 3 * 86_400_000);
     while ([0, 6].includes(dia.getUTCDay())) dia.setUTCDate(dia.getUTCDate() + 1);
     // Os próximos horários livres de retorno na unidade (a agenda do primeiro e mais um horário dela).
-    const livres = (await t.http().get(`/api/agenda/vagas-livres?tipo=RETORNO&aPartirDe=${dia.toISOString().slice(0, 10)}&limite=20`).set(auth(recepcao)).expect(200)).body as {
+    const livres = (
+      await t
+        .http()
+        .get(`/api/agenda/vagas-livres?tipo=RETORNO&aPartirDe=${dia.toISOString().slice(0, 10)}&limite=20`)
+        .set(auth(recepcao))
+        .expect(200)
+    ).body as {
       agenda: { id: string; nome: string };
       inicio: string;
     }[];

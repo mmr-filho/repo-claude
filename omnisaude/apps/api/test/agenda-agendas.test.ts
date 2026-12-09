@@ -164,14 +164,16 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
       cns: cnsFromBase(`2771${String(seq).padStart(7, '0')}`),
       motherName: 'Mae Agenda Teste',
       address: endereco,
+      // Nomes parecidos criados juntos (Paciente Vaga 1, 2...): a conferência de duplicidade por nome e nascimento
+      // recusava um deles conforme a ordem em que chegavam.
+      confirmNotDuplicate: true,
     };
     const r = await t.http().post('/api/patients').set(auth(recepcao)).send(body);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     return r.body.id as string;
   }
 
-  const marcar = (agendaId: string, pacienteId: string, inicio: string, tipo = 'PRIMEIRA_CONSULTA') =>
-    t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId, pacienteId, inicio, tipo });
+  const marcar = (agendaId: string, pacienteId: string, inicio: string, tipo = 'PRIMEIRA_CONSULTA') => t.http().post('/api/agenda/agendamentos').set(auth(recepcao)).send({ agendaId, pacienteId, inicio, tipo });
 
   async function vagasDoDia(agendaId: string, data: string, token = recepcao) {
     const r = await t.http().get(`/api/agenda/agendas/${agendaId}/vagas?data=${data}`).set(auth(token));
@@ -775,10 +777,7 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
     const sessaoDaGestora = { tenantId: tenant.id, tenantSlug: t.slug, userId: id.gestora, unitId: id.ubs, role: 'GESTOR' as const, mfa: false };
     const reservada = await t.app
       .get(AgendamentosService)
-      .marcar(
-        { tenant, db, session: sessaoDaGestora },
-        { agendaId: a.id, pacienteId: p[4]!, inicio: instante(d, '14:30'), tipo: 'PRIMEIRA_CONSULTA', canal: 'REGULACAO', solicitanteId: id.ubs2 },
-      );
+      .marcar({ tenant, db, session: sessaoDaGestora }, { agendaId: a.id, pacienteId: p[4]!, inicio: instante(d, '14:30'), tipo: 'PRIMEIRA_CONSULTA', canal: 'REGULACAO', solicitanteId: id.ubs2 });
     expect((await db.appointment.findUniqueOrThrow({ where: { id: reservada.id } })).requestingUnitId).toBe(id.ubs2);
     expect(await db.appointmentEvent.findFirstOrThrow({ where: { appointmentId: reservada.id } })).toMatchObject({ kind: 'MARCADO', channel: 'REGULACAO' });
 

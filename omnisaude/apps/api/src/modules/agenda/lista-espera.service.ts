@@ -63,11 +63,7 @@ export class ListaEsperaService {
       select: { id: true, patientId: true },
     });
     if (!fila.length) return null;
-    const fora = new Set(
-      (
-        await tx.patient.findMany({ where: { id: { in: fila.map((e) => e.patientId) }, OR: [{ deceasedAt: { not: null } }, { mergedIntoId: { not: null } }] }, select: { id: true } })
-      ).map((p) => p.id),
-    );
+    const fora = new Set((await tx.patient.findMany({ where: { id: { in: fila.map((e) => e.patientId) }, OR: [{ deceasedAt: { not: null } }, { mergedIntoId: { not: null } }] }, select: { id: true } })).map((p) => p.id));
     for (const e of fila) {
       if (fora.has(e.patientId)) continue;
       const r = await tx.waitlistEntry.updateMany({ where: { id: e.id, status: 'AGUARDANDO' }, data: { status: 'OFERTADO', offeredAppointmentId: args.agendamentoId } });

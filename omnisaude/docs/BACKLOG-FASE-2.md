@@ -47,6 +47,10 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Recalcular as linhas dos dias (o retrato do AG04) das agendas do profissional na hora em que a Administração o
   desativa ou encerra a lotação dele, com o aviso aos afetados; hoje a tarefa `agenda`, de hora em hora, grava o
   fechamento nas linhas (a marcação, as vagas e a lista de afetados já fecham na hora).
+- Marcação regulada numa transação só com a passagem da solicitação a AGENDADA (hoje são duas: se a segunda falhar, o
+  agendamento fica feito e a solicitação continua autorizada).
+- Instante do histórico do agendamento pelo relógio do banco (hoje é o da API na hora da gravação: com várias instâncias
+  da API, uma com o relógio adiantado pode inverter a ordem de duas ações seguidas no mesmo agendamento).
 
 ## Fora do escopo da Fase 1, apontado no inventário
 
