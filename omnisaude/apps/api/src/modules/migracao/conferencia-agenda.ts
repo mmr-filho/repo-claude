@@ -207,6 +207,11 @@ function ordenar(d: DimensaoDaEntidade, linhas: LinhaConferencia[]): LinhaConfer
 // ─── Tabelas para comparar com os relatórios do legado ────────────────────────
 
 const ORDEM_SITUACOES = Object.keys(SITUACOES_AGENDAMENTO) as (keyof typeof SITUACOES_AGENDAMENTO)[];
+/** O que cada situação é nos relatórios do legado (o AG07 conta o atendimento realizado como "Executados"). */
+const DICA_DA_SITUACAO: Partial<Record<keyof typeof SITUACOES_AGENDAMENTO, string>> = {
+  ATENDIDO: 'Os "Executados" do AG07 (a pessoa chegou e foi atendida)',
+  FALTOU: 'O legado não lança a falta: o AG07 mostra 0 em "Não executados"',
+};
 
 /**
  * Os agendamentos desta importação no OmniSaúde por mês (da data agendada) e situação, com o total e o "Qtde
@@ -228,7 +233,7 @@ export async function tabelaAgendamentosPorMes(db: Db, a: { importacao: string; 
     descricao: 'Os agendamentos desta importação no OmniSaúde, pela data agendada. Compare com os totais do legado no mesmo período.',
     rotuloLinha: 'Mês',
     colunas: [
-      ...ORDEM_SITUACOES.map((s) => ({ chave: s, rotulo: SITUACOES_AGENDAMENTO[s] })),
+      ...ORDEM_SITUACOES.map((s) => ({ chave: s, rotulo: SITUACOES_AGENDAMENTO[s], ...(DICA_DA_SITUACAO[s] ? { dica: DICA_DA_SITUACAO[s] } : {}) })),
       { chave: 'TOTAL', rotulo: 'Total' },
       { chave: 'AG07', rotulo: 'Agendamentos (AG07)', dica: 'Sem os cancelados e os remarcados' },
     ],

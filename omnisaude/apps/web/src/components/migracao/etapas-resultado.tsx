@@ -1,13 +1,27 @@
 'use client';
 
-import { MOTIVOS_AVISO, type ConferenciaMigracao, type DetalheMigracao, type MigracaoEmAndamento, type PreviaMigracao } from '@omnisaude/shared';
+import {
+  ENTIDADES_MIGRACAO,
+  MOTIVOS_AVISO,
+  type AvisoMigracao,
+  type CampoDePara,
+  type ConferenciaMigracao,
+  type DeParaValores,
+  type DetalheMigracao,
+  type EntidadeMigracao,
+  type ListaDaPrevia,
+  type MigracaoEmAndamento,
+  type PreviaMigracao,
+  type TabelaConferencia,
+} from '@omnisaude/shared';
 import { ArrowLeft, CheckCircle2, Download, Play, RefreshCw, RotateCcw, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, Stat } from '@/components/ui/card';
+import { Card, CardBody, CardHeader, Stat } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
+import { Input, Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table';
 import { TabPanel, Tabs } from '@/components/ui/tabs';
@@ -16,9 +30,23 @@ import { useDataHora } from '@/components/consolidacao/fuso';
 import { api, errorMessage, saveBlob } from '@/lib/api';
 import { fmtDate } from '@/lib/format';
 import { Acoes } from './etapas-envio';
-import { explicacaoDaLinha, gravadoAteAgora, interrompida, motivosContados, numerosDaPrevia, percentual, textoDoCriterio } from './regras';
+import {
+  codigoDoDePara,
+  comparacaoComLegado,
+  explicacaoDaLinha,
+  gravadoAteAgora,
+  interrompida,
+  motivosContados,
+  numerosDaPrevia,
+  percentual,
+  textoDaDiferenca,
+  textoDoCriterio,
+  valoresSemCorrespondencia,
+} from './regras';
 
 const POR_PAGINA = 100;
+
+const fmt = (v: number) => v.toLocaleString('pt-BR');
 
 async function baixar(caminho: string, nomePadrao: string) {
   const { blob, fileName } = await api.download(caminho);
@@ -65,8 +93,52 @@ function MaisLinhas({ visiveis, total, mais }: { visiveis: number; total: number
   );
 }
 
-function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; comLinksDeFicha: boolean }) {
+/** Uma lista própria da entidade na prévia (as agendas novas, os agendamentos com conflito...): a amostra, com a linha do arquivo. */
+function ListaPropria({ lista }: { lista: ListaDaPrevia }) {
+  return (
+    <div className="space-y-2">
+      <p className="px-3 pt-1 text-sm text-slate-700">{lista.descricao}</p>
+      {!lista.itens.length ? (
+        <p className="px-3 py-6 text-center text-sm text-slate-600">Nada nesta lista.</p>
+      ) : (
+        <Table>
+          <caption className="sr-only">{lista.rotulo}</caption>
+          <THead>
+            <tr>
+              <TH className="text-right">Linha</TH>
+              {lista.colunas.map((c) => (
+                <TH key={c}>{c}</TH>
+              ))}
+            </tr>
+          </THead>
+          <TBody>
+            {lista.itens.map((it, i) => (
+              <TR key={`${it.linha}-${it.codigo ?? ''}-${i}`}>
+                <TD className="text-right tabular-nums">{it.linha}</TD>
+                {it.valores.map((v, k) => (
+                  <TD key={k} className={typeof v === 'number' ? 'text-right tabular-nums' : 'text-sm'}>
+                    {v === null || v === '' ? '—' : typeof v === 'number' ? fmt(v) : v}
+                  </TD>
+                ))}
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      )}
+      {lista.total > lista.itens.length && (
+        <p className="px-3 pb-2 text-xs text-slate-600">
+          Mostrando {fmt(lista.itens.length)} de {fmt(lista.total)} (amostra).
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ListasDaPrevia({ previa, entidade, comLinksDeFicha }: { previa: PreviaMigracao; entidade: EntidadeMigracao; comLinksDeFicha: boolean }) {
   const [aba, setAba] = useState('recusados');
+  // As entidades da agenda trazem as listas delas no lugar das de pessoas (novos, vinculados, possíveis duplicidades).
+  const daPessoa = entidade === 'PESSOAS';
+  const proprias = previa.listas ?? [];
   const recusados = useMostrar(previa.recusados.length);
   const duplicados = useMostrar(previa.duplicados.length);
   const avisos = useMostrar(previa.avisos.length);
@@ -78,15 +150,22 @@ function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; c
     ) : (
       <span className="font-medium">{p.nome}</span>
     );
-  const abas = [
-    { value: 'recusados', label: `Recusados (${previa.recusados.length.toLocaleString('pt-BR')})` },
-    { value: 'duplicados', label: `Duplicados (${previa.duplicados.length.toLocaleString('pt-BR')})` },
-    { value: 'vinculados', label: `Já cadastrados (${previa.vinculados.length.toLocaleString('pt-BR')})` },
-    { value: 'alterados', label: `Alterados (${previa.alterados.length.toLocaleString('pt-BR')})` },
-    { value: 'novos', label: `Novos (${previa.novos.length.toLocaleString('pt-BR')})` },
-    { value: 'possiveis', label: `Possíveis duplicidades (${previa.possiveisDuplicidades.length.toLocaleString('pt-BR')})` },
-    { value: 'avisos', label: `Avisos (${previa.avisos.length.toLocaleString('pt-BR')})` },
-  ];
+  const abas = daPessoa
+    ? [
+        { value: 'recusados', label: `Recusados (${previa.recusados.length.toLocaleString('pt-BR')})` },
+        { value: 'duplicados', label: `Duplicados (${previa.duplicados.length.toLocaleString('pt-BR')})` },
+        { value: 'vinculados', label: `Já cadastrados (${previa.vinculados.length.toLocaleString('pt-BR')})` },
+        { value: 'alterados', label: `Alterados (${previa.alterados.length.toLocaleString('pt-BR')})` },
+        { value: 'novos', label: `Novos (${previa.novos.length.toLocaleString('pt-BR')})` },
+        { value: 'possiveis', label: `Possíveis duplicidades (${previa.possiveisDuplicidades.length.toLocaleString('pt-BR')})` },
+        { value: 'avisos', label: `Avisos (${previa.avisos.length.toLocaleString('pt-BR')})` },
+      ]
+    : [
+        { value: 'recusados', label: `Recusados (${fmt(previa.recusados.length)})` },
+        { value: 'duplicados', label: `Duplicados (${fmt(previa.duplicados.length)})` },
+        ...proprias.map((l) => ({ value: `lista-${l.chave}`, label: `${l.rotulo} (${fmt(l.total)})` })),
+        { value: 'avisos', label: `Avisos (${fmt(previa.avisos.length)})` },
+      ];
   const vazio = (texto: string) => <p className="px-3 py-6 text-center text-sm text-slate-600">{texto}</p>;
   return (
     <Card>
@@ -130,7 +209,7 @@ function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; c
           ) : (
             <>
               <Table>
-                <caption className="sr-only">Linhas duplicadas: não viram cadastro; o código fica no vínculo da primeira</caption>
+                <caption className="sr-only">{daPessoa ? 'Linhas duplicadas: não viram cadastro; o código fica no vínculo da primeira' : 'Linhas com o código repetido no arquivo: não entram; vale a primeira'}</caption>
                 <THead>
                   <tr>
                     <TH className="text-right">Linha</TH>
@@ -146,7 +225,7 @@ function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; c
                       <TD className="text-sm">{d.codigo ?? '—'}</TD>
                       <TD className="text-sm">{textoDoCriterio(d.criterio)}</TD>
                       <TD className="text-sm">
-                        {d.onde === 'ARQUIVO' ? `Linha ${d.linhaOriginal} (código ${d.codigoOriginal})` : `Cadastro já ligado ao código ${d.codigoOriginal}`}
+                        {d.onde === 'ARQUIVO' ? `Linha ${d.linhaOriginal} (código ${d.codigoOriginal})` : `${daPessoa ? 'Cadastro' : 'Registro'} já ligado ao código ${d.codigoOriginal}`}
                         {d.dadosDiferentes && (
                           <Badge tone="amber" className="ml-2">
                             Dados diferentes
@@ -161,6 +240,8 @@ function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; c
             </>
           )}
         </TabPanel>
+        {daPessoa && (
+          <>
         <TabPanel value="vinculados">
           {!previa.vinculados.length ? (
             vazio('Nenhuma pessoa do arquivo já estava no OmniSaúde.')
@@ -286,13 +367,20 @@ function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; c
             </Table>
           )}
         </TabPanel>
+          </>
+        )}
+        {proprias.map((l) => (
+          <TabPanel key={l.chave} value={`lista-${l.chave}`}>
+            <ListaPropria lista={l} />
+          </TabPanel>
+        ))}
         <TabPanel value="avisos">
           {!previa.avisos.length ? (
             vazio('Nenhum aviso.')
           ) : (
             <>
               <Table>
-                <caption className="sr-only">Linhas que entram com aviso: o campo ficou vazio ou cortado</caption>
+                <caption className="sr-only">{daPessoa ? 'Linhas que entram com aviso: o campo ficou vazio ou cortado' : 'Linhas que entram com aviso, com o motivo'}</caption>
                 <THead>
                   <tr>
                     <TH className="text-right">Linha</TH>
@@ -322,17 +410,17 @@ function ListasDaPrevia({ previa, comLinksDeFicha }: { previa: PreviaMigracao; c
   );
 }
 
-function Numeros({ contagens }: { contagens: NonNullable<DetalheMigracao['contagens']> }) {
+function Numeros({ contagens, entidade }: { contagens: NonNullable<DetalheMigracao['contagens']>; entidade: EntidadeMigracao }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {numerosDaPrevia(contagens).map((x) => (
+      {numerosDaPrevia(contagens, entidade).map((x) => (
         <Stat key={x.chave} label={x.rotulo} value={x.valor.toLocaleString('pt-BR')} hint={x.dica} tone={x.tom} />
       ))}
     </div>
   );
 }
 
-function Motivos({ contagens }: { contagens: NonNullable<DetalheMigracao['contagens']> }) {
+function Motivos({ contagens, entidade }: { contagens: NonNullable<DetalheMigracao['contagens']>; entidade: EntidadeMigracao }) {
   const m = motivosContados(contagens);
   if (!m.recusa.length && !m.aviso.length) return null;
   return (
@@ -354,7 +442,7 @@ function Motivos({ contagens }: { contagens: NonNullable<DetalheMigracao['contag
       {m.aviso.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <p className="font-semibold">Avisos por motivo</p>
-          <p className="text-xs">A linha entra; o campo fica vazio ou cortado.</p>
+          <p className="text-xs">{entidade === 'PESSOAS' ? 'A linha entra; o campo fica vazio ou cortado.' : 'A linha entra, com a ressalva (fica nas pendências).'}</p>
           <ul className="mt-1 space-y-0.5">
             {m.aviso.map((r) => (
               <li key={r.motivo} className="flex justify-between gap-3">
@@ -366,6 +454,108 @@ function Motivos({ contagens }: { contagens: NonNullable<DetalheMigracao['contag
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * O de-para dos valores das tabelas do legado (o tipo de vaga, a situação, o dia da semana): cada valor que o arquivo
+ * trouxe, em quantas linhas, e o que ele é no OmniSaúde. O valor sem correspondência recusa as linhas com ele; mudar
+ * gera a prévia de novo (o escolhido fica guardado na importação e, marcado, para os próximos arquivos da instituição).
+ */
+export function DeParaDaPrevia({ imp, campos, onResposta }: { imp: DetalheMigracao; campos: CampoDePara[]; onResposta: (d: DetalheMigracao | MigracaoEmAndamento) => void }) {
+  const [escolha, setEscolha] = useState<DeParaValores>({});
+  const [salvar, setSalvar] = useState(true);
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const mudou = Object.values(escolha).some((m) => Object.keys(m).length > 0);
+  const sem = valoresSemCorrespondencia(campos, escolha);
+
+  async function gerar() {
+    setEnviando(true);
+    setErro(null);
+    try {
+      onResposta(await api.post<DetalheMigracao | MigracaoEmAndamento>(`/migracao/importacoes/${imp.id}/previa`, { mapeamento: imp.mapeamento ?? {}, dePara: escolha, salvarMapeamento: salvar }));
+    } catch (err) {
+      setErro(errorMessage(err));
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        title="De-para dos valores"
+        description="O que cada valor do sistema anterior é no OmniSaúde. Os nomes sem dúvida são reconhecidos sozinhos; o valor sem correspondência deixa de fora as linhas com ele."
+      />
+      <CardBody className="space-y-5">
+        {campos.map((c) => (
+          <fieldset key={c.campo} className="space-y-2">
+            <legend className="text-sm font-semibold text-slate-900">{c.rotulo}</legend>
+            <Table>
+              <caption className="sr-only">De-para de {c.rotulo.toLowerCase()}: o valor do arquivo, em quantas linhas, e o que ele é no OmniSaúde</caption>
+              <THead>
+                <tr>
+                  <TH>Valor no arquivo</TH>
+                  <TH className="text-right">Linhas</TH>
+                  <TH>No OmniSaúde</TH>
+                </tr>
+              </THead>
+              <TBody>
+                {c.valores.map((v) => {
+                  const id = `mig-depara-${c.campo}-${v.chave}`.replace(/[^A-Za-z0-9_-]+/g, '_');
+                  const atual = codigoDoDePara(escolha, c.campo, v);
+                  return (
+                    <TR key={v.chave} className={atual === null ? 'bg-amber-50' : undefined}>
+                      <TD className="text-sm">
+                        <label htmlFor={id} className="font-medium text-slate-900">
+                          {v.exemplo}
+                        </label>
+                        {v.automatico && atual === v.codigo && (
+                          <Badge tone="blue" className="ml-2">
+                            Reconhecido
+                          </Badge>
+                        )}
+                      </TD>
+                      <TD className="text-right tabular-nums">{fmt(v.linhas)}</TD>
+                      <TD className="min-w-56">
+                        <Select
+                          id={id}
+                          value={atual ?? ''}
+                          onChange={(e) => setEscolha({ ...escolha, [c.campo]: { ...escolha[c.campo], [v.chave]: e.target.value === '' ? null : e.target.value } })}
+                        >
+                          <option value="">— Sem correspondência: as linhas ficam de fora —</option>
+                          {c.opcoes.map((o) => (
+                            <option key={o.codigo} value={o.codigo}>
+                              {o.rotulo}
+                            </option>
+                          ))}
+                        </Select>
+                      </TD>
+                    </TR>
+                  );
+                })}
+              </TBody>
+            </Table>
+          </fieldset>
+        ))}
+        {sem > 0 && (
+          <p className="text-sm text-amber-900">
+            {fmt(sem)} valor(es) sem correspondência: as linhas com eles são recusadas (motivo &quot;sem de-para&quot;).
+          </p>
+        )}
+        <label className="flex min-h-11 items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-700" checked={salvar} onChange={(e) => setSalvar(e.target.checked)} />
+          Guardar este de-para (e o mapeamento) para os próximos arquivos da instituição
+        </label>
+        {erro && <Alert tone="error">{erro}</Alert>}
+        <div className="flex justify-end">
+          <Button variant="secondary" onClick={() => void gerar()} loading={enviando} disabled={!mudou}>
+            <RefreshCw className="h-4 w-4" aria-hidden /> Gerar a prévia com este de-para
+          </Button>
+        </div>
+      </CardBody>
+    </Card>
   );
 }
 
@@ -385,11 +575,13 @@ export function EtapaPrevia({ imp, onResposta, onRemapear, onRecomecar }: { imp:
     return (
       <div className="space-y-3">
         <Spinner label={`Gerando a prévia${decorrido ? ` (${decorrido})` : ''}…`} />
-        <p className="text-center text-sm text-slate-600">O arquivo inteiro é lido e comparado com o cadastro, sem gravar nada. Pode sair desta tela: a prévia continua no servidor e aparece no histórico.</p>
+        <p className="text-center text-sm text-slate-600">O arquivo inteiro é lido e comparado com o que já está no OmniSaúde, sem gravar nada. Pode sair desta tela: a prévia continua no servidor e aparece no histórico.</p>
       </div>
     );
   const c = imp.contagens!;
   const entram = c.novos + c.alterados + c.vinculados;
+  const daPessoa = imp.entidade === 'PESSOAS';
+  const plural = ENTIDADES_MIGRACAO[imp.entidade]?.plural ?? 'registros';
 
   async function aplicar() {
     setAplicando(true);
@@ -433,8 +625,8 @@ export function EtapaPrevia({ imp, onResposta, onRemapear, onRecomecar }: { imp:
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-700">Nada foi gravado ainda. Confira os números e as listas; recusados e duplicados não entram. {imp.expiraEm && <>A prévia vale até {dataHora(imp.expiraEm)}.</>}</p>
-      <Numeros contagens={c} />
-      <Motivos contagens={c} />
+      <Numeros contagens={c} entidade={imp.entidade} />
+      <Motivos contagens={c} entidade={imp.entidade} />
       {imp.avisos.length > 0 && (
         <Alert tone="warn">
           <ul className="list-inside list-disc space-y-0.5">
@@ -449,7 +641,8 @@ export function EtapaPrevia({ imp, onResposta, onRemapear, onRecomecar }: { imp:
           {imp.erro.mensagem}
         </Alert>
       )}
-      {imp.previa && <ListasDaPrevia previa={imp.previa} comLinksDeFicha />}
+      {!!imp.previa?.dePara?.length && <DeParaDaPrevia key={imp.previaEm ?? ''} imp={imp} campos={imp.previa.dePara} onResposta={onResposta} />}
+      {imp.previa && <ListasDaPrevia previa={imp.previa} entidade={imp.entidade} comLinksDeFicha />}
       {erro && <Alert tone="error">{erro}</Alert>}
       <Acoes>
         <Button variant="ghost" className="text-red-700 hover:bg-red-50" onClick={() => void descartar()} loading={descartando}>
@@ -472,7 +665,7 @@ export function EtapaPrevia({ imp, onResposta, onRemapear, onRecomecar }: { imp:
         open={confirmar}
         onOpenChange={setConfirmar}
         title="Aplicar a importação?"
-        description="Grava no cadastro em lotes; se parar no meio, é retomada de onde parou, sem repetir nada."
+        description={daPessoa ? 'Grava no cadastro em lotes; se parar no meio, é retomada de onde parou, sem repetir nada.' : 'Grava em lotes; se parar no meio, é retomada de onde parou, sem repetir nada.'}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmar(false)}>
@@ -484,12 +677,24 @@ export function EtapaPrevia({ imp, onResposta, onRemapear, onRecomecar }: { imp:
           </>
         }
       >
-        <ul className="list-inside list-disc space-y-1 text-sm text-slate-700">
-          <li>{c.novos.toLocaleString('pt-BR')} cadastro(s) novo(s)</li>
-          <li>{c.alterados.toLocaleString('pt-BR')} cadastro(s) atualizado(s) (só os campos que mudaram no sistema anterior)</li>
-          <li>{c.vinculados.toLocaleString('pt-BR')} cadastro(s) que já existiam, vinculados (só os campos vazios são completados)</li>
-          <li>{(c.recusados + c.duplicadosNoArquivo + c.duplicadosNaBase).toLocaleString('pt-BR')} linha(s) recusada(s) ou duplicada(s) ficam de fora</li>
-        </ul>
+        {daPessoa ? (
+          <ul className="list-inside list-disc space-y-1 text-sm text-slate-700">
+            <li>{c.novos.toLocaleString('pt-BR')} cadastro(s) novo(s)</li>
+            <li>{c.alterados.toLocaleString('pt-BR')} cadastro(s) atualizado(s) (só os campos que mudaram no sistema anterior)</li>
+            <li>{c.vinculados.toLocaleString('pt-BR')} cadastro(s) que já existiam, vinculados (só os campos vazios são completados)</li>
+            <li>{(c.recusados + c.duplicadosNoArquivo + c.duplicadosNaBase).toLocaleString('pt-BR')} linha(s) recusada(s) ou duplicada(s) ficam de fora</li>
+          </ul>
+        ) : (
+          <ul className="list-inside list-disc space-y-1 text-sm text-slate-700">
+            <li>
+              Novos: {fmt(c.novos)} {plural}
+            </li>
+            <li>Alterados: {fmt(c.alterados)} (só o que mudou no sistema anterior)</li>
+            {c.vinculados > 0 && <li>Já existiam no OmniSaúde, vinculados: {fmt(c.vinculados)}</li>}
+            {(c.extras?.conflitos ?? 0) > 0 && <li>Com conflito de vaga: {fmt(c.extras!.conflitos!)} (entram e ficam nas pendências)</li>}
+            <li>Ficam de fora (recusados ou duplicados): {fmt(c.recusados + c.duplicadosNoArquivo + c.duplicadosNaBase)}</li>
+          </ul>
+        )}
       </Dialog>
     </div>
   );
@@ -590,9 +795,9 @@ export function EtapaAplicacao({ imp, onResposta }: { imp: DetalheMigracao; onRe
         }
       >
         <ul className="list-inside list-disc space-y-1 text-sm text-slate-700">
-          <li>O que já foi gravado fica: {gravadoAteAgora(imp.resultado)}.</li>
+          <li>O que já foi gravado fica: {gravadoAteAgora(imp.resultado, imp.entidade)}.</li>
           <li>O resto do arquivo não entra, e o arquivo guardado é apagado.</li>
-          <li>As outras importações de {imp.entidade === 'PESSOAS' ? 'pessoas' : 'registros'} deste sistema ficam liberadas.</li>
+          <li>As outras importações de {imp.entidade === 'PESSOAS' ? 'pessoas' : (ENTIDADES_MIGRACAO[imp.entidade]?.plural ?? 'registros')} deste sistema ficam liberadas.</li>
           <li>Para terminar a carga, corrija o arquivo e envie de novo: o que já entrou aparece como igual, sem duplicar.</li>
         </ul>
       </Dialog>

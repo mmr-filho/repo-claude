@@ -14,6 +14,7 @@ import {
   type RecusaMigracao,
 } from '@omnisaude/shared';
 import { canonicalJson, type TenantPrisma } from '@omnisaude/database';
+import type { ItemDeAuditoria } from './entidades';
 import { lerDataDoLegado, type Categoria } from './pessoas';
 import { uuidv7 } from './pessoas-banco';
 import { recusa } from './processamento';
@@ -324,6 +325,32 @@ export async function criarUnidadeExterna(tx: Db, a: { sistema: string; importac
   });
   await gravarVinculos(tx, ENTIDADE_UNIDADE, a.sistema, a.importacao, a.agora, [{ codigo, alvo: u.id, hash: hashDe({ codigo, cnes: a.ref.cnes, nome: a.ref.nome }), dados: { nome: u.name, cnes: u.cnes }, origem: 'CRIADO' }]);
   return { id: u.id, cnes: u.cnes, nome: u.name, externa: true, ativa: true, codigoLegado: livre ? codigo : null };
+}
+
+/** A chave da unidade externa a criar (a mesma referência em duas linhas cria uma unidade só). */
+export const chaveDeCriacao = (ref: RefDeUnidade) => (ref.codigo ?? ref.cnes)!;
+
+/**
+ * As unidades externas das referências que não existiam (`novo:` + a chave de cada uma): a que alguém já criou é usada,
+ * a que falta é criada (criarUnidadeExterna). Devolve `novo:<chave>` → id e o que vai para a trilha.
+ */
+export async function criarUnidadesExternas(
+  tx: Db,
+  a: { sistema: string; importacao: string; refs: ReadonlyMap<string, RefDeUnidade>; ibge: () => Promise<string>; agora: Date },
+): Promise<{ ids: Map<string, string>; auditoria: ItemDeAuditoria[] }> {
+  const ids = new Map<string, string>();
+  const auditoria: ItemDeAuditoria[] = [];
+  if (!a.refs.size) return { ids, auditoria };
+  const existentes = await UnidadesDoLegado.carregar(tx, a.sistema, [...a.refs.values()]);
+  const ibge = await a.ibge();
+  for (const [k, ref] of a.refs) {
+    const ja = existentes.achar(ref);
+    const u = ja ?? (await criarUnidadeExterna(tx, { sistema: a.sistema, importacao: a.importacao, ref, ibge, agora: a.agora }));
+    existentes.lembrar(ref, u);
+    ids.set(`novo:${k}`, u.id);
+    if (!ja) auditoria.push({ action: 'migracao.unidade.criar', entityType: 'Unit', entityId: u.id, payload: { importacao: a.importacao, codigo: ref.codigo, cnes: u.cnes, externa: true } });
+  }
+  return { ids, auditoria };
 }
 
 /** Grava o código do legado na unidade achada pelo CNES (a próxima importação a acha pelo código), se ele estiver livre. */

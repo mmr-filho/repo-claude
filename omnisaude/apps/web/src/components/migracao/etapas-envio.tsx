@@ -1,14 +1,15 @@
 'use client';
 
 import {
+  ENTIDADES_MIGRACAO,
   errosDoMapeamento,
+  gruposDaEntidade,
   SISTEMA_LEGADO,
   type CodificacaoMigracao,
   type ColunaModelo,
   type DetalheMigracao,
   type EntidadeMigracao,
   type EntidadeMigracaoInfo,
-  type GrupoColuna,
   type MapeamentoColunas,
   type MigracaoEmAndamento,
 } from '@omnisaude/shared';
@@ -22,9 +23,12 @@ import { useToast } from '@/components/ui/toast';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { api, ApiError, errorMessage, saveBlob } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { colunasNaoLidas, conferirArquivoMigracao, consultaDoEnvio, descricaoDoArquivo, encerrada, errosDaApiNoMapeamento, fmtBytes, gravadoAteAgora, rotuloDaColuna } from './regras';
+import { colunasNaoLidas, conferirArquivoMigracao, consultaDoEnvio, dependenciaPendente, descricaoDoArquivo, encerrada, errosDaApiNoMapeamento, fmtBytes, gravadoAteAgora, rotuloDaColuna } from './regras';
 
-const GRUPOS: GrupoColuna[] = ['Identificação', 'Documentos', 'Contato', 'Endereço', 'Situação', 'Responsável legal'];
+/** As colunas da entidade por grupo, na ordem do modelo (o modelo e o mapeamento mostram por grupo). */
+function porGrupo(colunas: readonly ColunaModelo[]) {
+  return gruposDaEntidade(colunas).map((g) => ({ grupo: g, colunas: colunas.filter((c) => c.grupo === g) }));
+}
 
 /** Botões do rodapé de cada etapa: empilhados no celular, em linha a partir do tablet. */
 export function Acoes({ children }: { children: React.ReactNode }) {
@@ -44,7 +48,9 @@ export function EtapaEntidade({ entidades, valor, onEscolher, onContinuar }: { e
       }}
     >
       <fieldset>
-        <legend className="mb-3 text-sm text-slate-700">Cada arquivo traz uma parte do sistema anterior. A migração anda na ordem das entregas da Fase 1: nesta, as pessoas.</legend>
+        <legend className="mb-3 text-sm text-slate-700">
+          Cada arquivo traz uma parte do sistema anterior. A ordem é pessoas, agendas (e as cotas do dia, se houver) e agendamentos: cada parte acha os códigos do sistema anterior nas importadas antes.
+        </legend>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {entidades.map((e) => (
             <label
@@ -66,6 +72,7 @@ export function EtapaEntidade({ entidades, valor, onEscolher, onContinuar }: { e
                   )}
                 </span>
                 <span className="block text-sm text-slate-600">{e.descricao}</span>
+                {e.disponivel && e.depende && <span className="block text-xs text-slate-600">Depois de: {ENTIDADES_MIGRACAO[e.depende].rotulo}</span>}
               </span>
             </label>
           ))}
@@ -91,7 +98,7 @@ export function EtapaModelo({ info, onVoltar, onContinuar }: { info: EntidadeMig
   const toast = useToast();
   const [baixando, setBaixando] = useState<'csv' | 'xlsx' | null>(null);
   if (!info) return <Spinner />;
-  const porGrupo = GRUPOS.map((g) => ({ grupo: g, colunas: info.colunas.filter((c) => c.grupo === g) })).filter((g) => g.colunas.length);
+  const grupos = porGrupo(info.colunas);
   const download = async (formato: 'csv' | 'xlsx') => {
     setBaixando(formato);
     try {
@@ -117,9 +124,9 @@ export function EtapaModelo({ info, onVoltar, onContinuar }: { info: EntidadeMig
         </Button>
       </div>
       <div className="space-y-4">
-        {porGrupo.map((g) => (
-          <section key={g.grupo} aria-labelledby={`grupo-${g.grupo}`}>
-            <h3 id={`grupo-${g.grupo}`} className="mb-2 text-sm font-semibold text-slate-900">
+        {grupos.map((g, i) => (
+          <section key={g.grupo} aria-labelledby={`mig-grupo-${i}`}>
+            <h3 id={`mig-grupo-${i}`} className="mb-2 text-sm font-semibold text-slate-900">
               {g.grupo}
             </h3>
             <dl className="divide-y divide-slate-100 rounded-lg border border-slate-200">
@@ -149,9 +156,16 @@ export function EtapaModelo({ info, onVoltar, onContinuar }: { info: EntidadeMig
           </section>
         ))}
       </div>
-      <Alert tone="info" title="Campos do Assessor Público">
-        Este é o modelo genérico. Os campos exatos do sistema anterior serão conferidos com os prints da tela Pessoa: um campo que faltar entra no modelo, sem mudar o que já foi importado.
-      </Alert>
+      {info.entidade === 'PESSOAS' ? (
+        <Alert tone="info" title="Campos do Assessor Público">
+          Este é o modelo genérico. Os campos exatos do sistema anterior serão conferidos com os prints da tela Pessoa: um campo que faltar entra no modelo, sem mudar o que já foi importado.
+        </Alert>
+      ) : (
+        <Alert tone="info" title="Campos do Assessor Público">
+          Este é o modelo genérico, montado com os relatórios da agenda do sistema anterior. Os valores das tabelas de lá (o tipo de vaga, a situação, o dia da semana) são ligados aos do OmniSaúde no de-para da prévia, e o
+          de-para fica guardado para os próximos arquivos. Um campo que faltar entra no modelo, sem mudar o que já foi importado.
+        </Alert>
+      )}
       <Acoes>
         <Button variant="ghost" onClick={onVoltar}>
           <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar
@@ -166,7 +180,20 @@ export function EtapaModelo({ info, onVoltar, onContinuar }: { info: EntidadeMig
 
 // ─── 3. Arquivo ───────────────────────────────────────────────────────────────
 
-export function EtapaArquivo({ entidade, descartada, onVoltar, onRecebido }: { entidade: EntidadeMigracao; descartada: DetalheMigracao | null; onVoltar: () => void; onRecebido: (d: DetalheMigracao) => void }) {
+export function EtapaArquivo({
+  entidade,
+  info,
+  descartada,
+  onVoltar,
+  onRecebido,
+}: {
+  entidade: EntidadeMigracao;
+  /** A entidade como a API lista (para avisar antes do envio que a importação de que ela depende falta). */
+  info?: EntidadeMigracaoInfo | null;
+  descartada: DetalheMigracao | null;
+  onVoltar: () => void;
+  onRecebido: (d: DetalheMigracao) => void;
+}) {
   const entrada = useRef<HTMLInputElement>(null);
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [sistema, setSistema] = useState<string>(descartada?.sistema ?? 'ASSESSOR_PUBLICO');
@@ -175,6 +202,7 @@ export function EtapaArquivo({ entidade, descartada, onVoltar, onRecebido }: { e
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const problema = conferirArquivoMigracao(arquivo);
+  const falta = dependenciaPendente(info ?? null, sistema);
   const { dataHora } = useDataHora();
 
   async function enviar() {
@@ -210,7 +238,7 @@ export function EtapaArquivo({ entidade, descartada, onVoltar, onRecebido }: { e
       {descartada &&
         (encerrada(descartada) ? (
           <Alert tone="warn" title="A aplicação desta importação foi encerrada no meio">
-            {descartada.arquivo}, enviada em {dataHora(descartada.criadoEm)}: o que já tinha sido gravado ficou ({gravadoAteAgora(descartada.resultado)}). O resto do arquivo não entrou: corrija e envie de novo para
+            {descartada.arquivo}, enviada em {dataHora(descartada.criadoEm)}: o que já tinha sido gravado ficou ({gravadoAteAgora(descartada.resultado, descartada.entidade)}). O resto do arquivo não entrou: corrija e envie de novo para
             terminar (o que já entrou aparece como igual, sem duplicar).
           </Alert>
         ) : (
@@ -218,6 +246,11 @@ export function EtapaArquivo({ entidade, descartada, onVoltar, onRecebido }: { e
             {descartada.arquivo}, enviada em {dataHora(descartada.criadoEm)}. O arquivo não fica guardado: envie de novo para continuar.
           </Alert>
         ))}
+      {falta && (
+        <Alert tone="warn" title="Falta uma importação antes desta">
+          {falta}
+        </Alert>
+      )}
       <RequiredLegend />
       <div className="grid gap-4 md:grid-cols-2">
         <Field
@@ -317,7 +350,7 @@ export function EtapaMapeamento({
   const visivel = (campo: string) => (tentou || tocados.has(campo) || !!errosApi[campo] || /mesma coluna/.test(erros[campo] ?? '') ? (erros[campo] ?? null) : null);
   const naoLidas = colunasNaoLidas(estrutura, mapeamento);
   const id = (campo: string) => `mig-map-${campo}`;
-  const porGrupo = GRUPOS.map((g) => ({ grupo: g, colunas: colunas.filter((c) => c.grupo === g) })).filter((g) => g.colunas.length);
+  const grupos = porGrupo(colunas);
   const comErro = colunas.filter((c) => erros[c.campo]);
 
   async function gerar() {
@@ -382,7 +415,11 @@ export function EtapaMapeamento({
           {imp.erro.mensagem}
         </Alert>
       )}
-      <p className="text-sm text-slate-700">Escolha a coluna do arquivo de cada campo. O campo sem coluna fica como está no cadastro (ou vazio, no cadastro novo).</p>
+      <p className="text-sm text-slate-700">
+        {imp.entidade === 'PESSOAS'
+          ? 'Escolha a coluna do arquivo de cada campo. O campo sem coluna fica como está no cadastro (ou vazio, no cadastro novo).'
+          : 'Escolha a coluna do arquivo de cada campo. O campo sem coluna fica vazio, ou com o padrão explicado no modelo.'}
+      </p>
       <RequiredLegend />
       {tentou && comErro.length > 0 && (
         <Alert tone="error" title={`Corrija ${comErro.length} campo(s) antes de gerar a prévia`}>
@@ -398,7 +435,7 @@ export function EtapaMapeamento({
           </ul>
         </Alert>
       )}
-      {porGrupo.map((g) => (
+      {grupos.map((g) => (
         <fieldset key={g.grupo} className="space-y-3">
           <legend className="text-sm font-semibold text-slate-900">{g.grupo}</legend>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

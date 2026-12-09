@@ -22,11 +22,12 @@ import type { AgendaCarregada, VagasService } from '../agenda/vagas.service';
 import {
   acertarSequencia,
   categoriaDaUnidade,
+  chaveDeCriacao,
   codigoDaLinha,
   codigoNumerico,
   codigosEmUso,
   comDetalhe,
-  criarUnidadeExterna,
+  criarUnidadesExternas,
   DeParaDoArquivo,
   deParaDoTipo,
   ENTIDADE_PROFISSIONAL,
@@ -233,12 +234,12 @@ const CAMPO_DA_GRADE: Record<string, string> = {
 
 class ClassificadorDeAgendas {
   private readonly grupos = new Map<string, Grupo>();
-  private readonly dePara: DeParaDoArquivo;
+  private readonly valores: DeParaDoArquivo;
   private readonly dados: DadosDasAgendas;
 
   constructor(private readonly ctx: ContextoDaEntidade) {
     this.dados = ctx.dados as DadosDasAgendas;
-    this.dePara = new DeParaDoArquivo([DE_PARA_DIA, deParaDoTipo('cotas', 'Tipos de vaga das cotas', this.dados.tipos)], ctx.dePara);
+    this.valores = new DeParaDoArquivo([DE_PARA_DIA, deParaDoTipo('cotas', 'Tipos de vaga das cotas', this.dados.tipos)], ctx.dePara);
   }
 
   private categorias(valores: Record<string, string>): CategoriasDaLinha {
@@ -308,7 +309,7 @@ class ClassificadorDeAgendas {
     let dia: number | null = null;
     if (!t('dia_semana')) erro('CAMPO_OBRIGATORIO', 'dia_semana');
     else {
-      const c = this.dePara.resolver('dia_semana', t('dia_semana'));
+      const c = this.valores.resolver('dia_semana', t('dia_semana'));
       if (c === null) erro('VALOR_SEM_DE_PARA', 'dia_semana', t('dia_semana'));
       else dia = Number(c);
     }
@@ -343,7 +344,7 @@ class ClassificadorDeAgendas {
       if (!lidas || !lidas.length) erro('VALOR_INVALIDO', 'cotas', t('cotas'));
       else
         for (const c of lidas) {
-          const tipo = this.dePara.resolver('cotas', c.tipo);
+          const tipo = this.valores.resolver('cotas', c.tipo);
           if (tipo === null) erro('VALOR_SEM_DE_PARA', 'cotas', c.tipo);
           else cotas.push({ tipo, cota: c.cota });
         }
@@ -472,7 +473,7 @@ class ClassificadorDeAgendas {
   }
 
   dePara() {
-    return this.dePara.resumo();
+    return this.valores.resumo();
   }
 }
 
@@ -515,8 +516,6 @@ type DecisaoAgenda =
   | { tipo: 'IGUAL'; a: AgendaLida; agendaId: string; vinculoId: string }
   | { tipo: 'NOVA' | 'ALTERADA' | 'VINCULADA'; a: AgendaLida; agendaId: string | null; codigoAgenda: number | null; plano: PlanoDaAgenda; profissional: string; avisos: { linha: number; aviso: AvisoDaLinha }[]; unidadesCriadas: RefDeUnidade[] };
 
-/** A chave da unidade externa a criar (a mesma referência em duas linhas cria uma unidade só). */
-const chaveDeCriacao = (ref: RefDeUnidade) => (ref.codigo ?? ref.cnes)!;
 
 /**
  * A comparação da grade do arquivo com a do banco, dia a dia nos pontos em que alguma versão começa ou termina: a
@@ -776,7 +775,7 @@ function contarAgendas(acc: Acumulador, decisoes: DecisaoAgenda[], _referencia: 
     acc.extra('linhasDeTurno', d.a.linhas);
     if (d.tipo === 'IGUAL') {
       acc.contar('iguais');
-      contarAvisos(acc, d.a.codigo, d.a.avisos, AVISOS_DO_BANCO);
+      contarAvisos(acc, d.a.codigo, d.a.avisos, AVISOS_DO_BANCO, avisosDoBanco);
       continue;
     }
     const p = d.plano;
@@ -856,17 +855,9 @@ async function gravarAgendas(
   // As unidades externas das reservas (uma por referência) e a unidade realizadora achada pelo CNES ganha o código.
   const criar = new Map<string, RefDeUnidade>();
   for (const d of gravar) for (const ref of d.plano.novasUnidades) criar.set(chaveDeCriacao(ref), ref);
-  const criadas = new Map<string, string>();
-  if (criar.size) {
-    const existentes = await UnidadesDoLegado.carregar(tx, sistema, [...criar.values()]);
-    const ibge = await ctx.ibgeDaInstituicao();
-    for (const [k, ref] of criar) {
-      const ja = existentes.achar(ref);
-      const u = ja ?? (await criarUnidadeExterna(tx, { sistema, importacao, ref, ibge, agora }));
-      criadas.set(`novo:${k}`, u.id);
-      if (!ja) auditoria.push({ action: 'migracao.unidade.criar', entityType: 'Unit', entityId: u.id, payload: { importacao, codigo: ref.codigo, cnes: u.cnes, externa: true } });
-    }
-  }
+  const externas = await criarUnidadesExternas(tx, { sistema, importacao, refs: criar, ibge: ctx.ibgeDaInstituicao, agora });
+  const criadas = externas.ids;
+  auditoria.push(...externas.auditoria);
   const comUnidades = (turnos: readonly TurnoDaGrade[]) => turnos.map((t) => ({ ...t, reservas: t.reservas.map((r) => ({ unidadeId: criadas.get(r.unidadeId) ?? r.unidadeId, vagas: r.vagas })) }));
   const realizadoras = await UnidadesDoLegado.carregar(
     tx,

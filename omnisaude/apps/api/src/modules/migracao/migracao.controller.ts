@@ -20,6 +20,8 @@ const sistemaSchema = z.object({ sistema });
 const previaSchema = z.object({
   mapeamento: z.record(z.string().max(60), z.number().int().min(0).max(1000).nullable()),
   salvarMapeamento: z.boolean().optional(),
+  /** O de-para dos valores (campo → valor do arquivo → código do OmniSaúde; null: sem correspondência). */
+  dePara: z.record(z.string().max(60), z.record(z.string().max(200), z.string().max(60).nullable())).optional(),
 });
 const detalheSchema = z.object({ acompanhar: z.enum(['0', '1']).optional() });
 
@@ -34,8 +36,8 @@ export class MigracaoController {
 
   @Get('entidades')
   @RequirePermission('migracao.importar')
-  entidades() {
-    return this.migracao.entidades();
+  entidades(@Ctx() ctx: RequestContext) {
+    return this.migracao.entidades(ctx);
   }
 
   /** Modelo para baixar: `?formato=csv` ou `xlsx` (padrão), com os cabeçalhos, a explicação e a linha de exemplo. */

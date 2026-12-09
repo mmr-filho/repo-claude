@@ -1140,6 +1140,7 @@ export const MOTIVOS_AVISO = {
   TIPO_NAO_ACEITO: 'O turno não aceita este tipo de vaga: entrou assim mesmo',
   COTA_ESGOTADA: 'Cota do tipo de vaga ou da unidade solicitante esgotada: entrou assim mesmo',
   PACIENTE_JA_MARCADO_NO_DIA: 'A pessoa já tem outro horário nesta agenda neste dia: entrou assim mesmo',
+  LIMITE_DE_ENCAIXES: 'A agenda já tem os encaixes permitidos neste dia: o encaixe entrou assim mesmo',
   MUDOU_SEM_EFEITO: 'O agendamento já importado mudou no sistema anterior além da situação: só a situação é atualizada',
   PRONTUARIO_DE_OUTRA_PESSOA: 'O número do prontuário já é de outra pessoa nesta unidade: entrou sem o prontuário',
   DIGITACAO_DESCONHECIDA: 'Sem a data de digitação (ou inválida): ficou a data da importação',
