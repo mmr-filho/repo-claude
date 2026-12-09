@@ -127,7 +127,7 @@ export class LotesService {
       tipo: 'REMANEJADO',
       canal: o.canal,
       motivo: o.motivo,
-      dados: { lote: o.lote, de: a.id, para: novo.id, novoInicio: novo.inicio.toISOString() },
+      dados: { lote: o.lote, de: a.startsAt.toISOString(), para: novo.id, novoInicio: novo.inicio.toISOString(), novaAgendaId: novo.agendaId },
     });
     await auditar(tx, ctx, {
       action: 'agenda.lote_remanejar',

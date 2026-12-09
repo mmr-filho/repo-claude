@@ -1143,6 +1143,10 @@ export const MOTIVOS_AVISO = {
   PACIENTE_JA_MARCADO_NO_DIA: 'A pessoa já tem outro horário nesta agenda neste dia: entrou assim mesmo',
   LIMITE_DE_ENCAIXES: 'A agenda já tem os encaixes permitidos neste dia: o encaixe entrou assim mesmo',
   MUDOU_SEM_EFEITO: 'O agendamento já importado mudou no sistema anterior além da situação: só a situação é atualizada',
+  MUDOU_NO_OMNISAUDE:
+    'O agendamento mudou no OmniSaúde depois da última importação (confirmação, cancelamento, falta, chegada, remarcação ou atendimento): a situação do sistema anterior não foi aplicada (confira na agenda)',
+  VOLTA_SEM_VAGA:
+    'A situação do sistema anterior faria o agendamento voltar a ocupar um horário de hoje em diante sem vaga (ocupado, fora da grade, fechado ou acima da cota): a situação não foi aplicada (confira na agenda)',
   PRONTUARIO_DE_OUTRA_PESSOA: 'O número do prontuário já é de outra pessoa nesta unidade: entrou sem o prontuário',
   DIGITACAO_DESCONHECIDA: 'Sem a data de digitação (ou inválida): ficou a data da importação',
   PRONTUARIO_INVALIDO: 'Prontuário com mais de 30 caracteres: entrou sem o prontuário',

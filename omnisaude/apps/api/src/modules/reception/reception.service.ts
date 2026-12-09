@@ -6,6 +6,7 @@ import { TenantsService } from '../../core/database';
 import { DomainError, notFound } from '../../core/errors';
 import { RealtimeService } from '../../core/realtime.service';
 import { TokenService } from '../../core/tokens';
+import { AgendamentosService, type TipoDoAcolhimento } from '../agenda/agendamentos.service';
 
 const PREFIX = { NORMAL: 'N', PRIORIDADE: 'P' } as const;
 
@@ -21,6 +22,7 @@ export class ReceptionService {
     private readonly realtime: RealtimeService,
     private readonly tokens: TokenService,
     private readonly tenants: TenantsService,
+    private readonly agendamentos: AgendamentosService,
   ) {}
 
   /** Emite a próxima senha do dia; a numeração recomeça a cada dia e é separada por tipo. */
@@ -99,14 +101,26 @@ export class ReceptionService {
   }
 
   /**
-   * Acolhimento da demanda espontânea (sem agendamento): vincula a senha ao paciente e abre o atendimento,
-   * que entra na fila da classificação de risco.
+   * Acolhimento: vincula a senha ao paciente e abre o atendimento, que entra na fila da classificação de risco. Com
+   * agendamento hoje na unidade, o acolhimento é a chegada dele (AgendamentosService.agendamentoDoAcolhimento: o único
+   * que combina com o tipo liga sozinho; senão 409 AGENDADOS_HOJE, e a recepção escolhe o agendamento ou acolhe sem ele).
    */
-  async checkIn(ctx: RequestContext, input: { patientId: string; kind: 'URGENCIA' | 'AMBULATORIAL' | 'ODONTOLOGICO'; ticketId?: string }) {
+  async checkIn(ctx: RequestContext, input: { patientId: string; kind: TipoDoAcolhimento; ticketId?: string; agendamentoId?: string; semAgendamento?: boolean }) {
     const patient = await ctx.db.patient.findUnique({ where: { id: input.patientId } });
     if (!patient) throw notFound('Paciente');
     const open = await ctx.db.encounter.findFirst({ where: { patientId: input.patientId, unitId: ctx.session.unitId, status: { in: ['ABERTO', 'TRIADO', 'EM_ATENDIMENTO'] } } });
     if (open) throw new DomainError('ATENDIMENTO_ABERTO', 'Paciente já tem atendimento aberto nesta unidade', HttpStatus.CONFLICT, { encounterId: open.id });
+    const agendamentoId = await this.agendamentos.agendamentoDoAcolhimento(ctx, {
+      pacienteId: input.patientId,
+      tipo: input.kind,
+      agendamentoId: input.agendamentoId,
+      semAgendamento: input.semAgendamento,
+    });
+    if (agendamentoId) {
+      const r = await this.agendamentos.chegada(ctx, agendamentoId, { tipo: input.kind, senhaId: input.ticketId ?? null });
+      this.realtime.emitToUnit(ctx.tenant.id, ctx.session.unitId, 'fila.atualizada', { encounterId: r.atendimentoId });
+      return ctx.db.encounter.findUniqueOrThrow({ where: { id: r.atendimentoId } });
+    }
     const enc = await ctx.db.$transaction(async (tx) => {
       const e = await tx.encounter.create({
         data: { unitId: ctx.session.unitId, patientId: input.patientId, kind: input.kind, ticketId: input.ticketId ?? null, createdBy: ctx.session.userId },

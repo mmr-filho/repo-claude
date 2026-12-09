@@ -570,7 +570,34 @@ describe('a recepção e a baixa de faltas', () => {
     expect(r.buscarAgendados([joao, outra], '700000000000005')).toEqual([joao]);
     expect(r.buscarAgendados([joao, outra], String(outra.codigo))).toEqual([outra]);
     expect(r.buscarAgendados([joao, outra], '  ')).toEqual([joao, outra]);
-    expect(r.resumoDaRecepcao([joao, outra, faltou])).toEqual({ total: 3, aguardando: 1, chegaram: 1, faltaram: 1 });
+    expect(r.buscarAgendados([joao, outra, faltou], 'inventad')).toHaveLength(3);
+    expect(r.resumoDaRecepcao({ AGENDADO: 1, CONFIRMADO: 0, ATENDIDO: 1, FALTOU: 1, CANCELADO: 2, REMARCADO: 1 })).toEqual({ total: 3, aguardando: 1, chegaram: 1, faltaram: 1 });
+  });
+
+  it('mais agendados hoje que a página: os números da API (o dia todo), o aviso no alto e a busca na API', () => {
+    const porSituacao = { AGENDADO: 200, CONFIRMADO: 6, ATENDIDO: 5, FALTOU: 0, CANCELADO: 3, REMARCADO: 1 };
+    expect(r.resumoDaRecepcao(porSituacao)).toEqual({ total: 211, aguardando: 206, chegaram: 5, faltaram: 0 });
+    expect(r.consultaDaRecepcao(HOJE, '  Joao  Inventado ')).toBe('/agenda/agendamentos?data=2026-12-09&situacao=AGENDADO,CONFIRMADO,ATENDIDO,FALTOU&porPagina=200&texto=Joao%20Inventado');
+    expect(r.consultaDaRecepcao(HOJE, ' ')).toBe(r.consultaDaRecepcao(HOJE));
+    const lista: ListaAgendamentos = { itens: [item({ acoes: { ...item().acoes, chegada: true } }), item({ situacao: 'ATENDIDO', atendimentoId: 'enc9' })], total: 211, pagina: 1, porPagina: 200, porSituacao };
+    simulado.respostas.set('/agenda/agendamentos', lista);
+    const h = html(createElement(AgendadosHoje, {}));
+    expect(h).toContain('211 no dia · 206 aguardando · 5 chegaram · 0 faltaram');
+    const aviso = h.indexOf('Hoje há 211 agendados: a lista mostra os 2 primeiros pelo horário, e a busca procura em todos.');
+    expect(aviso).toBeGreaterThan(-1);
+    expect(aviso).toBeLessThan(h.indexOf('aria-label="Agendados de hoje"'));
+  });
+
+  it('o acolhimento de quem tem agendamento hoje: as opções da escolha e o aviso do que aconteceu', () => {
+    const escolha = { agendamentos: [{ id: 'a1', horario: '08:30', agenda: 'Clínica médica - Ana Exemplo' }, { id: 7 }, { id: 'a2', horario: 'Ficha 3', agenda: 'Enfermagem' }] };
+    expect(r.agendadosDoAcolhimento(escolha)).toEqual([
+      { id: 'a1', horario: '08:30', agenda: 'Clínica médica - Ana Exemplo' },
+      { id: 'a2', horario: 'Ficha 3', agenda: 'Enfermagem' },
+    ]);
+    expect([r.agendadosDoAcolhimento(null), r.agendadosDoAcolhimento({ agendamentos: 'x' })]).toEqual([[], []]);
+    expect(r.textoDoAcolhimento('Ana Inventada', { appointmentId: 'a1', kind: 'AMBULATORIAL' })).toBe('Ana Inventada acolhido(a): chegada registrada no agendamento de hoje.');
+    expect(r.textoDoAcolhimento('Ana Inventada', { appointmentId: null, kind: 'URGENCIA' })).toBe('Ana Inventada acolhido(a): aguardando classificação de risco.');
+    expect(r.textoDoAcolhimento('Ana Inventada', { appointmentId: null, kind: 'AMBULATORIAL' })).toBe('Ana Inventada acolhido(a).');
   });
 
   it('a baixa conta os que a API deixa lançar, pergunta com o número e diz o resultado', () => {

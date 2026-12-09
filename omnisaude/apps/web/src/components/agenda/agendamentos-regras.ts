@@ -771,9 +771,13 @@ export function anuncioDosAgendamentos(total: number, pagina: number, paginas: n
 /** As situações da aba "Agendados hoje" (sem os cancelados e os remarcados). */
 export const SITUACOES_DA_RECEPCAO: readonly SituacaoAgendamento[] = ['AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU'];
 
-/** GET /agenda/agendamentos de hoje para a recepção (até 200: o dia de uma unidade). */
-export function consultaDaRecepcao(hoje: string): string {
-  return `/agenda/agendamentos?data=${hoje}&situacao=${SITUACOES_DA_RECEPCAO.join(',')}&porPagina=200`;
+/**
+ * GET /agenda/agendamentos de hoje para a recepção (os 200 primeiros pelo horário). Com o texto, a busca da API (nome,
+ * CPF, CNS, código do sistema anterior ou número do agendamento), que procura em todos os do dia.
+ */
+export function consultaDaRecepcao(hoje: string, texto?: string): string {
+  const busca = texto?.trim().replace(/\s+/g, ' ');
+  return `/agenda/agendamentos?data=${hoje}&situacao=${SITUACOES_DA_RECEPCAO.join(',')}&porPagina=200${busca ? `&texto=${encodeURIComponent(busca)}` : ''}`;
 }
 
 /** Os agendados que passam na busca da recepção (nome sem acento, CNS, código do agendamento ou da agenda). */
@@ -786,14 +790,34 @@ export function buscarAgendados<A extends Pick<ItemAgendamento, 'paciente' | 'co
   });
 }
 
-/** Os números da recepção: os que ainda vão chegar, os que chegaram e os que faltaram. */
-export function resumoDaRecepcao(itens: readonly Pick<ItemAgendamento, 'situacao'>[]): { total: number; aguardando: number; chegaram: number; faltaram: number } {
-  return {
-    total: itens.length,
-    aguardando: itens.filter((a) => SITUACOES_ATIVAS.includes(a.situacao)).length,
-    chegaram: itens.filter((a) => a.situacao === 'ATENDIDO').length,
-    faltaram: itens.filter((a) => a.situacao === 'FALTOU').length,
-  };
+/**
+ * Os números da recepção pela contagem da API (`porSituacao`, o dia todo, não só a página): os que ainda vão chegar, os
+ * que chegaram e os que faltaram.
+ */
+export function resumoDaRecepcao(porSituacao: Readonly<Record<SituacaoAgendamento, number>>): { total: number; aguardando: number; chegaram: number; faltaram: number } {
+  const n = (s: SituacaoAgendamento) => porSituacao[s] ?? 0;
+  const aguardando = SITUACOES_ATIVAS.reduce((soma, s) => soma + n(s), 0);
+  return { total: SITUACOES_DA_RECEPCAO.reduce((soma, s) => soma + n(s), 0), aguardando, chegaram: n('ATENDIDO'), faltaram: n('FALTOU') };
+}
+
+/** Um agendamento de hoje da pessoa, na escolha do acolhimento (409 AGENDADOS_HOJE do POST /reception/check-in). */
+export interface AgendadoDoAcolhimento {
+  id: string;
+  horario: string;
+  agenda: string;
+}
+
+/** Os agendamentos de hoje que a API devolveu na recusa AGENDADOS_HOJE (os mal formados ficam de fora). */
+export function agendadosDoAcolhimento(details: unknown): AgendadoDoAcolhimento[] {
+  const lista = (details as { agendamentos?: unknown } | null)?.agendamentos;
+  if (!Array.isArray(lista)) return [];
+  return lista.filter((a): a is AgendadoDoAcolhimento => !!a && typeof a.id === 'string' && typeof a.horario === 'string' && typeof a.agenda === 'string').map((a) => ({ id: a.id, horario: a.horario, agenda: a.agenda }));
+}
+
+/** O aviso depois do acolhimento: a chegada registrada no agendamento de hoje, ou a fila da classificação de risco. */
+export function textoDoAcolhimento(nome: string, atendimento: { appointmentId: string | null; kind: string }): string {
+  if (atendimento.appointmentId) return `${nome} acolhido(a): chegada registrada no agendamento de hoje.`;
+  return `${nome} acolhido(a)${atendimento.kind === 'URGENCIA' ? ': aguardando classificação de risco' : ''}.`;
 }
 
 // ─── Baixa de faltas ──────────────────────────────────────────────────────────

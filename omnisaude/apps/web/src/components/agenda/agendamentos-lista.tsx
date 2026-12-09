@@ -317,9 +317,13 @@ export function AgendamentosLista({ agendas, data, agendaId, versao }: { agendas
 
 // ─── Recepção: agendados hoje ─────────────────────────────────────────────────
 
+/** Os agendados pela hora e, na mesma hora, pelo código da agenda. */
+const pelaHora = (xs: readonly ItemAgendamento[]) => [...xs].sort((a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime() || a.agenda.codigo - b.agenda.codigo);
+
 /**
  * A aba "Agendados hoje" da recepção (GET /agenda/agendamentos de hoje, sem os cancelados e remarcados): a busca, os
- * números (aguardando, chegaram, faltaram) e cada agendado com "Registrar chegada" e o menu das ações.
+ * números do dia todo (aguardando, chegaram, faltaram, pela contagem da API) e cada agendado com "Registrar chegada" e o
+ * menu das ações. Com mais de 200 no dia, a lista mostra os primeiros pelo horário e a busca vai à API.
  */
 export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
   const fuso = useFuso();
@@ -328,15 +332,21 @@ export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
   const hoje = localDateString(new Date(), fuso);
   const r = useApi<ListaAgendamentos>(consultaDaRecepcao(hoje));
   const agendas = useApi<ResumoAgenda[]>('/agenda/agendas');
+  const [texto, setTexto] = useState('');
+  // Com mais agendados que a página (200), a busca vai à API, que procura em todos os do dia.
+  const todosNaTela = !r.data || r.data.total <= r.data.itens.length;
+  const textoDaApi = useDepoisDe(texto.trim(), 400);
+  const busca = useApi<ListaAgendamentos>(!todosNaTela && textoDaApi ? consultaDaRecepcao(hoje, textoDaApi) : null);
   const mudou = () => {
     void r.reload();
+    if (!todosNaTela && textoDaApi) void busca.reload();
     onMudou?.();
   };
   useRealtime('agenda.alterada', mudou);
-  const [texto, setTexto] = useState('');
-  const itens = useMemo(() => [...(r.data?.itens ?? [])].sort((a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime() || a.agenda.codigo - b.agenda.codigo), [r.data]);
-  const achados = buscarAgendados(itens, texto);
-  const resumo = resumoDaRecepcao(itens);
+  const naApi = !todosNaTela && !!texto.trim();
+  const itens = useMemo(() => pelaHora(r.data?.itens ?? []), [r.data]);
+  const achados = naApi ? (textoDaApi === texto.trim() && busca.data && !busca.loading ? pelaHora(busca.data.itens) : null) : buscarAgendados(itens, texto);
+  const resumo = r.data ? resumoDaRecepcao(r.data.porSituacao) : null;
   return (
     <AcoesDosAgendamentos onMudou={mudou} agendas={agendas.data ?? []} focoDeVolta={() => titulo.current}>
       <div className="flex flex-col gap-3">
@@ -346,7 +356,7 @@ export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
               Agendados de hoje
             </h2>
             <p className="text-sm text-slate-700" aria-live="polite">
-              {r.data ? `${resumo.total} no dia · ${resumo.aguardando} aguardando · ${resumo.chegaram} chegaram · ${resumo.faltaram} faltaram` : ''}
+              {resumo ? `${resumo.total} no dia · ${resumo.aguardando} aguardando · ${resumo.chegaram} chegaram · ${resumo.faltaram} faltaram` : ''}
             </p>
           </div>
           <div className="relative w-full sm:w-72">
@@ -357,10 +367,15 @@ export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
             <Input id={`${base}-busca`} type="search" className="pl-9" placeholder="Nome, CNS ou número" value={texto} onChange={(e) => setTexto(e.target.value)} />
           </div>
         </div>
-        {r.error ? (
+        {r.data && !todosNaTela && (
+          <Alert tone="info">
+            Hoje há {r.data.total} agendados: a lista mostra os {r.data.itens.length} primeiros pelo horário, e a busca procura em todos.
+          </Alert>
+        )}
+        {r.error || (naApi && busca.error) ? (
           <Alert tone="error">
-            {r.error}{' '}
-            <Button variant="link" size="sm" onClick={() => void r.reload()}>
+            {r.error ?? busca.error}{' '}
+            <Button variant="link" size="sm" onClick={() => void (r.error ? r.reload() : busca.reload())}>
               Tentar de novo
             </Button>
           </Alert>
@@ -368,6 +383,8 @@ export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
           <Spinner label="Carregando os agendados de hoje…" />
         ) : !itens.length ? (
           <p className="text-sm text-slate-700">Nenhum agendado para hoje nesta unidade.</p>
+        ) : !achados ? (
+          <Spinner label="Buscando nos agendados de hoje…" />
         ) : !achados.length ? (
           <p className="text-sm text-slate-700">Nenhum agendado de hoje com esta busca.</p>
         ) : (
@@ -378,11 +395,6 @@ export function AgendadosHoje({ onMudou }: { onMudou?: () => void }) {
               </li>
             ))}
           </ul>
-        )}
-        {r.data && r.data.total > r.data.itens.length && (
-          <Alert tone="info">
-            Mostrando {r.data.itens.length} de {r.data.total}: busque pelo nome para achar os outros na tela de Agendamentos.
-          </Alert>
         )}
       </div>
     </AcoesDosAgendamentos>

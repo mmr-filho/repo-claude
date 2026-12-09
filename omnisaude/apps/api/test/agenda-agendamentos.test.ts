@@ -32,6 +32,7 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PERMISSION_KEY } from '../src/core/context';
 import { TenantsService } from '../src/core/database';
+import { AgendaJobs } from '../src/modules/agenda/agenda.jobs';
 import { AgendamentosController } from '../src/modules/agenda/agendamentos.controller';
 import { AgendamentosService, slotId } from '../src/modules/agenda/agendamentos.service';
 import { AgendasService } from '../src/modules/agenda/agendas.service';
@@ -585,6 +586,89 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     expect([await situacaoDe(gs[6]!.id), await filhos(gs[6]!.id)]).toEqual(['REMARCADO', 1]);
   }, 120_000);
 
+  it('concorrência com a grade: a marcação, o encaixe e a tarefa agenda que esperaram a linha do dia releem a grade que a versão nova e o encerramento gravaram', async () => {
+    // Seção 4, passo 4: as versões e o encerramento se leem depois da trava do dia. Cada caso compara com o mesmo pedido
+    // feito depois, sem a disputa (o controle).
+    const umPorHorario = (vagasPorHorario: number) => todoDia((x) => turnoHM(x, '08:00', '10:00', 30, { vagasPorHorario }));
+    const linhaDoDia = async (agendaId: string, data: string) =>
+      (
+        await db.$queryRaw<{ versao: string | null; capacidade: number; oferecidas: number }[]>`
+          SELECT version_id::text AS versao, capacity AS capacidade, offered AS oferecidas FROM schedule_days WHERE schedule_id = ${agendaId}::uuid AND date = ${data}::date`
+      )[0]!;
+    const ativos = (agendaId: string, where: object) => db.appointment.count({ where: { scheduleId: agendaId, status: { in: ['AGENDADO', 'CONFIRMADO'] }, ...where } });
+    const novaVersao = (agendaId: string, de: string) => () =>
+      t
+        .http()
+        .post(`/api/agenda/agendas/${agendaId}/versoes`)
+        .set(auth(tk.gestora))
+        .send({ vigenciaDe: de, vigenciaAte: null, motivo: 'Uma vaga por horário', turnos: umPorHorario(1) });
+    const encerrar = (agendaId: string, de: string) => () => t.http().post(`/api/agenda/agendas/${agendaId}/encerrar`).set(auth(tk.gestora)).send({ motivo: 'Profissional sai da unidade', aPartirDe: de });
+    const encaixar = (agendaId: string, pacienteId: string, data: string, hora: string) => () =>
+      t.http().post('/api/agenda/encaixes').set(auth(tk.recepcao)).send({ agendaId, pacienteId, data, hora, tipo: 'PRIMEIRA_CONSULTA', motivo: 'Encaixe pedido pela médica' });
+    const ps = await pessoas(10, 'Grade Relida');
+
+    // A versão nova (2 → 1 por horário) grava enquanto a marcação espera: a marcação vê a versão nova (o horário já tem
+    // a primeira) e a linha do dia fica com a versão em vigor (4 vagas: 08:00 a 10:00, de 30 em 30, 1 por horário).
+    const d1 = diaLivre(somarDias(hoje, 3));
+    const ag1 = await criarAgenda({ turnos: umPorHorario(2), nome: 'Agenda da versão durante a marcação' });
+    await marcado(ag1.id, ps[0]!.id, instante(d1, '08:00'));
+    const [versao, marcacao] = await comTrava(travaDoDia(ag1.id, d1), [novaVersao(ag1.id, d1), () => marcar(ag1.id, ps[1]!.id, instante(d1, '08:00'))], { emOrdem: true });
+    expect(versao!.status, JSON.stringify(versao!.body)).toBe(201);
+    const controle1 = await marcar(ag1.id, ps[2]!.id, instante(d1, '08:00'));
+    expect([erro(marcacao!), erro(controle1)]).toEqual([
+      [409, 'VAGA_OCUPADA'],
+      [409, 'VAGA_OCUPADA'],
+    ]);
+    expect(await ativos(ag1.id, { startsAt: new Date(instante(d1, '08:00')) })).toBe(1);
+    const linha1 = await linhaDoDia(ag1.id, d1);
+    expect({ ...linha1, versao: linha1.versao === versao!.body.versao.id }).toEqual({ versao: true, capacidade: 4, oferecidas: 4 });
+
+    // O encerramento a partir de um dia futuro grava enquanto a marcação e o encaixe esperam: os dois veem o dia sem grade.
+    const d2 = diaLivre(somarDias(hoje, 4));
+    const ag2 = await criarAgenda({ turnos: umPorHorario(1), nome: 'Agenda do encerramento durante a marcação' });
+    await marcado(ag2.id, ps[3]!.id, instante(d2, '09:00'));
+    const [encerrou, marcacao2, encaixe2] = await comTrava(
+      travaDoDia(ag2.id, d2),
+      [encerrar(ag2.id, d2), () => marcar(ag2.id, ps[4]!.id, instante(d2, '08:00')), encaixar(ag2.id, ps[5]!.id, d2, '08:30')],
+      { emOrdem: true },
+    );
+    expect(encerrou!.status, JSON.stringify(encerrou!.body)).toBe(200);
+    const controle2 = await marcar(ag2.id, ps[6]!.id, instante(d2, '08:30'));
+    const controleEncaixe2 = await encaixar(ag2.id, ps[7]!.id, d2, '09:30')();
+    expect(erro(controle2)).toEqual([422, 'FORA_DA_GRADE']);
+    expect([erro(marcacao2!), erro(encaixe2!)]).toEqual([erro(controle2), erro(controleEncaixe2)]);
+    expect(controleEncaixe2.status).toBeGreaterThanOrEqual(400);
+    // Só a marcação de antes do encerramento (afetada) fica no dia, e a linha do dia fica sem grade.
+    expect(await ativos(ag2.id, { date: new Date(`${d2}T00:00:00Z`) })).toBe(1);
+    expect(await linhaDoDia(ag2.id, d2)).toEqual({ versao: null, capacidade: 0, oferecidas: 0 });
+
+    // A tarefa agenda que leu a grade antes da versão nova e esperou a linha do dia não volta os totais da grade velha.
+    const d3 = diaLivre(somarDias(hoje, 6));
+    const ag3 = await criarAgenda({ turnos: umPorHorario(2), nome: 'Agenda da versão durante a tarefa' });
+    await marcado(ag3.id, ps[8]!.id, instante(d3, '08:00'));
+    const c = new Client({ connectionString: urlDoTenant });
+    await c.connect();
+    let versao3: Promise<Resposta> | null = null;
+    let tarefa: Promise<unknown> | null = null;
+    try {
+      await c.query('BEGIN');
+      await c.query(travaDoDia(ag3.id, d3).sql, travaDoDia(ag3.id, d3).params);
+      versao3 = ir(novaVersao(ag3.id, d3)());
+      expect(await esperandoTrava(c, 1)).toBeGreaterThanOrEqual(1);
+      tarefa = t.app.get(AgendaJobs).tarefa({ tenant, db });
+      expect(await esperandoTrava(c, 2)).toBeGreaterThanOrEqual(2);
+      await c.query('COMMIT');
+    } finally {
+      await c.query('ROLLBACK').catch(() => undefined);
+      await c.end();
+    }
+    const rv = await versao3!;
+    expect(rv.status, JSON.stringify(rv.body)).toBe(201);
+    expect(await tarefa!).toMatchObject({ falhas: 0 });
+    const linha3 = await linhaDoDia(ag3.id, d3);
+    expect({ ...linha3, versao: linha3.versao === rv.body.versao.id }).toEqual({ versao: true, capacidade: 4, oferecidas: 4 });
+  }, 120_000);
+
   it('concorrência com a pessoa: a marcação e o registro do óbito, a marcação e a unificação, nas duas ordens', async () => {
     const ag = await criarAgenda({ turnos: todoDia((x) => turnoHM(x, '08:00', '10:00', 30)), nome: 'Agenda do óbito e da unificação' });
     const d = diaLivre(somarDias(hoje, 5));
@@ -850,6 +934,51 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     expect(erro(await acao(g1.id, 'falta'))).toEqual([409, 'SITUACAO_NAO_PERMITE']);
   }, 120_000);
 
+  it('falta do encaixe num turno de fichas: como a da ficha, só depois do fim do turno (na ação, na tela e na baixa)', async () => {
+    const ag = await criarAgenda({
+      turnos: todoDia(
+        (x) => turnoHM(x, '08:00', '10:00', 30),
+        (x) => turnoFichas(x, '13:00', '17:00', 20),
+      ),
+      encaixesPorDia: 3,
+      nome: 'Agenda dos encaixes nas fichas',
+    });
+    const d = diaLivre(somarDias(hoje, 3));
+    const [p1, p2, p3] = await pessoas(3, 'Encaixe Ficha');
+    const encaixe = async (pacienteId: string, hora: string | null) => {
+      const r = await t
+        .http()
+        .post('/api/agenda/encaixes')
+        .set(auth(tk.recepcao))
+        .send({ agendaId: ag.id, pacienteId, data: d, hora, tipo: 'PRIMEIRA_CONSULTA', motivo: 'Pessoa chegou com encaminhamento urgente' });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return r.body as DetalheAgendamento;
+    };
+    const ficha = await marcado(ag.id, p1!.id, instante(d, '13:00'));
+    const naFicha = await encaixe(p2!.id, '13:00');
+    const naHoraMarcada = await encaixe(p3!.id, '08:30');
+    const baixa = () => t.http().post('/api/agenda/faltas').set(auth(tk.recepcao)).send({ data: d, agendaId: ag.id });
+
+    await comRelogio(instante(d, '13:40'), async () => {
+      // O turno de fichas corre: nem a ficha nem o encaixe nele levam falta; o encaixe da hora marcada (08:30) leva.
+      expect(erro(await acao(ficha.id, 'falta'))).toEqual([422, 'FALTA_ANTES_DO_HORARIO']);
+      expect(erro(await acao(naFicha.id, 'falta'))).toEqual([422, 'FALTA_ANTES_DO_HORARIO']);
+      expect([(await detalhe(naFicha.id)).acoes.falta, (await detalhe(naHoraMarcada.id)).acoes.falta]).toEqual([false, true]);
+      const dia = (await t.http().get(`/api/agenda/agendas/${ag.id}/vagas?data=${d}`).set(auth(tk.recepcao)).expect(200)).body as VagasDoDia;
+      expect(dia.encaixes.map((x) => [x.id, x.acoes.falta])).toEqual(
+        expect.arrayContaining([
+          [naFicha.id, false],
+          [naHoraMarcada.id, true],
+        ]),
+      );
+      expect((await baixa()).body).toEqual({ lancadas: 1, agendamentos: [naHoraMarcada.id] });
+    });
+    await comRelogio(instante(d, '17:00'), async () => {
+      expect((await detalhe(naFicha.id)).acoes.falta).toBe(true);
+      expect((await baixa()).body).toEqual({ lancadas: 2, agendamentos: [ficha.id, naFicha.id] });
+    });
+  }, 120_000);
+
   it('chegada: só no dia; duas ao mesmo tempo abrem um atendimento só, ligado ao agendamento', async () => {
     const ag = await criarAgenda({ turnos: todoDia((x) => turnoHM(x, '08:00', '10:00', 30)), nome: 'Agenda das chegadas' });
     const d = diaLivre(somarDias(hoje, 4));
@@ -874,6 +1003,59 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
       expect(erro(await acao(g.id, 'falta'))).toEqual([409, 'SITUACAO_NAO_PERMITE']);
       expect(erro(await acao(g.id, 'cancelar', { motivo: 'Teste da chegada', canal: 'RECEPCAO' }))).toEqual([409, 'SITUACAO_NAO_PERMITE']);
     });
+  });
+
+  it('acolhimento da recepção: é a chegada do agendamento de hoje (o único que combina liga sozinho; senão a recepção escolhe); a baixa de faltas só lança quem não chegou', async () => {
+    const ag = await criarAgenda({ turnos: todoDia((x) => turnoHM(x, '08:00', '12:00', 30)), nome: 'Agenda do acolhimento' });
+    const enfermeira = await profissional('Enfermeira Acolhimento Teste', '223505');
+    const ag2 = await criarAgenda({ turnos: todoDia((x) => turnoHM(x, '08:00', '12:00', 30)), nome: 'Enfermagem do acolhimento', profissionalId: enfermeira, cbo: '223505' });
+    const dentista = await profissional('Dentista Acolhimento Teste', '223208');
+    const odonto = await criarAgenda({ turnos: todoDia((x) => turnoHM(x, '08:00', '12:00', 30)), nome: 'Saúde bucal do acolhimento', profissionalId: dentista, cbo: '223208' });
+    const [quiteria, rita, sara, tania] = await pessoas(4, 'Acolhida');
+    const [aq, ar1, ar2, as, at] = await comRelogio(instante(hoje, '06:00'), async () => [
+      await marcado(ag.id, quiteria!.id, instante(hoje, '08:00'), { tipo: 'RETORNO' }),
+      await marcado(ag.id, rita!.id, instante(hoje, '08:30')),
+      await marcado(ag2.id, rita!.id, instante(hoje, '09:00')),
+      await marcado(odonto.id, sara!.id, instante(hoje, '10:00')),
+      await marcado(ag.id, tania!.id, instante(hoje, '09:30')),
+    ]);
+    const acolher = (corpo: object) => t.http().post('/api/reception/check-in').set(auth(tk.recepcao)).send(corpo);
+    await comRelogio(instante(hoje, '07:40'), async () => {
+      // A senha do dia e o acolhimento padrão da unidade (ambulatorial): o único agendamento de hoje é a chegada.
+      const senha = (await t.http().post('/api/reception/tickets').set(auth(tk.recepcao)).send({ kind: 'NORMAL' })).body as { id: string };
+      const r = await acolher({ patientId: quiteria!.id, kind: 'AMBULATORIAL', ticketId: senha.id });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toMatchObject({ appointmentId: aq!.id, patientId: quiteria!.id, unitId: id.ubs, kind: 'AMBULATORIAL', responsibleId: id.medica, ticketId: senha.id });
+      expect(await situacaoDe(aq!.id)).toBe('ATENDIDO');
+      expect((await detalhe(aq!.id)).eventos.filter((e) => e.tipo === 'CHEGADA')).toMatchObject([{ canal: 'RECEPCAO', usuario: { id: id.recepcao }, dados: { atendimentoId: r.body.id } }]);
+      expect(await db.ticket.findUniqueOrThrow({ where: { id: senha.id } })).toMatchObject({ status: 'FINALIZADA', patientId: quiteria!.id, encounterId: r.body.id });
+      expect(await auditou('agenda.chegada', r.body.id)).toBe(1);
+      // Dois agendamentos hoje: a recepção escolhe o da chegada (o outro continua agendado).
+      const duas = await acolher({ patientId: rita!.id, kind: 'AMBULATORIAL' });
+      expect(erro(duas)).toEqual([409, 'AGENDADOS_HOJE']);
+      expect(duas.body.details.agendamentos).toEqual([
+        { id: ar1!.id, horario: '08:30', agenda: ag.nome },
+        { id: ar2!.id, horario: '09:00', agenda: ag2.nome },
+      ]);
+      expect(await db.encounter.count({ where: { patientId: rita!.id } })).toBe(0);
+      const escolhida = await acolher({ patientId: rita!.id, kind: 'AMBULATORIAL', agendamentoId: ar2!.id });
+      expect(escolhida.status, JSON.stringify(escolhida.body)).toBe(201);
+      expect(escolhida.body).toMatchObject({ appointmentId: ar2!.id, responsibleId: enfermeira });
+      expect([await situacaoDe(ar1!.id), await situacaoDe(ar2!.id)]).toEqual(['AGENDADO', 'ATENDIDO']);
+      // A agenda de saúde bucal e o acolhimento ambulatorial não combinam: a recepção escolhe; sem o agendamento, acolhe como antes.
+      expect(erro(await acolher({ patientId: sara!.id, kind: 'AMBULATORIAL' }))).toEqual([409, 'AGENDADOS_HOJE']);
+      expect(erro(await acolher({ patientId: sara!.id, kind: 'AMBULATORIAL', agendamentoId: aq!.id }))).toEqual([409, 'SITUACAO_NAO_PERMITE']);
+      expect(erro(await acolher({ patientId: sara!.id, kind: 'AMBULATORIAL', agendamentoId: as!.id, semAgendamento: true }))).toEqual([400, 'VALIDACAO']);
+      const sem = await acolher({ patientId: sara!.id, kind: 'URGENCIA', semAgendamento: true });
+      expect(sem.status, JSON.stringify(sem.body)).toBe(201);
+      expect(sem.body).toMatchObject({ appointmentId: null, kind: 'URGENCIA' });
+      expect(await situacaoDe(as!.id)).toBe('AGENDADO');
+    });
+    // No fim do dia, a baixa de faltas da agenda lança a falta só de quem não chegou.
+    const baixa = await comRelogio(instante(hoje, '23:00'), async () => t.http().post('/api/agenda/faltas').set(auth(tk.recepcao)).send({ data: hoje, agendaId: ag.id }));
+    expect(baixa.status, JSON.stringify(baixa.body)).toBe(200);
+    expect(baixa.body.agendamentos).toEqual([ar1!.id, at!.id]);
+    expect(await situacaoDe(aq!.id)).toBe('ATENDIDO');
   });
 
   it('remarcar: motivo, canal e autor; o novo herda tipo, solicitante e observação; a falta remarcada continua falta', async () => {
@@ -1511,5 +1693,27 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
       .set(auth(tk.nir))
       .send({ scheduleId: ag.id, startsAt: instante(d3, '08:00') });
     expect([deNovo.status, deNovo.body.status]).toEqual([200, 'AGENDADA']);
+
+    // O dia passou sem a falta lançada: a regulação não desmarca (o passado não muda: o AG04 e o AG07 daquele dia ficam,
+    // e a vaga que passou não vai para a lista de espera); lança a falta.
+    const w = deNovo.body.agendamento.id as string;
+    const espera = await db.waitlistEntry.create({ data: { unitId: id.ubs, patientId: outraPessoa.id, cbo: '225125', priority: 0, reason: 'Aguardando a cardiologia' } });
+    await comRelogio(instante(somarDias(d3, 1), '10:00'), async () => {
+      const desmarcar = await t.http().post(`/api/regulacao/solicitacoes/${sol.id}/desmarcar`).set(auth(tk.nir)).send({ reason: 'Paciente pediu outra data por telefone.' });
+      expect([...erro(desmarcar), desmarcar.body.message]).toEqual([409, 'SITUACAO_NAO_PERMITE', 'O agendamento é de um dia que já passou: lance a falta (desmarcar vale de hoje em diante)']);
+      expect([await situacaoDe(w), (await db.waitlistEntry.findUniqueOrThrow({ where: { id: espera.id } })).status, (await solicitacao()).status]).toEqual(['AGENDADO', 'AGUARDANDO', 'AGENDADA']);
+      expect((await t.http().post(`/api/regulacao/solicitacoes/${sol.id}/falta`).set(auth(tk.nir)).send({})).status).toBe(200);
+    });
+    const s4 = await solicitacao();
+    expect([s4.status, s4.noShowCount, await situacaoDe(w)]).toEqual(['AUTORIZADA', 3, 'FALTOU']);
+    // A vaga de hoje cujo horário já passou também não vai para a lista de espera quando é cancelada.
+    const hojeCedo = await marcado(ag.id, p.id, instante(diaLivre(somarDias(d3, 2)), '08:00'));
+    await comRelogio(instante(hojeCedo.data, '09:00'), async () => {
+      const r = await acao(hojeCedo.id, 'cancelar', { motivo: 'Pessoa avisou que não vem', canal: 'TELEFONE' });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.ofertadaA ?? null).toBeNull();
+    });
+    expect((await db.waitlistEntry.findUniqueOrThrow({ where: { id: espera.id } })).status).toBe('AGUARDANDO');
+    await db.waitlistEntry.delete({ where: { id: espera.id } });
   }, 120_000);
 });

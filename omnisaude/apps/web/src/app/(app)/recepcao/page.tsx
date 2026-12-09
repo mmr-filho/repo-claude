@@ -5,7 +5,7 @@ import { CalendarPlus, ExternalLink, IdCard, LogIn, MonitorPlay, Printer, Ticket
 import Link from 'next/link';
 import { useState } from 'react';
 import { AgendadosHoje } from '@/components/agenda/agendamentos-lista';
-import { consultaDaRecepcao, linkParaAgendar } from '@/components/agenda/agendamentos-regras';
+import { agendadosDoAcolhimento, consultaDaRecepcao, linkParaAgendar, textoDoAcolhimento, type AgendadoDoAcolhimento } from '@/components/agenda/agendamentos-regras';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { PrintPortal, printSoon } from '@/components/patients/print-portal';
 import { PatientSearch, PersonStatusBadges } from '@/components/patients/patient-search';
@@ -36,23 +36,34 @@ export default function ReceptionPage() {
   const [kind, setKind] = useState<'URGENCIA' | 'AMBULATORIAL' | 'ODONTOLOGICO'>(session.me?.context.unitType === 'UPA' ? 'URGENCIA' : 'AMBULATORIAL');
   const [checking, setChecking] = useState(false);
   const [checkInMsg, setCheckInMsg] = useState<string | null>(null);
+  // A pessoa tem agendamento hoje e a API pediu a escolha: a chegada de qual, ou acolher sem ele.
+  const [agendadosHoje, setAgendadosHoje] = useState<AgendadoDoAcolhimento[] | null>(null);
   const [band, setBand] = useState<Wristband | null>(null);
   const [panelUrl, setPanelUrl] = useState<string | null>(null);
   const fuso = useFuso();
   // A contagem da aba (a lista vem do componente da aba, com as ações).
   const today = useApi<ListaAgendamentos>(session.can('agenda.ler') ? consultaDaRecepcao(localDateString(new Date(), fuso)) : null);
 
-  async function checkIn() {
+  function escolherPaciente(p: PatientSummary | null) {
+    setPatient(p);
+    setAgendadosHoje(null);
+    setCheckInMsg(null);
+  }
+
+  /** Acolhe; com agendamento hoje, o acolhimento é a chegada dele (o escolhido, ou nenhum com `semAgendamento`). */
+  async function checkIn(escolha: { agendamentoId?: string; semAgendamento?: true } = {}) {
     if (!patient) return;
     setChecking(true);
     setCheckInMsg(null);
     try {
-      await api.post('/reception/check-in', { patientId: patient.id, kind, ...(ticket ? { ticketId: ticket.id } : {}) });
-      toast.success(`${patient.name} acolhido(a)${kind === 'URGENCIA' ? ': aguardando classificação de risco' : ''}.`);
+      const atendimento = await api.post<{ appointmentId: string | null; kind: string }>('/reception/check-in', { patientId: patient.id, kind, ...(ticket ? { ticketId: ticket.id } : {}), ...escolha });
+      toast.success(textoDoAcolhimento(patient.name, atendimento));
       setTicket(null);
-      setPatient(null);
+      escolherPaciente(null);
+      if (atendimento.appointmentId) void today.reload();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ATENDIMENTO_ABERTO') setCheckInMsg('Este paciente já tem um atendimento aberto nesta unidade.');
+      else if (err instanceof ApiError && err.code === 'AGENDADOS_HOJE') setAgendadosHoje(agendadosDoAcolhimento(err.details));
       else toast.error(errorMessage(err));
     } finally {
       setChecking(false);
@@ -104,7 +115,7 @@ export default function ReceptionPage() {
             <Card>
               <CardHeader title="Paciente" description="Busque pelo nome (sem acento), CPF, CNS, data de nascimento, telefone ou código do sistema anterior. Não encontrou? Use “Novo cadastro”." />
               <CardBody className="flex flex-col gap-4">
-                <PatientSearch onSelect={setPatient} autoFocus label="Buscar paciente" />
+                <PatientSearch onSelect={escolherPaciente} autoFocus label="Buscar paciente" />
                 {patient && (
                   <div className="flex flex-col gap-4 rounded-lg border border-slate-200 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -119,13 +130,20 @@ export default function ReceptionPage() {
                         </p>
                         {patient.motherName && <p className="text-sm text-slate-500">Mãe: {patient.motherName}</p>}
                       </div>
-                      <Button variant="ghost" size="icon" onClick={() => setPatient(null)} aria-label="Limpar seleção">
+                      <Button variant="ghost" size="icon" onClick={() => escolherPaciente(null)} aria-label="Limpar seleção">
                         <X className="h-4 w-4" />
                       </Button>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
                       <Field label="Tipo de atendimento" htmlFor="kind">
-                        <Select id="kind" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+                        <Select
+                          id="kind"
+                          value={kind}
+                          onChange={(e) => {
+                            setKind(e.target.value as typeof kind);
+                            setAgendadosHoje(null);
+                          }}
+                        >
                           <option value="URGENCIA">Demanda espontânea / urgência (classificação de risco)</option>
                           <option value="AMBULATORIAL">Ambulatorial</option>
                           <option value="ODONTOLOGICO">Odontológico</option>
@@ -144,11 +162,28 @@ export default function ReceptionPage() {
                           <p className="mt-2 text-slate-500">Selecione “Acolher” numa senha (opcional)</p>
                         )}
                       </div>
-                      <Button size="lg" onClick={checkIn} loading={checking}>
+                      <Button size="lg" onClick={() => checkIn()} loading={checking}>
                         <LogIn className="h-4 w-4" /> Acolher paciente
                       </Button>
                     </div>
                     {checkInMsg && <Alert tone="warn">{checkInMsg}</Alert>}
+                    {agendadosHoje && (
+                      <div role="group" aria-labelledby="acolhimento-agendados" className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                        <p id="acolhimento-agendados" className="text-sm font-medium text-slate-900">
+                          {patient.name} tem agendamento hoje nesta unidade. O acolhimento registra a chegada de qual?
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {agendadosHoje.map((a) => (
+                            <Button key={a.id} variant="secondary" disabled={checking} onClick={() => checkIn({ agendamentoId: a.id })}>
+                              Chegada: {a.horario} · {a.agenda}
+                            </Button>
+                          ))}
+                          <Button variant="ghost" disabled={checking} onClick={() => checkIn({ semAgendamento: true })}>
+                            Acolher sem o agendamento
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-2">
                       {session.can('pulseira.emitir') && (
                         <Button variant="secondary" onClick={() => printBand(patient)}>
@@ -175,7 +210,7 @@ export default function ReceptionPage() {
             {session.can('paciente.cadastrar') ? (
               <NewPatientForm
                 onCreated={(p) => {
-                  setPatient(p);
+                  escolherPaciente(p);
                   setTab('atendimento');
                 }}
               />

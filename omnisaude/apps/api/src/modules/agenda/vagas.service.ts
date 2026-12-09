@@ -8,6 +8,7 @@ import {
   ERROS_AGENDA,
   fechamentosDoDia,
   feriadosNoDia,
+  fimDoTurnoDeFichas,
   gerarDia,
   instanteLocal,
   janelaDoTurno,
@@ -420,8 +421,9 @@ export class VagasService {
   /**
    * Recalcula as linhas dos dias das agendas de `de` (nunca antes de hoje: o dia que passou não muda) até `ate` (nulo:
    * todas as linhas futuras): cria as que faltam até o fim do horizonte das agendas ativas, trava todas em ordem
-   * crescente de (agenda, data), monta cada dia e grava só os totais e as reservas que mudaram. Com `datas`, só esses
-   * dias (o feriado recorrente). Devolve quantos dias recalculou.
+   * crescente de (agenda, data), relê a grade e os fechamentos depois da trava (a versão nova ou o encerramento que
+   * gravou enquanto esta esperava as linhas vale aqui), monta cada dia e grava só os totais e as reservas que mudaram.
+   * Com `datas`, só esses dias (o feriado recorrente). Devolve quantos dias recalculou.
    */
   async recalcularDias(tx: Db, args: { agendaIds: readonly string[]; de: string; ate: string | null; fuso: string; agora: Date; datas?: readonly string[] }): Promise<number> {
     const hoje = this.hoje(args.fuso, args.agora);
@@ -466,7 +468,16 @@ export class VagasService {
       .map(linhaDoBanco)
       .filter((l) => !so || so.has(l.data));
     if (!linhas.length) return 0;
-    const agendaPorId = new Map(agendas.map((a) => [a.id, a]));
+    // Seção 4, passo 4: a grade e os fechamentos lidos de novo depois da trava das linhas.
+    const agendaPorId = new Map((await this.carregarAgendas(tx, { id: { in: agendas.map((a) => a.id) } }, args.fuso)).map((a) => [a.id, a]));
+    const datasTravadas = linhas.map((l) => l.data).sort();
+    const fechAgora = await this.carregarFechamentos(
+      tx,
+      [...agendaPorId.values()].map((a) => a.unidadeId),
+      datasTravadas[0]!,
+      datasTravadas.at(-1)!,
+      args.fuso,
+    );
     const atuais = await tx.scheduleDayRequester.findMany({ where: { dayId: { in: linhas.map((l) => l.id) } } });
     const reservasAtuais = new Map<string, string>();
     for (const r of [...atuais].sort((a, b) => a.requestingUnitId.localeCompare(b.requestingUnitId))) {
@@ -474,7 +485,7 @@ export class VagasService {
     }
     for (const l of linhas) {
       const agenda = agendaPorId.get(l.agendaId)!;
-      const dia = this.diaDaAgenda(agenda, l.data, args.fuso, fech);
+      const dia = this.diaDaAgenda(agenda, l.data, args.fuso, fechAgora);
       await this.gravarTotais(tx, l, dia, args.agora, reservasAtuais.get(l.id) ?? '');
     }
     return linhas.length;
@@ -568,8 +579,7 @@ export class VagasService {
         const a = porId.get(af.id)!;
         const origemId = origemDoAfetado(dia, a);
         if (args.origemId && origemId !== args.origemId) continue;
-        const vaga = a.ficha !== null ? dia.vagas.find((v) => v.inicio.getTime() === a.inicio.getTime()) : undefined;
-        out.push({ ...af, agendaId: a.agendaId, data: a.data, inicio: a.inicio, origemId, fimDoTurno: vaga?.fimDoTurno ?? null, codigo: agenda.codigo });
+        out.push({ ...af, agendaId: a.agendaId, data: a.data, inicio: a.inicio, origemId, fimDoTurno: fimDoTurnoDeFichas(dia, a, args.fuso), codigo: agenda.codigo });
       }
     }
     return ordenarVagasLivres(out.map((a) => ({ ...a, agendaCodigo: a.codigo }))).map(({ agendaCodigo: _c, codigo: _d, ...a }) => a);
@@ -696,6 +706,7 @@ export class VagasService {
     const encaixes = ags.filter((a) => a.encaixe);
     const fimDoTurno = new Map<string, Date | null>();
     for (const v of vagas) for (const id of v.agendamentos) fimDoTurno.set(id, v.ficha !== null ? v.fimDoTurno : null);
+    for (const a of encaixes) fimDoTurno.set(a.id, fimDoTurnoDeFichas(dia, { inicio: a.inicio, ficha: null, encaixe: true }, fuso));
     const itens = new Map(
       (await itensDeAgendamento(db, [...vagas.flatMap((v) => v.agendamentos), ...encaixes.map((a) => a.id), ...foraDaGrade], { fuso, agora, podeMarcar: args.podeMarcar, fimDoTurno })).map((i) => [i.id, i]),
     );

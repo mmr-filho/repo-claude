@@ -963,8 +963,12 @@ export class RegulationService {
     const atual = await ctx.db.appointment.findUnique({ where: { id: r.appointmentId } });
     if (!atual) throw notFound('Agendamento');
     this.exigirExecutante(ctx, r, atual.unitId);
-    // A regulação desmarca também o de um dia que passou sem a falta lançada (a solicitação volta a autorizada).
-    if (atual.status === 'AGENDADO' || atual.status === 'CONFIRMADO') await this.agendamentos.cancelar(ctx, atual.id, { motivo: reason.trim(), canal: 'REGULACAO' }, { qualquerData: true });
+    const ativo = atual.status === 'AGENDADO' || atual.status === 'CONFIRMADO';
+    // O de um dia que passou sem a falta lançada não se desmarca (o passado não muda: o AG04 e o AG07 daquele dia
+    // ficam, e a vaga que passou não vai para a lista de espera): a regulação lança a falta.
+    if (ativo && atual.date.toISOString().slice(0, 10) < this.vagas.hoje(ctx.tenant.timeZone, this.agendamentos.agora()))
+      throw new DomainError('SITUACAO_NAO_PERMITE', 'O agendamento é de um dia que já passou: lance a falta (desmarcar vale de hoje em diante)', HttpStatus.CONFLICT);
+    if (ativo) await this.agendamentos.cancelar(ctx, atual.id, { motivo: reason.trim(), canal: 'REGULACAO' });
     await this.transicao(ctx, id, 'AUTORIZADA', 'AGENDAMENTO_CANCELADO', { appointmentId: null, scheduledAt: null }, reason.trim(), 'regulacao.desmarcar');
     return this.detalhe(ctx, id);
   }

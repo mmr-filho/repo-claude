@@ -91,7 +91,10 @@ import type { Acumulador, CategoriasDaLinha, DuplicadaDoArquivo, LinhaClassifica
  *   prontuário em patient_records. A remarcação é ligada no fim da aplicação (finalizar), pelo código de origem no mesmo
  *   arquivo ou importado antes.
  * - Reimportar: a mesma linha não muda nada (hash); a situação que mudou no legado atualiza o agendamento (com o evento
- *   IMPORTADO e `data.mudou`); o resto que mudou fica como estava, com o aviso MUDOU_SEM_EFEITO; nada se apaga.
+ *   IMPORTADO e `data.mudou`); o resto que mudou fica como estava, com o aviso MUDOU_SEM_EFEITO; nada se apaga. O que o
+ *   OmniSaúde gravou depois da última importação vale: o agendamento que mudou aqui (um evento de outro canal depois
+ *   do último da importação, ou o atendimento ligado) fica como está, com o aviso MUDOU_NO_OMNISAUDE; e a situação que
+ *   faria o agendamento voltar a ocupar um horário de hoje em diante sem vaga não se aplica (aviso VOLTA_SEM_VAGA).
  */
 
 type Db = TenantPrisma.TransactionClient;
@@ -99,6 +102,9 @@ type Db = TenantPrisma.TransactionClient;
 export const ENTIDADE_AGENDAMENTOS = 'AGENDAMENTOS';
 export const MOTIVO_ENCAIXE = 'Encaixe importado do sistema anterior';
 export const MOTIVO_CANCELAMENTO = 'Cancelado no sistema anterior';
+export const MOTIVO_REMARCACAO = 'Remarcado no sistema anterior';
+/** O instante (timestamp em UTC) no formato do toISOString, como a API grava nos eventos. */
+const ISO_UTC = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
 const ROTULOS: Record<string, string> = Object.fromEntries(COLUNAS_AGENDAMENTOS.map((c) => [c.campo, c.rotulo]));
 const MAX_PRONTUARIO = 30;
 const MAX_FICHA = 500;
@@ -577,7 +583,6 @@ type DecisaoAgendamento =
       codigo: number;
       mudanca: Mudanca | null;
       futuro: boolean;
-      conflito: MotivoAviso | null;
       avisos: AvisoDaLinha[];
       prontuario: Prontuario | null;
     };
@@ -602,6 +607,23 @@ async function pessoasFinais(db: Db, ids: readonly string[]): Promise<Map<string
     pendentes = proximos;
   }
   return final;
+}
+
+/**
+ * Os agendamentos que o OmniSaúde mudou depois da última importação: com um evento de outro canal (a confirmação, o
+ * cancelamento, a falta, a chegada, a remarcação, o remanejamento, o óbito) depois do último evento da importação, ou
+ * com o atendimento ligado. A reimportação não passa por cima deles (aviso MUDOU_NO_OMNISAUDE).
+ */
+async function mudaramNoOmniSaude(db: Db, ids: readonly string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT a.id::text AS id FROM appointments a
+     WHERE a.id = ANY(${ids}::uuid[])
+       AND (EXISTS (SELECT 1 FROM encounters e WHERE e.appointment_id = a.id)
+         OR EXISTS (SELECT 1 FROM appointment_events v
+                     WHERE v.appointment_id = a.id AND v.channel <> 'IMPORTACAO'
+                       AND v.at > COALESCE((SELECT max(i.at) FROM appointment_events i WHERE i.appointment_id = a.id AND i.channel = 'IMPORTACAO'), '-infinity'::timestamp)))`;
+  return new Set(rows.map((r) => r.id));
 }
 
 /** O que a prévia simula entre os lotes (nada é gravado nela): a ocupação dos dias de hoje em diante e os prontuários. */
@@ -678,6 +700,7 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
   }
   if (aplicacao && idsExistentes.length) await db.$queryRaw`SELECT id FROM appointments WHERE id = ANY(${idsExistentes}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
   const existentes = new Map(((await db.appointment.findMany({ where: { id: { in: idsExistentes } }, select: SELECT_AGENDAMENTO })) as AgendamentoDoBanco[]).map((r) => [r.id, r]));
+  const mudaramAqui = await mudaramNoOmniSaude(db, idsExistentes);
 
   const idsAgendas = [...new Set([...[...vinculosAgenda.values()].map((v) => v.alvo), ...[...existentes.values()].map((e) => e.scheduleId)])];
   const agendas = new Map((await ctx.vagas.carregarAgendas(db, { id: { in: idsAgendas } }, fuso)).map((a) => [a.id, a]));
@@ -696,6 +719,9 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
     for (const d of futuros) porAgenda.set(d.agendaId, [...(porAgenda.get(d.agendaId) ?? []), d.data]);
     for (const [agendaId, datas] of [...porAgenda].sort(([x], [y]) => x.localeCompare(y))) await ctx.vagas.garantirDias(db, agendas.get(agendaId)!, datas, fuso);
     await ctx.vagas.travarDias(db, futuros);
+    // A grade relida depois da trava (docs/AGENDA.md, seção 4, passo 4): a versão nova ou o encerramento que gravou
+    // enquanto a importação esperava os dias vale aqui.
+    for (const a of await ctx.vagas.carregarAgendas(db, { id: { in: idsAgendas } }, fuso)) agendas.set(a.id, a);
   }
   let fech: FechamentosCarregados = { feriados: [], bloqueios: [] };
   if (futuros.length) {
@@ -811,52 +837,58 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
         if (a.remarcadoDe) remarcacoes?.origens.push({ codigo: a.codigo, origem: a.remarcadoDe });
         continue;
       }
-      // A situação que mudou no legado desde a última importação (sem o vínculo, a do agendamento) muda o agendamento.
+      // A situação que mudou no legado desde a última importação (sem o vínculo, a do agendamento) muda o agendamento,
+      // menos quando o OmniSaúde mudou o agendamento depois da última importação: o que foi feito aqui vale.
       const legadoMudou = vinculo ? (vinculo.dados as { s?: string }).s !== a.situacao : true;
-      const para = legadoMudou && existente.status !== a.situacao ? a.situacao : null;
+      let para = legadoMudou && existente.status !== a.situacao ? a.situacao : null;
       if (vinculo && (vinculo.dados as { hr?: string }).hr !== a.hashResto) avisos.push({ motivo: 'MUDOU_SEM_EFEITO', campo: null });
+      if (para && mudaramAqui.has(existente.id)) {
+        avisos.push({ motivo: 'MUDOU_NO_OMNISAUDE', campo: 'situacao', valor: `${SITUACOES_AGENDAMENTO[existente.status]} no OmniSaúde` });
+        para = null;
+      }
       if (para && futuro && ativa(para) && pessoa.falecidaEm) {
         recusar('PESSOA_FALECIDA', 'codigo_paciente');
         continue;
       }
       let mudanca: Mudanca | null = null;
-      let conflito: MotivoAviso | null = null;
       if (para) {
-        const agendaDoExistente = agendas.get(existente.scheduleId)!;
+        const situacao = para;
         let posicao = existente.seat;
-        const passaAOcupar = !existente.extra && ocupa(para) && !ocupa(existente.status);
+        const passaAOcupar = !existente.extra && ocupa(situacao) && !ocupa(existente.status);
         if (passaAOcupar && (posicao === null || ocupacao.posicaoOcupada(existente.scheduleId, dataExistente, existente.startsAt, posicao, existente.id)))
           posicao = ocupacao.proximaPosicao(existente.scheduleId, dataExistente, existente.startsAt, existente.id);
-        const depois: AgendamentoDoDia = { ...doDiaDoBanco(existente), situacao: para, posicao };
-        // Volta a ocupar a vaga (ou o encaixe volta a valer) de hoje em diante: confere como a marcação.
-        const volta = existente.extra ? ativa(para) && !ativa(existente.status) : passaAOcupar;
-        if (volta && futuro && agendaDoExistente) {
-          conflito = conflitoDoDia(agendaDoExistente, dataExistente, depois, false);
-          if (conflito) avisos.push(avisoDoConflito(conflito, a));
-        }
-        if (ocupa(para)) ocupacao.colocar(existente.scheduleId, dataExistente, depois);
-        else ocupacao.tirar(existente.scheduleId, dataExistente, existente.id);
-        if (sim && futuro) {
-          if (ocupa(para)) simularColocado(sim, existente.scheduleId, dataExistente, depois);
-          else {
-            sim.tirados.add(existente.id);
-            simularTirado(sim, existente.scheduleId, dataExistente, existente.id);
+        const depois: AgendamentoDoDia = { ...doDiaDoBanco(existente), situacao, posicao };
+        // Volta a ocupar a vaga (ou o encaixe volta a valer) de hoje em diante: confere como a marcação e, sem vaga
+        // (outra pessoa já ocupa, a grade ou a cota mudou, o horário fechou), a situação não muda.
+        const volta = existente.extra ? ativa(situacao) && !ativa(existente.status) : passaAOcupar;
+        const agendaDoExistente = agendas.get(existente.scheduleId);
+        const semVaga = volta && futuro && agendaDoExistente ? conflitoDoDia(agendaDoExistente, dataExistente, depois, false) : null;
+        if (semVaga) avisos.push({ motivo: 'VOLTA_SEM_VAGA', campo: 'situacao', valor: `${dataBr(dataExistente)} ${a.horaInicio}: ${ROTULO_CONFLITO[semVaga] ?? semVaga}` });
+        else {
+          if (ocupa(situacao)) ocupacao.colocar(existente.scheduleId, dataExistente, depois);
+          else ocupacao.tirar(existente.scheduleId, dataExistente, existente.id);
+          if (sim && futuro) {
+            if (ocupa(situacao)) simularColocado(sim, existente.scheduleId, dataExistente, depois);
+            else {
+              sim.tirados.add(existente.id);
+              simularTirado(sim, existente.scheduleId, dataExistente, existente.id);
+            }
           }
+          const cancelado = situacao === 'CANCELADO';
+          mudanca = {
+            de: existente.status,
+            para: situacao,
+            posicao,
+            canceladoEm: cancelado ? (instante(a.canceladoEm) ?? instante(a.digitacao) ?? ctx.agora) : null,
+            motivoCancelamento: cancelado ? (a.motivoCancelamento ?? MOTIVO_CANCELAMENTO) : null,
+          };
         }
-        const cancelado = para === 'CANCELADO';
-        mudanca = {
-          de: existente.status,
-          para,
-          posicao,
-          canceladoEm: cancelado ? (instante(a.canceladoEm) ?? instante(a.digitacao) ?? ctx.agora) : null,
-          motivoCancelamento: cancelado ? (a.motivoCancelamento ?? MOTIVO_CANCELAMENTO) : null,
-        };
       }
       remarcacoes?.aceitos.add(a.codigo);
       if (a.remarcadoDe) remarcacoes?.origens.push({ codigo: a.codigo, origem: a.remarcadoDe });
       const prontuario = prontuarioDaLinha(a, existente.patientId, agenda.unidadeId, avisos);
       if (vinculo && !mudanca) out.push({ tipo: 'IGUAL', a, agendamentoId: existente.id, vinculoId: null, avisos, prontuario });
-      else out.push({ tipo: vinculo ? 'ALTERADO' : 'VINCULADO', a, agendamentoId: existente.id, codigo: existente.code, mudanca, futuro, conflito, avisos, prontuario });
+      else out.push({ tipo: vinculo ? 'ALTERADO' : 'VINCULADO', a, agendamentoId: existente.id, codigo: existente.code, mudanca, futuro, avisos, prontuario });
       continue;
     }
 
@@ -942,6 +974,9 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
           ...(a.usuario ? { usuario: { nome: a.usuario.nome, cpf: a.usuario.cpf } } : {}),
           ...(a.remarcadoDe ? { remarcadoDe: a.remarcadoDe } : {}),
           ...(!a.digitacao ? { digitacaoDesconhecida: true } : {}),
+          // Fora do cancelado (que tem as colunas), a data e o motivo da linha (o da remarcação, no AG08) ficam aqui.
+          ...(!cancelado && a.canceladoEm ? { canceladoEm: (instante(a.canceladoEm) ?? criadoEm).toISOString() } : {}),
+          ...(!cancelado && a.motivoCancelamento ? { motivoCancelamento: a.motivoCancelamento } : {}),
         },
       },
     });
@@ -996,6 +1031,8 @@ export const AVISOS_DO_BANCO: ReadonlySet<string> = new Set([
   'PACIENTE_JA_MARCADO_NO_DIA',
   'LIMITE_DE_ENCAIXES',
   'MUDOU_SEM_EFEITO',
+  'MUDOU_NO_OMNISAUDE',
+  'VOLTA_SEM_VAGA',
   'PRONTUARIO_DE_OUTRA_PESSOA',
 ]);
 const RECUSAS_DO_BANCO: ReadonlySet<string> = new Set(['AGENDA_NAO_IMPORTADA', 'PESSOA_NAO_IMPORTADA', 'PESSOA_FALECIDA']);
@@ -1048,7 +1085,7 @@ function contarAgendamentos(acc: Acumulador, decisoes: DecisaoAgendamento[], _re
         acc.naLista(LISTA_ALTERADOS, { linha: d.a.linha, codigo: d.a.codigo, valores: [d.a.codigo, d.codigo, SITUACOES_AGENDAMENTO[d.mudanca.de], SITUACOES_AGENDAMENTO[d.mudanca.para]] });
       }
     }
-    if (d.conflito) {
+    if (d.tipo === 'NOVO' && d.conflito) {
       acc.extra('conflitos');
       acc.naLista(LISTA_CONFLITOS, { linha: d.a.linha, codigo: d.a.codigo, valores: [d.a.codigo, d.a.agenda, dataBr(d.a.data), d.a.horaInicio, ROTULO_CONFLITO[d.conflito] ?? d.conflito] });
     }
@@ -1215,7 +1252,6 @@ async function gravarAgendamentos(tx: Db, args: { importacao: string; sistema: s
                 codigoLegado: d.a.codigo,
                 mudou: { situacao: { de: d.mudanca.de, para: d.mudanca.para } },
                 posicao: d.mudanca.posicao,
-                ...(d.conflito ? { conflito: d.conflito } : {}),
               },
             },
           ]
@@ -1261,7 +1297,10 @@ async function gravarAgendamentos(tx: Db, args: { importacao: string; sistema: s
 /**
  * Depois do último lote, as remarcações: cada agendamento desta importação com o código de origem fica ligado ao
  * agendamento de origem (do mesmo arquivo ou importado antes), se ainda não estiver; nunca a si mesmo nem ao que já
- * aponta para ele. Na prévia, só conta (as origens no arquivo aceitas e as já importadas).
+ * aponta para ele. A origem remarcada (ou a falta remarcada) que ainda não tem o evento REMARCADO ganha o dela, como a
+ * remarcação da equipe e a 0036 (o AG08): canal IMPORTACAO, quem digitou o novo, o motivo e a data da linha de origem
+ * (o padrão: "Remarcado no sistema anterior" e a digitação do novo), de, para e o novo horário. Na prévia, só conta (as
+ * origens no arquivo aceitas e as já importadas).
  */
 async function finalizarAgendamentos(tx: Db, a: { importacao: string; sistema: string; ctx: ContextoDaEntidade }): Promise<{ auditoria: ItemDeAuditoria[]; extras: Partial<Record<ExtraMigracao, number>> }> {
   if (a.ctx.modo === 'PREVIA') {
@@ -1272,19 +1311,33 @@ async function finalizarAgendamentos(tx: Db, a: { importacao: string; sistema: s
     const ligadas = r.origens.filter((o) => r.aceitos.has(o.origem) || noBanco.has(o.origem)).length;
     return { auditoria: [], extras: { remarcacoesLigadas: ligadas, remarcacoesSemOrigem: r.origens.length - ligadas } };
   }
-  const ligadas = await tx.$executeRaw`
+  const pares = await tx.$queryRaw<{ nova: string; origem: string }[]>`
     UPDATE appointments ap SET rescheduled_from_id = o.target_id, updated_at = now()
       FROM legacy_links l, legacy_links o, appointments orig
      WHERE l.entity = 'AGENDAMENTOS' AND l.source = ${a.sistema} AND l.last_import_id = ${a.importacao}::uuid AND ap.id = l.target_id
        AND ap.rescheduled_from_id IS NULL AND ap.legacy_data ? 'remarcadoDe'
        AND o.entity = 'AGENDAMENTOS' AND o.source = l.source AND o.legacy_code = ap.legacy_data->>'remarcadoDe'
-       AND orig.id = o.target_id AND orig.id <> ap.id AND orig.rescheduled_from_id IS DISTINCT FROM ap.id`;
+       AND orig.id = o.target_id AND orig.id <> ap.id AND orig.rescheduled_from_id IS DISTINCT FROM ap.id
+    RETURNING ap.id::text AS nova, orig.id::text AS origem`;
+  const ligadas = pares.length;
+  const eventos = ligadas
+    ? await tx.$executeRaw`
+    INSERT INTO appointment_events (id, appointment_id, kind, at, user_id, channel, reason, data)
+    SELECT gen_random_uuid(), orig.id, 'REMARCADO',
+           COALESCE((orig.legacy_data->>'canceladoEm')::timestamptz AT TIME ZONE 'UTC', n.created_at), n.created_by, 'IMPORTACAO',
+           COALESCE(nullif(btrim(orig.legacy_data->>'motivoCancelamento'), ''), ${MOTIVO_REMARCACAO}),
+           jsonb_build_object('importacao', ${a.importacao}::text, 'de', to_char(orig.starts_at, ${ISO_UTC}), 'para', n.id,
+                              'novoInicio', to_char(n.starts_at, ${ISO_UTC}), 'novaAgendaId', n.schedule_id)
+      FROM appointments n JOIN appointments orig ON orig.id = n.rescheduled_from_id
+     WHERE n.id = ANY(${pares.map((p) => p.nova)}::uuid[]) AND orig.status IN ('REMARCADO', 'FALTOU')
+       AND NOT EXISTS (SELECT 1 FROM appointment_events e WHERE e.appointment_id = orig.id AND e.kind = 'REMARCADO')`
+    : 0;
   const [c] = await tx.$queryRaw<{ ligadas: number; sem: number }[]>`
     SELECT count(*) FILTER (WHERE ap.rescheduled_from_id IS NOT NULL)::int AS ligadas, count(*) FILTER (WHERE ap.rescheduled_from_id IS NULL)::int AS sem
       FROM legacy_links l JOIN appointments ap ON ap.id = l.target_id
      WHERE l.entity = 'AGENDAMENTOS' AND l.source = ${a.sistema} AND l.last_import_id = ${a.importacao}::uuid AND ap.legacy_data ? 'remarcadoDe'`;
   return {
-    auditoria: ligadas ? [{ action: 'migracao.agendamento.ligar_remarcacoes', entityType: 'LegacyImport', entityId: a.importacao, payload: { ligadas } }] : [],
+    auditoria: ligadas ? [{ action: 'migracao.agendamento.ligar_remarcacoes', entityType: 'LegacyImport', entityId: a.importacao, payload: { ligadas, eventosRemarcado: eventos } }] : [],
     extras: { remarcacoesLigadas: c?.ligadas ?? 0, remarcacoesSemOrigem: c?.sem ?? 0 },
   };
 }

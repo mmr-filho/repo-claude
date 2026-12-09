@@ -1116,7 +1116,10 @@ export interface AgendamentoParaAcoes {
   inicio: Date;
   /** Número da ficha (ordem de chegada); null na hora marcada e no encaixe. */
   ficha?: number | null;
-  /** Fim do turno da ficha na grade do dia (null se o turno não existe mais). */
+  /**
+   * Fim do turno de ordem de chegada na grade do dia (fimDoTurnoDeFichas): da ficha e do encaixe num turno de fichas.
+   * Null na hora marcada (e no encaixe nela) ou se o turno não existe mais.
+   */
   fimDoTurno?: Date | null;
   /** Atendimento aberto pela chegada (encounters.appointment_id). */
   temAtendimento?: boolean;
@@ -1132,12 +1135,26 @@ export interface AgendamentoParaAcoes {
 }
 
 /**
- * A falta se lança depois do horário (hora marcada e encaixe) ou, na ficha, depois do fim do turno (a pessoa pega ficha
- * enquanto o turno corre); sem o turno na grade, só depois do dia. A baixa de faltas do dia usa a mesma regra.
+ * A falta se lança depois do horário (hora marcada e o encaixe nela) ou, na ficha e no encaixe de um turno de fichas,
+ * depois do fim do turno (a pessoa pega ficha enquanto o turno corre); a ficha sem o turno na grade, só depois do dia.
+ * A baixa de faltas do dia usa a mesma regra.
  */
 export function faltaPodeSerLancada(a: Pick<AgendamentoParaAcoes, 'data' | 'inicio' | 'ficha' | 'fimDoTurno'>, agora: Date, hoje: string): boolean {
-  if (a.ficha == null) return a.inicio <= agora;
-  return a.fimDoTurno ? a.fimDoTurno <= agora : a.data < hoje;
+  if (a.fimDoTurno) return a.fimDoTurno <= agora;
+  return a.ficha == null ? a.inicio <= agora : a.data < hoje;
+}
+
+/**
+ * O fim do turno de ordem de chegada do agendamento na grade do dia: o da ficha (pela vaga) e o do encaixe que cai num
+ * turno de fichas (a falta dos dois só se lança depois dele: faltaPodeSerLancada). Null na hora marcada, no encaixe
+ * dela e quando o turno não existe mais.
+ */
+export function fimDoTurnoDeFichas(dia: DiaGerado, a: { inicio: Date; ficha: number | null; encaixe: boolean }, fuso: string): Date | null {
+  if (a.ficha !== null) return dia.vagas.find((v) => v.ficha !== null && v.inicio.getTime() === a.inicio.getTime())?.fimDoTurno ?? null;
+  if (!a.encaixe) return null;
+  const turno = turnoDoInstante(dia, a.inicio, fuso);
+  const t = turno !== null ? dia.versao!.turnos[turno]! : null;
+  return t && t.fichas != null ? instanteLocal(dia.data, t.fim, fuso) : null;
 }
 
 /**

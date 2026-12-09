@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { TenantClient, TenantInfo, TenantPrisma } from '@omnisaude/database';
 import {
+  CBO_DENTISTA_PREFIXO,
   conferirEncaixe,
   conferirMarcacao,
   dentroDoHorizonte,
@@ -8,10 +9,12 @@ import {
   diasEntre,
   ERROS_AGENDA,
   faltaPodeSerLancada,
+  fimDoTurnoDeFichas,
   instanteLocal,
   interpretarBusca,
   localDateString,
   roleHasPermission,
+  rotuloDaVaga,
   SITUACOES_AGENDAMENTO,
   SITUACOES_ATIVAS,
   SITUACOES_QUE_OCUPAM,
@@ -47,6 +50,11 @@ import { chaveDoDia, esbarrouNaVaga, VagasService, type AgendaCarregada, type Db
 const dataDb = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const dataTexto = (d: Date) => d.toISOString().slice(0, 10);
 const ativa = (s: string) => SITUACOES_ATIVAS.includes(s as SituacaoAgendamento);
+/** A agenda de saúde bucal (cirurgião-dentista, 2232; técnico e auxiliar em saúde bucal, 3224): a do acolhimento odontológico. */
+const agendaOdontologica = (cbo: string) => cbo.startsWith(CBO_DENTISTA_PREFIXO) || cbo.startsWith('3224');
+
+/** O tipo do atendimento que o acolhimento da recepção abre (encounters.kind). */
+export type TipoDoAcolhimento = 'URGENCIA' | 'AMBULATORIAL' | 'ODONTOLOGICO';
 export const erroAgenda = (codigo: CodigoErroAgenda, mensagem?: string, details?: unknown) => new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
 const campoInvalido = (path: string, message: string) => new DomainError('VALIDACAO', 'Dados inválidos', HttpStatus.BAD_REQUEST, [{ path, message }]);
 
@@ -182,7 +190,7 @@ export class AgendamentosService implements OnModuleInit {
     if (Number.isNaN(inicio.getTime())) throw campoInvalido('inicio', 'Horário inválido');
     const data = localDateString(inicio, fuso);
     if (!o.pessoaTravada) await this.vagas.travarPessoa(tx, p.pacienteId);
-    const agenda = await this.vagas.carregarAgenda(tx, p.agendaId, fuso, o.unidadeId ?? undefined);
+    let agenda = await this.vagas.carregarAgenda(tx, p.agendaId, fuso, o.unidadeId ?? undefined);
     const hoje = this.vagas.hoje(fuso, o.agora);
     this.conferirAgenda(agenda, hoje);
     if (data < hoje) throw erroAgenda('DIA_PASSADO');
@@ -192,7 +200,8 @@ export class AgendamentosService implements OnModuleInit {
 
     await this.vagas.garantirDia(tx, agenda, data, fuso);
     const linhas = await this.vagas.travarDias(tx, [{ agendaId: agenda.id, data }, ...(o.diasJuntos ?? [])]);
-    const linha = linhas.find((l) => l.agendaId === agenda.id && l.data === data) ?? null;
+    const linha = linhas.find((l) => l.agendaId === p.agendaId && l.data === data) ?? null;
+    agenda = await this.agendaDepoisDaTrava(tx, p.agendaId, fuso, o.unidadeId ?? undefined, data, hoje);
     const dia = await this.vagas.diaGerado(tx, agenda, data, fuso);
     const ags = await this.vagas.agendamentosDoDia(tx, agenda.id, data);
     const r = conferirMarcacao({ dia, agendamentos: ags, inicio, tipo: p.tipo, solicitanteId, pacienteId: p.pacienteId, agora: o.agora, fuso, ignorar: o.remarcacaoDe ?? null });
@@ -235,6 +244,18 @@ export class AgendamentosService implements OnModuleInit {
     if (motivoSemVagas(agenda, hoje)) throw erroAgenda('AGENDA_SEM_VAGAS');
   }
 
+  /**
+   * A agenda lida de novo depois da trava do dia (docs/AGENDA.md, seção 4, passo 4): a versão nova, o encerramento ou o
+   * horizonte que outra transação gravou enquanto o pedido esperava a linha do dia valem aqui. Sem isso, o pedido
+   * conferia com a grade lida antes da trava e gravava os totais dela na linha do dia.
+   */
+  private async agendaDepoisDaTrava(tx: Db, agendaId: string, fuso: string, unidadeId: string | undefined, data: string, hoje: string): Promise<AgendaCarregada> {
+    const agenda = await this.vagas.carregarAgenda(tx, agendaId, fuso, unidadeId);
+    this.conferirAgenda(agenda, hoje);
+    if (!dentroDoHorizonte(data, hoje, agenda.horizonteDias)) throw erroAgenda('FORA_DO_HORIZONTE');
+    return agenda;
+  }
+
   private async conferirTipo(tx: Db, tipo: string) {
     const t = await tx.slotType.findUnique({ where: { code: tipo }, select: { active: true } });
     if (!t) throw campoInvalido('tipo', 'Tipo de vaga inexistente');
@@ -269,7 +290,7 @@ export class AgendamentosService implements OnModuleInit {
     const canal: CanalDaEquipe = e.canal ?? 'RECEPCAO';
     const gravado = await this.emTransacao(ctx.db, async (tx) => {
       await this.vagas.travarPessoa(tx, e.pacienteId);
-      const agenda = await this.vagas.carregarAgenda(tx, e.agendaId, fuso, ctx.session.unitId);
+      let agenda = await this.vagas.carregarAgenda(tx, e.agendaId, fuso, ctx.session.unitId);
       const hoje = this.vagas.hoje(fuso, agora);
       this.conferirAgenda(agenda, hoje);
       if (e.data < hoje) throw erroAgenda('DIA_PASSADO');
@@ -279,6 +300,7 @@ export class AgendamentosService implements OnModuleInit {
 
       await this.vagas.garantirDia(tx, agenda, e.data, fuso);
       const linha = await this.vagas.travarDia(tx, agenda.id, e.data);
+      agenda = await this.agendaDepoisDaTrava(tx, e.agendaId, fuso, ctx.session.unitId, e.data, hoje);
       const dia = await this.vagas.diaGerado(tx, agenda, e.data, fuso);
       const ags = await this.vagas.agendamentosDoDia(tx, agenda.id, e.data);
       const inicio = e.hora ? instanteLocal(e.data, e.hora, fuso) : inicioDoEncaixe(dia, fuso, agora);
@@ -363,20 +385,24 @@ export class AgendamentosService implements OnModuleInit {
   }
 
   /**
-   * Cancela o agendado ou confirmado de hoje em diante (a regulação desmarca também o do passado: `qualquerData`), com
-   * motivo e canal, e oferece a vaga ao primeiro da lista de espera do CBO (OFERTADO e `agenda.vaga_liberada`).
+   * Cancela o agendado ou confirmado de hoje em diante (o de um dia que passou é falta: o passado não muda), com motivo
+   * e canal, e oferece a vaga ao primeiro da lista de espera do CBO (OFERTADO e `agenda.vaga_liberada`) se o horário
+   * ainda não passou (na ficha e no encaixe do turno de fichas, o fim do turno: faltaPodeSerLancada).
    */
-  async cancelar(ator: Ator, id: string, c: { motivo: string; canal: CanalAgendamento }, escopo: Escopo & { qualquerData?: boolean } = {}): Promise<{ ofertadaA: string | null }> {
+  async cancelar(ator: Ator, id: string, c: { motivo: string; canal: CanalAgendamento }, escopo: Escopo = {}): Promise<{ ofertadaA: string | null }> {
     const agora = this.agora();
+    const fuso = ator.tenant.timeZone;
     const r = await ator.db.$transaction(async (tx) => {
       const a = await this.travarAgendamento(tx, id, escopo);
-      const hoje = this.vagas.hoje(ator.tenant.timeZone, agora);
-      if (!ativa(a.status) || (!escopo.qualquerData && dataTexto(a.date) < hoje)) throw situacaoNaoPermite(a, hoje);
+      const hoje = this.vagas.hoje(fuso, agora);
+      if (!ativa(a.status) || dataTexto(a.date) < hoje) throw situacaoNaoPermite(a, hoje);
       const autor = autorDaSessao(ator.session);
       const motivo = c.motivo.trim();
       await tx.appointment.update({ where: { id }, data: { status: 'CANCELADO', cancelledAt: agora, cancelledBy: autor.usuarioId, cancelChannel: c.canal, cancelReason: motivo } });
       const { cbo } = await tx.schedule.findUniqueOrThrow({ where: { id: a.scheduleId }, select: { cbo: true } });
-      const ofertadaA = await this.listaEspera.ofertar(tx, { unidadeId: a.unitId, cbo, agendamentoId: id });
+      const fimDoTurno = (await this.fimDosTurnos(tx, [a], fuso)).get(a.id) ?? null;
+      const passou = faltaPodeSerLancada({ data: dataTexto(a.date), inicio: a.startsAt, ficha: a.ticket, fimDoTurno }, agora, hoje);
+      const ofertadaA = passou ? null : await this.listaEspera.ofertar(tx, { unidadeId: a.unitId, cbo, agendamentoId: id });
       await registrarEvento(tx, autor, { agendamentoId: id, tipo: 'CANCELADO', canal: c.canal, motivo, dados: { lote: null, ofertadaA } });
       await auditar(tx, ator, { action: 'agenda.cancelar', entityType: 'Appointment', entityId: id, payload: { canal: c.canal, ofertadaA } });
       return { a, ofertadaA };
@@ -394,7 +420,7 @@ export class AgendamentosService implements OnModuleInit {
       const a = await this.travarAgendamento(tx, id, escopo);
       const hoje = this.vagas.hoje(fuso, agora);
       if (!ativa(a.status)) throw situacaoNaoPermite(a);
-      const fimDoTurno = a.ticket !== null ? ((await this.fimDosTurnos(tx, [a], fuso)).get(a.id) ?? null) : null;
+      const fimDoTurno = (await this.fimDosTurnos(tx, [a], fuso)).get(a.id) ?? null;
       if (!faltaPodeSerLancada({ data: dataTexto(a.date), inicio: a.startsAt, ficha: a.ticket, fimDoTurno }, agora, hoje)) throw erroAgenda('FALTA_ANTES_DO_HORARIO');
       const autor = autorDaSessao(ator.session);
       const canal = escopo.canal ?? 'RECEPCAO';
@@ -432,9 +458,10 @@ export class AgendamentosService implements OnModuleInit {
   /**
    * Registra a chegada (só no dia) e abre o atendimento ambulatorial, um por agendamento: repetir devolve o mesmo
    * (jaRegistrada). A trava do agendamento faz a segunda chegada simultânea esperar a primeira e ver o atendimento dela;
-   * o índice único de encounters.appointment_id segura o resto (a segunda tentativa lê o que ficou).
+   * o índice único de encounters.appointment_id segura o resto (a segunda tentativa lê o que ficou). Pelo acolhimento da
+   * recepção (`acolhimento`), o atendimento leva o tipo escolhido e a senha, que fica finalizada na mesma transação.
    */
-  async chegada(ctx: RequestContext, id: string): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
+  async chegada(ctx: RequestContext, id: string, acolhimento?: { tipo: TipoDoAcolhimento; senhaId: string | null }): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
     const agora = this.agora();
     const fuso = ctx.tenant.timeZone;
     const tentar = () =>
@@ -446,11 +473,20 @@ export class AgendamentosService implements OnModuleInit {
         if (dataTexto(a.date) !== this.vagas.hoje(fuso, agora)) throw erroAgenda('CHEGADA_FORA_DO_DIA');
         await tx.appointment.update({ where: { id }, data: { status: 'ATENDIDO', arrivedAt: agora, arrivedBy: ctx.session.userId } });
         const enc = await tx.encounter.create({
-          data: { unitId: a.unitId, patientId: a.patientId, kind: 'AMBULATORIAL', appointmentId: a.id, responsibleId: a.professionalId, createdBy: ctx.session.userId },
+          data: {
+            unitId: a.unitId,
+            patientId: a.patientId,
+            kind: acolhimento?.tipo ?? 'AMBULATORIAL',
+            appointmentId: a.id,
+            ticketId: acolhimento?.senhaId ?? null,
+            responsibleId: a.professionalId,
+            createdBy: ctx.session.userId,
+          },
           select: { id: true },
         });
+        if (acolhimento?.senhaId) await tx.ticket.update({ where: { id: acolhimento.senhaId }, data: { patientId: a.patientId, encounterId: enc.id, status: 'FINALIZADA' } });
         await registrarEvento(tx, autorDaSessao(ctx.session), { agendamentoId: id, tipo: 'CHEGADA', canal: 'RECEPCAO', dados: { atendimentoId: enc.id } });
-        await auditar(tx, ctx, { action: 'agenda.chegada', entityType: 'Encounter', entityId: enc.id, payload: { appointmentId: a.id } });
+        await auditar(tx, ctx, { action: 'agenda.chegada', entityType: 'Encounter', entityId: enc.id, payload: { appointmentId: a.id, ...(acolhimento ? { acolhimento } : {}) } });
         return { a, atendimentoId: enc.id, jaRegistrada: false };
       }, OPCOES_TX);
     let r: Awaited<ReturnType<typeof tentar>>;
@@ -462,6 +498,35 @@ export class AgendamentosService implements OnModuleInit {
     }
     if (!r.jaRegistrada) this.agendas.avisar(ctx, r.a.unitId, r.a.scheduleId, dataTexto(r.a.date));
     return { atendimentoId: r.atendimentoId, jaRegistrada: r.jaRegistrada };
+  }
+
+  /**
+   * O agendamento de hoje que o acolhimento da recepção registra como chegada (o legado conta como executado o
+   * agendamento com atendimento, AG07 e AG09; sem o vínculo, a baixa lançaria a falta de quem veio): o escolhido
+   * (`agendamentoId`, que tem de ser da pessoa, de hoje, desta unidade, agendado ou confirmado); nenhum (`semAgendamento`,
+   * ou a pessoa sem agendado nem confirmado hoje na unidade); o único do dia, quando o tipo combina com a agenda
+   * (odontológico com a de saúde bucal, ambulatorial com as outras). Na urgência, com mais de um, ou quando o tipo não
+   * combina, 409 AGENDADOS_HOJE com a lista, para a recepção escolher o da chegada ou acolher sem ele.
+   */
+  async agendamentoDoAcolhimento(ctx: RequestContext, p: { pacienteId: string; tipo: TipoDoAcolhimento; agendamentoId?: string; semAgendamento?: boolean }): Promise<string | null> {
+    if (p.semAgendamento) return null;
+    const fuso = ctx.tenant.timeZone;
+    const hoje = this.vagas.hoje(fuso, this.agora());
+    const doDia = await ctx.db.appointment.findMany({
+      where: { patientId: p.pacienteId, unitId: ctx.session.unitId, date: dataDb(hoje), status: { in: [...SITUACOES_ATIVAS] } },
+      select: { id: true, startsAt: true, ticket: true, schedule: { select: { name: true, cbo: true } } },
+      orderBy: [{ startsAt: 'asc' }, { code: 'asc' }],
+    });
+    if (p.agendamentoId) {
+      if (!doDia.some((a) => a.id === p.agendamentoId)) throw erroAgenda('SITUACAO_NAO_PERMITE', 'O agendamento escolhido não é desta pessoa, de hoje, nesta unidade, agendado ou confirmado');
+      return p.agendamentoId;
+    }
+    if (!doDia.length) return null;
+    const [unico] = doDia;
+    if (doDia.length === 1 && p.tipo !== 'URGENCIA' && agendaOdontologica(unico!.schedule.cbo) === (p.tipo === 'ODONTOLOGICO')) return unico!.id;
+    throw new DomainError('AGENDADOS_HOJE', 'A pessoa tem agendamento hoje nesta unidade: escolha o agendamento da chegada ou acolha sem ele', HttpStatus.CONFLICT, {
+      agendamentos: doDia.map((a) => ({ id: a.id, horario: rotuloDaVaga({ inicio: a.startsAt, ficha: a.ticket }, fuso), agenda: a.schedule.name })),
+    });
   }
 
   /**
@@ -508,7 +573,8 @@ export class AgendamentosService implements OnModuleInit {
         tipo: 'REMARCADO',
         canal: p.canal,
         motivo: p.motivo,
-        dados: { de: a.id, para: novo.id, novoInicio: novo.inicio.toISOString(), novaAgendaId: novo.agendaId },
+        // de: a data e a hora de antes (o AG08, como a 0036 e a importação); para: o novo agendamento e o horário dele.
+        dados: { de: a.startsAt.toISOString(), para: novo.id, novoInicio: novo.inicio.toISOString(), novaAgendaId: novo.agendaId },
       });
       await auditar(tx, ator, {
         action: 'agenda.remarcar',
@@ -538,7 +604,7 @@ export class AgendamentosService implements OnModuleInit {
     if (b.agendaId && !(await ctx.db.schedule.findFirst({ where: { id: b.agendaId, unitId: ctx.session.unitId }, select: { id: true } }))) throw notFound('Agenda');
     const candidatos = await ctx.db.appointment.findMany({
       where: { unitId: ctx.session.unitId, date: dataDb(b.data), status: { in: [...SITUACOES_ATIVAS] }, ...(b.agendaId ? { scheduleId: b.agendaId } : {}) },
-      select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true },
+      select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true, extra: true },
       orderBy: [{ startsAt: 'asc' }, { code: 'asc' }],
     });
     const fim = await this.fimDosTurnos(ctx.db, candidatos, fuso);
@@ -566,12 +632,12 @@ export class AgendamentosService implements OnModuleInit {
   // ─── Consultas ──────────────────────────────────────────────────────────────
 
   /**
-   * O fim do turno das fichas pela grade do dia (a falta da ficha só se lança depois dele). Os fechamentos não mudam o
-   * fim do turno: a conta usa só as versões.
+   * O fim do turno de fichas pela grade do dia, da ficha e do encaixe num turno de fichas (a falta dos dois só se lança
+   * depois dele: fimDoTurnoDeFichas). Os fechamentos não mudam o fim do turno: a conta usa só as versões.
    */
-  async fimDosTurnos(db: Db, ags: readonly { id: string; scheduleId: string; date: Date; startsAt: Date; ticket: number | null }[], fuso: string): Promise<Map<string, Date | null>> {
+  async fimDosTurnos(db: Db, ags: readonly { id: string; scheduleId: string; date: Date; startsAt: Date; ticket: number | null; extra: boolean }[], fuso: string): Promise<Map<string, Date | null>> {
     const out = new Map<string, Date | null>();
-    const comFicha = ags.filter((a) => a.ticket !== null);
+    const comFicha = ags.filter((a) => a.ticket !== null || a.extra);
     if (!comFicha.length) return out;
     const agendas = new Map((await this.vagas.carregarAgendas(db, { id: { in: [...new Set(comFicha.map((a) => a.scheduleId))] } }, fuso)).map((a) => [a.id, a]));
     const semFechamentos = { feriados: [], bloqueios: [] };
@@ -583,7 +649,7 @@ export class AgendamentosService implements OnModuleInit {
       const chave = chaveDoDia(agenda.id, data);
       const dia = dias.get(chave) ?? this.vagas.diaDaAgenda(agenda, data, fuso, semFechamentos);
       dias.set(chave, dia);
-      out.set(a.id, dia.vagas.find((v) => v.inicio.getTime() === a.startsAt.getTime())?.fimDoTurno ?? null);
+      out.set(a.id, fimDoTurnoDeFichas(dia, { inicio: a.startsAt, ficha: a.ticket, encaixe: a.extra }, fuso));
     }
     return out;
   }
@@ -591,7 +657,7 @@ export class AgendamentosService implements OnModuleInit {
   /** Os detalhes dos agendamentos da unidade da sessão, na ordem pedida (os de outra unidade ficam de fora). */
   async detalhes(ctx: RequestContext, ids: readonly string[]): Promise<DetalheAgendamento[]> {
     if (!ids.length) return [];
-    const rows = await ctx.db.appointment.findMany({ where: { id: { in: [...ids] }, unitId: ctx.session.unitId }, select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true } });
+    const rows = await ctx.db.appointment.findMany({ where: { id: { in: [...ids] }, unitId: ctx.session.unitId }, select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true, extra: true } });
     const fuso = ctx.tenant.timeZone;
     const daUnidade = new Set(rows.map((r) => r.id));
     return detalhesDeAgendamento(
@@ -647,7 +713,7 @@ export class AgendamentosService implements OnModuleInit {
         orderBy: [{ startsAt: 'asc' }, { seat: 'asc' }, { code: 'asc' }],
         skip: (f.pagina - 1) * f.porPagina,
         take: f.porPagina,
-        select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true },
+        select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true, extra: true },
       }),
     ]);
     const porSituacao = Object.fromEntries(Object.keys(SITUACOES_AGENDAMENTO).map((s) => [s, 0])) as Record<SituacaoAgendamento, number>;
@@ -668,7 +734,7 @@ export class AgendamentosService implements OnModuleInit {
     const hoje = this.vagas.hoje(fuso, agora);
     const base = { patientId: pacienteId, unitId: ctx.session.unitId };
     const futuro: TenantPrisma.AppointmentWhereInput = { status: { in: [...SITUACOES_ATIVAS] }, date: { gte: dataDb(hoje) } };
-    const sel = { id: true, scheduleId: true, date: true, startsAt: true, ticket: true } as const;
+    const sel = { id: true, scheduleId: true, date: true, startsAt: true, ticket: true, extra: true } as const;
     const [proximos, anteriores, faltas] = await Promise.all([
       ctx.db.appointment.findMany({ where: { ...base, ...futuro }, orderBy: [{ startsAt: 'asc' }, { code: 'asc' }], select: sel }),
       ctx.db.appointment.findMany({ where: { ...base, NOT: [futuro] }, orderBy: [{ startsAt: 'desc' }, { code: 'desc' }], take: 20, select: sel }),

@@ -16,6 +16,7 @@ import {
   feriadoNacional,
   feriadosNacionais,
   feriadosNoDia,
+  fimDoTurnoDeFichas,
   gerarDia,
   horarioParaPaciente,
   instanteLocal,
@@ -48,6 +49,7 @@ import {
   type VersaoDaGrade,
 } from '../src/agenda';
 import { detalhesDaGrade, ERROS_AGENDA, ROTAS_AGENDA, tipoDoBloqueioValido } from '../src/agenda-api';
+import { cboLabel } from '../src/cbo';
 import { PERMISSIONS, roleHasPermission } from '../src/roles';
 
 const FUSO = 'America/Sao_Paulo';
@@ -638,6 +640,14 @@ describe('agenda: ações, códigos e contrato', () => {
     const ficha = (fimDoTurno: Date | null, data = QUARTA) => acoesDoAgendamento({ situacao: 'AGENDADO', data, inicio: at(data, '07:00'), ficha: 1, fimDoTurno }, agora, QUARTA).falta;
     expect([ficha(at(QUARTA, '11:00')), ficha(at(QUARTA, '08:30')), ficha(null), ficha(null, '2026-12-08')]).toEqual([false, true, false, true]);
     expect(faltaPodeSerLancada({ data: QUARTA, inicio: at(QUARTA, '09:00') }, agora, QUARTA)).toBe(true);
+    // O encaixe num turno de fichas segue a ficha (depois do fim do turno); o encaixe na hora marcada, o horário.
+    const dia = diaDe(versao([turno(3, '07:00', '08:00'), fichas(3, '08:00', '11:00', 10)]));
+    const fimDoEncaixe = (hora: string) => fimDoTurnoDeFichas(dia, { inicio: at(QUARTA, hora), ficha: null, encaixe: true }, FUSO);
+    expect([fimDoEncaixe('08:20'), fimDoEncaixe('07:30'), fimDoEncaixe('12:00')]).toEqual([at(QUARTA, '11:00'), null, null]);
+    expect(fimDoTurnoDeFichas(dia, { inicio: at(QUARTA, '08:00'), ficha: 1, encaixe: false }, FUSO)).toEqual(at(QUARTA, '11:00'));
+    expect(fimDoTurnoDeFichas(dia, { inicio: at(QUARTA, '07:30'), ficha: null, encaixe: false }, FUSO)).toBeNull();
+    const encaixe = (hora: string) => acoesDoAgendamento({ situacao: 'AGENDADO', data: QUARTA, inicio: at(QUARTA, hora), ficha: null, fimDoTurno: fimDoEncaixe(hora) }, agora, QUARTA).falta;
+    expect([encaixe('08:20'), encaixe('07:30')]).toEqual([false, true]);
   });
 
   it('gera o código do tipo de vaga e o CNES provisório da unidade externa', () => {
@@ -685,5 +695,9 @@ describe('agenda: ações, códigos e contrato', () => {
     expect(roleHasPermission('MEDICO', 'agenda.encaixar')).toBe(false);
     expect(roleHasPermission('SERVICO_SOCIAL', 'agenda.marcar')).toBe(true);
     expect(roleHasPermission('GESTOR', 'agenda.marcar')).toBe(false);
+  });
+
+  it('dá o nome da ocupação pelo CBO 2002 (a especialidade da agenda, no comprovante e na regulação)', () => {
+    expect([cboLabel('225265'), cboLabel('225270'), cboLabel('225125'), cboLabel('999999')]).toEqual(['Médico oftalmologista', 'Médico ortopedista e traumatologista', 'Médico clínico', undefined]);
   });
 });
