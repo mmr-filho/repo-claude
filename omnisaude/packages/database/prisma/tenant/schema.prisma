@@ -50,6 +50,11 @@ model Unit {
   cnesUpdatedAt DateTime? @map("cnes_updated_at")
   /// MANUAL (cadastrada pela gestão) ou CNES (importada).
   source    String   @default("MANUAL")
+  /// Externa: só solicitante (manda pacientes para as agendas da rede), sem lotação, agenda nem produção; tem o CNES real.
+  external  Boolean  @default(false)
+  /// Código no sistema anterior (de-para da importação da agenda).
+  legacySource String? @map("legacy_source") @db.VarChar(20)
+  legacyCode   String? @map("legacy_code") @db.VarChar(40)
   active    Boolean  @default(true)
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -59,11 +64,17 @@ model Unit {
   households     Household[]
   esusBatches    EsusBatch[]
   schedules      Schedule[]
+  scheduleBlocks ScheduleBlock[]
+  holidays       Holiday[]
+  requestedAppointments  Appointment[]           @relation("UnidadeSolicitante")
+  scheduleRuleRequesters ScheduleRuleRequester[]
+  patientRecords         PatientRecord[]
   tickets        Ticket[]
   encounters     Encounter[]
   wards          Ward[]
   stockLocations StockLocation[]
 
+  @@unique([legacySource, legacyCode])
   @@map("units")
   ombudsmanCases OmbudsmanCase[]
   surveys        SatisfactionSurvey[]
@@ -506,6 +517,7 @@ model Patient {
   documents   PatientDocument[]
   encounters  Encounter[]
   appointments Appointment[]
+  records      PatientRecord[]
   prescriptions Prescription[]
   examRequests ExamRequest[]
   vaccinations Vaccination[]
@@ -873,57 +885,234 @@ model PatientDocument {
 
 // ───────────────────────────── Agenda e regulação local ─────────────────────────────
 
+/// Agenda de um profissional numa unidade (a realizadora), para um CBO. A grade vem das versões (ScheduleVersion), com
+/// vigência; as vagas de cada dia ficam em ScheduleDay. active = não encerrada (closedAt nulo; CHECK schedules_encerrada).
+/// O profissional inativo ou sem lotação ativa na unidade não oferece vagas (a geração dos dias confere). Desenho
+/// completo em docs/AGENDA.md.
 model Schedule {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  unitId         String   @map("unit_id") @db.Uuid
-  professionalId String   @map("professional_id") @db.Uuid
+  id             String    @id @default(uuid(7)) @db.Uuid
+  /// Código de exibição, sequencial na instituição (schedules_code_seq; a importada guarda o do legado se estiver livre).
+  code           Int       @unique @default(autoincrement())
+  unitId         String    @map("unit_id") @db.Uuid
+  professionalId String    @map("professional_id") @db.Uuid
   name           String
-  cbo            String   @db.Char(6)
-  slotMinutes    Int      @default(20) @map("slot_minutes")
-  active         Boolean  @default(true)
-  createdAt      DateTime @default(now()) @map("created_at")
+  cbo            String    @db.Char(6)
+  /// Até quantos dias à frente aceita marcação (1 a 366), em todos os canais.
+  bookingHorizonDays Int   @default(90) @map("booking_horizon_days")
+  /// Encaixes por dia; nulo = sem limite.
+  extrasPerDay   Int?      @map("extras_per_day")
+  /// Orientações ao paciente, impressas no comprovante.
+  instructions   String?
+  active         Boolean   @default(true)
+  closedAt       DateTime? @map("closed_at")
+  closedBy       String?   @map("closed_by") @db.Uuid
+  closeReason    String?   @map("close_reason")
+  createdBy      String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+  legacySource   String?   @map("legacy_source") @db.VarChar(20)
+  legacyCode     String?   @map("legacy_code") @db.VarChar(40)
 
-  unit         Unit            @relation(fields: [unitId], references: [id])
+  unit         Unit              @relation(fields: [unitId], references: [id])
+  versions     ScheduleVersion[]
   rules        ScheduleRule[]
+  days         ScheduleDay[]
   blocks       ScheduleBlock[]
   appointments Appointment[]
 
+  @@unique([legacySource, legacyCode])
   @@index([unitId])
+  @@index([professionalId])
   @@map("schedules")
 }
 
-/// Grade semanal: horário de funcionamento e cotas de primeira consulta e retorno por turno.
+/// Versão da grade, com vigência de validFrom até validTo (nulo = sem fim) e o modo (HORA_MARCADA ou ORDEM_CHEGADA).
+/// A nova versão começa de hoje em diante: a anterior termina na véspera e as que começariam depois são descartadas
+/// (discardedAt). As não descartadas de uma agenda não se sobrepõem (gatilho schedule_versions_sem_sobreposicao, 23P01).
+model ScheduleVersion {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  scheduleId  String    @map("schedule_id") @db.Uuid
+  number      Int
+  validFrom   DateTime  @map("valid_from") @db.Date
+  validTo     DateTime? @map("valid_to") @db.Date
+  mode        String    @db.VarChar(15)
+  reason      String?
+  createdBy   String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  discardedAt DateTime? @map("discarded_at")
+  discardedBy String?   @map("discarded_by") @db.Uuid
+
+  schedule Schedule       @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  rules    ScheduleRule[]
+  days     ScheduleDay[]
+
+  @@unique([scheduleId, number])
+  @@unique([id, scheduleId])
+  @@index([scheduleId, validFrom])
+  @@map("schedule_versions")
+}
+
+/// Turno de um dia da semana numa versão da grade. Hora marcada: duração do horário (slotMinutes) e vagas por horário
+/// (capacity). Ordem de chegada: fichas (tickets), uma posição de 1 minuto cada a partir do início. CHECK
+/// schedule_rules_modo/_vagas/_duracao/_dia/_horario. endTime aceita "24:00".
 model ScheduleRule {
-  id               String @id @default(uuid(7)) @db.Uuid
-  scheduleId       String @map("schedule_id") @db.Uuid
-  weekday          Int // 0 = domingo
-  startTime        String @map("start_time") @db.Char(5)
-  endTime          String @map("end_time") @db.Char(5)
-  firstVisitQuota  Int    @map("first_visit_quota")
-  returnQuota      Int    @map("return_quota")
+  id          String  @id @default(uuid(7)) @db.Uuid
+  scheduleId  String  @map("schedule_id") @db.Uuid
+  versionId   String  @map("version_id") @db.Uuid
+  weekday     Int // 0 = domingo
+  startTime   String  @map("start_time") @db.Char(5)
+  endTime     String  @map("end_time") @db.Char(5)
+  slotMinutes Int?    @map("slot_minutes")
+  capacity    Int     @default(1)
+  tickets     Int?
 
-  schedule Schedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  schedule   Schedule                @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  version    ScheduleVersion         @relation(fields: [versionId, scheduleId], references: [id, scheduleId], onDelete: Cascade)
+  quotas     ScheduleRuleQuota[]
+  requesters ScheduleRuleRequester[]
 
+  @@index([versionId])
   @@map("schedule_rules")
 }
 
-model ScheduleBlock {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  scheduleId String   @map("schedule_id") @db.Uuid
-  startsAt   DateTime @map("starts_at")
-  endsAt     DateTime @map("ends_at")
-  reason     String
-  createdBy  String   @map("created_by") @db.Uuid
+/// Tipo de vaga (PRIMEIRA_CONSULTA e RETORNO são do sistema; a instituição cadastra outros). CHECK slot_types_*.
+model SlotType {
+  code      String   @id @db.VarChar(30)
+  label     String   @db.VarChar(60)
+  active    Boolean  @default(true)
+  system    Boolean  @default(false)
+  sortOrder Int      @default(100) @map("sort_order")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
 
-  schedule Schedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  quotas       ScheduleRuleQuota[]
+  appointments Appointment[]
+
+  @@map("slot_types")
+}
+
+/// Tipo de vaga aceito no turno e a cota dele (nulo = sem teto além das vagas do turno). Só os tipos listados são
+/// marcados no turno.
+model ScheduleRuleQuota {
+  ruleId   String @map("rule_id") @db.Uuid
+  slotType String @map("slot_type") @db.VarChar(30)
+  quota    Int?
+
+  rule ScheduleRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  type SlotType     @relation(fields: [slotType], references: [code])
+
+  @@id([ruleId, slotType])
+  @@map("schedule_rule_quotas")
+}
+
+/// Vagas do turno reservadas para uma unidade solicitante (o resto é aberto a todas).
+model ScheduleRuleRequester {
+  ruleId           String @map("rule_id") @db.Uuid
+  requestingUnitId String @map("requesting_unit_id") @db.Uuid
+  quota            Int
+
+  rule           ScheduleRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  requestingUnit Unit         @relation(fields: [requestingUnitId], references: [id])
+
+  @@id([ruleId, requestingUnitId])
+  @@index([requestingUnitId])
+  @@map("schedule_rule_requesters")
+}
+
+/// Vagas de um dia de uma agenda: capacity (da grade), blocked (fechadas por feriado, ausência ou bloqueio) e offered
+/// (= capacity - blocked, as "Cotas" do AG04), com o motivo do dia inteiro fechado. Recalculada só de hoje em diante:
+/// o dia que passou não muda. É a trava das marcações do dia (SELECT ... FOR UPDATE). source: GRADE, LEGADO ou MIGRACAO.
+model ScheduleDay {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  scheduleId   String   @map("schedule_id") @db.Uuid
+  date         DateTime @db.Date
+  versionId    String?  @map("version_id") @db.Uuid
+  capacity     Int
+  blocked      Int      @default(0)
+  offered      Int
+  closedReason String?  @map("closed_reason")
+  source       String   @default("GRADE") @db.VarChar(10)
+  computedAt   DateTime @default(now()) @map("computed_at")
+
+  schedule     Schedule         @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  version      ScheduleVersion? @relation(fields: [versionId], references: [id], onDelete: NoAction)
+  appointments Appointment[]
+
+  @@unique([scheduleId, date])
+  @@index([date])
+  @@map("schedule_days")
+}
+
+/// Feriado estadual, municipal ou da instituição, ou ponto facultativo (closes diz se fecha a agenda). Os nacionais são
+/// calculados em @omnisaude/shared. Sem unidade, vale para todas. Um por dia e unidade entre os não removidos (índice
+/// único holidays_dia, só no SQL).
+model Holiday {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  date      DateTime  @db.Date
+  name      String    @db.VarChar(100)
+  scope     String    @db.VarChar(15)
+  kind      String    @db.VarChar(20)
+  closes    Boolean   @default(true)
+  unitId    String?   @map("unit_id") @db.Uuid
+  recurring Boolean   @default(false)
+  createdBy String    @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedBy String?   @map("updated_by") @db.Uuid
+  updatedAt DateTime? @map("updated_at")
+  removedBy String?   @map("removed_by") @db.Uuid
+  removedAt DateTime? @map("removed_at")
+
+  unit Unit? @relation(fields: [unitId], references: [id])
+
+  @@index([date])
+  @@map("holidays")
+}
+
+/// Bloqueio de horários. scope AGENDA (scheduleId), PROFISSIONAL (ausência de professionalId em todas as agendas dele na
+/// unidade; kind FERIAS, LICENCA, FOLGA, CAPACITACAO ou OUTRO) ou UNIDADE (todas as agendas de unitId). allDay: o
+/// período cobre dias inteiros no fuso da instituição. Desfazer marca undoneAt (com motivo). CHECK schedule_blocks_*.
+model ScheduleBlock {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  scheduleId     String?   @map("schedule_id") @db.Uuid
+  unitId         String    @map("unit_id") @db.Uuid
+  professionalId String?   @map("professional_id") @db.Uuid
+  scope          String    @db.VarChar(12)
+  kind           String    @db.VarChar(12)
+  startsAt       DateTime  @map("starts_at")
+  endsAt         DateTime  @map("ends_at")
+  allDay         Boolean   @default(false) @map("all_day")
+  reason         String
+  createdBy      String    @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedBy      String?   @map("updated_by") @db.Uuid
+  updatedAt      DateTime? @map("updated_at")
+  undoneBy       String?   @map("undone_by") @db.Uuid
+  undoneAt       DateTime? @map("undone_at")
+  undoReason     String?   @map("undo_reason")
+
+  schedule Schedule?            @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  unit     Unit                 @relation(fields: [unitId], references: [id])
+  events   ScheduleBlockEvent[]
 
   @@index([scheduleId, startsAt])
+  @@index([unitId, startsAt])
+  @@index([professionalId, startsAt])
   @@map("schedule_blocks")
 }
 
-enum AppointmentKind {
-  PRIMEIRA_CONSULTA
-  RETORNO
+/// Histórico do bloqueio: CRIADO, ALTERADO (antes e depois em data) ou DESFEITO.
+model ScheduleBlockEvent {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  blockId String   @map("block_id") @db.Uuid
+  kind    String   @db.VarChar(10)
+  at      DateTime @default(now())
+  userId  String?  @map("user_id") @db.Uuid
+  data    Json     @default("{}")
+
+  block ScheduleBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+
+  @@index([blockId, at])
+  @@map("schedule_block_events")
 }
 
 enum AppointmentStatus {
@@ -931,36 +1120,120 @@ enum AppointmentStatus {
   CONFIRMADO
   CANCELADO
   FALTOU
+  /// Chegou (compareceu): a chegada abre o atendimento.
   ATENDIDO
   REMARCADO
 }
 
+/// Agendamento. unitId é a unidade realizadora (a da agenda); requestingUnitId, a que pediu ou marcou. kind é o tipo de
+/// vaga (SlotType). date é o dia no fuso da instituição e liga à linha do dia (ScheduleDay), a trava. seat é a posição
+/// na vaga (1 até as vagas por horário; nulo no encaixe) e ticket o número da ficha (ordem de chegada). Um agendamento
+/// por posição de vaga enquanto ocupa (AGENDADO, CONFIRMADO, ATENDIDO, FALTOU, fora o encaixe): índice único parcial
+/// appointments_vaga_ocupada, só no SQL. channel: CANAIS_AGENDAMENTO de @omnisaude/shared. createdBy nulo quando quem
+/// marcou foi o cidadão (WhatsApp, aplicativo) ou a importação. CHECK appointments_*.
 model Appointment {
   id                  String            @id @default(uuid(7)) @db.Uuid
+  /// Código de exibição, sequencial na instituição (appointments_code_seq; o importado guarda o do legado se livre).
+  code                Int               @unique @default(autoincrement())
   scheduleId          String            @map("schedule_id") @db.Uuid
   unitId              String            @map("unit_id") @db.Uuid
+  requestingUnitId    String            @map("requesting_unit_id") @db.Uuid
   patientId           String            @map("patient_id") @db.Uuid
   professionalId      String            @map("professional_id") @db.Uuid
+  date                DateTime          @db.Date
   startsAt            DateTime          @map("starts_at")
   endsAt              DateTime          @map("ends_at")
-  kind                AppointmentKind
+  seat                Int?
+  ticket              Int?
+  kind                String            @db.VarChar(30)
   status              AppointmentStatus @default(AGENDADO)
+  channel             String            @db.VarChar(12)
+  extra               Boolean           @default(false)
+  extraAuthorizedBy   String?           @map("extra_authorized_by") @db.Uuid
+  extraReason         String?           @map("extra_reason")
   confirmationChannel String?           @map("confirmation_channel")
   confirmedAt         DateTime?         @map("confirmed_at")
+  confirmedBy         String?           @map("confirmed_by") @db.Uuid
   cancelledAt         DateTime?         @map("cancelled_at")
+  cancelledBy         String?           @map("cancelled_by") @db.Uuid
+  cancelChannel       String?           @map("cancel_channel") @db.VarChar(12)
   cancelReason        String?           @map("cancel_reason")
+  noShowAt            DateTime?         @map("no_show_at")
+  noShowBy            String?           @map("no_show_by") @db.Uuid
+  arrivedAt           DateTime?         @map("arrived_at")
+  arrivedBy           String?           @map("arrived_by") @db.Uuid
   rescheduledFromId   String?           @map("rescheduled_from_id") @db.Uuid
   notes               String?
-  createdBy           String            @map("created_by") @db.Uuid
+  createdBy           String?           @map("created_by") @db.Uuid
   createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @default(now()) @updatedAt @map("updated_at")
+  legacySource        String?           @map("legacy_source") @db.VarChar(20)
+  legacyCode          String?           @map("legacy_code") @db.VarChar(40)
+  /// Campos do sistema anterior sem lugar no modelo (o usuário que marcou lá, a situação original).
+  legacyData          Json?             @map("legacy_data")
 
-  schedule Schedule @relation(fields: [scheduleId], references: [id])
-  patient  Patient  @relation(fields: [patientId], references: [id])
+  schedule        Schedule           @relation(fields: [scheduleId], references: [id])
+  day             ScheduleDay        @relation(fields: [scheduleId, date], references: [scheduleId, date])
+  patient         Patient            @relation(fields: [patientId], references: [id])
+  requestingUnit  Unit               @relation("UnidadeSolicitante", fields: [requestingUnitId], references: [id])
+  slotType        SlotType           @relation(fields: [kind], references: [code])
+  rescheduledFrom Appointment?       @relation("Remarcacao", fields: [rescheduledFromId], references: [id])
+  rescheduledTo   Appointment[]      @relation("Remarcacao")
+  events          AppointmentEvent[]
+  encounter       Encounter?
 
+  @@unique([legacySource, legacyCode])
   @@index([scheduleId, startsAt])
   @@index([patientId, startsAt])
   @@index([status, startsAt])
+  @@index([unitId, date])
+  @@index([scheduleId, date])
+  @@index([requestingUnitId, date])
+  @@index([createdAt])
+  @@index([rescheduledFromId])
   @@map("appointments")
+}
+
+/// Histórico do agendamento (base do AG08): o que aconteceu (kind: EVENTOS_AGENDAMENTO de @omnisaude/shared), quando,
+/// quem (usuário, papel e unidade da sessão; nulos quando foi o cidadão ou o sistema), por qual canal, o motivo
+/// (obrigatório no cancelamento, remarcação, remanejamento, encaixe e falta desfeita pela equipe: CHECK
+/// appointment_events_motivo) e o que mudou (data).
+model AppointmentEvent {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  appointmentId String   @map("appointment_id") @db.Uuid
+  kind          String   @db.VarChar(15)
+  at            DateTime @default(now())
+  userId        String?  @map("user_id") @db.Uuid
+  role          String?  @db.VarChar(30)
+  unitId        String?  @map("unit_id") @db.Uuid
+  channel       String   @db.VarChar(12)
+  reason        String?
+  data          Json     @default("{}")
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, at])
+  @@index([kind, at])
+  @@map("appointment_events")
+}
+
+/// Número do prontuário da pessoa na unidade (o AG02 do legado mostra o prontuário). source: o sistema anterior (vem da
+/// importação) ou OMNISAUDE. Único na unidade.
+model PatientRecord {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  patientId String   @map("patient_id") @db.Uuid
+  unitId    String   @map("unit_id") @db.Uuid
+  number    String   @db.VarChar(30)
+  source    String   @db.VarChar(20)
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  unit    Unit    @relation(fields: [unitId], references: [id])
+
+  @@unique([unitId, number])
+  @@index([patientId])
+  @@map("patient_records")
 }
 
 enum WaitlistStatus {
@@ -1648,7 +1921,8 @@ model Encounter {
   patientId     String            @map("patient_id") @db.Uuid
   kind          EncounterKind
   status        EncounterStatus   @default(ABERTO)
-  appointmentId String?           @map("appointment_id") @db.Uuid
+  /// Um atendimento por agendamento (encounters_appointment_id_key; o agendamento apagado deixa nulo).
+  appointmentId String?           @unique @map("appointment_id") @db.Uuid
   ticketId      String?           @map("ticket_id") @db.Uuid
   responsibleId String?           @map("responsible_id") @db.Uuid
   mainCid       String?           @map("main_cid")
@@ -1659,6 +1933,7 @@ model Encounter {
 
   unit          Unit            @relation(fields: [unitId], references: [id])
   patient       Patient         @relation(fields: [patientId], references: [id])
+  appointment   Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
   triages       Triage[]
   notes         ClinicalNote[]
   prescriptions Prescription[]
