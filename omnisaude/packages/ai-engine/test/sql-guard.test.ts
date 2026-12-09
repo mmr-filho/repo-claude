@@ -72,7 +72,7 @@ describe('sql-guard: ataques', () => {
     ['GRANT ALL ON bi.pacientes TO public', /GRANT/],
     ['TRUNCATE bi.atendimentos', /TRUNCATE/],
     ["COPY bi.pacientes TO '/tmp/x'", /COPY/],
-    ["SET statement_timeout = 0", /SET/],
+    ['SET statement_timeout = 0', /SET/],
     ['EXPLAIN ANALYZE DELETE FROM bi.atendimentos', /EXPLAIN/],
     ['SELECT 1 FROM bi.atendimentos; DROP TABLE bi.pacientes', /uma instrução/],
     ['SELECT 1; SELECT 2', /uma instrução/],
@@ -105,8 +105,8 @@ describe('sql-guard: ataques', () => {
     "SELECT current_setting('data_directory')",
     "SELECT pg_read_file('/etc/passwd')",
     "SELECT query_to_xml('select * from usuarios', true, true, '')",
-    "SELECT pg_catalog.pg_sleep(1)",
-    "SELECT outro_schema.funcao(1) FROM bi.atendimentos",
+    'SELECT pg_catalog.pg_sleep(1)',
+    'SELECT outro_schema.funcao(1) FROM bi.atendimentos',
     'SELECT "pg_sleep"(1)',
   ])('recusa função perigosa: %s', async (sql) => {
     const errors = await rejected(sql);
@@ -164,5 +164,45 @@ describe('sql-guard: ataques', () => {
   it('não aceita lista de funções vazia como permissiva', async () => {
     const strict = await validateBiQuery('SELECT count(*) FROM bi.atendimentos', { ...policy, allowedFunctions: [] });
     expect(strict.ok).toBe(false);
+  });
+});
+
+describe('sql-guard: parâmetros ($1) só com allowParams (compilador dos relatórios)', () => {
+  const comParametros: SqlGuardPolicy = { ...policy, allowParams: true };
+
+  it('o padrão (BI) continua recusando o parâmetro', async () => {
+    expect((await rejected('SELECT * FROM bi.atendimentos WHERE id = $1')).join()).toMatch(/Parâmetros posicionais/);
+    expect((await rejected('SELECT * FROM bi.atendimentos LIMIT $1')).join()).toMatch(/Parâmetros posicionais/);
+  });
+
+  it('com allowParams, aceita o parâmetro com conversão de tipo, em lista e na paginação', async () => {
+    for (const sql of [
+      'SELECT * FROM bi.atendimentos WHERE id = $1::uuid',
+      'SELECT * FROM bi.atendimentos WHERE unidade = ANY($1::text[]) ORDER BY id LIMIT $2::int OFFSET $3::int',
+      "SELECT to_char(timezone($1::text, timezone('UTC', data_atendimento)), 'YYYY-MM-DD') FROM bi.atendimentos",
+    ]) {
+      const r = await validateBiQuery(sql, comParametros);
+      expect(r.ok, sql).toBe(true);
+    }
+  });
+
+  it('o parâmetro não abre outra porta: relação, função e comando continuam conferidos', async () => {
+    for (const sql of ['SELECT * FROM public.users WHERE id = $1', 'SELECT pg_sleep($1)', 'SELECT set_config($1, $2, false) FROM bi.atendimentos']) {
+      const r = await validateBiQuery(sql, comParametros);
+      expect(r.ok, sql).toBe(false);
+    }
+    const escrita = await validateBiQuery('UPDATE bi.atendimentos SET unidade = $1', comParametros);
+    expect(escrita.ok).toBe(false);
+  });
+});
+
+describe('sql-guard: teto de nós da árvore (maxNodes)', () => {
+  const grande = `SELECT 1 FROM bi.atendimentos WHERE ${Array.from({ length: 1500 }, (_, i) => `unidade = '${i}'`).join(' OR ')}`;
+
+  it('o padrão (5.000 nós, o do BI) recusa a árvore grande; com maxNodes maior (relatórios), ela passa', async () => {
+    const padrao = await validateBiQuery(grande, { ...policy, maxLength: 100_000 });
+    expect(padrao.ok ? [] : padrao.errors).toContain('Consulta complexa demais para ser analisada.');
+    const maior = await validateBiQuery(grande, { ...policy, maxLength: 100_000, maxNodes: 50_000 });
+    expect(maior.ok).toBe(true);
   });
 });

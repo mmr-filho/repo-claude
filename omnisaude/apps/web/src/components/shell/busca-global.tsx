@@ -24,6 +24,7 @@ const SINONIMOS: Record<string, readonly string[]> = {
   '/configuracoes': ['senha', 'conta', 'duas etapas'],
   '/triagem': ['risco', 'manchester'],
   '/farmacia': ['estoque', 'dispensação', 'medicamento'],
+  '/relatorios': ['relatório', 'listagem', 'exportar', 'planilha', 'excel', 'pdf', 'csv', 'modelo', 'construtor'],
 };
 
 /** Pessoas mostradas na busca global (a lista completa fica no módulo Pessoas). */
