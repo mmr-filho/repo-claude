@@ -108,8 +108,9 @@ export const api = {
       body: init.body ? JSON.stringify(init.body) : undefined,
     });
     if (!res.ok) {
+      // Os detalhes vão junto (ex.: LINHAS_DEMAIS dos relatórios traz as linhas e o teto do formato).
       const b = await res.json().catch(() => ({}));
-      throw new ApiError(res.status, (b as { message?: string }).message ?? `Erro ${res.status}`, (b as { code?: string }).code);
+      throw new ApiError(res.status, (b as { message?: string }).message ?? `Erro ${res.status}`, (b as { code?: string }).code, (b as { details?: unknown }).details);
     }
     const cd = res.headers.get('content-disposition') ?? '';
     const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)?.[1] ?? null;
