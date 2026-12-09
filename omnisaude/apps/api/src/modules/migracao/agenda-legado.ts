@@ -323,7 +323,9 @@ export async function criarUnidadeExterna(tx: Db, a: { sistema: string; importac
     data: { name: a.ref.nome ?? nomeProvisorio(a.ref), cnes, type: 'UBS', ibgeCode: a.ibge, external: true, source: 'MANUAL', ...(livre ? { legacySource: a.sistema, legacyCode: codigo } : {}) },
     select: { id: true, cnes: true, name: true },
   });
-  await gravarVinculos(tx, ENTIDADE_UNIDADE, a.sistema, a.importacao, a.agora, [{ codigo, alvo: u.id, hash: hashDe({ codigo, cnes: a.ref.cnes, nome: a.ref.nome }), dados: { nome: u.name, cnes: u.cnes }, origem: 'CRIADO' }]);
+  await gravarVinculos(tx, ENTIDADE_UNIDADE, a.sistema, a.importacao, a.agora, [
+    { codigo, alvo: u.id, hash: hashDe({ codigo, cnes: a.ref.cnes, nome: a.ref.nome }), dados: { nome: u.name, cnes: u.cnes }, origem: 'CRIADO' },
+  ]);
   return { id: u.id, cnes: u.cnes, nome: u.name, externa: true, ativa: true, codigoLegado: livre ? codigo : null };
 }
 
@@ -407,9 +409,7 @@ export async function gravarVinculos(
   vinculos: readonly { codigo: string; alvo: string; hash: string; dados: Record<string, unknown>; origem: 'CRIADO' | 'EXISTENTE' }[],
 ): Promise<void> {
   const vistos = new Set<string>();
-  const linhas = vinculos
-    .filter((v) => !vistos.has(v.codigo) && !!vistos.add(v.codigo))
-    .map((v) => ({ id: uuidv7(), legacy_code: v.codigo, target_id: v.alvo, content_hash: v.hash, data: v.dados, origin: v.origem }));
+  const linhas = vinculos.filter((v) => !vistos.has(v.codigo) && !!vistos.add(v.codigo)).map((v) => ({ id: uuidv7(), legacy_code: v.codigo, target_id: v.alvo, content_hash: v.hash, data: v.dados, origin: v.origem }));
   for (let i = 0; i < linhas.length; i += 500) {
     const parte = linhas.slice(i, i + 500);
     await tx.$executeRaw`

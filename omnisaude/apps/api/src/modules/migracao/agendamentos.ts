@@ -79,9 +79,9 @@ import type { Acumulador, CategoriasDaLinha, DuplicadaDoArquivo, LinhaClassifica
  * externa), quem marcou, a data de digitação, o cancelamento, a remarcação e o prontuário.
  *
  * - Passado (antes de hoje): sem trava nem conferência da vaga (o que aconteceu, aconteceu). A posição é a seguinte à
- *   maior ocupada no mesmo horário, na ordem do arquivo; o encaixe é vaga extra, com quem importa como autorizador. A linha do dia é a
- *   que já existe (das cotas do dia ou da grade importada); sem ela, a da grade de então ou, sem vaga na grade, uma
- *   linha com 0 vagas (origem LEGADO).
+ *   maior ocupada no mesmo horário, na ordem do arquivo; o encaixe é vaga extra, com quem importa como autorizador. A
+ *   linha do dia é a que já existe (das cotas do dia ou da grade importada); sem ela, a da grade de então ou, sem vaga
+ *   na grade, uma linha com 0 vagas (origem LEGADO).
  * - De hoje em diante: pela trava da marcação (a pessoa, os agendamentos que mudam, as linhas dos dias em ordem), sem
  *   recusar por grade ou cota (a pessoa já foi avisada no legado): o que cai fora da grade, num horário fechado, acima
  *   das vagas ou da cota entra e vai para as pendências com o motivo (a lista "Com conflito" e os avisos). A pessoa com
@@ -221,13 +221,11 @@ class ClassificadorDeAgendamentos {
       SITUACAO: !situacaoTexto ? SEM_SITUACAO : situacao ? categoriaDaSituacao(situacao) : SITUACAO_SEM_DE_PARA,
       UNIDADE: categoriaDaUnidade(codigoAgenda.valor ? this.dados.unidadesDasAgendas.get(codigoAgenda.valor) : null, SEM_AGENDA),
     };
-    if (cod.motivo)
-      return { tipo: 'RECUSADA', linha, ordem, codigo: cod.codigo, recusas: [recusaDaLinha(linha, cod.codigo, { motivo: cod.motivo, campo: 'codigo_agendamento' })], categorias };
+    if (cod.motivo) return { tipo: 'RECUSADA', linha, ordem, codigo: cod.codigo, recusas: [recusaDaLinha(linha, cod.codigo, { motivo: cod.motivo, campo: 'codigo_agendamento' })], categorias };
 
     const erros: PendenciaDaLinha<MotivoRecusa>[] = [];
     const avisos: AvisoDaLinha[] = [];
-    const erro = (motivo: MotivoRecusa, campo: string, valor?: string | null, mensagem?: string) =>
-      erros.push({ motivo, campo, ...(valor ? { valor: valorCurto(valor) } : {}), ...(mensagem ? { mensagem } : {}) });
+    const erro = (motivo: MotivoRecusa, campo: string, valor?: string | null, mensagem?: string) => erros.push({ motivo, campo, ...(valor ? { valor: valorCurto(valor) } : {}), ...(mensagem ? { mensagem } : {}) });
 
     // A agenda e a pessoa (pelos códigos do legado das importações anteriores).
     if (!codigoAgenda.valor) erro('CAMPO_OBRIGATORIO', 'codigo_agenda');
@@ -246,8 +244,7 @@ class ClassificadorDeAgendamentos {
     if (t('hora_fim')) {
       horaFim = lerHora(t('hora_fim'), planilha, true);
       if (!horaFim) erro('HORARIO_INVALIDO', 'hora_fim', t('hora_fim'));
-      else if (horaInicio && minutosDoHorario(horaFim)! <= minutosDoHorario(horaInicio)!)
-        erro('HORARIO_INVALIDO', 'hora_fim', t('hora_fim'), comDetalhe('HORARIO_INVALIDO', 'a hora final tem de ser depois da inicial'));
+      else if (horaInicio && minutosDoHorario(horaFim)! <= minutosDoHorario(horaInicio)!) erro('HORARIO_INVALIDO', 'hora_fim', t('hora_fim'), comDetalhe('HORARIO_INVALIDO', 'a hora final tem de ser depois da inicial'));
     }
     let ficha: number | null = null;
     if (t('ficha')) {
@@ -428,10 +425,11 @@ class Ocupacao {
   tirar(agendaId: string, data: string, id: string) {
     const k = chaveDoDia(agendaId, data);
     const l = this.dias.get(k);
-    if (l) this.dias.set(
-      k,
-      l.filter((x) => x.id !== id),
-    );
+    if (l)
+      this.dias.set(
+        k,
+        l.filter((x) => x.id !== id),
+      );
   }
 }
 
@@ -679,9 +677,7 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
     }
   }
   if (aplicacao && idsExistentes.length) await db.$queryRaw`SELECT id FROM appointments WHERE id = ANY(${idsExistentes}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
-  const existentes = new Map(
-    ((await db.appointment.findMany({ where: { id: { in: idsExistentes } }, select: SELECT_AGENDAMENTO })) as AgendamentoDoBanco[]).map((r) => [r.id, r]),
-  );
+  const existentes = new Map(((await db.appointment.findMany({ where: { id: { in: idsExistentes } }, select: SELECT_AGENDAMENTO })) as AgendamentoDoBanco[]).map((r) => [r.id, r]));
 
   const idsAgendas = [...new Set([...[...vinculosAgenda.values()].map((v) => v.alvo), ...[...existentes.values()].map((e) => e.scheduleId)])];
   const agendas = new Map((await ctx.vagas.carregarAgendas(db, { id: { in: idsAgendas } }, fuso)).map((a) => [a.id, a]));
@@ -704,13 +700,7 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
   let fech: FechamentosCarregados = { feriados: [], bloqueios: [] };
   if (futuros.length) {
     const datas = futuros.map((d) => d.data).sort();
-    fech = await ctx.vagas.carregarFechamentos(
-      db,
-      [...new Set(futuros.map((d) => agendas.get(d.agendaId)!.unidadeId))],
-      datas[0]!,
-      datas.at(-1)!,
-      fuso,
-    );
+    fech = await ctx.vagas.carregarFechamentos(db, [...new Set(futuros.map((d) => agendas.get(d.agendaId)!.unidadeId))], datas[0]!, datas.at(-1)!, fuso);
   }
   const diasGerados = new Map<string, DiaGerado>();
   const diaGerado = (agenda: AgendaCarregada, data: string) => {
@@ -1041,7 +1031,14 @@ function contarAgendamentos(acc: Acumulador, decisoes: DecisaoAgendamento[], _re
       acc.naLista(LISTA_NOVOS, {
         linha: d.a.linha,
         codigo: d.a.codigo,
-        valores: [d.a.codigo, d.a.agenda, dataBr(d.a.data), d.novo.ficha !== null ? `${d.a.horaInicio} (ficha ${d.novo.ficha})` : d.a.horaInicio, SITUACOES_AGENDAMENTO[d.a.situacao], d.futuro ? 'Hoje em diante' : 'Passado'],
+        valores: [
+          d.a.codigo,
+          d.a.agenda,
+          dataBr(d.a.data),
+          d.novo.ficha !== null ? `${d.a.horaInicio} (ficha ${d.novo.ficha})` : d.a.horaInicio,
+          SITUACOES_AGENDAMENTO[d.a.situacao],
+          d.futuro ? 'Hoje em diante' : 'Passado',
+        ],
       });
       for (const ref of d.unidadesCriadas) acc.naLista(LISTA_UNIDADES_EXTERNAS, { linha: d.a.linha, codigo: ref.codigo, valores: [ref.codigo, ref.cnes, ref.nome ?? nomeProvisorio(ref)] });
     } else {
@@ -1091,10 +1088,7 @@ async function garantirDiasDoPassado(tx: Db, vagas: VagasService, agenda: Agenda
       ON CONFLICT (schedule_id, date) DO NOTHING`;
 }
 
-async function gravarAgendamentos(
-  tx: Db,
-  args: { importacao: string; sistema: string; quem: QuemImporta; decisoes: DecisaoAgendamento[]; ctx: ContextoDaEntidade },
-): Promise<{ auditoria: ItemDeAuditoria[] }> {
+async function gravarAgendamentos(tx: Db, args: { importacao: string; sistema: string; quem: QuemImporta; decisoes: DecisaoAgendamento[]; ctx: ContextoDaEntidade }): Promise<{ auditoria: ItemDeAuditoria[] }> {
   const { importacao, sistema, quem, ctx } = args;
   const agora = quem.agora;
   const autor = { usuarioId: quem.userId, papel: quem.papel ?? null, unidadeId: quem.unidadeId ?? null };
@@ -1215,7 +1209,14 @@ async function gravarAgendamentos(
               agendamentoId: d.agendamentoId,
               tipo: 'IMPORTADO' as const,
               canal: 'IMPORTACAO' as const,
-              dados: { importacao, linha: d.a.linha, codigoLegado: d.a.codigo, mudou: { situacao: { de: d.mudanca.de, para: d.mudanca.para } }, posicao: d.mudanca.posicao, ...(d.conflito ? { conflito: d.conflito } : {}) },
+              dados: {
+                importacao,
+                linha: d.a.linha,
+                codigoLegado: d.a.codigo,
+                mudou: { situacao: { de: d.mudanca.de, para: d.mudanca.para } },
+                posicao: d.mudanca.posicao,
+                ...(d.conflito ? { conflito: d.conflito } : {}),
+              },
             },
           ]
         : [],
@@ -1223,7 +1224,12 @@ async function gravarAgendamentos(
   ];
   await registrarEventos(tx, autor, eventos);
   for (const d of novos)
-    auditoria.push({ action: 'migracao.agendamento.criar', entityType: 'Appointment', entityId: d.novo.id, payload: { importacao, codigoLegado: d.a.codigo, agendaId: d.novo.agendaId, data: d.a.data, situacao: d.a.situacao } });
+    auditoria.push({
+      action: 'migracao.agendamento.criar',
+      entityType: 'Appointment',
+      entityId: d.novo.id,
+      payload: { importacao, codigoLegado: d.a.codigo, agendaId: d.novo.agendaId, data: d.a.data, situacao: d.a.situacao },
+    });
   for (const d of mudados)
     auditoria.push({
       action: d.mudanca ? 'migracao.agendamento.atualizar' : 'migracao.agendamento.vincular',
@@ -1289,10 +1295,7 @@ async function destinoDosAgendamentos(db: Db, ids: string[]): Promise<Map<string
   const rows = await db.appointment.findMany({ where: { id: { in: ids } }, select: { id: true, date: true, status: true, unitId: true } });
   const unidades = new Map((await db.unit.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.unitId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   return new Map(
-    rows.map((r) => [
-      r.id,
-      { MES: categoriaDoMes(dataTexto(r.date)), SITUACAO: categoriaDaSituacao(r.status as SituacaoAgendamento), UNIDADE: { chave: r.unitId, rotulo: unidades.get(r.unitId) ?? r.unitId } },
-    ]),
+    rows.map((r) => [r.id, { MES: categoriaDoMes(dataTexto(r.date)), SITUACAO: categoriaDaSituacao(r.status as SituacaoAgendamento), UNIDADE: { chave: r.unitId, rotulo: unidades.get(r.unitId) ?? r.unitId } }]),
   );
 }
 

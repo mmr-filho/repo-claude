@@ -97,10 +97,7 @@ export interface ImplementacaoDaEntidade<D, V = LinhaValida, Dup extends Duplica
   /** Avisos gerais da prévia (a coluna opcional que não veio no arquivo, por exemplo). */
   avisosDaPrevia?(contagens: ContagensMigracao, mapeamento: MapeamentoColunas): string[];
   /** Grava o lote, dentro da transação dele: os registros, os vínculos e o que vai para a trilha. */
-  gravarLote(
-    tx: Db,
-    args: { importacao: string; sistema: string; quem: QuemImporta; fuso: string; decisoes: D[]; duplicadas: Dup[]; ctx: ContextoDaEntidade },
-  ): Promise<{ auditoria: ItemDeAuditoria[] }>;
+  gravarLote(tx: Db, args: { importacao: string; sistema: string; quem: QuemImporta; fuso: string; decisoes: D[]; duplicadas: Dup[]; ctx: ContextoDaEntidade }): Promise<{ auditoria: ItemDeAuditoria[] }>;
   /**
    * Depois do último lote: na aplicação, numa transação (as remarcações cuja origem veio depois no arquivo); na prévia,
    * só conta (ctx.modo).

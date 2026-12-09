@@ -162,8 +162,8 @@ export function EtapaModelo({ info, onVoltar, onContinuar }: { info: EntidadeMig
         </Alert>
       ) : (
         <Alert tone="info" title="Campos do Assessor Público">
-          Este é o modelo genérico, montado com os relatórios da agenda do sistema anterior. Os valores das tabelas de lá (o tipo de vaga, a situação, o dia da semana) são ligados aos do OmniSaúde no de-para da prévia, e o
-          de-para fica guardado para os próximos arquivos. Um campo que faltar entra no modelo, sem mudar o que já foi importado.
+          Este é o modelo genérico, montado com os relatórios da agenda do sistema anterior. Os valores das tabelas de lá (o tipo de vaga, a situação, o dia da semana) são ligados aos do OmniSaúde no de-para da prévia, e
+          o de-para fica guardado para os próximos arquivos. Um campo que faltar entra no modelo, sem mudar o que já foi importado.
         </Alert>
       )}
       <Acoes>
@@ -238,8 +238,8 @@ export function EtapaArquivo({
       {descartada &&
         (encerrada(descartada) ? (
           <Alert tone="warn" title="A aplicação desta importação foi encerrada no meio">
-            {descartada.arquivo}, enviada em {dataHora(descartada.criadoEm)}: o que já tinha sido gravado ficou ({gravadoAteAgora(descartada.resultado, descartada.entidade)}). O resto do arquivo não entrou: corrija e envie de novo para
-            terminar (o que já entrou aparece como igual, sem duplicar).
+            {descartada.arquivo}, enviada em {dataHora(descartada.criadoEm)}: o que já tinha sido gravado ficou ({gravadoAteAgora(descartada.resultado, descartada.entidade)}). O resto do arquivo não entrou: corrija e
+            envie de novo para terminar (o que já entrou aparece como igual, sem duplicar).
           </Alert>
         ) : (
           <Alert tone="warn" title={descartada.expirada ? 'Esta importação expirou' : 'Esta importação foi descartada'}>

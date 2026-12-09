@@ -3,8 +3,10 @@
 Importação dos dados do sistema anterior (o módulo "Gestão da Saúde" do Assessor Público) para o OmniSaúde, com
 modelo para baixar, leitura de CSV e XLSX, mapeamento de colunas, prévia sem gravar nada, aplicação em lotes idempotente
 e retomável, vínculo origem → destino e conferência de totais. Começa pelas **pessoas** (entrega 1 da
-[Fase 1](FASE-1.md)); agendas e agendamentos (entrega 2), atendimentos e encaminhamentos (entrega 3) já estão
-registrados e chegam com as entregas deles. O cadastro de destino é o do módulo [Pessoas](PESSOA.md).
+[Fase 1](FASE-1.md)) e segue com as **agendas**, as **cotas do dia** e os **agendamentos** (entrega 2, seção
+[Agendas, cotas do dia e agendamentos](#agendas-cotas-do-dia-e-agendamentos-entrega-2)); atendimentos e encaminhamentos
+(entrega 3) já estão registrados e chegam com a entrega deles. O cadastro de destino é o do módulo
+[Pessoas](PESSOA.md); a agenda, a de [`AGENDA.md`](AGENDA.md).
 
 > **Dados reais só depois de definido o encarregado de dados (LGPD)**, como diz
 > [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md). Até lá, só arquivos sintéticos. A fonte do legado (cópia do banco,
@@ -13,9 +15,9 @@ registrados e chegam com as entregas deles. O cadastro de destino é o do módul
 
 | Parte | Onde |
 |---|---|
-| Entidades, colunas do modelo, motivos, contratos da API | `packages/shared/src/migracao.ts` (`ENTIDADES_MIGRACAO`, `COLUNAS_PESSOAS`, `MOTIVOS_RECUSA`, `MOTIVOS_AVISO`) |
+| Entidades, colunas do modelo, motivos, contratos da API | `packages/shared/src/migracao.ts` (`ENTIDADES_MIGRACAO`, `COLUNAS_PESSOAS`, `COLUNAS_AGENDAS`, `COLUNAS_COTAS_DIA`, `COLUNAS_AGENDAMENTOS`, `MOTIVOS_RECUSA`, `MOTIVOS_AVISO`, `EXTRAS_MIGRACAO`) |
 | Banco | migração `0033_migracao_legado` (só tabelas e um tipo novos): `legacy_imports`, `legacy_links` e `legacy_import_mappings` |
-| API | `apps/api/src/modules/migracao`: `leitura/` (CSV e XLSX, interface `TabelaLida`), `modelo.ts`, `pessoas.ts` (normalização), `processamento.ts` (passada pelo arquivo), `pessoas-banco.ts` (identidade e gravação), `conferencia.ts`, `entidades.ts` (registro das entidades) e `migracao.service.ts` |
+| API | `apps/api/src/modules/migracao`: `leitura/` (CSV e XLSX, interface `TabelaLida`), `modelo.ts`, `pessoas.ts` (normalização), `processamento.ts` (passada pelo arquivo), `pessoas-banco.ts` (identidade e gravação), `conferencia.ts`, `entidades.ts` (registro das entidades) e `migracao.service.ts`; da agenda, `agenda-legado.ts` (leitura comum, de-para, unidades e vínculos), `agendas.ts`, `cotas-dia.ts`, `agendamentos.ts` e `conferencia-agenda.ts` |
 | Tela | Administração > aba **Migração do legado** (`components/migracao`) |
 
 ## Permissão e tela
@@ -23,18 +25,22 @@ registrados e chegam com as entregas deles. O cadastro de destino é o do módul
 - Permissão própria **`migracao.importar`**, só do papel **GESTOR**; todas as rotas a exigem (a recepção recebe 403).
   O item Administração do menu aparece também com ela, e a aba "Migração do legado" só com ela.
 - A tela é um assistente em 7 etapas, com o histórico das importações (que se atualiza sozinho):
-  1. **Entidade**: as das próximas entregas aparecem travadas, com a entrega em que chegam.
-  2. **Modelo**: a explicação de cada coluna e os downloads em XLSX e CSV.
+  1. **Entidade**: as das próximas entregas aparecem travadas, com a entrega em que chegam; cada uma diz de qual depende.
+  2. **Modelo**: a explicação de cada coluna, por grupo da entidade, e os downloads em XLSX e CSV.
   3. **Arquivo**: sistema de origem (Assessor Público ou outro) e codificação (detectada ou escolhida); o erro aparece
-     no campo.
+     no campo. Sem a importação anterior aplicada no sistema escolhido, um aviso diz qual falta antes do envio.
   4. **Mapeamento**: um seletor por campo, com a letra, o cabeçalho e exemplos da coluna; obrigatórios marcados; erro no
      próprio campo, com resumo e atalho; colunas que não serão lidas; guardar o mapeamento.
   5. **Prévia**: números, motivos e abas de recusados, duplicados, já cadastrados, alterados, novos, possíveis
      duplicidades e avisos (mais 100 a cada clique); pendências em CSV; mudar o mapeamento; descartar; aplicar, com
-     confirmação.
+     confirmação. Nas entidades da agenda, os números próprios (do passado, de hoje em diante, com conflito...), as
+     listas delas no lugar das de pessoas e o **de-para dos valores** (um seletor por valor do arquivo; mudar gera a
+     prévia de novo).
   6. **Aplicação**: barra de progresso; retomar a interrompida ou encerrá-la sem terminar (com confirmação: o que já
      foi gravado fica).
-  7. **Conferência**: confere ou não confere, totais, quebras em abas, CSV e refazer.
+  7. **Conferência**: confere ou não confere, totais, quebras em abas, CSV e refazer. Nas entidades da agenda, as
+     tabelas por mês para comparar com os relatórios do legado (o número do relatório digitado ao lado, com a
+     diferença na hora) e os avisos da aplicação.
 - O foco vai ao título de cada etapa e uma região viva anuncia as mudanças. A tela pode ser fechada no meio: o trabalho
   continua no servidor e aparece no histórico. Testada no celular (390 px) e no tablet (820 px) sem rolagem lateral.
 
@@ -60,7 +66,7 @@ lugar no modelo: mais de um CNS, certidão, título, CTPS, passaporte, escolarid
 
 ## Leitura do arquivo
 
-`POST /api/migracao/importacoes?entidade=PESSOAS&nome=&sistema=ASSESSOR_PUBLICO|OUTRO&codificacao=UTF8|LATIN1|UTF16`,
+`POST /api/migracao/importacoes?entidade=PESSOAS|AGENDAS|COTAS_DIA|AGENDAMENTOS&nome=&sistema=ASSESSOR_PUBLICO|OUTRO&codificacao=UTF8|LATIN1|UTF16`,
 com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 
 - O formato é reconhecido pelo conteúdo: zip é XLSX; o resto é texto com separador. `.xls` antigo e PDF são recusados
@@ -80,7 +86,8 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
   cabeçalho, colunas com até 3 exemplos), o mapeamento sugerido e de onde ele veio. O mesmo arquivo (SHA-256) já
   aplicado gera um aviso, não um bloqueio: reaplicar não duplica.
 - Erros: 413 acima do teto (antes de ler o corpo); 415 com corpo JSON, XML ou formulário; 400 `ARQUIVO_VAZIO`; 422
-  `ARQUIVO_RECUSADO` (com o motivo) e `ENTIDADE_INDISPONIVEL` (a entidade de outra entrega); 409
+  `ARQUIVO_RECUSADO` (com o motivo), `ENTIDADE_INDISPONIVEL` (a entidade de outra entrega) e `DEPENDENCIA_PENDENTE`
+  (a entidade anterior ainda não aplicada no mesmo sistema); 409
   `IMPORTACAO_SERVIDOR_OCUPADO` (o arquivo na memória conta nas cargas do processo, como os envios da vigilância).
 - A leitura passa pela interface `TabelaLida` (`leitura/tabela.ts`): outra fonte (cópia do banco, outro layout) é só
   um leitor novo; o resto não muda.
@@ -99,7 +106,8 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 
 ## Prévia (sem gravar nada)
 
-`POST /api/migracao/importacoes/:id/previa` com `{mapeamento: campo → índice da coluna ou null, salvarMapeamento?}`.
+`POST /api/migracao/importacoes/:id/previa` com `{mapeamento: campo → índice da coluna ou null, salvarMapeamento?,
+dePara?}` (o `dePara` é das entidades da agenda: abaixo).
 
 - Lê o arquivo inteiro **em segundo plano**. O pedido espera até 15 s: terminou, responde 200 com a prévia; senão, 202
   `{id, status: 'PROCESSANDO', emSegundoPlano: true}` e a tela acompanha com `GET /importacoes/:id?acompanhar=1`.
@@ -203,6 +211,122 @@ Gerada no fim da aplicação e guardada com a importação (`conference`); a tel
 - Os CSVs (conferência e pendências) saem em UTF-8 com BOM e ponto e vírgula, e o texto que a planilha leria como
   fórmula vai com apóstrofo. PDF e Excel virão com o motor de relatórios (entrega 4).
 
+## Agendas, cotas do dia e agendamentos (entrega 2)
+
+O mesmo motor (leitura, mapeamento, prévia, aplicação em lotes, vínculos, conferência, estados e trilha), com três
+entidades, no desenho de [`AGENDA.md`](AGENDA.md) (seção 12). A ordem é **PESSOAS → AGENDAS → COTAS_DIA (opcional) →
+AGENDAMENTOS**: cada uma exige a anterior (`ENTIDADES_MIGRACAO[...].depende`; os agendamentos dependem das agendas, não
+das cotas do dia) **aplicada no mesmo sistema**, porque acha os códigos do legado nos vínculos dela. Sem ela, o envio e
+a aplicação voltam 422 `DEPENDENCIA_PENDENTE` com o que falta ("Aplique antes a importação de agendas (Assessor
+Público)..."); `GET /migracao/entidades` traz `dependenciaAplicadaEm` (os sistemas em que a anterior já foi aplicada) e
+a tela avisa antes do envio. Os testes estão em `apps/api/test/migracao-agenda.test.ts` e
+`apps/web/test/migracao-agenda-telas.test.ts`.
+
+### Modelos
+
+`GET /api/migracao/entidades/AGENDAS|COTAS_DIA|AGENDAMENTOS/modelo?formato=xlsx|csv`, no formato do de pessoas
+(explicação, linha de exemplo sintética `EXEMPLO-...`, sinônimos dos cabeçalhos).
+
+- **Agendas** (19 colunas; uma linha por turno de uma versão da grade). Obrigatórias: `codigo_agenda` (a chave),
+  `unidade` (código do legado ou CNES), `cpf_profissional`, `cbo`, `vigencia_de`, `dia_semana`, `inicio` e `fim`. As
+  outras: CNES da unidade, código e nome do profissional, nome e situação da agenda (ativa ou inativa; sem a coluna,
+  ativa), fim da vigência (vazio: até a véspera da próxima versão), a duração do horário **ou** as fichas, vagas por
+  horário, cotas por tipo (`Tipo:quantidade;...`; vazio: primeira consulta e retorno, sem teto) e reservas por unidade
+  solicitante (`Unidade:vagas;...`). As linhas com o mesmo código formam a agenda; com o mesmo começo de vigência, a
+  versão.
+- **Cotas do dia** (4 colunas, opcional: o AG04 do passado, se o legado o exportar em planilha): `codigo_agenda`,
+  `data` (antes de hoje), `cotas` (as vagas oferecidas) e `solicitantes` (`Unidade:vagas;...`; vazio: o dia era aberto
+  a todas).
+- **Agendamentos** (21 colunas). Obrigatórias: `codigo_agendamento` (a chave), `codigo_agenda`, `codigo_paciente`,
+  `data`, `hora_inicio` e `situacao`. As outras: fim do horário, ficha, tipo de vaga, encaixe (S/N), observação,
+  prontuário, unidade solicitante (código, CNES e nome; vazio: a unidade da agenda), data de digitação, CPF e nome de
+  quem marcou, cancelamento (data e motivo) e o código do agendamento de origem da remarcação.
+
+### De-para
+
+- **Cadastros**: a unidade (realizadora e solicitante) pelo código do legado gravado nela (`units.legacy_code`, do
+  mesmo sistema) ou pelo CNES; achada pelo CNES, ganha o código do legado para as próximas. A realizadora que não
+  existe recusa a agenda (`UNIDADE_NAO_ENCONTRADA`: a unidade própria se cadastra na Administração); a solicitante que
+  não existe entra como **unidade externa** (com o CNES válido ou um provisório e o nome da coluna ou "Unidade X do
+  sistema anterior"), com o vínculo `UNIDADE`, e vai para os avisos. O profissional pelo CPF entre os usuários (sem ele,
+  `PROFISSIONAL_NAO_ENCONTRADO`: cadastre-o, inativo se já saiu, e importe de novo), com o código do legado no vínculo
+  `PROFISSIONAL`. A pessoa pelo vínculo de PESSOAS, seguindo a unificação (`PESSOA_NAO_IMPORTADA`); a agenda pelo
+  vínculo de AGENDAS (`AGENDA_NAO_IMPORTADA`).
+- **Valores** das tabelas do legado (nas agendas, o dia da semana e os tipos das cotas; nos agendamentos, o tipo de
+  vaga e a situação): a prévia traz cada valor do arquivo (sem acento nem caixa), em quantas linhas, e o que ele é no
+  OmniSaúde (`previa.dePara`). Só o nome sem dúvida é reconhecido sozinho ("Segunda-feira", "Retorno", "Faltou",
+  "Não compareceu"); os números do legado (o 1 é domingo ou segunda?), os nomes próprios e o valor vazio do tipo são
+  escolhidos na tela. O valor sem correspondência recusa a linha (`VALOR_SEM_DE_PARA`), e a prévia avisa quantos
+  faltam. O escolhido vai no corpo da prévia (`dePara: {campo: {valor: código ou null}}`; o null escolhido de propósito
+  não avisa mais), fica na importação e, com `salvarMapeamento` (o padrão), no mapeamento guardado da instituição (a
+  chave reservada `@dePara`, que o mapeamento sugerido ignora): o próximo arquivo já chega com ele.
+
+### Agendas
+
+- Erro em qualquer linha recusa a agenda inteira (`AGENDA_COM_ERRO` nas outras linhas); também recusam: as linhas da
+  mesma agenda que discordam (`AGENDA_INCONSISTENTE`), as vigências sobrepostas (`VERSOES_SOBREPOSTAS`), o turno sem
+  a duração nem as fichas, ou com as duas (`MODO_DO_TURNO`), a grade que `validarGrade` não aceita (com o passado
+  permitido) e a agenda já importada com outra unidade, profissional ou CBO (`AGENDA_COM_OUTRO_DONO`). Os números da
+  prévia contam agendas; as linhas são os turnos (`linhasDeTurno`).
+- A agenda nova guarda o código do legado (`legacy_code`, e o número dele em `code` quando é número e está livre, com a
+  sequência acertada depois de cada lote), as versões, as linhas dos dias que já passaram (pela grade de então, que o
+  AG04 do passado lê) e as de hoje até o horizonte. A agenda inativa no legado entra encerrada ("Inativa no sistema
+  anterior"). O profissional inativo ou sem lotação ativa na unidade não impede: a agenda entra, com o aviso
+  `PROFISSIONAL_SEM_LOTACAO`, e não oferece vagas de hoje em diante até a lotação ser acertada.
+- Reimportar a mesma agenda não muda nada (hash). A que mudou no legado muda só o que mudou: o nome, a situação
+  (encerra ou reabre a encerrada pela importação) e a grade **de hoje em diante**, como versão nova
+  (`planejarNovaVersao`), com os agendados que ela deixa fora contados (`afetados`, que aparecem na Manutenção da
+  agenda). A versão do passado que mudou vira aviso (`VERSAO_PASSADA_MUDOU`: o passado não muda); a que faltava entra.
+
+### Cotas do dia
+
+- Uma linha por agenda e dia que já passou: grava a linha do dia com as cotas do legado (`schedule_days`, origem
+  `LEGADO`) no lugar da que veio da grade, e as solicitantes do dia (`schedule_day_requesters`), para o AG04 do
+  OmniSaúde dar, no passado, o mesmo que o do legado. O dia de hoje em diante é recusado (`COTAS_DE_DIA_FUTURO`: as
+  vagas vêm da grade). Sem trava: no dia que passou ninguém marca.
+- A chave é a agenda com a data: reimportar o mesmo dia não muda nada; o dia que mudou é regravado (`diasAtualizados`).
+
+### Agendamentos
+
+- **Passado** (antes de hoje): sem trava nem conferência da vaga (o que aconteceu, aconteceu). A posição é a seguinte
+  à maior ocupada no mesmo horário, na ordem do arquivo; o encaixe é vaga extra, com quem importa como autorizador e o
+  motivo "Encaixe importado do sistema anterior". A linha do dia é a que existe (das cotas do dia ou da grade
+  importada); sem ela, a da grade de então ou, sem vaga na grade, uma linha com 0 vagas (`LEGADO`).
+- **De hoje em diante**: pela trava da marcação (a pessoa, os agendamentos que mudam e as linhas dos dias, em ordem),
+  mas sem recusar por grade ou cota, porque a pessoa já foi avisada no legado: o que cai fora da grade, num horário
+  fechado, acima das vagas, num tipo que o turno não aceita, acima da cota, com a pessoa já marcada no dia ou acima do
+  limite de encaixes **entra** e vai para as pendências com o motivo (a lista "Com conflito", os avisos e
+  `avisosNaAplicacao`), para a gestão resolver. A pessoa com óbito registrado não recebe agendamento ativo
+  (`PESSOA_FALECIDA`), e atendido ou falta numa data depois de hoje é recusado (`SITUACAO_FUTURA_INVALIDA`).
+- Canal `IMPORTACAO`, evento `IMPORTADO` (com a importação e a linha), `created_at` = a data de digitação (vazia: a
+  data da importação, com aviso), o código do legado em `legacy_code` (e o número em `code`, se livre, com a sequência
+  acertada), a situação original e o usuário que marcou em `legacy_data` (o autor é o usuário com aquele CPF, se
+  houver), o cancelado com a data e o motivo ("Cancelado no sistema anterior" sem ele) e o prontuário em
+  `patient_records` (o de outra pessoa na unidade vira aviso). A remarcação é ligada no fim da aplicação, pelo código
+  de origem no mesmo arquivo ou importado antes; sem a origem, conta em `remarcacoesSemOrigem`.
+- Reimportar: a mesma linha não muda nada (hash); a situação que mudou no legado atualiza o agendamento (evento
+  `IMPORTADO` com `data.mudou`; voltando a ocupar a vaga de hoje em diante, confere como a marcação); o resto que mudou
+  fica como estava, com o aviso `MUDOU_SEM_EFEITO`; nada se apaga.
+
+### Prévia, aplicação e conferência
+
+- Os números próprios (`contagens.extras`, `EXTRAS_MIGRACAO`, só os que aparecem): turnos, versões novas, agendas
+  inativas, do passado, de hoje em diante, com conflito, encaixes, unidades externas novas, agendados afetados,
+  remarcações ligadas e sem origem, dias atualizados. As listas próprias (`previa.listas`, amostras de até 200): as
+  agendas novas e as que mudam, os dias novos e os que mudam, os agendamentos novos, a situação que muda, os com
+  conflito e as unidades externas novas. As recusas e os avisos decididos contra o banco são refeitos na aplicação
+  (`recusadosNaAplicacao`, até 1.000, e `avisosNaAplicacao`, até 5.000) e valem no CSV das pendências.
+- A conferência compara os itens do arquivo (a agenda, o dia, o agendamento) com os registros do OmniSaúde ligados
+  pelos vínculos desta importação, com os mesmos rótulos na tela e no CSV (`rotulos`): quebras por unidade e situação
+  (agendas), por mês e unidade (cotas do dia) e por mês, situação e unidade (agendamentos). A situação mudada depois
+  pela recepção é explicada como "em outra categoria".
+- **Tabelas para os relatórios do legado** (`conferencia.tabelas`, também no CSV): **agendamentos por mês e situação**,
+  com o total e o "Agendamentos (AG07)" (o total sem os cancelados e os remarcados), e **cotas e utilizadas por mês
+  (AG04)**, das agendas e do período da importação: dias com linha, cotas (as vagas oferecidas), utilizadas (os que
+  ocupam vaga, sem os encaixes), restante e encaixes. Na tela, ao lado de cada mês, o campo para o número do relatório
+  do legado e a diferença na hora (o digitado não é guardado). Os números reais da conferência não vão para o
+  repositório.
+
 ## Auditoria
 
 Na trilha encadeada da instituição, sem o conteúdo das linhas:
@@ -213,7 +337,10 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   parada encerrada: quanto foi processado e gravado e o erro que a parou), `migracao.conferencia`,
   `migracao.exportar_conferencia` e `migracao.exportar_pendencias`;
 - por pessoa, na mesma transação do lote: `migracao.pessoa.criar`, `migracao.pessoa.atualizar` e
-  `migracao.pessoa.vincular` (importação, código, campos e o hash do conteúdo).
+  `migracao.pessoa.vincular` (importação, código, campos e o hash do conteúdo);
+- da agenda, também na transação do lote: `migracao.agenda.criar` e `migracao.agenda.atualizar`,
+  `migracao.dia.criar` e `migracao.dia.atualizar`, `migracao.agendamento.criar`, `migracao.agendamento.atualizar` e
+  `migracao.agendamento.vincular`, e `migracao.agendamento.ligar_remarcacoes` (no fim da aplicação).
 
 ## Estados, prazos e trabalho em segundo plano
 
@@ -237,17 +364,19 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   encarregado de dados.
 - CPF ou CNS inválido ou repetido no legado: hoje a linha é recusada, com o motivo e a linha. A outra opção (importar
   sem o documento e listar como pendência) está em aberto no inventário.
-- Valores do legado: faltam as tabelas de-para ajustáveis na tela (sexo 1/2, situações próprias do legado, raça/cor
-  em outro código) e a regra do que o cadastro inativo impede.
+- Valores do legado das **pessoas**: faltam as tabelas de-para ajustáveis na tela (sexo 1/2, situações próprias do
+  legado, raça/cor em outro código), como as das entidades da agenda, e a regra do que o cadastro inativo impede.
 - Volume: a passada guarda na memória só as chaves da duplicidade (algumas centenas de bytes por linha). Não houve
   teste de carga; para mais de cerca de 200 mil linhas no container de 1 GiB, convém a instância `standard-1` ou um
   comando de linha.
-- Agendas, agendamentos, atendimentos e encaminhamentos estão registrados (`ENTIDADES_MIGRACAO`) sem implementação
-  (422 `ENTIDADE_INDISPONIVEL`); o molde é `ImplementacaoDaEntidade` em `entidades.ts` (classificar a linha, resolver
-  o lote, contar, gravar e conferir). Profissionais e unidades do legado, de que agendas e agendamentos precisam, não
-  viram entidades: a unidade é achada pelo código do legado (`units.legacy_code`) ou pelo CNES, e a solicitante que
-  falta entra como unidade externa; o profissional, pelo CPF do usuário, com o código do legado em `legacy_links`. O
-  desenho das duas importações (de-para, passado sem trava, futuro pela trava do dia, conferência de totais) está em
-  [`AGENDA.md`](AGENDA.md) (Importação do legado).
+- Atendimentos e encaminhamentos estão registrados (`ENTIDADES_MIGRACAO`) sem implementação (422
+  `ENTIDADE_INDISPONIVEL`); o molde é `ImplementacaoDaEntidade` em `entidades.ts` (classificar a linha, ou guardar as
+  linhas e devolver o item no fim, como as agendas; resolver o lote; contar; gravar; finalizar; conferir).
+  Profissionais e unidades do legado não viram entidades (acima, "De-para").
+- Da agenda, a confirmar com o legado (os campos exatos virão com os prints e os PDFs dos AG): o que o "Qtde
+  Agendamentos" do AG07 conta (aqui, o total sem os cancelados e os remarcados); se o agendamento de hoje em diante com
+  conflito deve entrar com pendência (como está, pelo desenho) ou ser recusado; os valores das tabelas do legado
+  (situação, tipo de vaga, números do dia da semana), que ficam no de-para; a numeração das fichas (a coluna `ficha`
+  ou o minuto do horário); e se o legado exporta as cotas do dia (o AG04) em planilha.
 - Ao publicar, a `0033_migracao_legado` entra em `packages/database/prisma/migracoes-publicadas.json` no mesmo commit
   (junto com a `0032_pessoa_cadastro` e a `0034_sessoes_encerradas`, da correção das entregas 0 e 1).

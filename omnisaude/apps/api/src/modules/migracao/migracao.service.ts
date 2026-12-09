@@ -591,8 +591,7 @@ export class MigracaoService {
       dePara,
       vagas: this.vagas,
       dados: impl.preparar ? await impl.preparar(ctx.db, imp.source) : null,
-      ibgeDaInstituicao: () =>
-        (ibge ??= this.master.tenant.findUniqueOrThrow({ where: { id: ctx.tenant.id }, select: { ibgeCode: true } }).then((t) => t.ibgeCode)),
+      ibgeDaInstituicao: () => (ibge ??= this.master.tenant.findUniqueOrThrow({ where: { id: ctx.tenant.id }, select: { ibgeCode: true } }).then((t) => t.ibgeCode)),
       estado: new Map(),
     };
   }
@@ -662,8 +661,7 @@ export class MigracaoService {
       avisos.push(`${contagens.possiveisDuplicidades} pessoa(s) com o mesmo nome e nascimento de outra, sem a mãe para confirmar: entram como cadastro próprio e ficam para a unificação.`);
     // Os valores sem correspondência que ninguém escolheu ainda (o "nenhum" escolhido de propósito não avisa).
     const semEscolha = (deParaDoArquivo ?? []).reduce((t, campo) => t + campo.valores.filter((v) => v.codigo === null && !Object.hasOwn(dePara[campo.campo] ?? {}, v.chave)).length, 0);
-    if (semEscolha)
-      avisos.push(`${semEscolha} valor(es) do arquivo sem correspondência no de-para: escolha o que cada um é no OmniSaúde e gere a prévia de novo (senão as linhas com eles ficam de fora).`);
+    if (semEscolha) avisos.push(`${semEscolha} valor(es) do arquivo sem correspondência no de-para: escolha o que cada um é no OmniSaúde e gere a prévia de novo (senão as linhas com eles ficam de fora).`);
     avisos.push(...(impl.avisosDaPrevia?.(contagens, mapeamento) ?? []));
     await ctx.db.$transaction(async (tx) => {
       const { count } = await tx.legacyImport.updateMany({

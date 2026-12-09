@@ -193,9 +193,10 @@ describe('arquivo e mapeamento', () => {
   it('etapa da entidade: escolha por rádio; as entidades das próximas entregas aparecem travadas, com a entrega', () => {
     const entidades: EntidadeMigracaoInfo[] = (Object.keys(ENTIDADES_MIGRACAO) as EntidadeMigracao[]).map((e) => ({ entidade: e, ...ENTIDADES_MIGRACAO[e], colunas: [] }));
     const html = renderToStaticMarkup(createElement(EtapaEntidade, { entidades, valor: 'PESSOAS', onEscolher: () => {}, onContinuar: () => {} }));
-    expect(html.match(/type="radio"/g)).toHaveLength(5);
-    expect(html.match(/disabled=""/g)).toHaveLength(4);
-    expect(html).toContain('Entrega 2');
+    // Pessoas (entrega 1) e as agendas, as cotas do dia e os agendamentos (entrega 2) abertas; atendimentos e encaminhamentos, da entrega 3.
+    expect(html.match(/type="radio"/g)).toHaveLength(6);
+    expect(html.match(/disabled=""/g)).toHaveLength(2);
+    expect(html).toContain('Entrega 3');
     expect(html).toContain('<legend');
   });
 });

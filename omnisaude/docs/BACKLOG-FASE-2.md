@@ -52,6 +52,13 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Instante do histórico do agendamento pelo relógio do banco (hoje é o da API na hora da gravação: com várias instâncias
   da API, uma com o relógio adiantado pode inverter a ordem de duas ações seguidas no mesmo agendamento).
 
+## Migração do legado da agenda (ideias da entrega 2, [`MIGRACAO.md`](MIGRACAO.md))
+
+- Guardar com a importação os números digitados dos relatórios do legado na conferência (hoje a tela compara na hora,
+  sem guardar), para a conferência assinada ficar no histórico.
+- Importar profissionais e unidades do legado como entidades próprias (hoje o profissional precisa estar cadastrado
+  como usuário, achado pelo CPF, e a unidade realizadora, na Administração).
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e

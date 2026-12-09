@@ -43,14 +43,17 @@ const br = (d: string) => d.split('-').reverse().join('/');
 const utf8 = (cabecalho: string, linhas: string[]) => Buffer.from(`﻿${[cabecalho, ...linhas].join('\r\n')}\r\n`, 'utf8');
 /** O mesmo texto em Latin-1 (um byte por caractere; o teste não usa caractere fora da tabela). */
 const latin1 = (cabecalho: string, linhas: string[]) =>
-  Uint8Array.from([...`${[cabecalho, ...linhas].join('\r\n')}\r\n`].map((ch) => {
-    const c = ch.charCodeAt(0);
-    if (c > 0xff) throw new Error(`Caractere fora do Latin-1: ${ch}`);
-    return c;
-  }));
+  Uint8Array.from(
+    [...`${[cabecalho, ...linhas].join('\r\n')}\r\n`].map((ch) => {
+      const c = ch.charCodeAt(0);
+      if (c > 0xff) throw new Error(`Caractere fora do Latin-1: ${ch}`);
+      return c;
+    }),
+  );
 
 const CAB_PESSOAS = 'codigo_legado;nome;data_nascimento;sexo;cpf;data_obito';
-const CAB_AGENDAS = 'codigo_agenda;unidade;unidade_cnes;cpf_profissional;codigo_profissional;nome_profissional;cbo;nome;situacao;vigencia_de;vigencia_ate;dia_semana;inicio;fim;duracao_min;fichas;vagas_por_horario;cotas;reservas';
+const CAB_AGENDAS =
+  'codigo_agenda;unidade;unidade_cnes;cpf_profissional;codigo_profissional;nome_profissional;cbo;nome;situacao;vigencia_de;vigencia_ate;dia_semana;inicio;fim;duracao_min;fichas;vagas_por_horario;cotas;reservas';
 const CAB_COTAS = 'codigo_agenda;data;cotas;solicitantes';
 const CAMPOS_AG = [
   'codigo_agendamento',
@@ -154,7 +157,11 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
   };
   type DePara = Record<string, Record<string, string | null>>;
   const previa = async (importacao: string, mapeamento: Record<string, number | null>, extra: { dePara?: DePara } = {}) => {
-    const r = await t.http().post(`/api/migracao/importacoes/${importacao}/previa`).set(auth(gestora)).send({ mapeamento, ...extra });
+    const r = await t
+      .http()
+      .post(`/api/migracao/importacoes/${importacao}/previa`)
+      .set(auth(gestora))
+      .send({ mapeamento, ...extra });
     expect([200, 202], JSON.stringify(r.body)).toContain(r.status);
     const x = r.status === 202 ? await esperar(importacao) : (r.body as DetalheMigracao);
     expect(x.status, JSON.stringify(x.erro)).toBe('PREVIA');
@@ -196,8 +203,7 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
   /** O instante local da instituição em UTC, como `hm` mostra. */
   const utc = (data: string, hora: string) => instanteLocal(data, hora, fuso).toISOString().slice(0, 16).replace('T', ' ');
   const importados = () => contar('SELECT count(*) AS n FROM appointments WHERE legacy_source = $1', [SISTEMA]);
-  const eventosImportados = () =>
-    contar("SELECT count(*) AS n FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_source = $1 AND e.kind = 'IMPORTADO'", [SISTEMA]);
+  const eventosImportados = () => contar("SELECT count(*) AS n FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_source = $1 AND e.kind = 'IMPORTADO'", [SISTEMA]);
   const linhaDoDia = async (agenda: string, data: string) =>
     (await db.query('SELECT source, capacity, blocked, offered FROM schedule_days WHERE schedule_id = $1 AND date = $2::date', [agenda, data])).rows[0] as
       | { source: string; capacity: number; blocked: number; offered: number }
@@ -559,7 +565,12 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
 
     // O histórico: um evento IMPORTADO por agendamento, pelo canal da importação, com quem importou e o conflito.
     expect(await eventosImportados()).toBe(17);
-    expect(await contar("SELECT count(*) AS n FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_source = $1 AND (e.kind <> 'IMPORTADO' OR e.channel <> 'IMPORTACAO' OR e.user_id <> $2)", [SISTEMA, id.gestora])).toBe(0);
+    expect(
+      await contar("SELECT count(*) AS n FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_source = $1 AND (e.kind <> 'IMPORTADO' OR e.channel <> 'IMPORTACAO' OR e.user_id <> $2)", [
+        SISTEMA,
+        id.gestora,
+      ]),
+    ).toBe(0);
     const ev = (await db.query("SELECT e.data FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id WHERE a.legacy_code = 'A-011'")).rows[0].data;
     expect(ev).toMatchObject({ importacao: principal, linha: linhaDe('A-011'), codigoLegado: 'A-011', situacao: 'CONFIRMADO', posicao: 2, conflito: 'ACIMA_DAS_VAGAS' });
 

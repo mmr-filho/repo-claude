@@ -102,7 +102,13 @@ export const DE_PARA_DIA: DefinicaoDePara = {
   rotulo: 'Dia da semana',
   opcoes: NOMES_DIAS_SEMANA.map((n, i) => ({ codigo: String(i), rotulo: n })),
   automatico: (chave) => {
-    const d = DIAS[chave.replace(/[-\s]*FEIRA$/, '').replace(/\.$/, '').trim()];
+    const d =
+      DIAS[
+        chave
+          .replace(/[-\s]*FEIRA$/, '')
+          .replace(/\.$/, '')
+          .trim()
+      ];
     return d === undefined ? null : String(d);
   },
 };
@@ -253,8 +259,7 @@ class ClassificadorDeAgendas {
 
   classificar(linha: number, ordem: number, valores: Record<string, string>): LinhaClassificada<AgendaLida, DuplicadaDoArquivo> {
     const cod = codigoDaLinha(valores.codigo_agenda);
-    if (cod.motivo)
-      return { tipo: 'RECUSADA', linha, ordem, codigo: cod.codigo, recusas: [recusaDaLinha(linha, cod.codigo, { motivo: cod.motivo, campo: 'codigo_agenda' })], categorias: this.categorias(valores) };
+    if (cod.motivo) return { tipo: 'RECUSADA', linha, ordem, codigo: cod.codigo, recusas: [recusaDaLinha(linha, cod.codigo, { motivo: cod.motivo, campo: 'codigo_agenda' })], categorias: this.categorias(valores) };
     let g = this.grupos.get(cod.codigo!);
     if (!g) this.grupos.set(cod.codigo!, (g = { codigo: cod.codigo!, ordem, categorias: this.categorias(valores), linhas: [] }));
     g.linhas.push(this.lerLinha(linha, valores));
@@ -337,8 +342,7 @@ class ClassificadorDeAgendas {
     else if (!t('duracao_min') && !t('fichas')) erro('MODO_DO_TURNO', 'duracao_min');
 
     let cotas: CotaDoTurno[] = [];
-    if (!t('cotas'))
-      cotas = this.dados.tipos.filter((x) => x.ativo && (x.codigo === 'PRIMEIRA_CONSULTA' || x.codigo === 'RETORNO')).map((x) => ({ tipo: x.codigo, cota: null }));
+    if (!t('cotas')) cotas = this.dados.tipos.filter((x) => x.ativo && (x.codigo === 'PRIMEIRA_CONSULTA' || x.codigo === 'RETORNO')).map((x) => ({ tipo: x.codigo, cota: null }));
     else {
       const lidas = lerCotas(t('cotas'));
       if (!lidas || !lidas.length) erro('VALOR_INVALIDO', 'cotas', t('cotas'));
@@ -514,8 +518,16 @@ interface PlanoDaAgenda {
 type DecisaoAgenda =
   | { tipo: 'RECUSADA'; a: AgendaLida; recusa: RecusaMigracao }
   | { tipo: 'IGUAL'; a: AgendaLida; agendaId: string; vinculoId: string }
-  | { tipo: 'NOVA' | 'ALTERADA' | 'VINCULADA'; a: AgendaLida; agendaId: string | null; codigoAgenda: number | null; plano: PlanoDaAgenda; profissional: string; avisos: { linha: number; aviso: AvisoDaLinha }[]; unidadesCriadas: RefDeUnidade[] };
-
+  | {
+      tipo: 'NOVA' | 'ALTERADA' | 'VINCULADA';
+      a: AgendaLida;
+      agendaId: string | null;
+      codigoAgenda: number | null;
+      plano: PlanoDaAgenda;
+      profissional: string;
+      avisos: { linha: number; aviso: AvisoDaLinha }[];
+      unidadesCriadas: RefDeUnidade[];
+    };
 
 /**
  * A comparação da grade do arquivo com a do banco, dia a dia nos pontos em que alguma versão começa ou termina: a
@@ -681,14 +693,10 @@ async function resolverAgendas(db: Db, sistema: string, lote: AgendaLida[], ctx:
     if (encerrarAgenda) mudancas.push('Encerrada (inativa no sistema anterior)');
     if (reabrir) mudancas.push('Reaberta (ativa no sistema anterior)');
     let afetados = 0;
-    if (encerrarAgenda)
-      afetados = await db.appointment.count({ where: { scheduleId: existente.id, status: { in: [...SITUACOES_ATIVAS] }, date: { gte: new Date(`${hoje}T00:00:00.000Z`) } } });
+    if (encerrarAgenda) afetados = await db.appointment.count({ where: { scheduleId: existente.id, status: { in: [...SITUACOES_ATIVAS] }, date: { gte: new Date(`${hoje}T00:00:00.000Z`) } } });
     else if (cmp.desde) {
       const encerrar = new Map(plano!.encerrar.map((e) => [e.id, e.vigenciaAte]));
-      const planejadas: VersaoDaGrade[] = [
-        ...existente.versoes.filter((v) => !v.descartada && !plano!.descartar.includes(v.id)).map((v) => ({ ...v, vigenciaAte: encerrar.get(v.id) ?? v.vigenciaAte })),
-        ...novas,
-      ];
+      const planejadas: VersaoDaGrade[] = [...existente.versoes.filter((v) => !v.descartada && !plano!.descartar.includes(v.id)).map((v) => ({ ...v, vigenciaAte: encerrar.get(v.id) ?? v.vigenciaAte })), ...novas];
       afetados = (await ctx.vagas.afetados(db, { fuso: ctx.fuso, agora: ctx.agora, agendaIds: [existente.id], de: cmp.desde, versoes: new Map([[existente.id, planejadas]]) })).length;
     }
     if (!mudancas.length && !vinculo) mudancas.push('Vínculo com o código do sistema anterior');
@@ -753,8 +761,7 @@ export function contarAvisos(acc: Acumulador, codigo: string, avisos: readonly {
   for (const [linha, lista] of porLinha) {
     acc.avisos(linha, codigo, lista);
     if (avisosDoBanco)
-      for (const a of lista)
-        if (doBanco.has(a.motivo) && avisosDoBanco.length < MAX_AVISOS_APLICACAO) avisosDoBanco.push({ linha, codigo, motivo: a.motivo, campo: a.campo, ...(a.valor ? { valor: a.valor } : {}) });
+      for (const a of lista) if (doBanco.has(a.motivo) && avisosDoBanco.length < MAX_AVISOS_APLICACAO) avisosDoBanco.push({ linha, codigo, motivo: a.motivo, campo: a.campo, ...(a.valor ? { valor: a.valor } : {}) });
   }
 }
 
@@ -922,7 +929,12 @@ async function gravarAgendas(
       if (p.reabrir) Object.assign(dados, { active: true, closedAt: null, closedBy: null, closeReason: null });
       if (d.tipo === 'VINCULADA') Object.assign(dados, { legacySource: sistema, legacyCode: d.a.codigo });
       if (Object.keys(dados).length) await tx.schedule.update({ where: { id: id! }, data: dados });
-      auditoria.push({ action: 'migracao.agenda.atualizar', entityType: 'Schedule', entityId: id!, payload: { importacao, codigoLegado: d.a.codigo, mudancas: p.mudancas, versoesNovas: p.novas.length, afetados: p.afetados } });
+      auditoria.push({
+        action: 'migracao.agenda.atualizar',
+        entityType: 'Schedule',
+        entityId: id!,
+        payload: { importacao, codigoLegado: d.a.codigo, mudancas: p.mudancas, versoesNovas: p.novas.length, afetados: p.afetados },
+      });
     }
     for (const [i, v] of p.novas.entries()) await gravarVersao(tx, id!, { numero: p.numero + i, vigenciaDe: v.vigenciaDe, vigenciaAte: v.vigenciaAte, turnos: comUnidades(v.turnos) }, quem.userId);
     if (p.passado.length) materializar.push({ id: id!, faixas: p.passado });

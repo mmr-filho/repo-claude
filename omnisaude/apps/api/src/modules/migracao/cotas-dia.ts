@@ -251,9 +251,7 @@ async function lerLinhas(db: Db, dias: { agendaId: string; data: string }[]): Pr
            (SELECT string_agg(r.requesting_unit_id::text || ':' || r.quota || ';', '' ORDER BY r.requesting_unit_id::text) FROM schedule_day_requesters r WHERE r.day_id = d.id) AS solicitantes
       FROM schedule_days d
       JOIN unnest(${dias.map((x) => x.agendaId)}::uuid[], ${dias.map((x) => x.data)}::date[]) AS p(agenda_id, data) ON d.schedule_id = p.agenda_id AND d.date = p.data`;
-  return new Map(
-    rows.map((r) => [`${r.agenda_id}|${r.data}`, { id: r.id, capacidade: r.capacity, bloqueadas: r.blocked, oferecidas: r.offered, origem: r.source, solicitantes: r.solicitantes ?? '' }]),
-  );
+  return new Map(rows.map((r) => [`${r.agenda_id}|${r.data}`, { id: r.id, capacidade: r.capacity, bloqueadas: r.blocked, oferecidas: r.offered, origem: r.source, solicitantes: r.solicitantes ?? '' }]));
 }
 
 const LISTA_NOVOS: Omit<ListaDaPrevia, 'itens' | 'total'> = {
@@ -315,10 +313,7 @@ function contarCotas(acc: Acumulador, decisoes: DecisaoCotas[], _referencia: str
 
 // ─── Gravação ─────────────────────────────────────────────────────────────────
 
-async function gravarCotas(
-  tx: Db,
-  args: { importacao: string; sistema: string; quem: { userId: string; agora: Date }; decisoes: DecisaoCotas[]; ctx: ContextoDaEntidade },
-): Promise<{ auditoria: ItemDeAuditoria[] }> {
+async function gravarCotas(tx: Db, args: { importacao: string; sistema: string; quem: { userId: string; agora: Date }; decisoes: DecisaoCotas[]; ctx: ContextoDaEntidade }): Promise<{ auditoria: ItemDeAuditoria[] }> {
   const { importacao, sistema, quem, ctx } = args;
   const agora = quem.agora;
   const gravar = args.decisoes.filter((d): d is Extract<DecisaoCotas, { tipo: 'NOVO' | 'ALTERADO' }> => d.tipo === 'NOVO' || d.tipo === 'ALTERADO');
@@ -343,8 +338,7 @@ async function gravarCotas(
       diaId = linha!.id;
       await tx.scheduleDayRequester.deleteMany({ where: { dayId: diaId } });
     }
-    if (d.solicitantes.length)
-      await tx.scheduleDayRequester.createMany({ data: d.solicitantes.map((s) => ({ dayId: diaId, requestingUnitId: externas.ids.get(s.unidadeId) ?? s.unidadeId, quota: s.vagas })) });
+    if (d.solicitantes.length) await tx.scheduleDayRequester.createMany({ data: d.solicitantes.map((s) => ({ dayId: diaId, requestingUnitId: externas.ids.get(s.unidadeId) ?? s.unidadeId, quota: s.vagas })) });
     vinculos.push({ codigo: d.d.codigo, alvo: diaId, hash: d.d.hash, dados: { cat: d.d.categorias }, origem: d.existente ? 'EXISTENTE' : 'CRIADO' });
     auditoria.push({
       action: d.existente ? 'migracao.dia.atualizar' : 'migracao.dia.criar',

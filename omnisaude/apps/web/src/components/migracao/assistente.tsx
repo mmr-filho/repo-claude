@@ -173,6 +173,7 @@ export function MigracaoLegado() {
   const etapa: EtapaAssistente = remapear && imp?.status === 'PREVIA' ? 'MAPEAMENTO' : etapaDaImportacao(imp, manual);
   const info = entidades.data?.find((e) => e.entidade === (imp?.entidade ?? entidade)) ?? null;
   const recarregarHistorico = historico.reload;
+  const recarregarEntidades = entidades.reload;
 
   // A etapa nova leva o foco ao título dela (o leitor de tela anuncia onde a pessoa está).
   useEffect(() => {
@@ -182,6 +183,12 @@ export function MigracaoLegado() {
     }
     titulo.current?.focus();
   }, [etapa]);
+
+  // Uma importação aplicada libera as entidades que dependem dela (o aviso antes do envio vem da lista das entidades).
+  const aplicada = imp?.status === 'APLICADA';
+  useEffect(() => {
+    if (aplicada) void recarregarEntidades();
+  }, [aplicada, recarregarEntidades]);
 
   const situacao = imp ? `${imp.status}|${imp.processamento ? 1 : 0}|${imp.erro?.codigo ?? ''}|${imp.progresso?.processados ?? ''}` : '';
   useEffect(() => {
@@ -286,7 +293,7 @@ export function MigracaoLegado() {
           {entidades.error && <Alert tone="error">{entidades.error}</Alert>}
           {etapa === 'ENTIDADE' && <EtapaEntidade entidades={entidades.data ?? null} valor={entidade} onEscolher={setEntidade} onContinuar={() => setManual('MODELO')} />}
           {etapa === 'MODELO' && <EtapaModelo info={info} onVoltar={() => setManual('ENTIDADE')} onContinuar={() => setManual('ARQUIVO')} />}
-          {etapa === 'ARQUIVO' && <EtapaArquivo entidade={entidade} descartada={imp?.status === 'DESCARTADA' ? imp : null} onVoltar={() => setManual('MODELO')} onRecebido={(d) => atualizar(d)} />}
+          {etapa === 'ARQUIVO' && <EtapaArquivo entidade={entidade} info={info} descartada={imp?.status === 'DESCARTADA' ? imp : null} onVoltar={() => setManual('MODELO')} onRecebido={(d) => atualizar(d)} />}
           {etapa === 'MAPEAMENTO' && imp && info && (
             <EtapaMapeamento key={`${imp.id}-${remapear}`} imp={imp} colunas={info.colunas} onResposta={atualizar} onCancelarRemapear={remapear ? () => setRemapear(false) : undefined} onRecomecar={recomecar} />
           )}
