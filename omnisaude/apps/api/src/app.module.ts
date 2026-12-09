@@ -21,6 +21,7 @@ import { PlatformModule } from './modules/platform/platform.module';
 import { PopsModule } from './modules/pops/pops.module';
 import { ReceptionModule } from './modules/reception/reception.module';
 import { RegulationModule } from './modules/regulation/regulation.module';
+import { RelatoriosModule } from './modules/relatorios/relatorios.module';
 import { SchedulingModule } from './modules/scheduling/scheduling.module';
 import { SignaturesModule } from './modules/signatures/signatures.module';
 import { BedRegulationModule } from './modules/bed-regulation/bed-regulation.module';
@@ -72,6 +73,7 @@ import { TriageModule } from './modules/triage/triage.module';
     AccessibilityModule,
     PlatformModule,
     MigracaoModule,
+    RelatoriosModule,
   ],
 })
 export class AppModule {}
