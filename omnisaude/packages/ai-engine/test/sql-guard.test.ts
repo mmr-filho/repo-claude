@@ -166,3 +166,32 @@ describe('sql-guard: ataques', () => {
     expect(strict.ok).toBe(false);
   });
 });
+
+describe('sql-guard: parâmetros ($1) só com allowParams (compilador dos relatórios)', () => {
+  const comParametros: SqlGuardPolicy = { ...policy, allowParams: true };
+
+  it('o padrão (BI) continua recusando o parâmetro', async () => {
+    expect((await rejected('SELECT * FROM bi.atendimentos WHERE id = $1')).join()).toMatch(/Parâmetros posicionais/);
+    expect((await rejected('SELECT * FROM bi.atendimentos LIMIT $1')).join()).toMatch(/Parâmetros posicionais/);
+  });
+
+  it('com allowParams, aceita o parâmetro com conversão de tipo, em lista e na paginação', async () => {
+    for (const sql of [
+      'SELECT * FROM bi.atendimentos WHERE id = $1::uuid',
+      'SELECT * FROM bi.atendimentos WHERE unidade = ANY($1::text[]) ORDER BY id LIMIT $2::int OFFSET $3::int',
+      "SELECT to_char(timezone($1::text, timezone('UTC', data_atendimento)), 'YYYY-MM-DD') FROM bi.atendimentos",
+    ]) {
+      const r = await validateBiQuery(sql, comParametros);
+      expect(r.ok, sql).toBe(true);
+    }
+  });
+
+  it('o parâmetro não abre outra porta: relação, função e comando continuam conferidos', async () => {
+    for (const sql of ['SELECT * FROM public.users WHERE id = $1', 'SELECT pg_sleep($1)', 'SELECT set_config($1, $2, false) FROM bi.atendimentos']) {
+      const r = await validateBiQuery(sql, comParametros);
+      expect(r.ok, sql).toBe(false);
+    }
+    const escrita = await validateBiQuery('UPDATE bi.atendimentos SET unidade = $1', comParametros);
+    expect(escrita.ok).toBe(false);
+  });
+});

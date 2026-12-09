@@ -20,6 +20,11 @@ export interface SqlGuardPolicy {
   defaultSchema?: string;
   /** Tamanho máximo do texto SQL. Padrão: 20.000 caracteres. */
   maxLength?: number;
+  /**
+   * Aceita parâmetros posicionais ($1, $2...). Padrão: não (o SQL da IA no BI nunca traz parâmetro). Só o compilador
+   * dos relatórios liga: o SQL dele é texto fixo e os valores da especificação vão sempre como parâmetros.
+   */
+  allowParams?: boolean;
 }
 
 export interface PageRequest {
@@ -117,11 +122,13 @@ class Checker {
   private readonly allowedRelations: Set<string>;
   private readonly allowedFunctions: Set<string>;
   private readonly defaultSchema: string;
+  private readonly allowParams: boolean;
 
   constructor(policy: SqlGuardPolicy) {
     this.allowedRelations = new Set(policy.allowedRelations);
     this.allowedFunctions = new Set(policy.allowedFunctions ?? DEFAULT_ALLOWED_FUNCTIONS);
     this.defaultSchema = policy.defaultSchema ?? 'bi';
+    this.allowParams = policy.allowParams === true;
   }
 
   private fail(message: string) {
@@ -146,6 +153,8 @@ class Checker {
   }
 
   private visitNode(type: string, node: PgNode, scope: readonly string[]) {
+    // O parâmetro só leva o número e a posição: nada a percorrer.
+    if (type === 'ParamRef' && this.allowParams) return;
     if (!ALLOWED_NODES.has(type)) {
       const statement = STATEMENT_NAMES[type];
       if (type === 'LockingClause') this.fail('Cláusulas de bloqueio (FOR UPDATE/FOR SHARE) não são permitidas.');

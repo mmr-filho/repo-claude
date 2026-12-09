@@ -19,6 +19,7 @@ export * from './modulos';
 export * from './numero';
 export * from './pessoa';
 export * from './regulacao';
+export * from './relatorios';
 export * from './rnds-regulacao';
 export * from './roles';
 export * from './session';

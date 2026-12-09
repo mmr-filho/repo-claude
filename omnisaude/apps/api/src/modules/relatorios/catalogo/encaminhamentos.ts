@@ -1,0 +1,36 @@
+import { camposPacienteSql, camposUnidadeSql, type FonteSql } from './tipos';
+
+/** Fonte encaminhamentos (bi.rel_encaminhamentos, sem os textos clínicos da solicitação). A idade é a da data da solicitação. */
+export const ENCAMINHAMENTOS_SQL: FonteSql = {
+  chave: 'encaminhamentos',
+  de: 'bi.rel_encaminhamentos r',
+  relacoes: ['bi.rel_encaminhamentos'],
+  id: ['id'],
+  campos: {
+    protocolo: { valor: 'protocolo' },
+    tipo: { valor: 'tipo' },
+    especialidade: { valor: 'especialidade' },
+    procedimento_codigo: { valor: 'procedimento_codigo' },
+    procedimento: { valor: 'procedimento', chave: ['procedimento_chave'] },
+    prioridade: { valor: 'prioridade' },
+    prioridade_solicitada: { valor: 'prioridade_solicitada' },
+    situacao: { valor: 'situacao' },
+    ...camposUnidadeSql('unidade_solicitante', 'unidade_solicitante'),
+    ...camposUnidadeSql('unidade_executante', 'unidade_executante'),
+    prestador: { valor: 'prestador', chave: ['prestador_chave'] },
+    profissional_solicitante: { valor: 'profissional_solicitante_nome', id: 'profissional_solicitante_id' },
+    cbo_solicitante: { valor: 'cbo_solicitante' },
+    regulador: { valor: 'regulador_nome', id: 'regulador_id' },
+    solicitado_em: { valor: 'solicitado_em', data: 'instante' },
+    decidido_em: { valor: 'decidido_em', data: 'instante' },
+    agendado_para: { valor: 'agendado_para', data: 'instante' },
+    encerrado_em: { valor: 'encerrado_em', data: 'instante' },
+    dias_ate_agendamento: { derivado: { tipo: 'dias_entre', de: 'solicitado_em', ate: 'agendado_para' } },
+    faltas: { valor: 'faltas' },
+    devolucoes: { valor: 'devolucoes' },
+    competencia: { valor: 'competencia' },
+    codigo_externo: { valor: 'codigo_externo' },
+    ...camposPacienteSql('solicitado_em'),
+    cid: { valor: 'cid' },
+  },
+};
