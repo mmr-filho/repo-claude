@@ -132,6 +132,7 @@ Instituição **`demo`**, senha **`OmniSaude2026`** para todos:
 | Agente de combate às endemias (ACE) | 100.000.016-86 | Vigilância em Saúde |
 | Supervisora de campo de endemias | 100.000.017-67 | Vigilância em Saúde |
 | Coordenador de endemias | 100.000.018-48 | Vigilância em Saúde |
+| Acadêmica de medicina (estágio supervisionado; preceptora: a médica) | 100.000.019-29 | UBS Centro |
 
 O cidadão entra no app (`/cidadao`) com `demo`, o CPF e a data de nascimento, mais um código de 6 dígitos enviado
 pelo WhatsApp ou emitido pela recepção na ficha do paciente ("Código do app"); não há senha.

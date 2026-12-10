@@ -29,4 +29,10 @@ describe('configurações do tenant', () => {
     expect(DEFAULT_TENANT_SETTINGS.vigilancia.negativa.prazoHora).toBe('14:00');
     expect(tenantSettings(null).vigilancia.negativa).not.toBe(DEFAULT_TENANT_SETTINGS.vigilancia.negativa);
   });
+
+  it('mantém a regulação própria ligada sem a chave e desliga só com false (entrega 3)', () => {
+    expect(tenantSettings({}).regulacaoEnabled).toBe(true);
+    expect(tenantSettings({ regulacaoEnabled: null }).regulacaoEnabled).toBe(true);
+    expect(tenantSettings({ regulacaoEnabled: false }).regulacaoEnabled).toBe(false);
+  });
 });

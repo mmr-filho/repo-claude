@@ -344,8 +344,13 @@ export interface DocumentoDisponivel {
   motivo: string | null;
   /** RECEITA: os itens que não saem no PDF (notificação de receita ou formulário próprio: receitaDoItem). */
   itensFora?: string[];
-  /** RECEITA com item da lista C1 ou C5: o receituário de controle especial sai em duas vias. */
+  /** RECEITA: as vias de cada receita (VIAS_DA_RECEITA; a comum e a de controle especial em duas vias cada). */
   vias?: number;
+  /**
+   * O mesmo documento assinado com o certificado ICP-Brasil (signed_documents.id), se houver: a tela oferece o PDF
+   * assinado (GET /signatures/:id/pdf, como hoje) ao lado da impressão para assinar à mão.
+   */
+  assinaturaDigitalId?: string | null;
 }
 
 export interface DocumentoImpresso {
@@ -436,6 +441,11 @@ export interface ItemFilaPreceptoria {
 
 /** GET /atendimento/preceptoria/fila: os registros enviados ao preceptor da sessão, na unidade da sessão. */
 export interface FilaPreceptoria {
+  /**
+   * A lotação da sessão é de preceptor habilitado (user_assignments.preceptor). Sem ela, as listas vêm vazias e a tela
+   * diz que a gestão habilita em Administração > Preceptoria.
+   */
+  preceptorHabilitado: boolean;
   /** Aguardando a conferência, o mais antigo primeiro. */
   aguardando: ItemFilaPreceptoria[];
   /** Devolvidos, esperando a correção do acadêmico. */
@@ -563,13 +573,16 @@ export interface ResultadoChegadaEmLote {
 }
 
 /**
- * POST /atendimento/dia/chegada-tardia: depois do fechamento, a falta lançada hoje se desfaz (evento FALTA_DESFEITA com
- * o motivo) e a chegada abre o atendimento; só no próprio dia (chegadaTardiaPermitida).
+ * POST /atendimento/agendamentos/:id/chegada-tardia (etapa API-ATENDIMENTO, porque muda a chegada da agenda): depois do
+ * fechamento, a falta lançada hoje se desfaz (evento FALTA_DESFEITA com o motivo) e a chegada abre o atendimento, na
+ * mesma transação e com a mesma regra da chegada (decidirChegada); só no próprio dia (chegadaTardiaPermitida).
  */
 export interface ChegadaTardia {
-  agendamentoId: string;
   motivo: string;
 }
+
+/** A resposta da chegada tardia: a mesma da chegada da agenda. */
+export type ResultadoChegadaTardia = ResultadoChegada;
 
 /**
  * GET /atendimento/dia/fechamento?data: a prévia do fechamento. Os atendimentos abertos (com as ações de cada um) vêm
@@ -757,7 +770,7 @@ export interface CancelarEncaminhamento {
 export type EtapaAtendimento = 'API-ATENDIMENTO' | 'API-FLUXOS';
 
 export interface RotaAtendimento {
-  metodo: 'GET' | 'POST' | 'PATCH';
+  metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   /** Caminho depois de /api. */
   caminho: string;
   /** Basta uma (RequirePermission). */
@@ -800,6 +813,7 @@ export const ROTAS_ATENDIMENTO: readonly RotaAtendimento[] = [
   rota(A, 'GET', '/atendimento/encounters/:id', CLINICO, null, 'PainelAtendimento', 200, 'Situação, realizado, acadêmico, agendamento e ações', true),
   rota(A, 'POST', '/atendimento/encounters/:id/cancelar', ['atendimento.cancelar'], 'CancelarAtendimento', 'ResultadoCancelamentoAtendimento', 200, 'Cancela o atendimento aberto por engano'),
   rota(A, 'POST', '/atendimento/agendamentos/:id/desfazer-chegada', ['atendimento.cancelar'], 'DesfazerChegada', 'ResultadoCancelamentoAtendimento', 200, 'Desfaz a chegada do agendamento'),
+  rota(A, 'POST', '/atendimento/agendamentos/:id/chegada-tardia', ['atendimento.gerar', 'agenda.marcar'], 'ChegadaTardia', 'ResultadoChegadaTardia', 200, 'Desfaz a falta de hoje e registra a chegada'),
   rota(A, 'PATCH', '/atendimento/notes/:id/procedimentos', ['prontuario.evoluir'], 'AlterarProcedimentos', 'ProcedimentosDoRegistro', 200, 'Procedimentos do registro em rascunho', true),
   rota(A, 'POST', '/atendimento/procedimentos/critica', ['prontuario.evoluir', 'prontuario.validar'], 'PedidoCritica', 'RespostaCritica', 200, 'Crítica pré-glosa enquanto digita', true),
   rota(A, 'GET', '/atendimento/sigtap', ['prontuario.evoluir', 'prontuario.validar'], 'FiltroSigtap', 'RespostaSigtap', 200, 'Busca da SIGTAP por nome ou código', true),
@@ -831,17 +845,16 @@ export const ROTAS_ATENDIMENTO: readonly RotaAtendimento[] = [
 
   rota(F, 'GET', '/atendimento/dia', ['atendimento.gerar'], 'FiltroDia', 'DiaDeAtendimentos', 200, 'Os agendados do dia com a situação de cada um'),
   rota(F, 'POST', '/atendimento/dia/chegadas', ['atendimento.gerar'], 'ChegadaEmLote', 'ResultadoChegadaEmLote', 200, 'Chegada em lote (cada uma na sua transação)'),
-  rota(F, 'POST', '/atendimento/dia/chegada-tardia', ['atendimento.gerar'], 'ChegadaTardia', 'ResultadoChegada', 200, 'Desfaz a falta de hoje e registra a chegada'),
   rota(F, 'GET', '/atendimento/dia/fechamento', ['atendimento.gerar'], '{ data?: string }', 'PreviaFechamento', 200, 'Prévia do fechamento do dia'),
   rota(F, 'POST', '/atendimento/dia/fechamento', ['atendimento.gerar'], 'FecharDia', 'ResultadoFechamento', 200, 'Lança as faltas e grava o fechamento (idempotente)'),
   rota(F, 'GET', '/encaminhamentos/destinos', ['encaminhamento.ler', 'encaminhamento.registrar', 'encaminhamento.destinos'], 'FiltroDestinos', 'DestinoDto[]', 200, 'Catálogo de destinos'),
   rota(F, 'POST', '/encaminhamentos/destinos', ['encaminhamento.destinos'], 'NovoDestino', 'DestinoDto', 201, 'Cadastra destino'),
   rota(F, 'PATCH', '/encaminhamentos/destinos/:id', ['encaminhamento.destinos'], 'AlterarDestino', 'DestinoDto', 200, 'Altera, desativa ou reativa destino'),
-  rota(F, 'GET', '/encaminhamentos/destinos/:id/vagas', ['encaminhamento.registrar', 'encaminhamento.acompanhar'], 'FiltroVagasDoDestino', 'VagasDoDestino', 200, 'Próximos horários livres do destino interno'),
+  rota(F, 'GET', '/encaminhamentos/destinos/:id/vagas', ['encaminhamento.registrar', 'agenda.marcar'], 'FiltroVagasDoDestino', 'VagasDoDestino', 200, 'Próximos horários livres do destino interno'),
   rota(F, 'GET', '/encaminhamentos', ['encaminhamento.ler', 'encaminhamento.registrar'], 'FiltroEncaminhamentos', 'ListaEncaminhamentos', 200, 'Lista e busca (paginada)'),
   rota(F, 'POST', '/encaminhamentos', ['encaminhamento.registrar'], 'NovoEncaminhamento', 'ResultadoEncaminhamento', 201, 'Encaminha: interno marca na agenda; externo sai com a guia'),
   rota(F, 'GET', '/encaminhamentos/:id', ['encaminhamento.ler', 'encaminhamento.registrar'], null, 'DetalheEncaminhamento', 200, 'O encaminhamento com o histórico'),
-  rota(F, 'POST', '/encaminhamentos/:id/agendar', ['encaminhamento.registrar', 'encaminhamento.acompanhar'], 'AgendarEncaminhamento', 'ResultadoEncaminhamento', 200, 'Marca o interno na agenda'),
+  rota(F, 'POST', '/encaminhamentos/:id/agendar', ['encaminhamento.registrar', 'agenda.marcar'], 'AgendarEncaminhamento', 'ResultadoEncaminhamento', 200, 'Marca o interno na agenda'),
   rota(F, 'POST', '/encaminhamentos/:id/acompanhamento', ['encaminhamento.acompanhar'], 'RegistrarAcompanhamento', 'DetalheEncaminhamento', 200, 'Marcação fora, realização, contrarreferência'),
   rota(F, 'POST', '/encaminhamentos/:id/cancelar', ['encaminhamento.registrar', 'encaminhamento.acompanhar'], 'CancelarEncaminhamento', 'DetalheEncaminhamento', 200, 'Cancela (o interno desmarca junto)'),
   rota(F, 'POST', '/encaminhamentos/:id/guia', ['encaminhamento.ler', 'encaminhamento.registrar'], null, 'PDF', 200, 'Guia de referência (PDF sem certificado)'),
@@ -867,7 +880,15 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     descricao: 'O atendimento com os registros',
     mudanca: 'aceita prontuario.evoluir (o acadêmico, só no que conduz) e devolve code, realizedAt, academicId, cancelReason, lateEntryReason',
   },
-  { etapa: A, metodo: 'POST', caminho: '/clinical/encounters/:id/start', permissoes: ['prontuario.evoluir'], academico: false, descricao: 'Assume o atendimento', mudanca: 'recusa o acadêmico (usa /atendimento/encounters/:id/academico)' },
+  {
+    etapa: A,
+    metodo: 'POST',
+    caminho: '/clinical/encounters/:id/start',
+    permissoes: ['prontuario.evoluir'],
+    academico: false,
+    descricao: 'Assume o atendimento',
+    mudanca: 'recusa o acadêmico (usa /atendimento/encounters/:id/academico)',
+  },
   {
     etapa: A,
     metodo: 'POST',
@@ -876,6 +897,24 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     academico: true,
     descricao: 'Novo registro',
     mudanca: 'o acadêmico só no atendimento que conduz; data.procedimentos validado (validarProcedimentos)',
+  },
+  {
+    etapa: A,
+    metodo: 'PATCH',
+    caminho: '/clinical/notes/:id',
+    permissoes: ['prontuario.evoluir'],
+    academico: true,
+    descricao: 'Altera o rascunho',
+    mudanca: 'recusa o registro aguardando o preceptor (409 REGISTRO_COM_PRECEPTOR); o devolvido volta a ser editável, mesmo com o atendimento encerrado',
+  },
+  {
+    etapa: A,
+    metodo: 'DELETE',
+    caminho: '/clinical/notes/:id',
+    permissoes: ['prontuario.evoluir'],
+    academico: true,
+    descricao: 'Descarta o rascunho',
+    mudanca: 'recusa o registro que já foi ao preceptor (409 REGISTRO_JA_ENVIADO)',
   },
   {
     etapa: A,
@@ -904,6 +943,8 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     descricao: 'Emite o atestado',
     mudanca: 'só podeEmitirAtestado (médico e multiprofissional); o PDF sai por POST /atendimento/encounters/:id/documentos',
   },
+  { etapa: A, metodo: 'GET', caminho: '/pops', permissoes: ['pop.consultar'], academico: true, descricao: 'POPs', mudanca: 'aceita o acadêmico (@PermiteAcademico)' },
+  { etapa: A, metodo: 'GET', caminho: '/pops/:id', permissoes: ['pop.consultar'], academico: true, descricao: 'Um POP', mudanca: 'aceita o acadêmico (@PermiteAcademico)' },
 ];
 
 /** Erros próprios desta entrega (além de VALIDACAO 400, NAO_ENCONTRADO 404, PROIBIDO 403 e OPERACAO_SIMULTANEA 409). */

@@ -105,15 +105,15 @@ export function registroComPreceptor(r: Pick<RegistroDoAtendimento, 'status' | '
 }
 
 /**
- * Realizado: encerrado, com ao menos um registro do atendimento assinado (o atestado sozinho não conta) e nenhum em
- * rascunho (depois do encerramento, só o do acadêmico aguardando o preceptor ou devolvido a ele). É a regra do banco
- * (omni_realizado_em, mantida pelos gatilhos da migração 0038 em todo caminho); a tela usa esta para dizer o que vai
- * acontecer. A evasão (EVADIU) e o cancelado nunca são realizados.
+ * Realizado: encerrado, com ao menos um registro do atendimento assinado (o atestado sozinho não conta) e nenhum
+ * registro do acadêmico com o preceptor (enviado e ainda não validado: aguardando ou devolvido). O rascunho que ninguém
+ * enviou não conta: o encerramento novo o recusa (conferirEncerramento), mas o de antes da migração 0038, a internação
+ * e a alta podem ter deixado um ao lado do registro assinado. É a regra do banco (omni_realizado_em, mantida pelos
+ * gatilhos da 0038 em todo caminho); a tela usa esta para dizer o que vai acontecer. A evasão (EVADIU) e o cancelado
+ * nunca são realizados.
  */
-export function atendimentoRealizado(a: { situacao: SituacaoAtendimento; registros: readonly Pick<RegistroDoAtendimento, 'tipo' | 'status'>[] }): boolean {
-  return (
-    a.situacao === 'ENCERRADO' && a.registros.some((r) => r.status === 'ASSINADO' && !REGISTROS_QUE_NAO_REALIZAM.includes(r.tipo)) && !a.registros.some((r) => r.status === 'RASCUNHO')
-  );
+export function atendimentoRealizado(a: { situacao: SituacaoAtendimento; registros: readonly Pick<RegistroDoAtendimento, 'tipo' | 'status' | 'enviadoEm' | 'devolvidoEm' | 'validadoPor'>[] }): boolean {
+  return a.situacao === 'ENCERRADO' && a.registros.some((r) => r.status === 'ASSINADO' && !REGISTROS_QUE_NAO_REALIZAM.includes(r.tipo)) && !a.registros.some(registroComPreceptor);
 }
 
 export function situacaoExibidaDoAtendimento(a: { situacao: SituacaoAtendimento; registros: readonly RegistroDoAtendimento[] }): SituacaoExibidaAtendimento {
@@ -687,7 +687,8 @@ export function validarProcedimentos(itens: readonly ProcedimentoInformado[]): E
     if (!/^\d{10}$/.test(p.codigo)) erros.push({ campo: `procedimentos.${i}.codigo`, mensagem: 'Escolha o procedimento na SIGTAP (10 dígitos)' });
     else if (vistos.has(p.codigo)) erros.push({ campo: `procedimentos.${i}.codigo`, mensagem: 'Procedimento repetido: some a quantidade' });
     vistos.add(p.codigo);
-    if (!Number.isInteger(p.quantidade) || p.quantidade < 1 || p.quantidade > LIMITES_PROCEDIMENTOS.quantidadeMax) erros.push({ campo: `procedimentos.${i}.quantidade`, mensagem: `Quantidade de 1 a ${LIMITES_PROCEDIMENTOS.quantidadeMax}` });
+    if (!Number.isInteger(p.quantidade) || p.quantidade < 1 || p.quantidade > LIMITES_PROCEDIMENTOS.quantidadeMax)
+      erros.push({ campo: `procedimentos.${i}.quantidade`, mensagem: `Quantidade de 1 a ${LIMITES_PROCEDIMENTOS.quantidadeMax}` });
     if (p.cid && !normalizarCid(p.cid)) erros.push({ campo: `procedimentos.${i}.cid`, mensagem: 'CID inválido (letra e 2 ou 3 números, como J18 ou J189)' });
   });
   return erros;
@@ -764,10 +765,12 @@ const SINAIS = /[̧̀́̂̃̈]/g;
 export function chaveDeBusca(textoOriginal: string | null | undefined): string | null {
   if (textoOriginal == null) return null;
   let s = textoOriginal.replace(SINAIS, '');
-  s = [...s].map((ch) => {
-    const i = DE.indexOf(ch);
-    return i >= 0 ? PARA[i]! : ch;
-  }).join('');
+  s = [...s]
+    .map((ch) => {
+      const i = DE.indexOf(ch);
+      return i >= 0 ? PARA[i]! : ch;
+    })
+    .join('');
   s = s
     .toUpperCase()
     .replace(/[^A-Z0-9 ]+/g, ' ')
@@ -778,7 +781,10 @@ export function chaveDeBusca(textoOriginal: string | null | undefined): string |
 
 /** O CID sem ponto e em maiúsculas (A00, A000), ou null se não for um código da CID-10. */
 export function normalizarCid(cid: string | null | undefined): string | null {
-  const c = (cid ?? '').replace(/^CID10:/i, '').replace(/[.\s-]/g, '').toUpperCase();
+  const c = (cid ?? '')
+    .replace(/^CID10:/i, '')
+    .replace(/[.\s-]/g, '')
+    .toUpperCase();
   return /^[A-Z]\d{2}\d?$/.test(c) ? c : null;
 }
 
@@ -792,7 +798,10 @@ export type ConsultaDeBusca = { tipo: 'CODIGO'; prefixo: string } | { tipo: 'TEX
 
 /** Busca do CID (GET /atendimento/cid): "J18", "j18.9", "J" seguido de números vira código; o resto, palavras (ao menos 2 letras). */
 export function consultaDoCid(q: string): ConsultaDeBusca {
-  const t = q.trim().replace(/[.\s-]/g, '').toUpperCase();
+  const t = q
+    .trim()
+    .replace(/[.\s-]/g, '')
+    .toUpperCase();
   if (/^[A-Z]\d{1,3}$/.test(t)) return { tipo: 'CODIGO', prefixo: t };
   const chave = chaveDeBusca(q);
   return chave && chave.replace(/ /g, '').length >= 2 ? { tipo: 'TEXTO', termos: chave.split(' ') } : { tipo: 'VAZIA' };
@@ -838,9 +847,14 @@ export function receitaDoItem(lista: ListaControlada | null | undefined): Receit
   return lista === 'C1' || lista === 'C5' ? 'CONTROLE_ESPECIAL' : 'FORMULARIO_PROPRIO';
 }
 
-/** As vias de cada receita impressa (cada via repete o documento inteiro, com o rótulo no topo). */
+/**
+ * As vias de cada receita impressa (cada via repete o documento inteiro, com o rótulo no topo): as duas em duas vias.
+ * A de controle especial, como no modelo da Portaria SVS/MS 344/1998; a comum, porque a farmácia retém uma via do
+ * antimicrobiano (RDC Anvisa 471/2021) e o cadastro de produtos não marca todo antimicrobiano (o item pode ser texto
+ * livre).
+ */
 export const VIAS_DA_RECEITA: Record<Exclude<ReceitaDoItem, 'FORMULARIO_PROPRIO'>, readonly string[]> = {
-  COMUM: ['Via do paciente'],
+  COMUM: ['1ª via: farmácia', '2ª via: paciente'],
   CONTROLE_ESPECIAL: ['1ª via: retenção da farmácia', '2ª via: orientação ao paciente'],
 };
 
@@ -915,10 +929,7 @@ export const SITUACOES_DA_VIA: Record<ViaEncaminhamento, readonly SituacaoEncami
 export const SITUACOES_EXIBIDAS_ENCAMINHAMENTO = { ...SITUACOES_ENCAMINHAMENTO, NAO_COMPARECEU: 'Não compareceu', AGENDAMENTO_CANCELADO: 'Agendamento cancelado' } as const;
 export type SituacaoExibidaEncaminhamento = keyof typeof SITUACOES_EXIBIDAS_ENCAMINHAMENTO;
 
-export function situacaoExibidaDoEncaminhamento(
-  e: { via: ViaEncaminhamento; situacao: SituacaoEncaminhamento },
-  agendamento: { situacao: SituacaoAgendamento; realizado: boolean } | null,
-): SituacaoExibidaEncaminhamento {
+export function situacaoExibidaDoEncaminhamento(e: { via: ViaEncaminhamento; situacao: SituacaoEncaminhamento }, agendamento: { situacao: SituacaoAgendamento; realizado: boolean } | null): SituacaoExibidaEncaminhamento {
   if (e.via !== 'INTERNO' || e.situacao !== 'AGENDADO' || !agendamento) return e.situacao;
   if (agendamento.situacao === 'ATENDIDO') return agendamento.realizado ? 'REALIZADO' : 'AGENDADO';
   if (agendamento.situacao === 'FALTOU') return 'NAO_COMPARECEU';

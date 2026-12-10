@@ -1120,7 +1120,14 @@ export async function seedDemo(opts: SeedOptions) {
           email: `${s.key}@demo.omnisaude.dev`,
           passwordHash,
           assignments: {
-            create: s.assignments.map((a) => ({ unitId: unit[a.unit], role: a.role, cbo: a.cbo, council: s.council ?? null })),
+            create: s.assignments.map((a) => ({
+              unitId: unit[a.unit],
+              role: a.role,
+              cbo: a.cbo,
+              council: s.council ?? null,
+              preceptor: a.preceptor ?? false,
+              defaultPreceptorId: a.preceptorPadrao ? staff[a.preceptorPadrao] : null,
+            })),
           },
         },
       });

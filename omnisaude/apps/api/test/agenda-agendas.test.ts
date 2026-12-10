@@ -225,6 +225,7 @@ describe.runIf(enabled)('agenda: agendas, versões, vagas, feriados e bloqueios 
       ['ACE', 'ace', 'Vigilância em Saúde'],
       ['SUPERVISOR_ENDEMIAS', 'supervisora', 'Vigilância em Saúde'],
       ['COORDENADOR_ENDEMIAS', 'coordenador', 'Vigilância em Saúde'],
+      ['ACADEMICO', 'academica', 'UBS Centro'],
     ];
     expect(acessos.map(([papel]) => papel).sort()).toEqual([...ROLES].sort());
     const tokens: string[] = [];

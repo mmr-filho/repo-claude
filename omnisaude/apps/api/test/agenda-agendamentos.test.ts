@@ -385,6 +385,7 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
       ['ACE', 'ace', 'Vigilância em Saúde'],
       ['SUPERVISOR_ENDEMIAS', 'supervisora', 'Vigilância em Saúde'],
       ['COORDENADOR_ENDEMIAS', 'coordenador', 'Vigilância em Saúde'],
+      ['ACADEMICO', 'academica', 'UBS Centro'],
     ];
     expect(acessos.map(([papel]) => papel).sort()).toEqual([...ROLES].sort());
     const tokens: string[] = [];

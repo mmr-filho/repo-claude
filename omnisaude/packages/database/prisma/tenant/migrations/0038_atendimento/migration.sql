@@ -5,9 +5,9 @@
 -- * Papel novo ACADEMICO (estágio supervisionado). A lotação marca quem é preceptor habilitado na unidade
 --   (user_assignments.preceptor) e, na do acadêmico, o preceptor sugerido (default_preceptor_id).
 -- * O atendimento ganha código de exibição (o "Código do Atendimento" do AG09), quando foi registrado (created_at), o
---   "realizado" (realized_at: encerrado com registro assinado e nada em rascunho, mantido pelo banco em todo caminho),
---   quem encerrou, o cancelamento (quando, quem e por quê), o agendamento da chegada desfeita, o acadêmico que atendeu,
---   o motivo do registro com data passada e o código no sistema anterior.
+--   "realizado" (realized_at: encerrado com registro assinado e nada com o preceptor, mantido pelo banco em todo
+--   caminho), quem encerrou, o cancelamento (quando, quem e por quê), o agendamento da chegada desfeita, o acadêmico
+--   que atendeu, o motivo do registro com data passada e o código no sistema anterior.
 -- * O registro clínico do acadêmico vai ao preceptor (submitted_at), pode voltar com comentário (returned_*) e é
 --   validado e assinado pelo preceptor (validated_by); o autor continua sendo o acadêmico.
 -- * A produção liga ao atendimento (chave estrangeira, que não existia) e ao registro clínico que a gerou (note_id),
@@ -23,9 +23,9 @@
 --
 -- Os dados que existem (atendimentos, registros clínicos, triagens, prescrições, exames, produção e as solicitações de
 -- regulação) continuam como estão; os atendimentos ganham o código pela ordem de início, o encerrado com registro
--- assinado vira realizado e o cancelado ganha a data e o motivo genérico. Nenhum registro clínico assinado é reescrito
--- (o gatilho clinical_notes_signed_immutable continua valendo também aqui). A migração não depende do fuso (não
--- converte instantes em datas).
+-- assinado (fora o atestado sozinho) vira realizado e o cancelado ganha a data e o motivo genérico. Nenhum registro
+-- clínico assinado é reescrito (o gatilho clinical_notes_signed_immutable continua valendo também aqui). A migração não
+-- depende do fuso (não converte instantes em datas).
 
 -- ─── Papel do acadêmico ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -97,17 +97,41 @@ CREATE INDEX encounters_unit_id_started_at_idx ON encounters (unit_id, started_a
 CREATE INDEX encounters_responsible_id_status_idx ON encounters (responsible_id, status);
 CREATE INDEX encounters_academic_id_idx ON encounters (academic_id);
 
+-- ─── Registro clínico do acadêmico ────────────────────────────────────────────────────────────────────────────────
+
+-- A situação do registro do acadêmico (situacaoDoRegistro de @omnisaude/shared): rascunho (status RASCUNHO, nunca
+-- enviado), aguardando o preceptor (enviado depois da última devolução), devolvido para correção (devolvido depois do
+-- último envio) e validado (ASSINADO com validated_by). Só o envio mais recente e a devolução mais recente ficam aqui;
+-- cada um fica, com o conteúdo, na trilha de auditoria.
+ALTER TABLE clinical_notes
+  ADD COLUMN submitted_at timestamp(3),
+  ADD COLUMN returned_at timestamp(3),
+  ADD COLUMN returned_by uuid,
+  ADD COLUMN return_comment text,
+  -- O preceptor que conferiu e assinou (o autor, author_id, é o acadêmico); nulo no registro assinado pelo próprio
+  -- autor.
+  ADD COLUMN validated_by uuid,
+  ADD CONSTRAINT clinical_notes_devolucao CHECK (
+    (returned_at IS NULL) = (returned_by IS NULL) AND (returned_at IS NULL OR (submitted_at IS NOT NULL AND nullif(btrim(return_comment), '') IS NOT NULL))
+  ),
+  ADD CONSTRAINT clinical_notes_validacao CHECK (validated_by IS NULL OR (status = 'ASSINADO' AND submitted_at IS NOT NULL AND validated_by <> author_id));
+-- A fila do preceptor: os registros enviados e ainda não assinados.
+CREATE INDEX clinical_notes_aguardando_preceptor_idx ON clinical_notes (submitted_at) WHERE status = 'RASCUNHO' AND submitted_at IS NOT NULL;
+
+-- ─── Realizado ───────────────────────────────────────────────────────────────────────────────────────────────────
+
 -- Realizado (realized_at): o banco mantém a partir da situação do atendimento e dos registros clínicos, para que todo
 -- caminho dê a mesma resposta (o encerramento no atendimento, a internação e a alta, o fechamento do dia, a validação
 -- do preceptor, a carga da demonstração): encerrado, com ao menos um registro do atendimento assinado (o atestado
--- sozinho não conta) e nenhum em rascunho (depois do encerramento, só o do acadêmico aguardando o preceptor ou
--- devolvido a ele). A data é a mais tarde entre o encerramento e a última assinatura (a validação do preceptor depois
--- do encerramento). O importado (legacy_source) traz o realizado do sistema anterior e o banco não mexe. A mesma regra
--- está em atendimentoRealizado (@omnisaude/shared).
+-- sozinho não conta) e nenhum registro do acadêmico com o preceptor (enviado e ainda não validado: aguardando ou
+-- devolvido). O rascunho que ninguém enviou não conta: o encerramento novo o recusa, mas o de antes desta migração, a
+-- internação e a alta podem ter deixado um ao lado do registro assinado. A data é a mais tarde entre o encerramento e
+-- a última assinatura (a validação do preceptor depois do encerramento). O importado (legacy_source) traz o realizado
+-- do sistema anterior e o banco não mexe. A mesma regra está em atendimentoRealizado (@omnisaude/shared).
 CREATE OR REPLACE FUNCTION omni_realizado_em(atendimento uuid, situacao text, encerrado_em timestamp, iniciado_em timestamp) RETURNS timestamp
 LANGUAGE sql STABLE AS $$
   SELECT CASE
-    WHEN situacao = 'ENCERRADO' AND bool_or(n.status = 'ASSINADO' AND n.kind <> 'ATESTADO') AND NOT bool_or(n.status = 'RASCUNHO')
+    WHEN situacao = 'ENCERRADO' AND bool_or(n.status = 'ASSINADO' AND n.kind <> 'ATESTADO') AND NOT bool_or(n.status = 'RASCUNHO' AND n.submitted_at IS NOT NULL)
       THEN COALESCE(GREATEST(encerrado_em, max(n.signed_at) FILTER (WHERE n.status = 'ASSINADO' AND n.kind <> 'ATESTADO')), iniciado_em)
   END
   FROM clinical_notes n
@@ -125,14 +149,16 @@ END
 $$;
 
 -- O registro assinado, validado, devolvido ou descartado muda o realizado do atendimento já encerrado (no aberto o
--- cálculo dá nulo e o atendimento não é tocado: nenhuma trava a mais).
+-- cálculo dá nulo e o atendimento não é tocado: nenhuma trava a mais). O rascunho que passa para outro atendimento
+-- muda os dois (o assinado não muda de atendimento: clinical_notes_signed_immutable).
 CREATE OR REPLACE FUNCTION omni_clinical_notes_realizado() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-  alvo uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.encounter_id ELSE NEW.encounter_id END;
+  antes uuid := CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE OLD.encounter_id END;
+  depois uuid := CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE NEW.encounter_id END;
 BEGIN
   UPDATE encounters e SET realized_at = omni_realizado_em(e.id, e.status::text, e.ended_at, e.started_at)
-  WHERE e.id = alvo AND e.legacy_source IS NULL
+  WHERE e.id IN (antes, depois) AND e.legacy_source IS NULL
     AND e.realized_at IS DISTINCT FROM omni_realizado_em(e.id, e.status::text, e.ended_at, e.started_at);
   RETURN NULL;
 END
@@ -144,27 +170,8 @@ CREATE TRIGGER encounters_calcula_realizado
   BEFORE INSERT OR UPDATE OF status, ended_at ON encounters
   FOR EACH ROW EXECUTE FUNCTION omni_encounters_realizado();
 CREATE TRIGGER clinical_notes_calcula_realizado
-  AFTER INSERT OR DELETE OR UPDATE OF status, signed_at, encounter_id ON clinical_notes
+  AFTER INSERT OR DELETE OR UPDATE OF status, signed_at, submitted_at, encounter_id ON clinical_notes
   FOR EACH ROW EXECUTE FUNCTION omni_clinical_notes_realizado();
-
--- ─── Registro clínico do acadêmico ────────────────────────────────────────────────────────────────────────────────
-
--- A situação do registro do acadêmico (clinicalNoteSituation em @omnisaude/shared): rascunho (status RASCUNHO, sem
--- envio ou devolvido depois do envio), aguardando o preceptor (enviado depois da última devolução) e validado
--- (ASSINADO com validated_by). Só o envio mais recente e a devolução mais recente ficam aqui; cada um fica, com o
--- conteúdo, na trilha de auditoria.
-ALTER TABLE clinical_notes
-  ADD COLUMN submitted_at timestamp(3),
-  ADD COLUMN returned_at timestamp(3),
-  ADD COLUMN returned_by uuid,
-  ADD COLUMN return_comment text,
-  -- O preceptor que conferiu e assinou (o autor, author_id, é o acadêmico); nulo no registro assinado pelo próprio
-  -- autor.
-  ADD COLUMN validated_by uuid,
-  ADD CONSTRAINT clinical_notes_devolucao CHECK ((returned_at IS NULL) = (returned_by IS NULL) AND (returned_at IS NULL OR nullif(btrim(return_comment), '') IS NOT NULL)),
-  ADD CONSTRAINT clinical_notes_validacao CHECK (validated_by IS NULL OR (status = 'ASSINADO' AND submitted_at IS NOT NULL AND validated_by <> author_id));
--- A fila do preceptor: os registros enviados e ainda não assinados.
-CREATE INDEX clinical_notes_aguardando_preceptor_idx ON clinical_notes (submitted_at) WHERE status = 'RASCUNHO' AND submitted_at IS NOT NULL;
 
 -- ─── Produção ligada ao atendimento ───────────────────────────────────────────────────────────────────────────────
 

@@ -59,6 +59,22 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Importar profissionais e unidades do legado como entidades próprias (hoje o profissional precisa estar cadastrado
   como usuário, achado pelo CPF, e a unidade realizadora, na Administração).
 
+## Atendimento e encaminhamentos (ideias do desenho da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md))
+
+- Atendimento odontológico no fluxo novo (odontograma, procedimentos por dente e face, a produção da odontologia); na
+  entrega 3, o tipo odontológico da agenda só faz o atendimento nascer certo.
+- Lista de exames e prescrição de enfermagem por protocolo (hoje a enfermagem pede qualquer exame do catálogo;
+  pergunta 9 de `ATENDIMENTO.md`).
+- Encerramento automático do atendimento esquecido aberto (hoje ele aparece no fechamento do dia e na lista até alguém
+  encerrar, cancelar ou marcar a evasão; pergunta 1).
+- Histórico da pessoa para o acadêmico, liberado pelo preceptor (hoje ele vê só o atendimento que conduz; pergunta 3).
+- Retificação: mover um registro, a triagem ou um pedido para outro atendimento da mesma pessoa (hoje cancela o que
+  ainda não aconteceu e registra de novo).
+- Marcar no cadastro de produtos todo antimicrobiano (RDC Anvisa 471/2021), para a receita comum sair em duas vias só
+  quando tiver antimicrobiano (hoje toda receita comum sai em duas vias).
+- Guia de referência no modelo do município e envio integrado ao SISREG (hoje a guia é impressa e o retorno da regulação
+  é digitado no acompanhamento; pergunta 6).
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e

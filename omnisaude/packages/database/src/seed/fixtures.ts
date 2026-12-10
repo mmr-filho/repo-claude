@@ -45,7 +45,8 @@ type RoleName =
   | 'NUCLEO_VIGILANCIA'
   | 'ACE'
   | 'SUPERVISOR_ENDEMIAS'
-  | 'COORDENADOR_ENDEMIAS';
+  | 'COORDENADOR_ENDEMIAS'
+  | 'ACADEMICO';
 
 export const STAFF: {
   key: string;
@@ -53,7 +54,11 @@ export const STAFF: {
   cpf: string;
   cns: string;
   council?: string;
-  assignments: { unit: UnitKey; role: RoleName; cbo: string }[];
+  /**
+   * Lotações. Preceptoria (Fase 1, entrega 3): `preceptor` habilita a lotação como preceptor na unidade;
+   * `preceptorPadrao`, na lotação do acadêmico, é a chave do profissional sugerido como preceptor.
+   */
+  assignments: { unit: UnitKey; role: RoleName; cbo: string; preceptor?: boolean; preceptorPadrao?: string }[];
 }[] = [
   {
     key: 'recepcao',
@@ -92,7 +97,7 @@ export const STAFF: {
     cns: cnsFromBase('10000000003'),
     council: 'CRM-SP 100003',
     assignments: [
-      { unit: 'ubs', role: 'MEDICO', cbo: '225125' },
+      { unit: 'ubs', role: 'MEDICO', cbo: '225125', preceptor: true },
       { unit: 'upa', role: 'MEDICO', cbo: '225125' },
       { unit: 'hosp', role: 'MEDICO', cbo: '225125' },
     ],
@@ -223,6 +228,15 @@ export const STAFF: {
     cpf: completeCpf('100000018'),
     cns: cnsFromBase('10000000018'),
     assignments: [{ unit: 'vig', role: 'COORDENADOR_ENDEMIAS', cbo: '131205' }],
+  },
+  // Estágio supervisionado (Fase 1, entrega 3): a lotação leva o CBO da profissão do curso; o registro vai à preceptora
+  // (a médica da UBS Centro), que confere e assina.
+  {
+    key: 'academica',
+    name: 'Helena Duarte Acadêmica de Medicina',
+    cpf: completeCpf('100000019'),
+    cns: cnsFromBase('10000000019'),
+    assignments: [{ unit: 'ubs', role: 'ACADEMICO', cbo: '225125', preceptorPadrao: 'medica' }],
   },
 ];
 

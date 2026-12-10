@@ -1308,9 +1308,10 @@ model DayClosing {
 // ───────────────────────────── Encaminhamentos (Fase 1, entrega 3) ─────────────────────────────
 
 /// Destino do catálogo de encaminhamentos da instituição: especialidade ou serviço, interno (marca nas agendas ativas
-/// com o CBO, na unidade do destino ou, sem unidade, na de quem encaminha, no tipo de vaga) ou externo (guia de referência).
-/// kind, route: TIPOS_DESTINO e VIAS_ENCAMINHAMENTO de @omnisaude/shared; protocol: o protocolo de encaminhamento
-/// (ESPECIALIDADES), opcional. unitId e slotType: chaves estrangeiras só no SQL. CHECK referral_destinations_*.
+/// com o CBO, na unidade do destino ou, sem unidade, na de quem encaminha, no tipo de vaga) ou externo (guia de
+/// referência). kind, route: TIPOS_DESTINO e VIAS_ENCAMINHAMENTO de @omnisaude/shared; protocol: o protocolo de
+/// encaminhamento (ESPECIALIDADES), opcional. unitId e slotType: chaves estrangeiras só no SQL. CHECK
+/// referral_destinations_*.
 model ReferralDestination {
   id           String   @id @default(uuid(7)) @db.Uuid
   code         String   @unique @db.VarChar(30)
@@ -2069,11 +2070,11 @@ enum EncounterOutcome {
 /// Atendimento. Fase 1, entrega 3 (docs/ATENDIMENTO.md): code é o código de exibição (AG09); startedAt, quando
 /// aconteceu, e createdAt, quando foi registrado (diferem no registro com data passada, que tem lateEntryReason).
 /// Realizado (realizedAt, mantido pelo banco: gatilhos encounters_calcula_realizado e clinical_notes_calcula_realizado)
-/// = encerrado com ao menos um registro do atendimento assinado (o atestado sozinho não conta) e nenhum em rascunho
-/// (atendimentoRealizado de @omnisaude/shared; CHECK encounters_realizado: só ENCERRADO). O cancelamento (aberto por
-/// engano) grava quando, quem e o motivo (CHECK encounters_cancelamento); a chegada desfeita tira o vínculo com o
-/// agendamento e o guarda em formerAppointmentId (chave estrangeira só no SQL). Com acadêmico (academicId), o responsável
-/// (responsibleId) é o preceptor.
+/// = encerrado com ao menos um registro do atendimento assinado (o atestado sozinho não conta) e nenhum registro do
+/// acadêmico com o preceptor (atendimentoRealizado de @omnisaude/shared; CHECK encounters_realizado: só ENCERRADO).
+/// O cancelamento (aberto por engano) grava quando, quem e o motivo (CHECK encounters_cancelamento); a chegada desfeita
+/// tira o vínculo com o agendamento e o guarda em formerAppointmentId (chave estrangeira só no SQL). Com acadêmico
+/// (academicId), o responsável (responsibleId) é o preceptor.
 model Encounter {
   id            String            @id @default(uuid(7)) @db.Uuid
   /// Código de exibição, sequencial na instituição (encounters_code_seq; o importado guarda o do legado se livre).

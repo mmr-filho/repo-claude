@@ -172,8 +172,9 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     db = new Client({ connectionString: conexao });
     await db.connect();
 
+    // A 0036 é a primeira pendente; as migrações posteriores (0038 em diante) vêm junto, como na publicação.
     const aplicadas = await applyMigrations(conexao, 'tenant');
-    expect(aplicadas).toEqual([MIGRACAO]);
+    expect(aplicadas[0]).toBe(MIGRACAO);
   }, 180_000);
 
   afterAll(async () => {
@@ -685,7 +686,7 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
         [tarde, S1, U1, pac.J, P1, R1],
       );
       await expect(applyMigrations(conexaoFuso, 'tenant', { fuso: 'America/Nao_Existe' })).rejects.toThrow(/time zone/);
-      expect(await applyMigrations(conexaoFuso, 'tenant', { fuso: 'America/Rio_Branco' })).toEqual([MIGRACAO]);
+      expect((await applyMigrations(conexaoFuso, 'tenant', { fuso: 'America/Rio_Branco' }))[0]).toBe(MIGRACAO);
       const datas = await c.query(`SELECT id, to_char(date, 'YYYY-MM-DD') AS data FROM appointments WHERE id = ANY($1)`, [[tarde, A[21], A[1]]]);
       expect(Object.fromEntries(datas.rows.map((r) => [r.id, r.data]))).toEqual({ [tarde]: '2026-12-14', [A[21]!]: '2026-12-14', [A[1]!]: '2026-12-14' });
       // O fuso vale só na transação da migração.
@@ -732,7 +733,7 @@ describe.runIf(enabled)('Migração 0036 do zero: a instituição criada pela ca
   });
 
   it('aplica a 0036 e semeia as agendas no modelo novo: versão, turnos com cotas, linha do dia e histórico', async () => {
-    expect((await db.query(`SELECT name FROM _omni_migrations ORDER BY name DESC LIMIT 1`)).rows[0].name).toBe(MIGRACAO);
+    expect((await db.query(`SELECT count(*)::int AS n FROM _omni_migrations WHERE name = $1`, [MIGRACAO])).rows[0].n).toBe(1);
     const agendas = await db.query(
       `SELECT s.code, s.name, count(DISTINCT v.id)::int AS versoes, count(DISTINCT r.id)::int AS turnos, count(q.*)::int AS cotas
        FROM schedules s JOIN schedule_versions v ON v.schedule_id = s.id JOIN schedule_rules r ON r.version_id = v.id JOIN schedule_rule_quotas q ON q.rule_id = r.id
