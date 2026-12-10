@@ -1,0 +1,2738 @@
+/**
+ * Motor de relatórios (Fase 1, critérios C4, C5 e C6): o contrato entre o construtor (tela), a API, os relatórios fixos
+ * (os AG02 a AG09 do legado, cadastrados na entrega 4) e a IA que monta a especificação (entrega 6).
+ *
+ * Aqui ficam a especificação versionada (zod, profundidade fixa e sem recursão, para servir também de saída estruturada
+ * da IA), o catálogo (fontes e campos com rótulo, tipo, operadores, sensibilidade e permissão; nunca SQL: o SQL de cada
+ * fonte e campo fica fixo na API), as regras puras (catálogo do usuário, validação com código e caminho, normalização,
+ * período relativo, layout padrão, formulário dos relatórios fixos, formatação dos valores, descrição dos filtros, célula
+ * do CSV, resumo da auditoria), os formatos de exportação, os tetos de linhas, os códigos de erro e os tipos e esquemas
+ * das rotas. A arquitetura, o escopo, a auditoria, a exportação e o desenho de cada AG estão em docs/RELATORIOS.md.
+ */
+import { z } from 'zod';
+import { CANAIS_AGENDAMENTO, MOTIVOS_FECHAMENTO, SITUACOES_AGENDAMENTO as SITUACOES_DA_AGENDA, TIPOS_VAGA_SISTEMA } from './agenda';
+import { CBO_SUGESTOES } from './cbo';
+import { RACA_COR } from './clinical';
+import { FAIXAS_ETARIAS } from './migracao';
+import { mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
+import { ESPECIALIDADES, PRIORIDADES, PROCEDIMENTOS_REGULADOS, STATUS_SOLICITACAO } from './regulacao';
+import { ROLE_LABELS, type Permission } from './roles';
+
+// ─── Versão, limites e tetos ──────────────────────────────────────────────────
+
+/** Versão da especificação. O modelo salvo guarda a versão; uma mudança incompatível cria a 2, com conversão da 1. */
+export const VERSAO_ESPECIFICACAO = 1;
+
+/**
+ * Limites da especificação. São conferidos na validação (com código e caminho), não no esquema: a saída estruturada da
+ * IA não aceita limite de tamanho, e o construtor mostra o erro no próprio campo.
+ */
+export const LIMITES_RELATORIO = {
+  colunas: 40,
+  filtros: 20,
+  valoresPorFiltro: 50,
+  tamanhoTexto: 200,
+  niveisGrupo: 4,
+  exibirPorGrupo: 4,
+  totalizadores: 12,
+  condicoesPorTotalizador: 4,
+  ordenacao: 6,
+  rotulo: 80,
+  casasDecimais: 4,
+  /** Dias do período (até 2 anos, como os painéis da gestão). */
+  diasPeriodo: 732,
+  /** Deslocamento do período relativo (em unidades: dias, semanas, meses ou anos). */
+  deslocamentoPeriodo: 1000,
+  nomeModelo: 120,
+  descricaoModelo: 500,
+  titulo: 120,
+  linhasDoDetalhe: 3,
+} as const;
+
+/** Linhas por página na tela. Os totais e subtotais vêm prontos da API, de todas as linhas (não só as da página). */
+export const TAMANHO_PAGINA_RELATORIO = 200;
+
+/** Itens por página do histórico (GET /relatorios/historico). */
+export const TAMANHO_PAGINA_HISTORICO = 50;
+
+/**
+ * Teto de linhas (de detalhe, no analítico; de grupo, no sintético). Na tela, o que passa do teto não aparece
+ * (`truncado`), e os totais continuam sendo de todas as linhas. Na exportação nada é cortado: acima do teto do formato a
+ * API recusa (LINHAS_DEMAIS) e pede um período ou filtro menor.
+ */
+export const TETO_LINHAS_RELATORIO = { tela: 10_000, pdf: 30_000, xlsx: 100_000, csv: 200_000 } as const;
+
+/** Última página possível da tela (o teto da tela em páginas de 200: 50); acima disso, o pedido nem passa da validação. */
+export const PAGINA_MAXIMA_RELATORIO = Math.ceil(TETO_LINHAS_RELATORIO.tela / TAMANHO_PAGINA_RELATORIO);
+
+/** Última página do histórico que se pede (10.000 páginas de 50 execuções): o número sem fim não chega ao banco. */
+export const PAGINA_MAXIMA_HISTORICO = 10_000;
+
+/** Tempo máximo da consulta (statement_timeout no pool só de leitura): a tela espera menos que a exportação. */
+export const TEMPO_LIMITE_RELATORIO_MS = { tela: 15_000, exportacao: 60_000 } as const;
+
+// ─── Tipos de campo, operadores e totalizadores ───────────────────────────────
+
+/**
+ * Tipo do campo. `data_hora` compara e agrupa pelo dia no fuso da instituição. `referencia` aponta para um cadastro
+ * (unidade, profissional, agenda, usuário): o filtro usa o id, escolhido na lista de opções, e a linha mostra o nome.
+ * `codigo` é identificador para exibir e filtrar (CNES, CBO, protocolo, código do legado): compara como texto, sem soma.
+ */
+export const TIPOS_CAMPO = ['texto', 'numero', 'data', 'data_hora', 'hora', 'booleano', 'enumeracao', 'referencia', 'codigo'] as const;
+export type TipoCampo = (typeof TIPOS_CAMPO)[number];
+
+export const OPERADORES = ['igual', 'diferente', 'contem', 'nao_contem', 'comeca_com', 'maior', 'maior_igual', 'menor', 'menor_igual', 'entre', 'vazio', 'nao_vazio'] as const;
+export type Operador = (typeof OPERADORES)[number];
+
+/**
+ * Quantos valores o operador leva. `lista`: um ou mais, com OU entre eles ("é Agendado ou Confirmado"); em "não é" e
+ * "não contém", nenhum deles, e a linha sem valor entra ("não é Cancelado" inclui a linha sem situação). `dois`: o
+ * inicial e o final, os dois inclusive. Entre filtros diferentes vale sempre o E.
+ */
+export const ARIDADE_OPERADOR: Record<Operador, 'lista' | 'um' | 'dois' | 'nenhum'> = {
+  igual: 'lista',
+  diferente: 'lista',
+  contem: 'lista',
+  nao_contem: 'lista',
+  comeca_com: 'lista',
+  maior: 'um',
+  maior_igual: 'um',
+  menor: 'um',
+  menor_igual: 'um',
+  entre: 'dois',
+  vazio: 'nenhum',
+  nao_vazio: 'nenhum',
+};
+
+const ORDEM: readonly Operador[] = ['igual', 'diferente', 'maior', 'maior_igual', 'menor', 'menor_igual', 'entre', 'vazio', 'nao_vazio'];
+
+/**
+ * Operadores de cada tipo (o campo pode restringir mais: CPF e CNS só aceitam "é" e "vazio"). Texto compara sem
+ * diferença de maiúsculas e acentos; data e data e hora recebem o dia (AAAA-MM-DD); hora recebe HH:MM.
+ */
+export const OPERADORES_POR_TIPO: Record<TipoCampo, readonly Operador[]> = {
+  texto: ['igual', 'diferente', 'contem', 'nao_contem', 'comeca_com', 'vazio', 'nao_vazio'],
+  numero: ORDEM,
+  data: ORDEM,
+  data_hora: ORDEM,
+  hora: ['igual', 'maior', 'maior_igual', 'menor', 'menor_igual', 'entre', 'vazio', 'nao_vazio'],
+  booleano: ['igual', 'vazio', 'nao_vazio'],
+  enumeracao: ['igual', 'diferente', 'vazio', 'nao_vazio'],
+  referencia: ['igual', 'diferente', 'vazio', 'nao_vazio'],
+  codigo: ['igual', 'diferente', 'comeca_com', 'vazio', 'nao_vazio'],
+};
+
+const ROTULOS_OPERADOR: Record<Operador, string> = {
+  igual: 'é',
+  diferente: 'não é',
+  contem: 'contém',
+  nao_contem: 'não contém',
+  comeca_com: 'começa com',
+  maior: 'maior que',
+  maior_igual: 'maior ou igual a',
+  menor: 'menor que',
+  menor_igual: 'menor ou igual a',
+  entre: 'entre',
+  vazio: 'está vazio',
+  nao_vazio: 'está preenchido',
+};
+const ROTULOS_OPERADOR_TEMPORAL: Partial<Record<Operador, string>> = { maior: 'depois de', maior_igual: 'a partir de', menor: 'antes de', menor_igual: 'até' };
+
+/** Rótulo do operador para a tela, o cabeçalho do PDF e a IA ("Data agendada a partir de 01/03/2026"). */
+export function rotuloOperador(operador: Operador, tipo: TipoCampo): string {
+  const temporal = tipo === 'data' || tipo === 'data_hora' || tipo === 'hora';
+  return (temporal ? ROTULOS_OPERADOR_TEMPORAL[operador] : undefined) ?? ROTULOS_OPERADOR[operador];
+}
+
+/**
+ * Funções dos totalizadores. Contagem, contagem distinta e soma de um grupo sem linhas dão 0; média, menor e maior dão
+ * vazio. `derivado` calcula com dois totalizadores do mesmo nível (por linha no sintético, por grupo e no total geral).
+ */
+export const FUNCOES_TOTALIZADOR = ['contagem', 'contagem_distinta', 'soma', 'media', 'minimo', 'maximo', 'derivado'] as const;
+export type FuncaoTotalizador = (typeof FUNCOES_TOTALIZADOR)[number];
+export const ROTULOS_FUNCAO_TOTALIZADOR: Record<FuncaoTotalizador, string> = {
+  contagem: 'Quantidade',
+  contagem_distinta: 'Quantidade sem repetir',
+  soma: 'Soma',
+  media: 'Média',
+  minimo: 'Menor valor',
+  maximo: 'Maior valor',
+  derivado: 'Cálculo entre totais',
+};
+
+/** Operações do totalizador derivado: a − b, a + b, a ÷ b e 100 × a ÷ b (divisão por zero ou vazio dá vazio; na soma e na subtração, o vazio conta como 0). */
+export const OPERACOES_DERIVADAS = ['subtracao', 'adicao', 'divisao', 'percentual'] as const;
+export type OperacaoDerivada = (typeof OPERACOES_DERIVADAS)[number];
+export const ROTULOS_OPERACAO_DERIVADA: Record<OperacaoDerivada, string> = { subtracao: 'menos', adicao: 'mais', divisao: 'dividido por', percentual: 'em % de' };
+
+/** Funções que cada tipo aceita (além da contagem, que não leva campo). O campo ainda precisa de `totaliza`. */
+export const FUNCOES_POR_TIPO: Record<TipoCampo, readonly FuncaoTotalizador[]> = {
+  texto: ['contagem_distinta'],
+  numero: ['contagem_distinta', 'soma', 'media', 'minimo', 'maximo'],
+  data: ['contagem_distinta', 'minimo', 'maximo'],
+  data_hora: ['contagem_distinta', 'minimo', 'maximo'],
+  hora: ['contagem_distinta', 'minimo', 'maximo'],
+  booleano: ['contagem_distinta'],
+  enumeracao: ['contagem_distinta'],
+  referencia: ['contagem_distinta'],
+  codigo: ['contagem_distinta'],
+};
+
+/**
+ * Tipo do valor do totalizador: número, menos o menor e o maior de data, data e hora ou hora, que têm o tipo do campo
+ * (o valor vem como o do campo: AAAA-MM-DD, AAAA-MM-DDTHH:MM, HH:MM). Só os numéricos entram no cálculo derivado.
+ */
+export function tipoDoTotalizador(t: { funcao: FuncaoTotalizador; campo?: string | null }, fonte: { campos: readonly { chave: string; tipo: TipoCampo }[] } | undefined): TipoCampo {
+  if ((t.funcao === 'minimo' || t.funcao === 'maximo') && t.campo) {
+    const tipo = fonte?.campos.find((c) => c.chave === t.campo)?.tipo;
+    if (tipo === 'data' || tipo === 'data_hora' || tipo === 'hora') return tipo;
+  }
+  return 'numero';
+}
+
+/** Granularidade do agrupamento por data, no fuso da instituição: o valor do grupo é AAAA-MM-DD, AAAA-MM ou AAAA. */
+export const GRANULARIDADES = ['dia', 'mes', 'ano'] as const;
+export type Granularidade = (typeof GRANULARIDADES)[number];
+export const ROTULOS_GRANULARIDADE: Record<Granularidade, string> = { dia: 'Dia', mes: 'Mês', ano: 'Ano' };
+
+/** Analítico: uma linha por registro, com quebras e subtotais. Sintético: uma linha por grupo do último nível, com os totais. */
+export const MODOS_RELATORIO = ['analitico', 'sintetico'] as const;
+export type ModoRelatorio = (typeof MODOS_RELATORIO)[number];
+export const ROTULOS_MODO_RELATORIO: Record<ModoRelatorio, string> = { analitico: 'Analítico (uma linha por registro)', sintetico: 'Sintético (uma linha por grupo)' };
+
+export const DIRECOES_ORDENACAO = ['asc', 'desc'] as const;
+export type DirecaoOrdenacao = (typeof DIRECOES_ORDENACAO)[number];
+
+/** Unidade do período relativo. A semana vai de segunda a domingo. */
+export const UNIDADES_PERIODO = ['dia', 'semana', 'mes', 'ano'] as const;
+export type UnidadePeriodo = (typeof UNIDADES_PERIODO)[number];
+
+// ─── Valores das enumerações ──────────────────────────────────────────────────
+
+/** Valor de uma enumeração do catálogo, com o rótulo das telas. */
+export interface ValorEnumeracao {
+  valor: string;
+  rotulo: string;
+}
+
+export const ROTULOS_SEXO = { M: 'Masculino', F: 'Feminino' } as const;
+export const ROTULOS_DIA_SEMANA = { '0': 'Domingo', '1': 'Segunda-feira', '2': 'Terça-feira', '3': 'Quarta-feira', '4': 'Quinta-feira', '5': 'Sexta-feira', '6': 'Sábado' } as const;
+/** Como na tela da agenda (SITUACOES_AGENDAMENTO): a chegada registrada aparece como "Chegou". */
+export const ROTULOS_SITUACAO_AGENDAMENTO = SITUACOES_DA_AGENDA;
+/**
+ * Tipos de vaga do sistema (slot_types.system). A instituição cadastra outros: o campo aceita o código de fora da lista
+ * (a lista de opções `tipos_vaga` traz o cadastro inteiro), e a coluna "Nome do tipo de vaga" traz o rótulo cadastrado.
+ */
+export const ROTULOS_TIPO_VAGA = TIPOS_VAGA_SISTEMA;
+/** Canais da marcação, da confirmação, do cancelamento e da remarcação (CANAIS_AGENDAMENTO; CHECK das colunas na 0036). */
+export const ROTULOS_CANAL_AGENDAMENTO = CANAIS_AGENDAMENTO;
+/** O que o evento do histórico registrou (AG08): a remarcação de um agendamento ou o remanejamento em lote. */
+export const ROTULOS_TIPO_REMARCACAO = { REMARCADO: 'Remarcação', REMANEJADO: 'Remanejamento em lote' } as const;
+/**
+ * Por que o dia inteiro da agenda fechou, pela descrição que a linha do dia guarda (a mesma leitura de fechamentoDaLinha,
+ * na API da agenda). A descrição não separa o feriado do ponto facultativo; o motivo digitado do bloqueio e da ausência
+ * não sai no relatório.
+ */
+export const ROTULOS_MOTIVO_FECHAMENTO = {
+  FERIADO: 'Feriado ou ponto facultativo',
+  AUSENCIA: MOTIVOS_FECHAMENTO.AUSENCIA,
+  BLOQUEIO: MOTIVOS_FECHAMENTO.BLOQUEIO,
+  AGENDA_ENCERRADA: MOTIVOS_FECHAMENTO.AGENDA_ENCERRADA,
+  PROFISSIONAL_INATIVO: MOTIVOS_FECHAMENTO.PROFISSIONAL_INATIVO,
+} as const;
+/** Como a linha do dia nasceu (schedule_days.source). */
+export const ROTULOS_ORIGEM_DIA = { GRADE: 'Grade da agenda', LEGADO: 'Cotas do sistema anterior', MIGRACAO: 'Conversão dos agendamentos anteriores' } as const;
+export const ROTULOS_TIPO_ATENDIMENTO = { AMBULATORIAL: 'Ambulatorial', URGENCIA: 'Urgência', INTERNACAO: 'Internação', DOMICILIAR: 'Domiciliar', ODONTOLOGICO: 'Odontológico' } as const;
+/** Como na tela do atendimento. */
+export const ROTULOS_SITUACAO_ATENDIMENTO = { ABERTO: 'Aguardando', TRIADO: 'Classificado', EM_ATENDIMENTO: 'Em atendimento', ENCERRADO: 'Encerrado', CANCELADO: 'Cancelado', EVADIU: 'Evasão' } as const;
+export const ROTULOS_DESFECHO_ATENDIMENTO = { ALTA: 'Alta', INTERNACAO: 'Internação', ENCAMINHAMENTO: 'Encaminhamento', TRANSFERENCIA: 'Transferência', OBITO: 'Óbito', EVASAO: 'Evasão' } as const;
+export const ROTULOS_COR_RISCO = { VERMELHO: 'Vermelho', LARANJA: 'Laranja', AMARELO: 'Amarelo', VERDE: 'Verde', AZUL: 'Azul' } as const;
+export const ROTULOS_TIPO_SOLICITACAO = { CONSULTA: 'Consulta', EXAME: 'Exame', PROCEDIMENTO: 'Procedimento' } as const;
+/** Linhas da fonte de conferência (AG09): o agendamento ou o atendimento aberto sem agendamento. */
+export const ROTULOS_REGISTRO_CONFERENCIA = { AGENDAMENTO: 'Agendamento', SEM_AGENDAMENTO: 'Atendimento sem agendamento' } as const;
+
+const opcoesDe = (mapa: Readonly<Record<string, string>>): ValorEnumeracao[] => Object.entries(mapa).map(([valor, rotulo]) => ({ valor, rotulo }));
+
+const SEXOS = opcoesDe(ROTULOS_SEXO);
+const DIAS = opcoesDe(ROTULOS_DIA_SEMANA);
+const FAIXAS = FAIXAS_ETARIAS.map((f) => ({ valor: f.chave, rotulo: f.rotulo }));
+const RACAS = opcoesDe(RACA_COR);
+const SITUACOES_CADASTRO = opcoesDe(SITUACAO_CADASTRO);
+const CANAIS = opcoesDe(ROTULOS_CANAL_AGENDAMENTO);
+const PAPEIS = opcoesDe(ROLE_LABELS);
+const SISTEMAS = opcoesDe(SISTEMA_LEGADO);
+const CBOS = CBO_SUGESTOES.map((c) => ({ valor: c.code, rotulo: c.label }));
+const PEDIDOS_REGULACAO = [...ESPECIALIDADES.map((e) => ({ valor: e.codigo, rotulo: e.nome })), ...PROCEDIMENTOS_REGULADOS.map((p) => ({ valor: p.codigo, rotulo: p.nome }))];
+const PRIORIDADES_REGULACAO = Object.entries(PRIORIDADES).map(([valor, p]) => ({ valor, rotulo: p.label }));
+
+// ─── Catálogo ─────────────────────────────────────────────────────────────────
+
+/**
+ * Fontes de dados. As chaves ficam gravadas nos modelos salvos e no histórico: não se renomeiam. Cada fonte tem, na API,
+ * as views próprias (bi.rel_*, migração 0037_relatorios) e o SQL fixo de cada campo; a especificação nunca leva SQL.
+ */
+export const FONTES_RELATORIO = ['pessoas', 'agendamentos', 'remarcacoes', 'vagas', 'atendimentos', 'encaminhamentos', 'conferencia'] as const;
+export type FonteRelatorio = (typeof FONTES_RELATORIO)[number];
+
+/**
+ * Sensibilidade do campo. `pessoal`: dado de identificação, contato ou endereço da pessoa (pede paciente.ler, que todos
+ * os papéis têm, e entra no aviso de dado pessoal). `clinico`: dado do prontuário (pede prontuario.ler).
+ */
+export type SensibilidadeCampo = 'administrativo' | 'pessoal' | 'clinico';
+
+/**
+ * Listas da rota de opções (GET /relatorios/opcoes/:lista), já limitadas ao escopo do usuário. `unidades_solicitantes`:
+ * todas as unidades que podem pedir (as da rede e as externas), porque a solicitante não limita o escopo;
+ * `tipos_vaga`: o cadastro dos tipos de vaga (os do sistema e os da instituição).
+ */
+export const LISTAS_OPCOES = ['unidades', 'profissionais', 'agendas', 'usuarios', 'unidades_solicitantes', 'tipos_vaga'] as const;
+export type ListaOpcoes = (typeof LISTAS_OPCOES)[number];
+
+export type MascaraCampo = 'cpf' | 'cns' | 'telefone' | 'cep';
+
+/** O campo existe no contrato, mas o modelo atual ainda não tem o dado: fica fora do catálogo do usuário até a entrega. */
+export interface PendenciaCampo {
+  entrega: number;
+  motivo: string;
+}
+
+export interface CampoCatalogo {
+  /** Chave estável (fica nos modelos salvos): letras minúsculas, números e _. */
+  chave: string;
+  rotulo: string;
+  /** O que o campo traz, para a tela e para a IA. */
+  descricao: string;
+  tipo: TipoCampo;
+  sensibilidade: SensibilidadeCampo;
+  /** Permissões exigidas além das da fonte (qualquer uma); vazio: basta a fonte. */
+  permissoes: readonly Permission[];
+  operadores: readonly Operador[];
+  /** Serve para agrupar (quebra com cabeçalho e subtotal). */
+  agrupa: boolean;
+  /** Serve de campo de totalizador (soma, média, contagem distinta...), conforme FUNCOES_POR_TIPO. */
+  totaliza: boolean;
+  ordena: boolean;
+  /** Valores da enumeração, com o rótulo. */
+  valores?: readonly ValorEnumeracao[];
+  /** A enumeração aceita valor fora da lista (CBO, canal): a lista só sugere e dá o nome. */
+  valoresAbertos?: boolean;
+  /** Na referência: a lista de opções do filtro. Na enumeração aberta: a lista que completa as sugestões (os tipos de vaga). */
+  lista?: ListaOpcoes;
+  mascara?: MascaraCampo;
+  casasDecimais?: number;
+  /** Unidade do número ("anos", "min", "dias"), para o título da coluna. */
+  unidadeMedida?: string;
+  /** Entra nas colunas quando o construtor começa um relatório novo da fonte. */
+  padrao?: boolean;
+  pendencia?: PendenciaCampo;
+}
+
+export interface FonteCatalogo {
+  chave: FonteRelatorio;
+  rotulo: string;
+  descricao: string;
+  /** Quem vê a fonte (qualquer uma): as mesmas permissões da tela equivalente. */
+  permissoes: readonly Permission[];
+  /** Tela que mostra os mesmos dados hoje: o relatório nunca mostra o que ela não mostraria. */
+  telaEquivalente: string;
+  /**
+   * Campos de unidade que limitam o escopo (OU): sem acesso à rede, a linha entra se um deles for a unidade da sessão.
+   * Vazio: cadastro da rede, sem limite por unidade (como a tela de Pessoas).
+   */
+  escopoUnidade: readonly string[];
+  /** Permissões que também abrem a rede inteira nesta fonte (além de relatorios.rede), como na tela equivalente. */
+  redeTambemCom: readonly Permission[];
+  /** Campo do período quando a especificação não diz qual. */
+  campoPeriodo: string;
+  /** Campos de data aceitos no período. */
+  camposPeriodo: readonly string[];
+  periodoObrigatorio: boolean;
+  campos: readonly CampoCatalogo[];
+}
+
+const PERMISSAO_DA_SENSIBILIDADE: Record<SensibilidadeCampo, readonly Permission[]> = { administrativo: [], pessoal: ['paciente.ler'], clinico: ['prontuario.ler'] };
+const AGRUPA_POR_TIPO: Record<TipoCampo, boolean> = {
+  texto: false,
+  numero: false,
+  data: true,
+  data_hora: true,
+  hora: false,
+  booleano: true,
+  enumeracao: true,
+  referencia: true,
+  codigo: false,
+};
+
+/** Tipos que servem de campo de totalizador sem dizer: número (soma, média...), data e hora (menor, maior) e referência (contagem distinta). */
+const TOTALIZA_POR_TIPO: readonly TipoCampo[] = ['numero', 'data', 'data_hora', 'hora', 'referencia'];
+
+type OpcoesCampo = Partial<Omit<CampoCatalogo, 'chave' | 'rotulo' | 'tipo' | 'descricao'>>;
+
+function novoCampo(chave: string, rotulo: string, tipo: TipoCampo, descricao: string, opcoes: OpcoesCampo = {}): CampoCatalogo {
+  const sensibilidade = opcoes.sensibilidade ?? 'administrativo';
+  return {
+    ...opcoes,
+    chave,
+    rotulo,
+    descricao,
+    tipo,
+    sensibilidade,
+    permissoes: opcoes.permissoes ?? PERMISSAO_DA_SENSIBILIDADE[sensibilidade],
+    operadores: opcoes.operadores ?? OPERADORES_POR_TIPO[tipo],
+    agrupa: opcoes.agrupa ?? AGRUPA_POR_TIPO[tipo],
+    totaliza: opcoes.totaliza ?? TOTALIZA_POR_TIPO.includes(tipo),
+    ordena: opcoes.ordena ?? true,
+  };
+}
+
+const SO_IGUAL: readonly Operador[] = ['igual', 'vazio', 'nao_vazio'];
+const TELEFONE: readonly Operador[] = ['contem', 'comeca_com', 'vazio', 'nao_vazio'];
+
+/** O que o modelo atual ainda não tem: os campos ficam no contrato, fora do catálogo do usuário, até a entrega. */
+const PENDENCIA = {
+  codigoAtendimento: { entrega: 3, motivo: 'Os atendimentos ainda não têm número (o do sistema anterior, nos migrados).' },
+} as const satisfies Record<string, PendenciaCampo>;
+
+/**
+ * A unidade (referência), o CNES e o código de exibição (docs/AGENDA.md, seção 13): o do sistema anterior, na unidade
+ * migrada, ou o CNES (a entrega 4 confirma com a UNIRG).
+ */
+function camposUnidade(chave: string, rotulo: string, descricao: string, opcoes: { padrao?: boolean; lista?: ListaOpcoes } = {}): CampoCatalogo[] {
+  return [
+    novoCampo(chave, rotulo, 'referencia', descricao, { lista: opcoes.lista ?? 'unidades', padrao: opcoes.padrao }),
+    novoCampo(`${chave}_cnes`, `CNES (${rotulo.toLowerCase()})`, 'codigo', `CNES da ${rotulo.toLowerCase()}.`, { agrupa: true }),
+    novoCampo(`${chave}_codigo`, `Código (${rotulo.toLowerCase()})`, 'codigo', `Código da ${rotulo.toLowerCase()}: o do sistema anterior, na unidade migrada, ou o CNES.`, { agrupa: true }),
+  ];
+}
+
+/** O profissional (referência) e o código dele no sistema anterior (o vínculo da importação das agendas). */
+function camposProfissional(chave: string, rotulo: string, descricao: string, opcoes: { padrao?: boolean } = {}): CampoCatalogo[] {
+  return [
+    novoCampo(chave, rotulo, 'referencia', descricao, { lista: 'profissionais', padrao: opcoes.padrao }),
+    novoCampo(`${chave}_codigo`, `Código (${rotulo.toLowerCase()})`, 'codigo', `Código do ${rotulo.toLowerCase()} no sistema anterior (vazio para quem não veio de lá).`),
+  ];
+}
+
+/** A agenda (referência) e o código dela (sequencial na instituição; o da agenda importada é o do sistema anterior). */
+function camposAgenda(descricao: string, opcoes: { padrao?: boolean } = {}): CampoCatalogo[] {
+  return [
+    novoCampo('agenda', 'Agenda', 'referencia', descricao, { lista: 'agendas', padrao: opcoes.padrao }),
+    novoCampo('agenda_codigo', 'Código da agenda', 'codigo', 'Código da agenda (o do sistema anterior, na agenda importada).', { agrupa: true }),
+  ];
+}
+
+function camposEspecialidade(descricao: string): CampoCatalogo[] {
+  return [
+    novoCampo('especialidade', 'Especialidade', 'enumeracao', `${descricao} Fora da lista de sugestões, aparece só o código.`, { valores: CBOS, valoresAbertos: true }),
+    novoCampo('cbo', 'CBO', 'codigo', 'Código da ocupação (CBO 2002).'),
+  ];
+}
+
+function camposPaciente(quando: string, opcoes: { contato?: boolean; prontuario?: boolean } = {}): CampoCatalogo[] {
+  const pessoal = { sensibilidade: 'pessoal' } as const;
+  return [
+    novoCampo('paciente', 'Paciente', 'texto', 'Nome social, quando houver, ou o nome civil (como nas telas).', { ...pessoal, padrao: true, totaliza: true }),
+    novoCampo('paciente_codigo', 'Código do paciente', 'codigo', 'Código do cadastro no sistema anterior (vazio no cadastro feito no OmniSaúde).', pessoal),
+    ...(opcoes.prontuario ? [novoCampo('prontuario', 'Prontuário', 'codigo', 'Número do prontuário da pessoa na unidade realizadora (o mais antigo, quando há mais de um).', pessoal)] : []),
+    novoCampo('paciente_cpf', 'CPF do paciente', 'codigo', 'CPF (no filtro, só os números).', { ...pessoal, mascara: 'cpf', operadores: SO_IGUAL }),
+    novoCampo('paciente_cns', 'CNS do paciente', 'codigo', 'Cartão Nacional de Saúde.', { ...pessoal, mascara: 'cns', operadores: SO_IGUAL }),
+    novoCampo('paciente_sexo', 'Sexo', 'enumeracao', 'Sexo do cadastro.', { ...pessoal, valores: SEXOS }),
+    novoCampo('paciente_data_nascimento', 'Data de nascimento', 'data', 'Data de nascimento do paciente.', { ...pessoal, agrupa: false }),
+    novoCampo('paciente_idade', 'Idade', 'numero', `Idade completa ${quando}.`, { ...pessoal, unidadeMedida: 'anos', casasDecimais: 0 }),
+    novoCampo('paciente_faixa_etaria', 'Faixa etária', 'enumeracao', `Faixa etária ${quando}.`, { ...pessoal, valores: FAIXAS }),
+    ...(opcoes.contato
+      ? [
+          novoCampo('paciente_telefone', 'Celular', 'texto', 'Celular do cadastro.', { ...pessoal, mascara: 'telefone', operadores: TELEFONE }),
+          novoCampo('paciente_telefone_fixo', 'Telefone fixo', 'texto', 'Telefone fixo do cadastro.', { ...pessoal, mascara: 'telefone', operadores: TELEFONE }),
+        ]
+      : []),
+    novoCampo('paciente_municipio', 'Município', 'texto', 'Município do endereço do paciente.', { ...pessoal, agrupa: true }),
+    novoCampo('paciente_uf', 'UF', 'codigo', 'UF do endereço do paciente.', { ...pessoal, agrupa: true }),
+  ];
+}
+
+const SITUACOES_AGENDAMENTO = opcoesDe(ROTULOS_SITUACAO_AGENDAMENTO);
+const SITUACOES_ATENDIMENTO = opcoesDe(ROTULOS_SITUACAO_ATENDIMENTO);
+
+const PESSOAS: FonteCatalogo = {
+  chave: 'pessoas',
+  rotulo: 'Pessoas',
+  descricao: 'Cadastro das pessoas atendidas na rede (os cadastros unificados em outro não entram).',
+  permissoes: ['paciente.cadastrar', 'paciente.unificar', 'prontuario.ler'],
+  telaEquivalente: 'Pessoas (/pessoas)',
+  escopoUnidade: [],
+  redeTambemCom: [],
+  campoPeriodo: 'cadastrado_em',
+  camposPeriodo: ['cadastrado_em', 'atualizado_em', 'data_obito'],
+  periodoObrigatorio: false,
+  campos: [
+    novoCampo('codigo', 'Código', 'codigo', 'Código do cadastro no sistema anterior, quando veio da migração.', { padrao: true }),
+    novoCampo('nome', 'Nome', 'texto', 'Nome social, quando houver, ou o nome civil (como nas telas).', { sensibilidade: 'pessoal', padrao: true }),
+    novoCampo('nome_civil', 'Nome civil', 'texto', 'Nome do registro civil.', { sensibilidade: 'pessoal' }),
+    novoCampo('nome_social', 'Nome social', 'texto', 'Nome social, quando informado.', { sensibilidade: 'pessoal' }),
+    novoCampo('cpf', 'CPF', 'codigo', 'CPF (no filtro, só os números).', { sensibilidade: 'pessoal', mascara: 'cpf', operadores: SO_IGUAL, padrao: true }),
+    novoCampo('cns', 'CNS', 'codigo', 'Cartão Nacional de Saúde.', { sensibilidade: 'pessoal', mascara: 'cns', operadores: SO_IGUAL, padrao: true }),
+    novoCampo('data_nascimento', 'Data de nascimento', 'data', 'Data de nascimento.', { sensibilidade: 'pessoal', padrao: true }),
+    novoCampo('idade', 'Idade', 'numero', 'Idade completa hoje, no fuso da instituição.', { sensibilidade: 'pessoal', unidadeMedida: 'anos', casasDecimais: 0 }),
+    novoCampo('faixa_etaria', 'Faixa etária', 'enumeracao', 'Faixa etária hoje (as mesmas da conferência da migração).', { sensibilidade: 'pessoal', valores: FAIXAS }),
+    novoCampo('sexo', 'Sexo', 'enumeracao', 'Sexo do cadastro.', { sensibilidade: 'pessoal', valores: SEXOS, padrao: true }),
+    novoCampo('raca_cor', 'Raça/cor', 'enumeracao', 'Raça/cor (classificação do IBGE).', { sensibilidade: 'pessoal', valores: RACAS }),
+    novoCampo('nome_mae', 'Nome da mãe', 'texto', 'Nome da mãe do cadastro.', { sensibilidade: 'pessoal' }),
+    novoCampo('telefone', 'Celular', 'texto', 'Celular do cadastro.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
+    novoCampo('telefone_fixo', 'Telefone fixo', 'texto', 'Telefone fixo do cadastro.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
+    novoCampo('telefone_recado', 'Telefone de recado', 'texto', 'Telefone para recado.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
+    novoCampo('municipio', 'Município', 'texto', 'Município do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('uf', 'UF', 'codigo', 'UF do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('municipio_ibge', 'Código IBGE do município', 'codigo', 'Código IBGE do município do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('bairro', 'Bairro', 'texto', 'Bairro do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('situacao_cadastro', 'Situação do cadastro', 'enumeracao', 'Ativo ou inativo.', { valores: SITUACOES_CADASTRO }),
+    novoCampo('falecido', 'Falecido', 'booleano', 'O cadastro tem data de óbito.', { sensibilidade: 'pessoal' }),
+    novoCampo('data_obito', 'Data do óbito', 'data', 'Data do óbito, quando registrada.', { sensibilidade: 'pessoal' }),
+    novoCampo('bolsa_familia', 'Bolsa Família', 'booleano', 'Beneficiário do Bolsa Família, pelo cadastro.', { sensibilidade: 'pessoal' }),
+    novoCampo('sistema_origem', 'Sistema de origem', 'enumeracao', 'Sistema anterior de onde o cadastro veio (vazio: cadastrado no OmniSaúde).', { valores: SISTEMAS }),
+    novoCampo('cadastrado_em', 'Cadastrado em', 'data_hora', 'Quando o cadastro foi criado (no OmniSaúde ou pela migração).'),
+    novoCampo('atualizado_em', 'Atualizado em', 'data_hora', 'Última alteração do cadastro.'),
+  ],
+};
+
+const AGENDAMENTOS: FonteCatalogo = {
+  chave: 'agendamentos',
+  rotulo: 'Agendamentos',
+  descricao:
+    'Consultas marcadas nas agendas, com a situação, as unidades realizadora e solicitante, o tipo de vaga, o canal, quem marcou e quando, a confirmação, o cancelamento, a falta, a chegada e o atendimento ligado.',
+  permissoes: ['agenda.ler'],
+  telaEquivalente: 'Agenda (/agenda)',
+  escopoUnidade: ['unidade_realizadora'],
+  redeTambemCom: [],
+  campoPeriodo: 'data_agendada',
+  camposPeriodo: ['data_agendada', 'marcado_em', 'confirmado_em', 'cancelado_em', 'falta_em', 'chegada_em'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('data_agendada', 'Data agendada', 'data', 'Dia da consulta, no fuso da instituição.', { padrao: true }),
+    novoCampo('hora_inicial', 'Hora inicial', 'hora', 'Início do horário marcado.', { padrao: true }),
+    novoCampo('hora_final', 'Hora final', 'hora', 'Fim do horário marcado.'),
+    novoCampo('data_hora_agendada', 'Data e hora agendadas', 'data_hora', 'Início da consulta (data e hora).', { agrupa: false }),
+    novoCampo('dia_semana', 'Dia da semana', 'enumeracao', 'Dia da semana da data agendada.', { valores: DIAS }),
+    novoCampo('ficha', 'Ficha', 'numero', 'Número da ficha, na agenda por ordem de chegada (vazio no encaixe).', { totaliza: false }),
+    novoCampo('posicao', 'Posição na vaga', 'numero', 'Posição no horário, de 1 até as vagas por horário (vazio no encaixe).', { totaliza: false }),
+    novoCampo('encaixe', 'Encaixe', 'booleano', 'Vaga extra, fora da cota do dia.'),
+    novoCampo('situacao', 'Situação', 'enumeracao', 'Situação do agendamento, como na tela da agenda ("Chegou" é a chegada registrada).', { valores: SITUACOES_AGENDAMENTO, padrao: true }),
+    novoCampo('tipo', 'Tipo de vaga', 'enumeracao', 'Tipo de vaga do agendamento (primeira consulta, retorno ou um tipo da instituição, que aparece pelo código).', {
+      valores: opcoesDe(ROTULOS_TIPO_VAGA),
+      valoresAbertos: true,
+      lista: 'tipos_vaga',
+    }),
+    novoCampo('tipo_nome', 'Nome do tipo de vaga', 'texto', 'Nome do tipo de vaga no cadastro da instituição.', { agrupa: true }),
+    novoCampo('canal', 'Canal da marcação', 'enumeracao', 'Por onde o agendamento foi marcado.', { valores: CANAIS }),
+    ...camposUnidade('unidade_realizadora', 'Unidade realizadora', 'Unidade da agenda, onde a consulta acontece.', { padrao: true }),
+    ...camposUnidade('unidade_solicitante', 'Unidade solicitante', 'Unidade que pediu ou marcou a consulta (a própria realizadora, outra unidade da rede ou uma externa).', {
+      lista: 'unidades_solicitantes',
+    }),
+    ...camposProfissional('profissional', 'Profissional', 'Profissional da agenda.', { padrao: true }),
+    ...camposEspecialidade('Ocupação (CBO) da agenda, com o nome.'),
+    ...camposAgenda('Nome da agenda.'),
+    novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento (sequencial na instituição; o importado guarda o do sistema anterior quando ele estava livre).'),
+    novoCampo('agendamento_codigo_legado', 'Código no sistema anterior', 'codigo', 'Código do agendamento no sistema anterior (só os importados).'),
+    ...camposPaciente('na data agendada', { contato: true, prontuario: true }),
+    novoCampo('marcado_por', 'Marcado por', 'referencia', 'Usuário que registrou o agendamento; sem usuário, o do sistema anterior (importado) ou o canal do cidadão (WhatsApp, aplicativo).', {
+      lista: 'usuarios',
+    }),
+    novoCampo('marcado_por_cpf', 'CPF de quem marcou', 'codigo', 'CPF do usuário que registrou o agendamento (no importado, o do usuário do sistema anterior).', {
+      sensibilidade: 'pessoal',
+      mascara: 'cpf',
+      operadores: SO_IGUAL,
+      permissoes: ['auditoria.ler', 'cadastros.profissionais'],
+    }),
+    novoCampo('marcado_em', 'Data de digitação', 'data_hora', 'Quando o agendamento foi registrado (no importado, a data de lá).'),
+    novoCampo('confirmado_em', 'Confirmado em', 'data_hora', 'Quando a presença foi confirmada.'),
+    novoCampo('confirmado_por', 'Confirmado por', 'referencia', 'Usuário que confirmou a presença.', { lista: 'usuarios' }),
+    novoCampo('canal_confirmacao', 'Canal da confirmação', 'enumeracao', 'Por onde a presença foi confirmada.', { valores: CANAIS }),
+    novoCampo('cancelado_em', 'Cancelado em', 'data_hora', 'Quando o agendamento foi cancelado.'),
+    novoCampo('cancelado_por', 'Cancelado por', 'referencia', 'Usuário que cancelou.', { lista: 'usuarios' }),
+    novoCampo('canal_cancelamento', 'Canal do cancelamento', 'enumeracao', 'Por onde o cancelamento foi pedido.', { valores: CANAIS }),
+    novoCampo('motivo_cancelamento', 'Motivo do cancelamento', 'texto', 'Motivo digitado no cancelamento.', { sensibilidade: 'pessoal' }),
+    novoCampo('falta_em', 'Falta lançada em', 'data_hora', 'Quando a falta foi lançada (pela recepção ou na baixa do dia).'),
+    novoCampo('falta_por', 'Falta lançada por', 'referencia', 'Usuário que lançou a falta (vazio na baixa automática do dia).', { lista: 'usuarios' }),
+    novoCampo('chegada_em', 'Chegada em', 'data_hora', 'Quando a recepção registrou a chegada.'),
+    novoCampo('remarcacao', 'É remarcação', 'booleano', 'O agendamento substituiu outro, remarcado para esta data (o motivo, o canal e quem remarcou estão na fonte Remarcações).'),
+    novoCampo('remarcado_de', 'Data e hora anteriores', 'data_hora', 'Data e hora do agendamento que foi remarcado para este.', { agrupa: false }),
+    novoCampo('chegada_registrada', 'Chegada registrada', 'booleano', 'A recepção registrou a chegada (ou há atendimento ligado ao agendamento).'),
+    novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento ligado ao agendamento (vazio sem chegada).', { valores: SITUACOES_ATENDIMENTO }),
+    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Número do atendimento ligado ao agendamento.', { pendencia: PENDENCIA.codigoAtendimento }),
+    novoCampo('executado', 'Executado', 'booleano', 'O atendimento ligado ao agendamento foi encerrado (a entrega 3 define o atendimento realizado; o campo passa a seguir essa regra).'),
+    novoCampo('nao_compareceu', 'Não compareceu', 'booleano', 'Falta registrada (situação "Faltou").'),
+    novoCampo(
+      'nao_compareceu_sem_atendimento',
+      'Não compareceu (sem atendimento)',
+      'booleano',
+      'Falta registrada ou agendamento (nem cancelado nem remarcado) sem atendimento ligado: a outra leitura de "Não Compareceram" do AG09.',
+    ),
+    novoCampo('veio_da_regulacao', 'Veio da regulação', 'booleano', 'O agendamento atende a uma solicitação da regulação.'),
+    novoCampo('protocolo_regulacao', 'Protocolo da regulação', 'codigo', 'Protocolo da solicitação atendida pelo agendamento.'),
+  ],
+};
+
+const REMARCACOES: FonteCatalogo = {
+  chave: 'remarcacoes',
+  rotulo: 'Remarcações',
+  descricao: 'Remarcações dos agendamentos (uma linha por remarcação, também o remanejamento em lote e a remarcação importada), com o motivo, o canal, quem remarcou, a data e hora anteriores e as novas.',
+  permissoes: ['agenda.ler'],
+  telaEquivalente: 'Agenda, histórico do agendamento (/agenda)',
+  escopoUnidade: ['unidade_realizadora'],
+  redeTambemCom: [],
+  campoPeriodo: 'remarcado_em',
+  camposPeriodo: ['remarcado_em', 'data_hora_anterior', 'nova_data_hora'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('remarcado_em', 'Data do reagendamento', 'data_hora', 'Quando a remarcação foi feita.', { padrao: true }),
+    novoCampo('tipo', 'Tipo', 'enumeracao', 'Remarcação de um agendamento ou remanejamento em lote.', { valores: opcoesDe(ROTULOS_TIPO_REMARCACAO) }),
+    novoCampo('data_hora_anterior', 'Data e hora anteriores', 'data_hora', 'Data e hora do agendamento que foi remarcado.', { agrupa: false, padrao: true }),
+    novoCampo('nova_data_hora', 'Nova data e hora', 'data_hora', 'Data e hora do agendamento novo.', { agrupa: false, padrao: true }),
+    novoCampo('motivo', 'Motivo', 'texto', 'Motivo informado na remarcação.', { sensibilidade: 'pessoal', agrupa: true, padrao: true }),
+    novoCampo('canal', 'Canal', 'enumeracao', 'Por onde a remarcação foi pedida.', { valores: CANAIS, padrao: true }),
+    novoCampo('remarcado_por', 'Remarcado por', 'referencia', 'Usuário que remarcou (vazio quando foi o cidadão ou o sistema).', { lista: 'usuarios', padrao: true }),
+    novoCampo('remarcado_por_papel', 'Papel de quem remarcou', 'enumeracao', 'Papel da sessão de quem remarcou.', { valores: PAPEIS, valoresAbertos: true }),
+    novoCampo('remarcado_na_unidade', 'Unidade de quem remarcou', 'referencia', 'Unidade da sessão de quem remarcou.', { lista: 'unidades' }),
+    novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento que foi remarcado.'),
+    novoCampo('situacao', 'Situação do agendamento', 'enumeracao', 'Situação do agendamento que foi remarcado.', { valores: SITUACOES_AGENDAMENTO }),
+    novoCampo('novo_agendamento_codigo', 'Código do novo agendamento', 'codigo', 'Código do agendamento novo.'),
+    novoCampo('nova_situacao', 'Situação do novo agendamento', 'enumeracao', 'Situação atual do agendamento novo.', { valores: SITUACOES_AGENDAMENTO }),
+    novoCampo('nova_agenda', 'Nova agenda', 'referencia', 'Agenda do agendamento novo.', { lista: 'agendas' }),
+    ...camposUnidade('unidade_realizadora', 'Unidade realizadora', 'Unidade da agenda do agendamento que foi remarcado.', { padrao: true }),
+    ...camposUnidade('unidade_solicitante', 'Unidade solicitante', 'Unidade que pediu ou marcou a consulta.', { lista: 'unidades_solicitantes' }),
+    ...camposProfissional('profissional', 'Profissional', 'Profissional da agenda do agendamento que foi remarcado.', { padrao: true }),
+    ...camposEspecialidade('Ocupação (CBO) da agenda, com o nome.'),
+    ...camposAgenda('Agenda do agendamento que foi remarcado.'),
+    ...camposPaciente('na data do reagendamento', { contato: true }),
+  ],
+};
+
+const VAGAS: FonteCatalogo = {
+  chave: 'vagas',
+  rotulo: 'Vagas e cotas',
+  descricao: 'Vagas de cada agenda por dia, como a agenda guardou o dia: as da grade, as fechadas, as oferecidas (cotas), as utilizadas, os encaixes, o restante e as reservas por unidade solicitante.',
+  permissoes: ['agenda.ler'],
+  telaEquivalente: 'Agenda, aba Agendas (vagas do dia) (/agenda)',
+  escopoUnidade: ['unidade'],
+  redeTambemCom: [],
+  campoPeriodo: 'data',
+  camposPeriodo: ['data'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('data', 'Data', 'data', 'Dia da agenda.', { padrao: true }),
+    novoCampo('dia_semana', 'Dia da semana', 'enumeracao', 'Dia da semana do dia da agenda.', { valores: DIAS }),
+    ...camposUnidade('unidade', 'Unidade', 'Unidade da agenda (a realizadora).', { padrao: true }),
+    ...camposAgenda('Nome da agenda.', { padrao: true }),
+    novoCampo('agenda_ativa', 'Agenda ativa', 'booleano', 'A agenda está ativa (a inativa não recebe agendamento novo).'),
+    ...camposProfissional('profissional', 'Profissional', 'Profissional da agenda.', { padrao: true }),
+    ...camposEspecialidade('Ocupação (CBO) da agenda, com o nome.'),
+    novoCampo('vagas', 'Vagas da grade', 'numero', 'Vagas que a grade da agenda dá no dia, antes dos fechamentos.'),
+    novoCampo('vagas_fechadas', 'Vagas fechadas', 'numero', 'Vagas fechadas no dia por feriado, ausência, bloqueio, agenda encerrada ou profissional desativado.'),
+    novoCampo('cotas', 'Cotas', 'numero', 'Vagas oferecidas no dia (as da grade menos as fechadas).', { padrao: true }),
+    novoCampo('utilizadas', 'Utilizadas', 'numero', 'Agendamentos do dia que ocupam vaga (agendado, confirmado, chegou e faltou), sem os encaixes.', { padrao: true }),
+    novoCampo('encaixes', 'Encaixes', 'numero', 'Encaixes do dia (vagas extras, fora das cotas) nas mesmas situações.'),
+    novoCampo('restante', 'Restante', 'numero', 'Cotas menos utilizadas (negativo quando um fechamento ou uma grade nova deixou agendados acima das cotas).', { padrao: true }),
+    novoCampo('dia_fechado', 'Dia fechado', 'booleano', 'O dia inteiro está fechado na agenda.'),
+    novoCampo('motivo_fechamento', 'Motivo do fechamento', 'enumeracao', 'Por que o dia inteiro fechou (sem o motivo digitado no bloqueio ou na ausência).', {
+      valores: opcoesDe(ROTULOS_MOTIVO_FECHAMENTO),
+    }),
+    novoCampo('unidades_solicitantes', 'Unidades solicitantes', 'texto', 'Unidades com vagas reservadas no dia: o código, o nome e as vagas de cada uma (vazio: aberto a qualquer solicitante).'),
+    novoCampo('vagas_reservadas', 'Vagas reservadas', 'numero', 'Soma das vagas reservadas às unidades solicitantes no dia.'),
+    novoCampo('origem', 'Origem do dia', 'enumeracao', 'Como a agenda guardou o dia: pela grade, pelas cotas importadas do sistema anterior ou na conversão dos agendamentos anteriores.', {
+      valores: opcoesDe(ROTULOS_ORIGEM_DIA),
+    }),
+  ],
+};
+
+const ATENDIMENTOS: FonteCatalogo = {
+  chave: 'atendimentos',
+  rotulo: 'Atendimentos',
+  descricao: 'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos; os dados clínicos pedem acesso ao prontuário.',
+  permissoes: ['agenda.ler', 'prontuario.ler'],
+  telaEquivalente: 'Agenda (chegada) e Atendimentos (/agenda, /atendimentos)',
+  escopoUnidade: ['unidade'],
+  redeTambemCom: [],
+  campoPeriodo: 'data',
+  camposPeriodo: ['data', 'fim'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('data', 'Data', 'data', 'Dia do início do atendimento.', { padrao: true }),
+    novoCampo('hora', 'Hora', 'hora', 'Hora do início do atendimento.', { padrao: true }),
+    novoCampo('inicio', 'Início', 'data_hora', 'Data e hora do início.', { agrupa: false }),
+    novoCampo('fim', 'Fim', 'data_hora', 'Data e hora do encerramento.'),
+    novoCampo('duracao_min', 'Duração', 'numero', 'Minutos entre o início e o encerramento.', { unidadeMedida: 'min', casasDecimais: 0 }),
+    ...camposUnidade('unidade', 'Unidade', 'Unidade do atendimento.', { padrao: true }),
+    novoCampo('tipo', 'Tipo', 'enumeracao', 'Tipo do atendimento.', { valores: opcoesDe(ROTULOS_TIPO_ATENDIMENTO), padrao: true }),
+    novoCampo('situacao', 'Situação', 'enumeracao', 'Situação do atendimento.', { valores: SITUACOES_ATENDIMENTO, padrao: true }),
+    ...camposProfissional('profissional', 'Profissional', 'Profissional responsável pelo atendimento.', { padrao: true }),
+    ...camposEspecialidade('Ocupação (CBO) da agenda, no atendimento agendado, ou da lotação do responsável na unidade.'),
+    novoCampo('agendado', 'Veio da agenda', 'booleano', 'O atendimento foi aberto na chegada de um agendamento.'),
+    novoCampo('agendamento_data_hora', 'Data e hora agendadas', 'data_hora', 'Horário do agendamento, quando veio da agenda.', { agrupa: false }),
+    novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento, quando veio da agenda.'),
+    ...camposPaciente('na data do atendimento'),
+    novoCampo('registrado_por', 'Registrado por', 'referencia', 'Usuário que abriu o atendimento.', { lista: 'usuarios' }),
+    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Número do atendimento.', { pendencia: PENDENCIA.codigoAtendimento }),
+    novoCampo('desfecho', 'Desfecho', 'enumeracao', 'Desfecho do atendimento.', { sensibilidade: 'clinico', valores: opcoesDe(ROTULOS_DESFECHO_ATENDIMENTO) }),
+    novoCampo('cid_principal', 'CID principal', 'codigo', 'CID-10 principal do atendimento.', { sensibilidade: 'clinico', agrupa: true }),
+    novoCampo('classificacao_risco', 'Classificação de risco', 'enumeracao', 'Cor da última classificação de risco do atendimento.', { sensibilidade: 'clinico', valores: opcoesDe(ROTULOS_COR_RISCO) }),
+  ],
+};
+
+const ENCAMINHAMENTOS: FonteCatalogo = {
+  chave: 'encaminhamentos',
+  rotulo: 'Encaminhamentos',
+  descricao: 'Solicitações da regulação (consultas, exames e procedimentos), sem o resumo clínico, os critérios e as justificativas.',
+  permissoes: ['regulacao.ler'],
+  telaEquivalente: 'Regulação (/regulacao)',
+  escopoUnidade: ['unidade_solicitante'],
+  redeTambemCom: ['regulacao.regular'],
+  campoPeriodo: 'solicitado_em',
+  camposPeriodo: ['solicitado_em', 'decidido_em', 'agendado_para', 'encerrado_em'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('protocolo', 'Protocolo', 'codigo', 'Número da solicitação na regulação.', { padrao: true }),
+    novoCampo('tipo', 'Tipo', 'enumeracao', 'Consulta, exame ou procedimento.', { valores: opcoesDe(ROTULOS_TIPO_SOLICITACAO), padrao: true }),
+    novoCampo('especialidade', 'Especialidade ou procedimento', 'enumeracao', 'O que foi pedido (protocolo de encaminhamento).', { valores: PEDIDOS_REGULACAO, valoresAbertos: true, padrao: true }),
+    novoCampo('procedimento_codigo', 'Código SIGTAP', 'codigo', 'Procedimento SIGTAP pedido.', { agrupa: true }),
+    novoCampo('procedimento', 'Procedimento', 'texto', 'Nome do procedimento pedido.', { agrupa: true }),
+    novoCampo('prioridade', 'Prioridade', 'enumeracao', 'Prioridade atual (a da regulação, depois da decisão).', { valores: PRIORIDADES_REGULACAO, padrao: true }),
+    novoCampo('prioridade_solicitada', 'Prioridade pedida', 'enumeracao', 'Prioridade pedida pela unidade solicitante.', { valores: PRIORIDADES_REGULACAO }),
+    novoCampo('situacao', 'Situação', 'enumeracao', 'Situação da solicitação.', { valores: opcoesDe(STATUS_SOLICITACAO), padrao: true }),
+    ...camposUnidade('unidade_solicitante', 'Unidade solicitante', 'Unidade que pediu.', { padrao: true }),
+    ...camposUnidade('unidade_executante', 'Unidade executante', 'Unidade da rede que vai atender, quando definida.'),
+    novoCampo('prestador', 'Prestador', 'texto', 'Prestador definido na autorização.', { agrupa: true }),
+    ...camposProfissional('profissional_solicitante', 'Profissional solicitante', 'Profissional que pediu.'),
+    novoCampo('cbo_solicitante', 'CBO do solicitante', 'codigo', 'Ocupação (CBO 2002) de quem pediu.', { agrupa: true }),
+    novoCampo('regulador', 'Regulador', 'referencia', 'Quem decidiu a solicitação.', { lista: 'usuarios' }),
+    novoCampo('solicitado_em', 'Solicitado em', 'data_hora', 'Quando a solicitação foi registrada.', { padrao: true }),
+    novoCampo('decidido_em', 'Decidido em', 'data_hora', 'Quando a regulação decidiu.'),
+    novoCampo('agendado_para', 'Agendado para', 'data_hora', 'Data e hora marcadas para o atendimento.'),
+    novoCampo('encerrado_em', 'Encerrado em', 'data_hora', 'Quando a solicitação foi encerrada (realizada, negada ou cancelada).'),
+    novoCampo('dias_ate_agendamento', 'Dias até o agendamento', 'numero', 'Dias entre a solicitação e a data marcada.', { unidadeMedida: 'dias', casasDecimais: 0 }),
+    novoCampo('faltas', 'Faltas', 'numero', 'Faltas do paciente nos agendamentos desta solicitação.'),
+    novoCampo('devolucoes', 'Devoluções', 'numero', 'Vezes que a solicitação voltou ao solicitante.'),
+    novoCampo('competencia', 'Competência', 'codigo', 'Mês da cota usada (AAAA-MM).', { agrupa: true }),
+    novoCampo('codigo_externo', 'Código externo', 'codigo', 'Número no sistema de regulação externo, quando houver.'),
+    ...camposPaciente('na data da solicitação'),
+    novoCampo('cid', 'CID', 'codigo', 'CID-10 informado na solicitação.', { sensibilidade: 'clinico', agrupa: true }),
+  ],
+};
+
+const CONFERENCIA: FonteCatalogo = {
+  chave: 'conferencia',
+  rotulo: 'Conferência da agenda',
+  descricao: 'Agendamentos e atendimentos abertos sem agendamento, lado a lado, para conferir o que foi marcado com o que foi atendido.',
+  permissoes: ['agenda.ler'],
+  telaEquivalente: 'Agenda (/agenda)',
+  escopoUnidade: ['unidade'],
+  redeTambemCom: [],
+  campoPeriodo: 'data',
+  camposPeriodo: ['data'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('registro', 'Registro', 'enumeracao', 'Agendamento ou atendimento aberto sem agendamento.', { valores: opcoesDe(ROTULOS_REGISTRO_CONFERENCIA), padrao: true }),
+    novoCampo('data', 'Data', 'data', 'Data agendada (ou a do início do atendimento sem agendamento).', { padrao: true }),
+    novoCampo('hora', 'Hora', 'hora', 'Hora agendada (ou a do início do atendimento sem agendamento).', { padrao: true }),
+    ...camposUnidade('unidade', 'Unidade', 'Unidade da agenda ou do atendimento.', { padrao: true }),
+    ...camposProfissional('profissional', 'Profissional', 'Profissional da agenda ou responsável pelo atendimento.', { padrao: true }),
+    ...camposEspecialidade('Ocupação (CBO) da agenda ou da lotação do responsável na unidade.'),
+    ...camposAgenda('Agenda do agendamento (vazio no atendimento sem agendamento).'),
+    novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento (vazio no atendimento sem agendamento).'),
+    ...camposPaciente('na data'),
+    novoCampo('situacao_agendamento', 'Situação do agendamento', 'enumeracao', 'Situação do agendamento (vazio no atendimento sem agendamento).', { valores: SITUACOES_AGENDAMENTO }),
+    novoCampo('encaixe', 'Encaixe', 'booleano', 'O agendamento é um encaixe (vazio no atendimento sem agendamento).'),
+    novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento (vazio quando não houve chegada).', { valores: SITUACOES_ATENDIMENTO }),
+    novoCampo('atendimento_tipo', 'Tipo do atendimento', 'enumeracao', 'Tipo do atendimento (vazio quando não houve chegada): o "Sem Agenda" traz o atendimento sem agendamento de todo tipo.', {
+      valores: opcoesDe(ROTULOS_TIPO_ATENDIMENTO),
+    }),
+    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Número do atendimento.', { pendencia: PENDENCIA.codigoAtendimento }),
+    novoCampo('chegada_registrada', 'Chegada registrada', 'booleano', 'Há atendimento aberto (pela chegada ou sem agendamento).'),
+    novoCampo('executado', 'Executado', 'booleano', 'O atendimento foi encerrado (a entrega 3 define o atendimento realizado; o campo passa a seguir essa regra).'),
+    novoCampo('nao_compareceu', 'Não compareceu', 'booleano', 'Falta registrada no agendamento (situação "Faltou").'),
+    novoCampo(
+      'nao_compareceu_sem_atendimento',
+      'Não compareceu (sem atendimento)',
+      'booleano',
+      'Falta registrada ou agendamento (nem cancelado nem remarcado) sem atendimento ligado: a outra leitura de "Não Compareceram" do AG09.',
+    ),
+  ],
+};
+
+/** Catálogo completo (todas as fontes e campos, inclusive os pendentes). O do usuário sai de `catalogoPermitido`. */
+export const CATALOGO_RELATORIOS: readonly FonteCatalogo[] = [PESSOAS, AGENDAMENTOS, REMARCACOES, VAGAS, ATENDIMENTOS, ENCAMINHAMENTOS, CONFERENCIA];
+
+const NA_FONTE_REMARCACOES = 'a remarcação tem fonte própria, Remarcações (com quem remarcou, o motivo e o canal).';
+const POR_DIA = 'a fonte agora tem uma linha por agenda e dia, sem turno.';
+const COTA_DO_DIA = 'a agenda tem uma cota só por dia (Cotas e Utilizadas); o tipo de vaga fica no agendamento (fonte Agendamentos).';
+
+/**
+ * Campos que saíram do catálogo, com o rótulo que tinham e o que usar no lugar. O modelo salvo antes guarda a chave: a
+ * validação explica com isto ("Remarcado por saiu de Agendamentos: ...") em vez de "Campo desconhecido", e o modelo
+ * abre para o dono ajustar. Saíram na integração com a agenda da entrega 2 (docs/RELATORIOS.md).
+ */
+export const CAMPOS_QUE_SAIRAM: Readonly<Partial<Record<FonteRelatorio, Readonly<Record<string, { rotulo: string; dica: string }>>>>> = {
+  agendamentos: {
+    remarcado_por: { rotulo: 'Remarcado por', dica: NA_FONTE_REMARCACOES },
+    motivo_remarcacao: { rotulo: 'Motivo da remarcação', dica: NA_FONTE_REMARCACOES },
+    canal_remarcacao: { rotulo: 'Canal da remarcação', dica: NA_FONTE_REMARCACOES },
+  },
+  vagas: {
+    turno: { rotulo: 'Turno', dica: POR_DIA },
+    hora_inicial: { rotulo: 'Hora inicial', dica: POR_DIA },
+    hora_final: { rotulo: 'Hora final', dica: POR_DIA },
+    horarios: { rotulo: 'Horários do turno', dica: 'use Vagas da grade (as vagas do dia).' },
+    bloqueado: { rotulo: 'Com bloqueio', dica: 'use Vagas fechadas e Dia fechado.' },
+    cotas_primeira: { rotulo: 'Cotas de primeira consulta', dica: COTA_DO_DIA },
+    cotas_retorno: { rotulo: 'Cotas de retorno', dica: COTA_DO_DIA },
+    utilizadas_primeira: { rotulo: 'Utilizadas (primeira consulta)', dica: COTA_DO_DIA },
+    utilizadas_retorno: { rotulo: 'Utilizadas (retorno)', dica: COTA_DO_DIA },
+  },
+};
+
+/** "Campo desconhecido" de uma fonte, explicado quando é um campo que saiu do catálogo. */
+export function mensagemDoCampoDesconhecido(fonte: Pick<FonteCatalogo, 'chave' | 'rotulo'>, chave: string): string {
+  const saiu = CAMPOS_QUE_SAIRAM[fonte.chave]?.[chave];
+  return saiu ? `${saiu.rotulo} saiu de ${fonte.rotulo}: ${saiu.dica}` : `Campo desconhecido em ${fonte.rotulo}: ${chave}.`;
+}
+
+/** Rótulo do campo na fonte; o que tinha, para o campo que saiu do catálogo; senão, a própria chave. */
+export function rotuloDoCampo(fonte: (Pick<FonteCatalogo, 'campos'> & { chave?: FonteRelatorio }) | undefined, chave: string): string {
+  return campoDaFonte(fonte, chave)?.rotulo ?? (fonte?.chave && CAMPOS_QUE_SAIRAM[fonte.chave]?.[chave]?.rotulo) ?? chave;
+}
+
+export function isFonteRelatorio(valor: unknown): valor is FonteRelatorio {
+  return typeof valor === 'string' && (FONTES_RELATORIO as readonly string[]).includes(valor);
+}
+
+export function fonteDoCatalogo(chave: string): FonteCatalogo | undefined {
+  return CATALOGO_RELATORIOS.find((f) => f.chave === chave);
+}
+
+export function campoDaFonte(fonte: Pick<FonteCatalogo, 'campos'> | undefined, chave: string): CampoCatalogo | undefined {
+  return fonte?.campos.find((c) => c.chave === chave);
+}
+
+// ─── Catálogo do usuário (permissão e escopo) ─────────────────────────────────
+
+/** `rede`: todas as unidades; `unidade`: só a unidade da sessão (pelos campos de `escopoUnidade` da fonte). */
+export type EscopoRelatorio = 'rede' | 'unidade';
+
+export interface FontePermitida extends FonteCatalogo {
+  escopo: EscopoRelatorio;
+}
+
+/** A lista exigida está vazia ou o usuário tem uma delas. */
+export function temAlgumaPermissao(permissoes: readonly Permission[], exigidas: readonly Permission[]): boolean {
+  return exigidas.length === 0 || exigidas.some((p) => permissoes.includes(p));
+}
+
+/** Escopo do usuário na fonte: a rede com relatorios.rede, com uma das permissões da fonte que abrem a rede, ou no cadastro da rede. */
+export function escopoDaFonte(fonte: FonteCatalogo, permissoes: readonly Permission[]): EscopoRelatorio {
+  if (fonte.escopoUnidade.length === 0 || permissoes.includes('relatorios.rede') || fonte.redeTambemCom.some((p) => permissoes.includes(p))) return 'rede';
+  return 'unidade';
+}
+
+/**
+ * Catálogo do usuário: as fontes que as permissões dele abrem, cada uma com os campos que ele pode ver e o escopo. Os
+ * campos pendentes ficam de fora (só os testes e a conferência das definições fixas pedem `incluirPendentes`).
+ */
+export function catalogoPermitido(permissoes: readonly Permission[], opcoes: { incluirPendentes?: boolean } = {}): FontePermitida[] {
+  return CATALOGO_RELATORIOS.filter((f) => temAlgumaPermissao(permissoes, f.permissoes)).map((f) => ({
+    ...f,
+    escopo: escopoDaFonte(f, permissoes),
+    campos: f.campos.filter((c) => (opcoes.incluirPendentes || !c.pendencia) && temAlgumaPermissao(permissoes, c.permissoes)),
+  }));
+}
+
+// ─── Especificação (zod) ──────────────────────────────────────────────────────
+
+const valorFiltroSchema = z.union([z.string(), z.number(), z.boolean()]);
+
+/** Filtro: o campo, o operador e os valores (OU entre eles; "não é" e "não contém": nenhum deles). */
+export const filtroSchema = z.strictObject({
+  campo: z.string(),
+  operador: z.enum(OPERADORES),
+  valores: z.array(valorFiltroSchema).nullish(),
+});
+
+/** Período absoluto: datas AAAA-MM-DD, as duas inclusive, no fuso da instituição. */
+export const periodoAbsolutoSchema = z.strictObject({
+  tipo: z.literal('absoluto'),
+  campo: z.string().nullish(),
+  de: z.string(),
+  ate: z.string(),
+});
+
+/**
+ * Período relativo: deslocamentos (em dias, semanas, meses ou anos) a partir da unidade atual, os dois inclusive.
+ * "Mês passado" = { unidade: 'mes', de: -1, ate: -1 }; "últimos 7 dias" = { unidade: 'dia', de: -6, ate: 0 }. O modelo
+ * salvo guarda o relativo, que se resolve a cada execução.
+ */
+export const periodoRelativoSchema = z.strictObject({
+  tipo: z.literal('relativo'),
+  campo: z.string().nullish(),
+  unidade: z.enum(UNIDADES_PERIODO),
+  de: z.number().int(),
+  ate: z.number().int(),
+});
+
+/** União simples (anyOf no JSON Schema, que a saída estruturada aceita), não a discriminada (oneOf). */
+export const periodoSchema = z.union([periodoAbsolutoSchema, periodoRelativoSchema]);
+
+export const colunaSchema = z.strictObject({ campo: z.string(), rotulo: z.string().nullish() });
+
+/**
+ * Nível de grupo (até 4). `exibir`: campos mostrados com o do grupo no cabeçalho ("<código> <nome>"); o agrupamento usa
+ * também esses campos. `incluirVazios`: só no agrupamento pela data do período, que então mostra todos os dias (meses,
+ * anos) do período dentro de cada grupo de fora, mesmo sem linha.
+ */
+export const agrupamentoSchema = z.strictObject({
+  campo: z.string(),
+  granularidade: z.enum(GRANULARIDADES).nullish(),
+  exibir: z.array(z.string()).nullish(),
+  rotulo: z.string().nullish(),
+  incluirVazios: z.boolean().nullish(),
+});
+
+/**
+ * Totalizador: calculado em cada grupo (subtotal) e no total geral; no sintético, também em cada linha. `condicoes`
+ * (E entre elas) fazem a contagem condicional ("não compareceram" = contagem com nao_compareceu é true).
+ */
+export const totalizadorSchema = z.strictObject({
+  id: z.string(),
+  funcao: z.enum(FUNCOES_TOTALIZADOR),
+  campo: z.string().nullish(),
+  condicoes: z.array(filtroSchema).nullish(),
+  operacao: z.enum(OPERACOES_DERIVADAS).nullish(),
+  operandos: z.array(z.string()).nullish(),
+  rotulo: z.string().nullish(),
+  casasDecimais: z.number().int().nullish(),
+});
+
+export const ordenacaoSchema = z.strictObject({ campo: z.string(), direcao: z.enum(DIRECOES_ORDENACAO).nullish() });
+
+/**
+ * Especificação do relatório (versão 1). Profundidade fixa e sem recursão; os opcionais aceitam null (a saída
+ * estruturada da IA preenche todas as propriedades). As chaves de fonte, campo e totalizador são texto aqui e conferidas
+ * na validação contra o catálogo do usuário (`validarEspecificacao`), com código e caminho de cada erro.
+ */
+export const especificacaoSchema = z.strictObject({
+  v: z.literal(VERSAO_ESPECIFICACAO),
+  fonte: z.string(),
+  modo: z.enum(MODOS_RELATORIO).nullish(),
+  colunas: z.array(colunaSchema).nullish(),
+  filtros: z.array(filtroSchema).nullish(),
+  periodo: periodoSchema.nullish(),
+  agrupamentos: z.array(agrupamentoSchema).nullish(),
+  totalizadores: z.array(totalizadorSchema).nullish(),
+  subtotais: z.boolean().nullish(),
+  totalGeral: z.boolean().nullish(),
+  ordenacao: z.array(ordenacaoSchema).nullish(),
+  limite: z.number().int().nullish(),
+});
+
+export type EspecificacaoRelatorio = z.infer<typeof especificacaoSchema>;
+export type FiltroRelatorio = z.infer<typeof filtroSchema>;
+export type PeriodoRelatorio = z.infer<typeof periodoSchema>;
+export type PeriodoRelativo = z.infer<typeof periodoRelativoSchema>;
+export type AgrupamentoRelatorio = z.infer<typeof agrupamentoSchema>;
+export type TotalizadorRelatorio = z.infer<typeof totalizadorSchema>;
+
+export type ValorFiltro = string | number | boolean;
+
+export interface FiltroNormalizado {
+  campo: string;
+  operador: Operador;
+  valores: ValorFiltro[];
+}
+
+export type PeriodoNormalizado = { tipo: 'absoluto'; campo: string; de: string; ate: string } | { tipo: 'relativo'; campo: string; unidade: UnidadePeriodo; de: number; ate: number };
+
+export interface ColunaNormalizada {
+  campo: string;
+  rotulo: string | null;
+}
+
+export interface AgrupamentoNormalizado {
+  campo: string;
+  /** Só no campo de data (dia, mês ou ano); null nos outros. */
+  granularidade: Granularidade | null;
+  exibir: string[];
+  rotulo: string | null;
+  incluirVazios: boolean;
+}
+
+export interface TotalizadorNormalizado {
+  id: string;
+  funcao: FuncaoTotalizador;
+  campo: string | null;
+  condicoes: FiltroNormalizado[];
+  operacao: OperacaoDerivada | null;
+  operandos: string[];
+  rotulo: string | null;
+  casasDecimais: number | null;
+}
+
+export interface OrdenacaoNormalizada {
+  campo: string;
+  direcao: DirecaoOrdenacao;
+}
+
+/**
+ * Especificação depois da validação: tudo presente, na ordem fixa, sem rótulo vazio, valores sem repetição, máscara
+ * tirada dos números (CPF, CNS, telefone, CEP), período com o campo e, no sintético, a contagem quando não há
+ * totalizador. É o que o modelo salvo e o histórico guardam, e o que o compilador da API recebe.
+ */
+export interface EspecificacaoNormalizada {
+  v: typeof VERSAO_ESPECIFICACAO;
+  fonte: FonteRelatorio;
+  modo: ModoRelatorio;
+  /** Vazio no sintético (as linhas são os grupos). */
+  colunas: ColunaNormalizada[];
+  filtros: FiltroNormalizado[];
+  periodo: PeriodoNormalizado | null;
+  agrupamentos: AgrupamentoNormalizado[];
+  totalizadores: TotalizadorNormalizado[];
+  /** Sempre false sem agrupamento. */
+  subtotais: boolean;
+  totalGeral: boolean;
+  ordenacao: OrdenacaoNormalizada[];
+  limite: number | null;
+}
+
+/** Totalizador que o sintético recebe quando a especificação não traz nenhum. */
+export const TOTALIZADOR_QUANTIDADE: TotalizadorNormalizado = {
+  id: 'quantidade',
+  funcao: 'contagem',
+  campo: null,
+  condicoes: [],
+  operacao: null,
+  operandos: [],
+  rotulo: 'Quantidade',
+  casasDecimais: null,
+};
+
+// ─── Datas e período ──────────────────────────────────────────────────────────
+
+const DIA_MS = 86_400_000;
+const DATA = /^(\d{4})-(\d{2})-(\d{2})$/;
+const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CONTROLE = /[\u0000-\u001f\u007f-\u009f]/;
+const ID_TOTALIZADOR = /^[a-z][a-z0-9_]{0,39}$/;
+
+/** Data AAAA-MM-DD que existe no calendário (anos de 1900 a 2199). */
+export function dataValida(valor: string): boolean {
+  const m = DATA.exec(valor);
+  if (!m) return false;
+  const [ano, mes, dia] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (ano < 1900 || ano > 2199) return false;
+  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  return d.getUTCFullYear() === ano && d.getUTCMonth() === mes - 1 && d.getUTCDate() === dia;
+}
+
+export function horaValida(valor: string): boolean {
+  return HORA.test(valor);
+}
+
+const paraUtc = (data: string): number => Date.parse(`${data}T00:00:00Z`);
+const deUtc = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** Soma dias a uma data AAAA-MM-DD. */
+export function somarDias(data: string, dias: number): string {
+  return deUtc(paraUtc(data) + dias * DIA_MS);
+}
+
+/** Dias de `de` até `ate` (0 no mesmo dia; negativo se `ate` vem antes). */
+export function diasEntreDatas(de: string, ate: string): number {
+  return Math.round((paraUtc(ate) - paraUtc(de)) / DIA_MS);
+}
+
+export interface IntervaloPeriodo {
+  de: string;
+  ate: string;
+  /** Dias do período, os dois extremos inclusive. */
+  dias: number;
+}
+
+/**
+ * Datas do período (AAAA-MM-DD, inclusive) a partir de hoje no fuso da instituição. A semana começa na segunda; mês e
+ * ano vão do primeiro ao último dia. Não confere limites (é o papel de `validarEspecificacao`).
+ */
+export function resolverPeriodo(periodo: Pick<PeriodoNormalizado, 'tipo' | 'de' | 'ate'> & { unidade?: UnidadePeriodo | null }, hoje: string): IntervaloPeriodo {
+  if (!dataValida(hoje)) throw new Error(`Data de hoje inválida: ${hoje}`);
+  let de: string;
+  let ate: string;
+  if (periodo.tipo === 'absoluto') {
+    de = String(periodo.de);
+    ate = String(periodo.ate);
+  } else {
+    const a = Number(periodo.de);
+    const b = Number(periodo.ate);
+    const [ano, mes] = hoje.split('-').map(Number) as [number, number];
+    switch (periodo.unidade) {
+      case 'semana': {
+        const segunda = somarDias(hoje, -((new Date(paraUtc(hoje)).getUTCDay() + 6) % 7));
+        de = somarDias(segunda, 7 * a);
+        ate = somarDias(segunda, 7 * b + 6);
+        break;
+      }
+      case 'mes':
+        de = deUtc(Date.UTC(ano, mes - 1 + a, 1));
+        ate = deUtc(Date.UTC(ano, mes + b, 0));
+        break;
+      case 'ano':
+        de = deUtc(Date.UTC(ano + a, 0, 1));
+        ate = deUtc(Date.UTC(ano + b, 11, 31));
+        break;
+      default:
+        de = somarDias(hoje, a);
+        ate = somarDias(hoje, b);
+    }
+  }
+  return { de, ate, dias: diasEntreDatas(de, ate) + 1 };
+}
+
+const relativo = (unidade: UnidadePeriodo, de: number, ate: number): PeriodoRelativo => ({ tipo: 'relativo', unidade, de, ate });
+
+/** Atalhos de período da tela (filtros rápidos) e da IA. */
+export const PERIODOS_RAPIDOS: readonly { chave: string; rotulo: string; periodo: PeriodoRelativo }[] = [
+  { chave: 'hoje', rotulo: 'Hoje', periodo: relativo('dia', 0, 0) },
+  { chave: 'ontem', rotulo: 'Ontem', periodo: relativo('dia', -1, -1) },
+  { chave: 'amanha', rotulo: 'Amanhã', periodo: relativo('dia', 1, 1) },
+  { chave: 'ultimos_7_dias', rotulo: 'Últimos 7 dias', periodo: relativo('dia', -6, 0) },
+  { chave: 'ultimos_30_dias', rotulo: 'Últimos 30 dias', periodo: relativo('dia', -29, 0) },
+  { chave: 'esta_semana', rotulo: 'Esta semana', periodo: relativo('semana', 0, 0) },
+  { chave: 'semana_passada', rotulo: 'Semana passada', periodo: relativo('semana', -1, -1) },
+  { chave: 'proxima_semana', rotulo: 'Próxima semana', periodo: relativo('semana', 1, 1) },
+  { chave: 'este_mes', rotulo: 'Este mês', periodo: relativo('mes', 0, 0) },
+  { chave: 'mes_passado', rotulo: 'Mês passado', periodo: relativo('mes', -1, -1) },
+  { chave: 'proximo_mes', rotulo: 'Próximo mês', periodo: relativo('mes', 1, 1) },
+  { chave: 'ultimos_12_meses', rotulo: 'Últimos 12 meses', periodo: relativo('mes', -11, 0) },
+  { chave: 'este_ano', rotulo: 'Este ano', periodo: relativo('ano', 0, 0) },
+  { chave: 'ano_passado', rotulo: 'Ano passado', periodo: relativo('ano', -1, -1) },
+];
+
+/** "01/03/2026" a partir de "2026-03-01" (e "03/2026" e "2026" nas granularidades de mês e ano). */
+export function formatarData(valor: string): string {
+  const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/.exec(valor);
+  if (!m) return valor;
+  if (m[3]) return `${m[3]}/${m[2]}/${m[1]}`;
+  if (m[2]) return `${m[2]}/${m[1]}`;
+  return m[1] ?? valor;
+}
+
+/** "Mês passado (01/02/2026 a 28/02/2026)" ou "01/03/2026 a 31/03/2026". */
+export function descreverPeriodo(periodo: PeriodoNormalizado | PeriodoRelatorio, hoje: string): string {
+  const r = resolverPeriodo(periodo, hoje);
+  const datas = r.de === r.ate ? formatarData(r.de) : `${formatarData(r.de)} a ${formatarData(r.ate)}`;
+  if (periodo.tipo === 'absoluto') return datas;
+  const atalho = PERIODOS_RAPIDOS.find((p) => p.periodo.unidade === periodo.unidade && p.periodo.de === periodo.de && p.periodo.ate === periodo.ate);
+  return atalho ? `${atalho.rotulo} (${datas})` : datas;
+}
+
+// ─── Validação e normalização ─────────────────────────────────────────────────
+
+export const CODIGOS_ERRO_ESPECIFICACAO = [
+  'ESQUEMA',
+  'FONTE_DESCONHECIDA',
+  'FONTE_NAO_PERMITIDA',
+  'CAMPO_DESCONHECIDO',
+  'CAMPO_NAO_PERMITIDO',
+  'CAMPO_INDISPONIVEL',
+  'CAMPO_REPETIDO',
+  'OPERADOR_INVALIDO',
+  'VALOR_INVALIDO',
+  'QUANTIDADE_VALORES',
+  'QUANTIDADE_EXCEDIDA',
+  'ENTRE_INVERTIDO',
+  'PERIODO_OBRIGATORIO',
+  'PERIODO_INVALIDO',
+  'PERIODO_LONGO',
+  'CAMPO_NAO_AGRUPA',
+  'GRANULARIDADE_INVALIDA',
+  'VAZIOS_NAO_SUPORTADOS',
+  'TOTALIZADOR_INVALIDO',
+  'TOTALIZADOR_REPETIDO',
+  'ORDENACAO_INVALIDA',
+  'SEM_COLUNAS',
+  'LIMITE_INVALIDO',
+  'ROTULO_INVALIDO',
+  'LAYOUT_INVALIDO',
+  'DEFINICAO_INVALIDA',
+] as const;
+export type CodigoErroEspecificacao = (typeof CODIGOS_ERRO_ESPECIFICACAO)[number];
+
+/** Erro de validação: o código, o caminho na especificação ("filtros.0.valores.1") e a mensagem para o próprio campo. */
+export interface ErroEspecificacao {
+  codigo: CodigoErroEspecificacao;
+  caminho: string;
+  mensagem: string;
+}
+
+export type ResultadoValidacao = { ok: true; especificacao: EspecificacaoNormalizada; avisos: string[] } | { ok: false; erros: ErroEspecificacao[] };
+
+export interface OpcoesValidacao {
+  /** Hoje (AAAA-MM-DD) no fuso da instituição: resolve o período relativo. */
+  hoje: string;
+  /**
+   * Aceita os campos pendentes. Só nos testes e na conferência das definições fixas, com `CATALOGO_RELATORIOS` (o
+   * catálogo inteiro) no lugar do catálogo do usuário.
+   */
+  incluirPendentes?: boolean;
+}
+
+const TIPOS_ESQUEMA: Record<string, string> = { string: 'texto', number: 'número', boolean: 'sim ou não', array: 'lista', object: 'objeto', int: 'número inteiro' };
+
+function mensagemDoEsquema(issue: z.core.$ZodIssue): string {
+  switch (issue.code) {
+    case 'invalid_type':
+      return issue.path.length === 0 ? 'A especificação deve ser um objeto.' : `Tipo inválido: esperado ${TIPOS_ESQUEMA[issue.expected] ?? issue.expected}.`;
+    case 'unrecognized_keys':
+      return `Propriedade desconhecida: ${issue.keys.join(', ')}.`;
+    case 'invalid_value':
+      return issue.values.length === 1 ? `Valor esperado: ${String(issue.values[0])}.` : `Valor fora da lista: use ${issue.values.map(String).join(', ')}.`;
+    case 'invalid_union':
+      return 'Formato inválido (no período, use tipo "absoluto" com de e até, ou "relativo" com unidade, de e até).';
+    default:
+      return 'Valor inválido.';
+  }
+}
+
+const caminhoDe = (path: readonly PropertyKey[]): string => path.map(String).join('.');
+
+function textoOuNulo(texto: string | null | undefined): string | null {
+  const t = texto?.trim();
+  return t ? t : null;
+}
+
+function normalizarValores(campo: CampoCatalogo | undefined, operador: Operador, valores: readonly ValorFiltro[]): ValorFiltro[] {
+  const limpos = valores.map((v) => {
+    if (typeof v !== 'string') return v;
+    const t = v.trim();
+    return campo?.mascara ? t.replace(/\D/g, '') : t;
+  });
+  if (ARIDADE_OPERADOR[operador] !== 'lista') return limpos;
+  const vistos = new Set<string>();
+  return limpos.filter((v) => {
+    const k = `${typeof v}:${String(v)}`;
+    if (vistos.has(k)) return false;
+    vistos.add(k);
+    return true;
+  });
+}
+
+/**
+ * Normaliza uma especificação que já passou pelo esquema (a validação chama; a tela também, para comparar se o modelo
+ * mudou). Usa o catálogo inteiro para os tipos; é idempotente.
+ */
+export function normalizarEspecificacao(spec: EspecificacaoRelatorio): EspecificacaoNormalizada {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  const modo = spec.modo ?? 'analitico';
+  const filtro = (f: FiltroRelatorio): FiltroNormalizado => ({ campo: f.campo, operador: f.operador, valores: normalizarValores(campoDaFonte(fonte, f.campo), f.operador, f.valores ?? []) });
+  const agrupamentos = (spec.agrupamentos ?? []).map((g): AgrupamentoNormalizado => {
+    const tipo = campoDaFonte(fonte, g.campo)?.tipo;
+    return {
+      campo: g.campo,
+      granularidade: tipo === 'data' || tipo === 'data_hora' ? (g.granularidade ?? 'dia') : null,
+      exibir: [...(g.exibir ?? [])],
+      rotulo: textoOuNulo(g.rotulo),
+      incluirVazios: g.incluirVazios ?? false,
+    };
+  });
+  let totalizadores = (spec.totalizadores ?? []).map((t): TotalizadorNormalizado => {
+    const derivado = t.funcao === 'derivado';
+    return {
+      id: t.id,
+      funcao: t.funcao,
+      campo: derivado || t.funcao === 'contagem' ? null : (t.campo ?? null),
+      condicoes: derivado ? [] : (t.condicoes ?? []).map(filtro),
+      operacao: derivado ? (t.operacao ?? null) : null,
+      operandos: derivado ? [...(t.operandos ?? [])] : [],
+      rotulo: textoOuNulo(t.rotulo),
+      casasDecimais: t.casasDecimais ?? null,
+    };
+  });
+  if (modo === 'sintetico' && totalizadores.length === 0) totalizadores = [{ ...TOTALIZADOR_QUANTIDADE }];
+  const p = spec.periodo;
+  const campoPeriodo = p ? (textoOuNulo(p.campo) ?? fonte?.campoPeriodo ?? '') : '';
+  return {
+    v: VERSAO_ESPECIFICACAO,
+    fonte: spec.fonte as FonteRelatorio,
+    modo,
+    colunas: modo === 'analitico' ? (spec.colunas ?? []).map((c) => ({ campo: c.campo, rotulo: textoOuNulo(c.rotulo) })) : [],
+    filtros: (spec.filtros ?? []).map(filtro),
+    periodo: !p ? null : p.tipo === 'absoluto' ? { tipo: 'absoluto', campo: campoPeriodo, de: p.de.trim(), ate: p.ate.trim() } : { tipo: 'relativo', campo: campoPeriodo, unidade: p.unidade, de: p.de, ate: p.ate },
+    agrupamentos,
+    totalizadores,
+    subtotais: agrupamentos.length > 0 && (spec.subtotais ?? true),
+    totalGeral: spec.totalGeral ?? true,
+    ordenacao: (spec.ordenacao ?? []).map((o) => ({ campo: o.campo, direcao: o.direcao ?? 'asc' })),
+    limite: spec.limite ?? null,
+  };
+}
+
+const numeroBr = (n: number) => n.toLocaleString('pt-BR');
+
+/** Problema de um valor de filtro para o campo, ou null. */
+function problemaDoValor(campo: CampoCatalogo, valor: ValorFiltro): string | null {
+  switch (campo.tipo) {
+    case 'numero':
+      return typeof valor === 'number' && Number.isFinite(valor) ? null : 'informe um número.';
+    case 'booleano':
+      return typeof valor === 'boolean' ? null : 'informe sim ou não (true ou false).';
+    case 'data':
+    case 'data_hora':
+      return typeof valor === 'string' && dataValida(valor.trim()) ? null : 'informe uma data válida no formato AAAA-MM-DD.';
+    case 'hora':
+      return typeof valor === 'string' && horaValida(valor.trim()) ? null : 'informe a hora no formato HH:MM.';
+    case 'referencia':
+      return typeof valor === 'string' && UUID.test(valor.trim()) ? null : 'escolha um item da lista.';
+    default: {
+      if (typeof valor !== 'string' || !valor.trim()) return campo.tipo === 'enumeracao' ? 'escolha um valor da lista.' : 'informe um texto.';
+      const t = valor.trim();
+      if (t.length > LIMITES_RELATORIO.tamanhoTexto) return `texto longo demais (até ${LIMITES_RELATORIO.tamanhoTexto} caracteres).`;
+      if (CONTROLE.test(t)) return 'texto com caractere inválido (de controle).';
+      if (campo.mascara && !/\d/.test(t)) return 'informe os números.';
+      if (campo.tipo === 'enumeracao' && !campo.valoresAbertos && !campo.valores?.some((v) => v.valor === t)) return `valor fora da lista: ${t}.`;
+      return null;
+    }
+  }
+}
+
+/**
+ * Valida a especificação contra o catálogo do usuário (`catalogoPermitido`) e devolve a normalizada ou todos os erros,
+ * cada um com o caminho (para a tela mostrar no próprio campo e a IA corrigir). Um campo fora do catálogo do usuário dá
+ * CAMPO_INDISPONIVEL (pendente: existe no contrato, ainda não no modelo), CAMPO_NAO_PERMITIDO (existe, mas o papel não
+ * vê) ou CAMPO_DESCONHECIDO.
+ */
+export function validarEspecificacao(entrada: unknown, fontes: readonly FonteCatalogo[], opcoes: OpcoesValidacao): ResultadoValidacao {
+  const lido = especificacaoSchema.safeParse(entrada);
+  if (!lido.success) return { ok: false, erros: lido.error.issues.slice(0, 20).map((i) => ({ codigo: 'ESQUEMA', caminho: caminhoDe(i.path), mensagem: mensagemDoEsquema(i) })) };
+  const spec = lido.data;
+  const erros: ErroEspecificacao[] = [];
+  const avisos: string[] = [];
+  const erro = (codigo: CodigoErroEspecificacao, caminho: string, mensagem: string) => void erros.push({ codigo, caminho, mensagem });
+
+  const completa = fonteDoCatalogo(spec.fonte);
+  if (!completa) return { ok: false, erros: [{ codigo: 'FONTE_DESCONHECIDA', caminho: 'fonte', mensagem: `Fonte de dados desconhecida: ${spec.fonte}.` }] };
+  const fonte = fontes.find((f) => f.chave === spec.fonte);
+  if (!fonte) return { ok: false, erros: [{ codigo: 'FONTE_NAO_PERMITIDA', caminho: 'fonte', mensagem: `Seu papel não tem acesso à fonte ${completa.rotulo}.` }] };
+
+  const resolver = (chave: string, caminho: string): CampoCatalogo | null => {
+    const doUsuario = campoDaFonte(fonte, chave);
+    if (doUsuario && (!doUsuario.pendencia || opcoes.incluirPendentes)) return doUsuario;
+    const existente = doUsuario ?? campoDaFonte(completa, chave);
+    if (!existente) erro('CAMPO_DESCONHECIDO', caminho, mensagemDoCampoDesconhecido(completa, chave));
+    else if (existente.pendencia && !opcoes.incluirPendentes)
+      erro('CAMPO_INDISPONIVEL', caminho, `${existente.rotulo}: ainda não disponível. ${existente.pendencia.motivo} Previsto na entrega ${existente.pendencia.entrega}.`);
+    else erro('CAMPO_NAO_PERMITIDO', caminho, `Seu papel não tem acesso ao campo ${existente.rotulo}.`);
+    return null;
+  };
+  const quantidade = (n: number, maximo: number, caminho: string, oque: string) => {
+    if (n > maximo) erro('QUANTIDADE_EXCEDIDA', caminho, `No máximo ${maximo} ${oque}.`);
+  };
+  const rotulo = (texto: string | null | undefined, caminho: string) => {
+    if (texto == null) return;
+    if (texto.trim().length > LIMITES_RELATORIO.rotulo) erro('ROTULO_INVALIDO', caminho, `O rótulo vai até ${LIMITES_RELATORIO.rotulo} caracteres.`);
+    else if (CONTROLE.test(texto)) erro('ROTULO_INVALIDO', caminho, 'O rótulo tem caractere inválido (de controle).');
+  };
+  const validarFiltro = (f: FiltroRelatorio, caminho: string) => {
+    const c = resolver(f.campo, `${caminho}.campo`);
+    if (!c) return;
+    if (!c.operadores.includes(f.operador)) {
+      erro('OPERADOR_INVALIDO', `${caminho}.operador`, `${c.rotulo} não aceita o operador "${rotuloOperador(f.operador, c.tipo)}".`);
+      return;
+    }
+    const valores = f.valores ?? [];
+    const aridade = ARIDADE_OPERADOR[f.operador];
+    const n = valores.length;
+    if (aridade === 'nenhum' && n > 0) erro('QUANTIDADE_VALORES', `${caminho}.valores`, `"${rotuloOperador(f.operador, c.tipo)}" não leva valor.`);
+    else if (aridade === 'um' && n !== 1) erro('QUANTIDADE_VALORES', `${caminho}.valores`, `${c.rotulo}: informe um valor.`);
+    else if (aridade === 'dois' && n !== 2) erro('QUANTIDADE_VALORES', `${caminho}.valores`, `${c.rotulo}: informe o valor inicial e o final.`);
+    else if (aridade === 'lista' && n === 0) erro('QUANTIDADE_VALORES', `${caminho}.valores`, `${c.rotulo}: informe ao menos um valor.`);
+    else if (n > LIMITES_RELATORIO.valoresPorFiltro) erro('QUANTIDADE_EXCEDIDA', `${caminho}.valores`, `${c.rotulo}: no máximo ${LIMITES_RELATORIO.valoresPorFiltro} valores.`);
+    else {
+      let validos = true;
+      valores.forEach((v, j) => {
+        const problema = problemaDoValor(c, v);
+        if (problema) {
+          validos = false;
+          erro('VALOR_INVALIDO', `${caminho}.valores.${j}`, `${c.rotulo}: ${problema}`);
+        }
+      });
+      if (validos && aridade === 'dois') {
+        const [a, b] = normalizarValores(c, f.operador, valores);
+        if (a !== undefined && b !== undefined && a > b) erro('ENTRE_INVERTIDO', `${caminho}.valores`, `${c.rotulo}: o valor inicial é maior que o final.`);
+      }
+    }
+  };
+
+  // Colunas (só no analítico: no sintético as linhas são os grupos).
+  const modo = spec.modo ?? 'analitico';
+  const colunas = spec.colunas ?? [];
+  if (modo === 'analitico') {
+    if (colunas.length === 0) erro('SEM_COLUNAS', 'colunas', 'Escolha ao menos uma coluna.');
+    quantidade(colunas.length, LIMITES_RELATORIO.colunas, 'colunas', 'colunas');
+    const vistas = new Set<string>();
+    colunas.forEach((c, i) => {
+      resolver(c.campo, `colunas.${i}.campo`);
+      if (vistas.has(c.campo)) erro('CAMPO_REPETIDO', `colunas.${i}.campo`, 'Coluna repetida.');
+      vistas.add(c.campo);
+      rotulo(c.rotulo, `colunas.${i}.rotulo`);
+    });
+  } else if (colunas.length > 0) avisos.push('No relatório sintético as linhas são os grupos: as colunas escolhidas não entram.');
+
+  // Filtros (E entre eles).
+  const filtros = spec.filtros ?? [];
+  quantidade(filtros.length, LIMITES_RELATORIO.filtros, 'filtros', 'filtros');
+  filtros.forEach((f, i) => validarFiltro(f, `filtros.${i}`));
+
+  // Período.
+  const p = spec.periodo;
+  const campoPeriodo = p ? (textoOuNulo(p.campo) ?? fonte.campoPeriodo) : null;
+  if (!p) {
+    if (fonte.periodoObrigatorio) erro('PERIODO_OBRIGATORIO', 'periodo', `Informe o período (${campoDaFonte(completa, fonte.campoPeriodo)?.rotulo ?? fonte.campoPeriodo}).`);
+  } else {
+    if (campoPeriodo && !fonte.camposPeriodo.includes(campoPeriodo)) {
+      const aceitos = fonte.camposPeriodo.map((c) => campoDaFonte(completa, c)?.rotulo ?? c).join(', ');
+      erro('PERIODO_INVALIDO', 'periodo.campo', `O período não pode ser por esse campo. Use: ${aceitos}.`);
+    } else if (campoPeriodo) resolver(campoPeriodo, 'periodo.campo');
+    let valido = true;
+    if (p.tipo === 'absoluto') {
+      if (!dataValida(p.de.trim())) ((valido = false), erro('PERIODO_INVALIDO', 'periodo.de', 'Data inicial inválida (use AAAA-MM-DD).'));
+      if (!dataValida(p.ate.trim())) ((valido = false), erro('PERIODO_INVALIDO', 'periodo.ate', 'Data final inválida (use AAAA-MM-DD).'));
+      if (valido && p.de.trim() > p.ate.trim()) ((valido = false), erro('PERIODO_INVALIDO', 'periodo.ate', 'A data final é anterior à inicial.'));
+    } else {
+      const max = LIMITES_RELATORIO.deslocamentoPeriodo;
+      if (Math.abs(p.de) > max || Math.abs(p.ate) > max) ((valido = false), erro('PERIODO_INVALIDO', 'periodo', `Deslocamento do período fora do limite (até ${max}).`));
+      else if (p.de > p.ate) ((valido = false), erro('PERIODO_INVALIDO', 'periodo.ate', 'O fim do período vem antes do início.'));
+    }
+    if (valido) {
+      const r = resolverPeriodo({ ...p, de: typeof p.de === 'string' ? p.de.trim() : p.de, ate: typeof p.ate === 'string' ? p.ate.trim() : p.ate }, opcoes.hoje);
+      if (r.dias > LIMITES_RELATORIO.diasPeriodo) erro('PERIODO_LONGO', 'periodo', `O período vai até 2 anos (${LIMITES_RELATORIO.diasPeriodo} dias); este tem ${numeroBr(r.dias)}.`);
+    }
+  }
+
+  // Agrupamentos (até 4 níveis).
+  const agrupamentos = spec.agrupamentos ?? [];
+  quantidade(agrupamentos.length, LIMITES_RELATORIO.niveisGrupo, 'agrupamentos', 'níveis de grupo');
+  const camposGrupo = new Set<string>();
+  agrupamentos.forEach((g, i) => {
+    const caminho = `agrupamentos.${i}`;
+    const c = resolver(g.campo, `${caminho}.campo`);
+    if (camposGrupo.has(g.campo)) erro('CAMPO_REPETIDO', `${caminho}.campo`, 'Esse campo já agrupa em outro nível.');
+    camposGrupo.add(g.campo);
+    if (c) {
+      const temporal = c.tipo === 'data' || c.tipo === 'data_hora';
+      if (!c.agrupa) erro('CAMPO_NAO_AGRUPA', `${caminho}.campo`, `${c.rotulo} não serve para agrupar.`);
+      if (g.granularidade && !temporal) erro('GRANULARIDADE_INVALIDA', `${caminho}.granularidade`, 'Dia, mês e ano são só do agrupamento por data.');
+      if (g.incluirVazios && (!temporal || campoPeriodo !== g.campo))
+        erro('VAZIOS_NAO_SUPORTADOS', `${caminho}.incluirVazios`, 'Os grupos vazios só aparecem no agrupamento pela data do período (cada dia, mês ou ano do período).');
+    }
+    const exibir = g.exibir ?? [];
+    quantidade(exibir.length, LIMITES_RELATORIO.exibirPorGrupo, `${caminho}.exibir`, 'campos junto ao do grupo');
+    exibir.forEach((x, j) => {
+      resolver(x, `${caminho}.exibir.${j}`);
+      if (x === g.campo || exibir.indexOf(x) !== j) erro('CAMPO_REPETIDO', `${caminho}.exibir.${j}`, 'Campo repetido no cabeçalho do grupo.');
+    });
+    rotulo(g.rotulo, `${caminho}.rotulo`);
+  });
+  if (modo === 'sintetico' && agrupamentos.length === 0 && spec.totalGeral === false) erro('SEM_COLUNAS', 'totalGeral', 'No sintético sem grupo, o resultado é só o total geral: deixe o total geral ligado.');
+
+  // Totalizadores.
+  const totalizadores = spec.totalizadores ?? [];
+  quantidade(totalizadores.length, LIMITES_RELATORIO.totalizadores, 'totalizadores', 'totalizadores');
+  const ids = new Map<string, { funcao: FuncaoTotalizador; numerico: boolean }>();
+  totalizadores.forEach((t, i) => {
+    const caminho = `totalizadores.${i}.id`;
+    if (!ID_TOTALIZADOR.test(t.id)) erro('TOTALIZADOR_INVALIDO', caminho, 'O identificador usa letras minúsculas sem acento, números e _ (começa por letra, até 40).');
+    else if (ids.has(t.id)) erro('TOTALIZADOR_REPETIDO', caminho, `Identificador repetido: ${t.id}.`);
+    else if (campoDaFonte(completa, t.id)) erro('TOTALIZADOR_INVALIDO', caminho, `O identificador não pode ser o nome de um campo da fonte: ${t.id}.`);
+    else ids.set(t.id, { funcao: t.funcao, numerico: tipoDoTotalizador(t, completa) === 'numero' });
+  });
+  if (modo === 'sintetico' && totalizadores.length === 0) ids.set(TOTALIZADOR_QUANTIDADE.id, { funcao: 'contagem', numerico: true });
+  totalizadores.forEach((t, i) => {
+    const caminho = `totalizadores.${i}`;
+    if (t.funcao === 'derivado') {
+      if (!t.operacao) erro('TOTALIZADOR_INVALIDO', `${caminho}.operacao`, 'Escolha a operação do cálculo.');
+      const operandos = t.operandos ?? [];
+      if (operandos.length !== 2) erro('TOTALIZADOR_INVALIDO', `${caminho}.operandos`, 'O cálculo usa dois totalizadores.');
+      else
+        operandos.forEach((o, j) => {
+          const operando = ids.get(o);
+          if (!operando) erro('TOTALIZADOR_INVALIDO', `${caminho}.operandos.${j}`, `Totalizador desconhecido: ${o}.`);
+          else if (operando.funcao === 'derivado') erro('TOTALIZADOR_INVALIDO', `${caminho}.operandos.${j}`, 'O cálculo usa totalizadores simples, não outro cálculo.');
+          else if (!operando.numerico) erro('TOTALIZADOR_INVALIDO', `${caminho}.operandos.${j}`, 'O cálculo usa totais numéricos (o menor e o maior de data ou hora não entram).');
+        });
+      if (t.campo) erro('TOTALIZADOR_INVALIDO', `${caminho}.campo`, 'O cálculo não leva campo.');
+      if (t.condicoes?.length) erro('TOTALIZADOR_INVALIDO', `${caminho}.condicoes`, 'O cálculo não leva condição (ponha a condição nos totalizadores usados).');
+    } else {
+      if (t.operacao || t.operandos?.length) erro('TOTALIZADOR_INVALIDO', `${caminho}.operacao`, 'Operação e operandos são só do cálculo entre totais.');
+      if (t.funcao === 'contagem') {
+        if (t.campo) erro('TOTALIZADOR_INVALIDO', `${caminho}.campo`, 'A contagem conta as linhas e não leva campo (para não repetir valores, use a contagem distinta).');
+      } else if (!t.campo) erro('TOTALIZADOR_INVALIDO', `${caminho}.campo`, 'Escolha o campo.');
+      else {
+        const c = resolver(t.campo, `${caminho}.campo`);
+        if (c && (!c.totaliza || !FUNCOES_POR_TIPO[c.tipo].includes(t.funcao))) erro('TOTALIZADOR_INVALIDO', `${caminho}.funcao`, `${ROTULOS_FUNCAO_TOTALIZADOR[t.funcao]} não se aplica a ${c.rotulo}.`);
+      }
+      const condicoes = t.condicoes ?? [];
+      quantidade(condicoes.length, LIMITES_RELATORIO.condicoesPorTotalizador, `${caminho}.condicoes`, 'condições');
+      condicoes.forEach((f, j) => validarFiltro(f, `${caminho}.condicoes.${j}`));
+    }
+    if (t.casasDecimais != null && (t.casasDecimais < 0 || t.casasDecimais > LIMITES_RELATORIO.casasDecimais))
+      erro('TOTALIZADOR_INVALIDO', `${caminho}.casasDecimais`, `Casas decimais de 0 a ${LIMITES_RELATORIO.casasDecimais}.`);
+    rotulo(t.rotulo, `${caminho}.rotulo`);
+  });
+
+  // Ordenação (o desempate final é sempre estável, pela identificação da linha).
+  const ordenacao = spec.ordenacao ?? [];
+  quantidade(ordenacao.length, LIMITES_RELATORIO.ordenacao, 'ordenacao', 'critérios de ordenação');
+  const ordenados = new Set<string>();
+  ordenacao.forEach((o, i) => {
+    const caminho = `ordenacao.${i}.campo`;
+    if (ordenados.has(o.campo)) erro('CAMPO_REPETIDO', caminho, 'Critério de ordenação repetido.');
+    ordenados.add(o.campo);
+    if (modo === 'sintetico') {
+      if (!camposGrupo.has(o.campo) && !ids.has(o.campo)) erro('ORDENACAO_INVALIDA', caminho, 'No sintético, ordene por um campo de grupo ou por um totalizador.');
+    } else if (ids.has(o.campo)) erro('ORDENACAO_INVALIDA', caminho, 'No analítico, a ordenação é por campo (os totais ficam nos grupos).');
+    else {
+      const c = resolver(o.campo, caminho);
+      if (c && !c.ordena) erro('ORDENACAO_INVALIDA', caminho, `${c.rotulo} não serve para ordenar.`);
+    }
+  });
+
+  // Limite de linhas.
+  if (spec.limite != null) {
+    if (spec.limite < 1 || spec.limite > TETO_LINHAS_RELATORIO.csv) erro('LIMITE_INVALIDO', 'limite', `O limite vai de 1 a ${numeroBr(TETO_LINHAS_RELATORIO.csv)} linhas.`);
+    else if (spec.limite > TETO_LINHAS_RELATORIO.tela) avisos.push(`A tela mostra até ${numeroBr(TETO_LINHAS_RELATORIO.tela)} linhas; exporte para ver todas.`);
+  }
+
+  if (erros.length > 0) return { ok: false, erros };
+  return { ok: true, especificacao: normalizarEspecificacao(spec), avisos };
+}
+
+/**
+ * Campos que a especificação usa, na ordem (colunas, filtros, período, grupos e exibidos, totalizadores e condições,
+ * ordenação), sem repetir. Os ids de totalizador na ordenação do sintético não são campos e ficam de fora.
+ */
+export function camposUsados(spec: EspecificacaoRelatorio | EspecificacaoNormalizada): string[] {
+  const ids = new Set((spec.totalizadores ?? []).map((t) => t.id));
+  const usados = new Set<string>([
+    ...(spec.colunas ?? []).map((c) => c.campo),
+    ...(spec.filtros ?? []).map((f) => f.campo),
+    ...(spec.periodo?.campo ? [spec.periodo.campo] : []),
+    ...(spec.agrupamentos ?? []).flatMap((g) => [g.campo, ...(g.exibir ?? [])]),
+    ...(spec.totalizadores ?? []).flatMap((t) => [...(t.campo ? [t.campo] : []), ...(t.condicoes ?? []).map((f) => f.campo)]),
+    ...(spec.ordenacao ?? []).map((o) => o.campo).filter((c) => !ids.has(c) && c !== TOTALIZADOR_QUANTIDADE.id),
+  ]);
+  return [...usados];
+}
+
+// ─── Layout (tela e PDF) ──────────────────────────────────────────────────────
+
+export type OrientacaoPagina = 'retrato' | 'paisagem';
+
+/**
+ * Pedaço de texto do cabeçalho, do rodapé ou do detalhe: texto fixo, valor de campo (com prefixo e sufixo impressos só
+ * quando o valor existe; `formato: 'valor'` mostra o código da enumeração, como o "M"/"F" do legado) ou valor de
+ * totalizador.
+ */
+export type ParteTexto = { texto: string } | { campo: string; prefixo?: string; sufixo?: string; formato?: 'rotulo' | 'valor' } | { totalizador: string; prefixo?: string; sufixo?: string };
+
+export interface LayoutColuna {
+  titulo: string;
+  partes: ParteTexto[];
+  /** Peso da largura (as colunas dividem a linha na proporção dos pesos). */
+  largura: number;
+  alinhamento?: 'esquerda' | 'centro' | 'direita';
+}
+
+/** Total com o rótulo próprio ("Total por Unidade Realizadora: 15"). */
+export interface LayoutTotal {
+  rotulo: string;
+  totalizador: string;
+}
+
+export interface LayoutGrupo {
+  /** Cabeçalho do grupo ("Unidade Realizadora: 12-UBS Centro"); null: sem cabeçalho. */
+  cabecalho: ParteTexto[] | null;
+  /** Imprime o cabeçalho na mesma linha do cabeçalho do nível de fora ("Data: 01/03/2026  Unidade Realizadora: ..."). */
+  juntoAoAnterior?: boolean;
+  /** Cada grupo começa em página nova (PDF). */
+  quebraPagina?: boolean;
+  /** Subtotais no fim do grupo, cada um com o rótulo. */
+  rodape: LayoutTotal[];
+  /** No sintético, o último nível vira linha: as colunas dela (campos dos grupos e totalizadores). */
+  linha?: LayoutColuna[];
+}
+
+/** Detalhe em colunas (uma linha por registro), em linhas de texto (duas ou três linhas por registro, como o AG09) ou nenhum (sintético). */
+export type LayoutDetalhe = { modo: 'colunas'; colunas: LayoutColuna[] } | { modo: 'linhas'; linhas: ParteTexto[][] } | { modo: 'nenhum' };
+
+/**
+ * Desenho do relatório na tela e no PDF (o XLSX e o CSV saem em tabela, com as colunas do resultado). O cabeçalho de
+ * página é sempre o mesmo: instituição, título, filtros usados, data e hora da geração e "Página X de Y"; o rodapé leva
+ * o usuário.
+ */
+export interface LayoutRelatorio {
+  orientacao: OrientacaoPagina;
+  titulo: string;
+  /** Um por nível de agrupamento, na mesma ordem. */
+  grupos: LayoutGrupo[];
+  detalhe: LayoutDetalhe;
+  totaisGerais: LayoutTotal[];
+  /** Imprime os filtros usados no cabeçalho (padrão: sim). */
+  filtrosNoCabecalho: boolean;
+  observacoes?: string[];
+}
+
+const minusculaInicial = (s: string) => (s.length > 1 && s[1] === s[1]?.toLowerCase() ? (s[0]?.toLowerCase() ?? '') + s.slice(1) : s);
+
+/** Teto do pedaço das condições no rótulo padrão (o texto longo de um "contém" não toma o título da coluna). */
+const TETO_CONDICOES_NO_ROTULO = 60;
+
+/** As condições do totalizador em português, para o rótulo padrão ("Situação é Faltou e Tipo é Retorno"). */
+function condicoesNoRotulo(condicoes: readonly FiltroNormalizado[], fonte: Pick<FonteCatalogo, 'campos'> | undefined): string {
+  const texto = condicoes
+    .map((c) => {
+      const campo = campoDaFonte(fonte, c.campo);
+      // A referência guarda o id: sem os nomes aqui, o rótulo diz quantos foram escolhidos.
+      if (campo?.tipo === 'referencia' && ARIDADE_OPERADOR[c.operador] !== 'nenhum') {
+        const n = c.valores.length;
+        return `${campo.rotulo} ${rotuloOperador(c.operador, campo.tipo)} ${n === 1 ? 'o escolhido' : `um dos ${n} escolhidos`}`;
+      }
+      return descreverFiltro(c, fonte);
+    })
+    .join(' e ');
+  return texto.length > TETO_CONDICOES_NO_ROTULO ? `${texto.slice(0, TETO_CONDICOES_NO_ROTULO - 1).trimEnd()}…` : texto;
+}
+
+/** Rótulo padrão pela função ("Quantidade", "Total de cotas"), com as condições, quando há ("Quantidade (Situação é Faltou)"). */
+function rotuloPadraoTotalizador(t: TotalizadorNormalizado, fonte: Pick<FonteCatalogo, 'campos'> | undefined, todos: readonly TotalizadorNormalizado[]): string {
+  const campo = t.campo ? rotuloDoCampo(fonte, t.campo) : '';
+  const condicoes = t.condicoes.length ? condicoesNoRotulo(t.condicoes, fonte) : null;
+  const com = (base: string) => (condicoes ? `${base} (${condicoes})` : base);
+  switch (t.funcao) {
+    case 'contagem':
+      return com('Quantidade');
+    case 'contagem_distinta':
+      return `${campo} (sem repetir${condicoes ? `, ${condicoes}` : ''})`;
+    case 'soma':
+      return com(`Total de ${minusculaInicial(campo)}`);
+    case 'media':
+      return com(`Média de ${minusculaInicial(campo)}`);
+    case 'minimo':
+      return com(`Menor ${minusculaInicial(campo)}`);
+    case 'maximo':
+      return com(`Maior ${minusculaInicial(campo)}`);
+    default: {
+      const [a, b] = t.operandos.map((id) => {
+        const o = todos.find((x) => x.id === id);
+        return o && o.funcao !== 'derivado' ? rotuloTotalizador(o, fonte, todos) : id;
+      });
+      return `${a ?? '?'} ${t.operacao ? ROTULOS_OPERACAO_DERIVADA[t.operacao] : '?'} ${minusculaInicial(b ?? '?')}`;
+    }
+  }
+}
+
+/**
+ * Rótulo do totalizador: o dado na especificação ou um padrão pela função e pelas condições ("Quantidade", "Total de
+ * cotas", "Quantidade (Situação é Faltou)"). O padrão que repete o rótulo de outro total do mesmo tipo (simples ou
+ * derivado), como a mesma conta duas vezes, leva o número da vez ("Quantidade (2)"): na tela, nas opções do cálculo e
+ * nas colunas e totais dos arquivos, cada total tem um nome só dele.
+ */
+export function rotuloTotalizador(t: TotalizadorNormalizado, fonte: Pick<FonteCatalogo, 'campos'> | undefined, todos: readonly TotalizadorNormalizado[] = []): string {
+  if (t.rotulo) return t.rotulo;
+  const padrao = rotuloPadraoTotalizador(t, fonte, todos);
+  const derivado = t.funcao === 'derivado';
+  const iguais = todos.filter((o) => (o.funcao === 'derivado') === derivado && (o.rotulo || rotuloPadraoTotalizador(o, fonte, todos)) === padrao);
+  const vez = iguais.findIndex((o) => o.id === t.id);
+  return vez > 0 ? `${padrao} (${vez + 1})` : padrao;
+}
+
+/** Rótulo do agrupamento (o dado ou o do campo). */
+export function rotuloAgrupamento(g: AgrupamentoNormalizado, fonte: Pick<FonteCatalogo, 'campos'> | undefined): string {
+  return g.rotulo ?? campoDaFonte(fonte, g.campo)?.rotulo ?? g.campo;
+}
+
+const LARGURA_POR_TIPO: Record<TipoCampo, number> = { texto: 3, numero: 1, data: 2, data_hora: 2, hora: 1, booleano: 1, enumeracao: 2, referencia: 3, codigo: 2 };
+
+/** Partes do campo do grupo com os exibidos: códigos antes ("12-UBS Centro"), os demais depois (" · "). */
+function partesDoGrupo(g: AgrupamentoNormalizado, fonte: Pick<FonteCatalogo, 'campos'> | undefined): ParteTexto[] {
+  const codigos = g.exibir.filter((x) => campoDaFonte(fonte, x)?.tipo === 'codigo');
+  const outros = g.exibir.filter((x) => !codigos.includes(x));
+  return [...codigos.map((campo): ParteTexto => ({ campo, sufixo: '-' })), { campo: g.campo }, ...outros.map((campo): ParteTexto => ({ campo, prefixo: ' · ' }))];
+}
+
+/**
+ * Layout padrão de uma especificação (o construtor usa este; o relatório fixo traz o dele). Paisagem com mais de 6
+ * colunas; um cabeçalho e um rodapé por nível; no sintético, o último nível vira linha.
+ */
+export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): LayoutRelatorio {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  const totais = spec.totalizadores.map((t): LayoutTotal => ({ rotulo: rotuloTotalizador(t, fonte, spec.totalizadores), totalizador: t.id }));
+  const ultimo = spec.agrupamentos.length - 1;
+  const grupos = spec.agrupamentos.map((g, i): LayoutGrupo => {
+    if (spec.modo === 'sintetico' && i === ultimo) {
+      const linha: LayoutColuna[] = [
+        { titulo: rotuloAgrupamento(g, fonte), partes: partesDoGrupo(g, fonte), largura: 3 },
+        ...totais.map((t): LayoutColuna => ({ titulo: t.rotulo, partes: [{ totalizador: t.totalizador }], largura: 1, alinhamento: 'direita' })),
+      ];
+      return { cabecalho: null, rodape: [], linha };
+    }
+    return { cabecalho: [{ texto: `${rotuloAgrupamento(g, fonte)}: ` }, ...partesDoGrupo(g, fonte)], rodape: spec.subtotais ? totais : [] };
+  });
+  const detalhe: LayoutDetalhe =
+    spec.modo === 'sintetico'
+      ? { modo: 'nenhum' }
+      : {
+          modo: 'colunas',
+          colunas: spec.colunas.map((c): LayoutColuna => {
+            const campo = campoDaFonte(fonte, c.campo);
+            const tipo = campo?.tipo ?? 'texto';
+            return { titulo: c.rotulo ?? campo?.rotulo ?? c.campo, partes: [{ campo: c.campo }], largura: LARGURA_POR_TIPO[tipo], ...(tipo === 'numero' ? { alinhamento: 'direita' as const } : {}) };
+          }),
+        };
+  const largura = spec.modo === 'sintetico' ? spec.agrupamentos.length + spec.totalizadores.length : spec.colunas.length;
+  return { orientacao: largura > 6 ? 'paisagem' : 'retrato', titulo, grupos, detalhe, totaisGerais: spec.totalGeral ? totais : [], filtrosNoCabecalho: true };
+}
+
+/** Confere o layout contra a especificação: um grupo por nível, campos e totalizadores que o resultado traz. */
+export function validarLayout(layout: LayoutRelatorio, spec: EspecificacaoNormalizada): ErroEspecificacao[] {
+  const erros: ErroEspecificacao[] = [];
+  const erro = (caminho: string, mensagem: string) => void erros.push({ codigo: 'LAYOUT_INVALIDO', caminho: `layout.${caminho}`, mensagem });
+  const ids = new Set(spec.totalizadores.map((t) => t.id));
+  const camposDoNivel = (nivel: number) => spec.agrupamentos.slice(0, nivel + 1).flatMap((g) => [g.campo, ...g.exibir]);
+  const conferirPartes = (partes: readonly ParteTexto[], campos: readonly string[], caminho: string, aceitaTotal: boolean) =>
+    partes.forEach((p, i) => {
+      if ('campo' in p && !campos.includes(p.campo)) erro(`${caminho}.${i}`, `O campo ${p.campo} não está disponível aqui.`);
+      if ('totalizador' in p && (!aceitaTotal || !ids.has(p.totalizador))) erro(`${caminho}.${i}`, `Totalizador indisponível aqui: ${p.totalizador}.`);
+    });
+  const conferirTotais = (totais: readonly LayoutTotal[], caminho: string) =>
+    totais.forEach((t, i) => {
+      if (!ids.has(t.totalizador)) erro(`${caminho}.${i}`, `Totalizador desconhecido: ${t.totalizador}.`);
+      if (!t.rotulo.trim()) erro(`${caminho}.${i}`, 'Total sem rótulo.');
+    });
+  const conferirColunas = (colunas: readonly LayoutColuna[], campos: readonly string[], caminho: string, aceitaTotal: boolean) =>
+    colunas.forEach((c, i) => {
+      if (!(c.largura > 0)) erro(`${caminho}.${i}.largura`, 'A largura é um peso maior que zero.');
+      conferirPartes(c.partes, campos, `${caminho}.${i}.partes`, aceitaTotal);
+    });
+
+  if (layout.grupos.length !== spec.agrupamentos.length) erro('grupos', `O layout tem ${layout.grupos.length} níveis de grupo e a especificação, ${spec.agrupamentos.length}.`);
+  const ultimo = spec.agrupamentos.length - 1;
+  layout.grupos.forEach((g, i) => {
+    const campos = camposDoNivel(i);
+    if (g.cabecalho) conferirPartes(g.cabecalho, campos, `grupos.${i}.cabecalho`, false);
+    if (g.rodape.length && !spec.subtotais) erro(`grupos.${i}.rodape`, 'A especificação não calcula subtotais.');
+    conferirTotais(g.rodape, `grupos.${i}.rodape`);
+    if (g.juntoAoAnterior && i === 0) erro(`grupos.${i}.juntoAoAnterior`, 'O primeiro nível não tem cabeçalho anterior.');
+    if (g.linha) {
+      if (spec.modo !== 'sintetico' || i !== ultimo) erro(`grupos.${i}.linha`, 'Só o último nível do sintético vira linha.');
+      conferirColunas(g.linha, campos, `grupos.${i}.linha`, true);
+    } else if (spec.modo === 'sintetico' && i === ultimo) erro(`grupos.${i}.linha`, 'No sintético, o último nível precisa das colunas da linha.');
+  });
+  const camposDetalhe = [...spec.colunas.map((c) => c.campo), ...camposDoNivel(ultimo)];
+  if (spec.modo === 'sintetico' && layout.detalhe.modo !== 'nenhum') erro('detalhe', 'O sintético não tem linha de detalhe.');
+  if (spec.modo === 'analitico' && layout.detalhe.modo === 'nenhum') erro('detalhe', 'O analítico precisa do detalhe (colunas ou linhas).');
+  if (layout.detalhe.modo === 'colunas') conferirColunas(layout.detalhe.colunas, camposDetalhe, 'detalhe.colunas', false);
+  if (layout.detalhe.modo === 'linhas') {
+    if (layout.detalhe.linhas.length < 1 || layout.detalhe.linhas.length > LIMITES_RELATORIO.linhasDoDetalhe) erro('detalhe.linhas', `O detalhe em linhas tem de 1 a ${LIMITES_RELATORIO.linhasDoDetalhe} linhas.`);
+    layout.detalhe.linhas.forEach((l, i) => conferirPartes(l, camposDetalhe, `detalhe.linhas.${i}`, false));
+  }
+  if (layout.totaisGerais.length && !spec.totalGeral) erro('totaisGerais', 'A especificação não calcula o total geral.');
+  conferirTotais(layout.totaisGerais, 'totaisGerais');
+  if (!layout.titulo.trim()) erro('titulo', 'Informe o título.');
+  return erros;
+}
+
+// ─── Chaves e colunas do resultado ────────────────────────────────────────────
+
+/**
+ * Chave do valor do grupo nas linhas e em `GrupoResultado.valores`: o campo; no grupo por data, `campo:granularidade`
+ * ("data_agendada:dia", "marcado_em:mes"), que não colide com a coluna do mesmo campo (a data inteira).
+ */
+export function chaveDoGrupo(g: Pick<AgrupamentoNormalizado, 'campo' | 'granularidade'>): string {
+  return g.granularidade ? `${g.campo}:${g.granularidade}` : g.campo;
+}
+
+const formatoDoCampo = (c: CampoCatalogo | undefined): FormatoValor & { unidadeMedida?: string } => ({
+  tipo: c?.tipo ?? 'texto',
+  ...(c?.valores ? { valores: c.valores } : {}),
+  ...(c?.mascara ? { mascara: c.mascara } : {}),
+  ...(c?.casasDecimais != null ? { casasDecimais: c.casasDecimais } : {}),
+  ...(c?.unidadeMedida ? { unidadeMedida: c.unidadeMedida } : {}),
+});
+
+/**
+ * Formato e rótulo de cada totalizador, para as colunas do sintético, os rodapés dos grupos e o total geral. Casas
+ * decimais: as do totalizador; sem elas, 0 nas contagens, 2 na média, na divisão e no percentual, e as do campo na
+ * soma, no menor e no maior. A unidade: "%" no percentual; a do campo na soma, na média, no menor e no maior.
+ */
+export function totalizadoresDoResultado(spec: EspecificacaoNormalizada): ColunaResultado[] {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  return spec.totalizadores.map((t): ColunaResultado => {
+    const campo = t.campo && t.funcao !== 'contagem_distinta' ? campoDaFonte(fonte, t.campo) : undefined;
+    const tipo = tipoDoTotalizador(t, fonte);
+    const fracionado = t.funcao === 'media' || t.operacao === 'divisao' || t.operacao === 'percentual';
+    const casas = t.casasDecimais ?? (t.funcao === 'contagem' || t.funcao === 'contagem_distinta' ? 0 : fracionado ? 2 : tipo === 'numero' ? campo?.casasDecimais : undefined);
+    const unidade = t.operacao === 'percentual' ? '%' : campo?.unidadeMedida;
+    return {
+      chave: t.id,
+      rotulo: rotuloTotalizador(t, fonte, spec.totalizadores),
+      origem: 'totalizador',
+      nivel: null,
+      granularidade: null,
+      tipo,
+      ...(casas != null ? { casasDecimais: casas } : {}),
+      ...(unidade ? { unidadeMedida: unidade } : {}),
+    };
+  });
+}
+
+/**
+ * Colunas do resultado, na ordem da tabela da tela, do XLSX e do CSV: primeiro as dos grupos, nível a nível (o campo do
+ * grupo, com a chave de `chaveDoGrupo`, e os exibidos), sem repetir as que já são colunas do detalhe; depois as colunas
+ * do detalhe (analítico) ou os totalizadores (sintético). Cada linha traz o valor de todas (as de grupo repetem o grupo
+ * da linha, para o arquivo abrir como tabela). A data agrupada por mês ou ano, a data e hora agrupada por dia e a data
+ * que também é coluna do detalhe levam a granularidade no rótulo: "Data agendada (mês)".
+ */
+export function colunasDoResultado(spec: EspecificacaoNormalizada): ColunaResultado[] {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  const detalhe = new Set(spec.modo === 'analitico' ? spec.colunas.map((c) => c.campo) : []);
+  const colunas: ColunaResultado[] = [];
+  const incluir = (coluna: ColunaResultado) => {
+    if (!colunas.some((c) => c.chave === coluna.chave)) colunas.push(coluna);
+  };
+  spec.agrupamentos.forEach((g, i) => {
+    const nivel = i + 1;
+    const campo = campoDaFonte(fonte, g.campo);
+    const rotulo = rotuloAgrupamento(g, fonte);
+    if (g.granularidade) {
+      const comGranularidade = !g.rotulo && (g.granularidade !== 'dia' || campo?.tipo === 'data_hora' || detalhe.has(g.campo));
+      incluir({ chave: chaveDoGrupo(g), rotulo: comGranularidade ? `${rotulo} (${ROTULOS_GRANULARIDADE[g.granularidade].toLowerCase()})` : rotulo, origem: 'grupo', nivel, granularidade: g.granularidade, tipo: 'data' });
+    } else if (!detalhe.has(g.campo)) incluir({ ...formatoDoCampo(campo), chave: g.campo, rotulo, origem: 'grupo', nivel, granularidade: null });
+    for (const chave of g.exibir) {
+      const c = campoDaFonte(fonte, chave);
+      if (!detalhe.has(chave)) incluir({ ...formatoDoCampo(c), chave, rotulo: c?.rotulo ?? chave, origem: 'grupo', nivel, granularidade: null });
+    }
+  });
+  if (spec.modo === 'analitico')
+    for (const coluna of spec.colunas) {
+      const c = campoDaFonte(fonte, coluna.campo);
+      incluir({ ...formatoDoCampo(c), chave: coluna.campo, rotulo: coluna.rotulo ?? c?.rotulo ?? coluna.campo, origem: 'campo', nivel: null, granularidade: null });
+    }
+  else totalizadoresDoResultado(spec).forEach(incluir);
+  return colunas;
+}
+
+/**
+ * Chave do valor que a parte do layout mostra (null no texto fixo): no totalizador, o id; no detalhe (`nivel` null), a
+ * coluna do detalhe ou, se o campo não for coluna, a chave do grupo que o usa; no cabeçalho e na linha do grupo do
+ * nível `nivel` (1 a 4), a chave do grupo até esse nível que usa o campo ou, se nenhum usa, o próprio campo (exibido).
+ * O detalhe e a linha do sintético leem a linha; o cabeçalho lê `GrupoResultado.valores`; o rodapé, `totais`.
+ */
+export function chaveDaParte(parte: ParteTexto, spec: EspecificacaoNormalizada, nivel: number | null): string | null {
+  if ('totalizador' in parte) return parte.totalizador;
+  if (!('campo' in parte)) return null;
+  if (nivel === null && spec.colunas.some((c) => c.campo === parte.campo)) return parte.campo;
+  const grupo = spec.agrupamentos.slice(0, nivel ?? spec.agrupamentos.length).find((g) => g.campo === parte.campo);
+  return grupo ? chaveDoGrupo(grupo) : parte.campo;
+}
+
+// ─── Relatórios fixos (definição em código) ───────────────────────────────────
+
+export const TIPOS_CAMPO_FORMULARIO = ['periodo', 'datas', 'lista', 'texto', 'sim_nao'] as const;
+export type TipoCampoFormulario = (typeof TIPOS_CAMPO_FORMULARIO)[number];
+
+/**
+ * Campo do formulário de filtros de um relatório fixo. `periodo` define o período da especificação (de e até, no campo
+ * dado); `datas` vira filtro "entre" (ou "a partir de" / "até" com só uma das datas); `lista` vira "é" (OU entre os
+ * escolhidos; as opções vêm do catálogo, na enumeração, ou da rota de opções, na referência); `texto` vira "contém";
+ * `sim_nao`, "é".
+ */
+export interface CampoFormulario {
+  chave: string;
+  rotulo: string;
+  tipo: TipoCampoFormulario;
+  /** Campo da fonte que o valor filtra (no período, o campo do período). */
+  campo: string;
+  obrigatorio: boolean;
+  /** Lista: aceita mais de um valor. */
+  multiplo?: boolean;
+  /** Valor inicial: no período, a chave de um dos PERIODOS_RAPIDOS; nos outros, o valor. */
+  padrao?: string | boolean | null;
+  ajuda?: string;
+  /** Mostra o valor escolhido no cabeçalho do relatório (`descreverFormulario`). Padrão: sim. */
+  noCabecalho?: boolean;
+}
+
+export interface IntervaloFormulario {
+  de?: string | null;
+  ate?: string | null;
+}
+export type ValorFormulario = string | boolean | readonly string[] | IntervaloFormulario | null;
+export type ValoresFormulario = Readonly<Record<string, ValorFormulario>>;
+
+export interface DefinicaoRelatorioFixo {
+  /** Identificador estável (rota, histórico e auditoria), como "AG02". */
+  id: string;
+  /** Código mostrado na lista (o do legado, quando houver). */
+  codigo: string;
+  titulo: string;
+  descricao: string;
+  /** Agrupa a lista ("Agenda", "Regulação"). */
+  categoria: string;
+  /** Termos a mais para a busca da lista. */
+  palavrasChave: readonly string[];
+  /** Permissões a mais (qualquer uma) para ver o relatório, além de relatorios.ler e do acesso à fonte. */
+  permissoes: readonly Permission[];
+  /** Modelo da especificação (sem o período e os filtros do formulário, que entram por `aplicarFormulario`). */
+  especificacao: EspecificacaoRelatorio;
+  formulario: readonly CampoFormulario[];
+  layout: LayoutRelatorio;
+  /**
+   * Campos que saem do relatório (das colunas e dos exibidos nos grupos) para quem não pode vê-los ou enquanto estão
+   * pendentes, em vez de recusar: as partes do layout que os usam ficam vazias (prefixo e sufixo também). Ex.: o CPF de
+   * quem marcou, que a recepção não vê.
+   */
+  camposOpcionais?: readonly string[];
+}
+
+/**
+ * Relatórios fixos cadastrados. Os AG02 a AG09 entram na entrega 4, depois de confirmados com a UNIRG (os rascunhos
+ * desta etapa, que mostram que o contrato expressa cada um, estão em packages/shared/test/relatorios.test.ts).
+ */
+export const RELATORIOS_FIXOS: readonly DefinicaoRelatorioFixo[] = [];
+
+export function relatorioFixo(id: string, registro: readonly DefinicaoRelatorioFixo[] = RELATORIOS_FIXOS): DefinicaoRelatorioFixo | undefined {
+  return registro.find((r) => r.id === id);
+}
+
+/**
+ * Tira da especificação os campos opcionais que a fonte do usuário não traz (sem acesso ou pendentes). `fonte` é a do
+ * catálogo do usuário (`catalogoPermitido`).
+ */
+export function semCamposOpcionais(spec: EspecificacaoRelatorio, fonte: Pick<FonteCatalogo, 'campos'>, opcionais: readonly string[] = []): EspecificacaoRelatorio {
+  const fora = (chave: string) => opcionais.includes(chave) && !campoDaFonte(fonte, chave);
+  return {
+    ...spec,
+    colunas: spec.colunas?.filter((c) => !fora(c.campo)),
+    agrupamentos: spec.agrupamentos?.map((g) => ({ ...g, exibir: g.exibir?.filter((x) => !fora(x)) })),
+  };
+}
+
+/** Campos que a definição usa: os da especificação (`camposUsados`) e os do formulário, sem repetir. */
+export function camposDaDefinicao(def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'>): string[] {
+  return [...new Set([...camposUsados(def.especificacao), ...def.formulario.map((f) => f.campo)])];
+}
+
+/** Pendências que impedem o relatório fixo de rodar: campos pendentes da especificação e do formulário (os opcionais não contam). */
+export function pendenciasDaDefinicao(def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario' | 'camposOpcionais'>): { campo: string; rotulo: string; pendencia: PendenciaCampo }[] {
+  const fonte = fonteDoCatalogo(def.especificacao.fonte);
+  return camposDaDefinicao(def).flatMap((chave) => {
+    const c = campoDaFonte(fonte, chave);
+    return c?.pendencia && !def.camposOpcionais?.includes(chave) ? [{ campo: chave, rotulo: c.rotulo, pendencia: c.pendencia }] : [];
+  });
+}
+
+export type SituacaoRelatorioFixo = { visivel: false } | { visivel: true; disponivel: boolean; motivos: string[] };
+
+/**
+ * Situação do relatório fixo para quem tem estas permissões (a lista, o detalhe e a execução usam). Invisível sem
+ * relatorios.ler, sem uma das `permissoes` da definição ou sem acesso à fonte (a lista não mostra; o detalhe e a
+ * execução dão 404). Visível e indisponível quando usa, fora dos campos opcionais, campo pendente ("Código do
+ * atendimento: previsto na entrega 3.") ou campo que o papel não vê; os motivos vão para `ResumoRelatorioFixo.motivos`.
+ */
+export function situacaoDoFixo(def: DefinicaoRelatorioFixo, permissoes: readonly Permission[]): SituacaoRelatorioFixo {
+  if (!permissoes.includes('relatorios.ler') || !temAlgumaPermissao(permissoes, def.permissoes)) return { visivel: false };
+  const doUsuario = catalogoPermitido(permissoes, { incluirPendentes: true }).find((f) => f.chave === def.especificacao.fonte);
+  if (!doUsuario) return { visivel: false };
+  const completa = fonteDoCatalogo(def.especificacao.fonte);
+  const motivos = camposDaDefinicao(def).flatMap((chave) => {
+    if (def.camposOpcionais?.includes(chave)) return [];
+    const c = campoDaFonte(completa, chave);
+    if (c?.pendencia) return [`${c.rotulo}: previsto na entrega ${c.pendencia.entrega}.`];
+    return campoDaFonte(doUsuario, chave) ? [] : [`Seu papel não tem acesso ao campo ${c?.rotulo ?? chave}.`];
+  });
+  return { visivel: true, disponivel: motivos.length === 0, motivos };
+}
+
+const ehIntervalo = (v: ValorFormulario | undefined): v is IntervaloFormulario => typeof v === 'object' && v !== null && !Array.isArray(v);
+const intervaloDe = (v: ValorFormulario | undefined): IntervaloFormulario => (ehIntervalo(v) ? v : {});
+const listaDe = (v: ValorFormulario | undefined): string[] => (Array.isArray(v) ? [...v] : typeof v === 'string' && v ? [v] : []);
+
+/** Valores iniciais do formulário (o período padrão resolvido para hoje). */
+export function valoresIniciaisFormulario(def: Pick<DefinicaoRelatorioFixo, 'formulario'>, hoje: string): Record<string, ValorFormulario> {
+  const valores: Record<string, ValorFormulario> = {};
+  for (const f of def.formulario) {
+    if (f.tipo === 'periodo' || f.tipo === 'datas') {
+      const atalho = PERIODOS_RAPIDOS.find((p) => p.chave === f.padrao);
+      valores[f.chave] = atalho ? (({ de, ate }) => ({ de, ate }))(resolverPeriodo(atalho.periodo, hoje)) : { de: null, ate: null };
+    } else if (f.tipo === 'lista') valores[f.chave] = typeof f.padrao === 'string' ? [f.padrao] : [];
+    else valores[f.chave] = f.padrao ?? null;
+  }
+  return valores;
+}
+
+const maiusculaInicial = (s: string) => (s[0]?.toUpperCase() ?? '') + s.slice(1);
+
+/**
+ * Erros do formulário por campo (chave → mensagem), para a validação em tempo real; vazio quando está tudo certo. Os
+ * valores da lista e do texto passam pela mesma conferência dos filtros (enumeração fechada, id da referência, máscara).
+ */
+export function validarFormulario(def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'>, valores: ValoresFormulario): Record<string, string> {
+  const fonte = fonteDoCatalogo(def.especificacao.fonte);
+  const erros: Record<string, string> = {};
+  const conferir = (f: CampoFormulario, lista: readonly string[]) => {
+    const campo = campoDaFonte(fonte, f.campo);
+    const problema = campo ? lista.map((x) => problemaDoValor(campo, x)).find((p) => p !== null) : null;
+    if (problema) erros[f.chave] = maiusculaInicial(problema);
+  };
+  for (const f of def.formulario) {
+    const v = valores[f.chave];
+    if (f.tipo === 'periodo' || f.tipo === 'datas') {
+      const { de, ate } = intervaloDe(v);
+      if (v != null && !ehIntervalo(v)) erros[f.chave] = 'Informe as datas.';
+      else if (f.tipo === 'periodo' && (f.obrigatorio || de || ate) && (!de || !ate)) erros[f.chave] = 'Informe a data inicial e a final.';
+      else if (f.obrigatorio && !de && !ate) erros[f.chave] = 'Informe ao menos uma das datas.';
+      else if ((de && !dataValida(de)) || (ate && !dataValida(ate))) erros[f.chave] = 'Data inválida.';
+      else if (de && ate && de > ate) erros[f.chave] = 'A data final é anterior à inicial.';
+      else if (f.tipo === 'periodo' && de && ate && diasEntreDatas(de, ate) + 1 > LIMITES_RELATORIO.diasPeriodo) erros[f.chave] = 'O período vai até 2 anos.';
+    } else if (f.tipo === 'lista') {
+      const lista = listaDe(v);
+      if (v != null && !Array.isArray(v) && typeof v !== 'string') erros[f.chave] = 'Escolha na lista.';
+      else if (f.obrigatorio && lista.length === 0) erros[f.chave] = 'Escolha ao menos um.';
+      else if (!f.multiplo && lista.length > 1) erros[f.chave] = 'Escolha só um.';
+      else if (lista.length > LIMITES_RELATORIO.valoresPorFiltro) erros[f.chave] = `No máximo ${LIMITES_RELATORIO.valoresPorFiltro}.`;
+      else conferir(f, lista);
+    } else if (f.tipo === 'texto') {
+      if (v != null && typeof v !== 'string') erros[f.chave] = 'Informe um texto.';
+      else if (f.obrigatorio && !v?.trim()) erros[f.chave] = 'Preencha este campo.';
+      else if (v && v.trim().length > LIMITES_RELATORIO.tamanhoTexto) erros[f.chave] = `Até ${LIMITES_RELATORIO.tamanhoTexto} caracteres.`;
+      else if (v && CONTROLE.test(v)) erros[f.chave] = 'Texto com caractere inválido.';
+      else if (v?.trim()) conferir(f, [v]);
+    } else if (v != null && typeof v !== 'boolean') erros[f.chave] = 'Escolha sim ou não.';
+    else if (f.obrigatorio && v == null) erros[f.chave] = 'Escolha sim ou não.';
+  }
+  return erros;
+}
+
+/** Especificação do relatório fixo com o formulário aplicado (período e filtros). Confira antes com `validarFormulario`. */
+export function aplicarFormulario(def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'>, valores: ValoresFormulario): EspecificacaoRelatorio {
+  const filtros: FiltroRelatorio[] = [...(def.especificacao.filtros ?? [])];
+  let periodo = def.especificacao.periodo ?? null;
+  for (const f of def.formulario) {
+    const v = valores[f.chave];
+    if (f.tipo === 'periodo') {
+      const { de, ate } = intervaloDe(v);
+      if (de && ate) periodo = { tipo: 'absoluto', campo: f.campo, de, ate };
+    } else if (f.tipo === 'datas') {
+      const { de, ate } = intervaloDe(v);
+      if (de && ate) filtros.push({ campo: f.campo, operador: 'entre', valores: [de, ate] });
+      else if (de) filtros.push({ campo: f.campo, operador: 'maior_igual', valores: [de] });
+      else if (ate) filtros.push({ campo: f.campo, operador: 'menor_igual', valores: [ate] });
+    } else if (f.tipo === 'lista') {
+      const lista = listaDe(v);
+      if (lista.length) filtros.push({ campo: f.campo, operador: 'igual', valores: lista });
+    } else if (f.tipo === 'texto') {
+      if (typeof v === 'string' && v.trim()) filtros.push({ campo: f.campo, operador: 'contem', valores: [v.trim()] });
+    } else if (typeof v === 'boolean') filtros.push({ campo: f.campo, operador: 'igual', valores: [v] });
+  }
+  return { ...def.especificacao, filtros, periodo };
+}
+
+const TIPOS_DO_FORMULARIO: Record<TipoCampoFormulario, readonly TipoCampo[]> = {
+  periodo: ['data', 'data_hora'],
+  datas: ['data', 'data_hora'],
+  lista: ['enumeracao', 'referencia'],
+  texto: ['texto', 'codigo'],
+  sim_nao: ['booleano'],
+};
+
+/**
+ * Confere uma definição fixa contra o catálogo inteiro (com os pendentes): a especificação com o formulário inicial
+ * aplicado, o layout e os campos do formulário. Vazio: definição boa.
+ */
+export function validarDefinicaoFixa(def: DefinicaoRelatorioFixo, hoje: string): ErroEspecificacao[] {
+  const erros: ErroEspecificacao[] = [];
+  const erro = (caminho: string, mensagem: string) => void erros.push({ codigo: 'DEFINICAO_INVALIDA', caminho, mensagem });
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(def.id)) erro('id', 'Identificador com letras, números, _ ou - (até 40).');
+  const fonte = fonteDoCatalogo(def.especificacao.fonte);
+  const chaves = new Set<string>();
+  def.formulario.forEach((f, i) => {
+    if (chaves.has(f.chave)) erro(`formulario.${i}.chave`, `Chave repetida: ${f.chave}.`);
+    chaves.add(f.chave);
+    const c = campoDaFonte(fonte, f.campo);
+    if (!c) erro(`formulario.${i}.campo`, `Campo desconhecido: ${f.campo}.`);
+    else if (!TIPOS_DO_FORMULARIO[f.tipo].includes(c.tipo)) erro(`formulario.${i}.tipo`, `O campo ${c.rotulo} não serve para "${f.tipo}".`);
+    else if (f.tipo === 'periodo' && !fonte?.camposPeriodo.includes(f.campo)) erro(`formulario.${i}.campo`, `O período não pode ser por ${c.rotulo}.`);
+    if ((f.tipo === 'periodo' || f.tipo === 'datas') && f.padrao != null && !PERIODOS_RAPIDOS.some((p) => p.chave === f.padrao)) erro(`formulario.${i}.padrao`, `Período padrão desconhecido: ${String(f.padrao)}.`);
+  });
+  if (def.formulario.filter((f) => f.tipo === 'periodo').length > 1) erro('formulario', 'O formulário tem um período só.');
+  const opcionais = def.camposOpcionais ?? [];
+  const e = def.especificacao;
+  const usosFixos = new Set<string>([
+    ...(e.filtros ?? []).map((f) => f.campo),
+    ...(e.agrupamentos ?? []).map((g) => g.campo),
+    ...(e.totalizadores ?? []).flatMap((t) => [...(t.campo ? [t.campo] : []), ...(t.condicoes ?? []).map((f) => f.campo)]),
+    ...(e.ordenacao ?? []).map((o) => o.campo),
+    ...def.formulario.map((f) => f.campo),
+  ]);
+  opcionais.forEach((c, i) => {
+    if (usosFixos.has(c)) erro(`camposOpcionais.${i}`, `O campo opcional ${c} só pode estar nas colunas ou nos exibidos dos grupos.`);
+  });
+  const valores = valoresIniciaisFormulario(def, hoje);
+  for (const f of def.formulario) if (f.tipo === 'periodo' && f.obrigatorio && !intervaloDe(valores[f.chave]).de) valores[f.chave] = { de: hoje, ate: hoje };
+  const r = validarEspecificacao(aplicarFormulario(def, valores), CATALOGO_RELATORIOS, { hoje, incluirPendentes: true });
+  if (!r.ok) return [...erros, ...r.erros];
+  return [...erros, ...validarLayout(def.layout, r.especificacao)];
+}
+
+// ─── Valores, descrição dos filtros, arquivo e busca ──────────────────────────
+
+/** Valor de uma célula do resultado: data AAAA-MM-DD (ou AAAA-MM, AAAA no grupo por mês e ano), data e hora AAAA-MM-DDTHH:MM no fuso da instituição, hora HH:MM, enumeração pelo código, referência pelo nome. */
+export type ValorCelula = string | number | boolean | null;
+
+/** O que a formatação precisa saber da coluna (o campo do catálogo e a coluna do resultado servem). */
+export interface FormatoValor {
+  tipo: TipoCampo;
+  valores?: readonly ValorEnumeracao[];
+  mascara?: MascaraCampo;
+  casasDecimais?: number;
+}
+
+const formatadores = new Map<number, Intl.NumberFormat>();
+/** Número no padrão brasileiro ("1.234,50"). */
+export function formatarNumero(valor: number, casasDecimais?: number | null): string {
+  const casas = casasDecimais ?? (Number.isInteger(valor) ? 0 : 2);
+  let f = formatadores.get(casas);
+  if (!f) formatadores.set(casas, (f = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas })));
+  return f.format(valor);
+}
+
+const MASCARAS: Record<MascaraCampo, (v: string) => string> = { cpf: mascaraCpf, cns: mascaraCns, telefone: mascaraTelefone, cep: mascaraCep };
+
+/**
+ * Valor como a tela e o PDF mostram (o XLSX guarda número como número e data como data; o CSV usa este texto, menos nos
+ * números, que saem sem separador de milhar). `comoValor`: a enumeração sai pelo código.
+ */
+export function formatarValor(valor: ValorCelula, formato: FormatoValor, opcoes: { comoValor?: boolean } = {}): string {
+  if (valor === null || valor === '') return '';
+  if (typeof valor === 'boolean') return valor ? 'Sim' : 'Não';
+  if (typeof valor === 'number') return formato.tipo === 'numero' ? formatarNumero(valor, formato.casasDecimais) : String(valor);
+  switch (formato.tipo) {
+    case 'data':
+      return formatarData(valor);
+    case 'data_hora': {
+      const [data, hora] = valor.split('T');
+      return hora ? `${formatarData(data ?? '')} ${hora.slice(0, 5)}` : formatarData(valor);
+    }
+    case 'enumeracao':
+      return opcoes.comoValor ? valor : (formato.valores?.find((v) => v.valor === valor)?.rotulo ?? valor);
+    default:
+      return formato.mascara ? MASCARAS[formato.mascara](valor) : valor;
+  }
+}
+
+const juntarOu = (itens: string[]) => (itens.length <= 1 ? (itens[0] ?? '') : `${itens.slice(0, -1).join(', ')} ou ${itens[itens.length - 1]}`);
+
+/** Valor de um filtro em português: a referência pelo nome; a enumeração aberta fora do catálogo (o tipo de vaga da instituição), pelo nome do cadastro, quando veio. */
+function textoDoValorFiltro(v: ValorFiltro, campo: CampoCatalogo | undefined, nomes: Readonly<Record<string, string>>): string {
+  if (campo?.tipo === 'referencia') return nomes[String(v)] ?? 'item removido';
+  if (campo?.tipo === 'enumeracao' && typeof v === 'string' && nomes[v] && !campo.valores?.some((x) => x.valor === v)) return nomes[v];
+  return formatarValor(v, campo ?? { tipo: 'texto' });
+}
+
+/**
+ * Um filtro em português ("Situação é Agendado ou Confirmado"). `nomes`: nome de cada id das referências (e de cada
+ * código da enumeração aberta que o cadastro da instituição nomeia, como o tipo de vaga).
+ */
+export function descreverFiltro(f: FiltroNormalizado, fonte: Pick<FonteCatalogo, 'campos'> | undefined, nomes: Readonly<Record<string, string>> = {}): string {
+  const campo = campoDaFonte(fonte, f.campo);
+  const tipo = campo?.tipo ?? 'texto';
+  const rotulo = campo?.rotulo ?? f.campo;
+  const valor = (v: ValorFiltro) => textoDoValorFiltro(v, campo, nomes);
+  const op = rotuloOperador(f.operador, tipo);
+  switch (ARIDADE_OPERADOR[f.operador]) {
+    case 'nenhum':
+      return `${rotulo} ${op}`;
+    case 'dois':
+      return `${rotulo} entre ${valor(f.valores[0] ?? '')} e ${valor(f.valores[1] ?? '')}`;
+    default:
+      return `${rotulo} ${op} ${juntarOu(f.valores.map(valor))}`;
+  }
+}
+
+/** Período e filtros em português, para o cabeçalho do PDF, os chips da tela e o histórico. */
+export function descreverFiltros(spec: EspecificacaoNormalizada, opcoes: { hoje: string; nomes?: Readonly<Record<string, string>> }): string[] {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  const linhas: string[] = [];
+  if (spec.periodo) linhas.push(`${campoDaFonte(fonte, spec.periodo.campo)?.rotulo ?? 'Período'}: ${descreverPeriodo(spec.periodo, opcoes.hoje)}`);
+  for (const f of spec.filtros) linhas.push(descreverFiltro(f, fonte, opcoes.nomes));
+  return linhas;
+}
+
+/**
+ * O formulário preenchido em português, com os rótulos do formulário, para o cabeçalho do relatório fixo (no lugar de
+ * `descreverFiltros`, que repetiria os filtros fixos da definição): um item por campo preenchido, menos os com
+ * `noCabecalho: false` ("Data do agendamento: 01/03/2026", "Data de digitação: a partir de 01/02/2026", "Situação:
+ * Agendado ou Confirmado"). O período vazio mostra o da definição, quando houver.
+ */
+export function descreverFormulario(def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'>, valores: ValoresFormulario, opcoes: { hoje: string; nomes?: Readonly<Record<string, string>> }): string[] {
+  const fonte = fonteDoCatalogo(def.especificacao.fonte);
+  const linhas: string[] = [];
+  for (const f of def.formulario) {
+    if (f.noCabecalho === false) continue;
+    const v = valores[f.chave];
+    const campo = campoDaFonte(fonte, f.campo);
+    let texto = '';
+    if (f.tipo === 'periodo' || f.tipo === 'datas') {
+      const { de, ate } = intervaloDe(v);
+      if (de && ate) texto = de === ate ? formatarData(de) : `${formatarData(de)} a ${formatarData(ate)}`;
+      else if (de) texto = `a partir de ${formatarData(de)}`;
+      else if (ate) texto = `até ${formatarData(ate)}`;
+      else if (f.tipo === 'periodo' && def.especificacao.periodo) texto = descreverPeriodo(def.especificacao.periodo, opcoes.hoje);
+    } else if (f.tipo === 'lista') texto = juntarOu(listaDe(v).map((x) => textoDoValorFiltro(x, campo, opcoes.nomes ?? {})));
+    else if (f.tipo === 'texto') texto = typeof v === 'string' ? v.trim() : '';
+    else if (typeof v === 'boolean') texto = v ? 'Sim' : 'Não';
+    if (texto) linhas.push(`${f.rotulo}: ${texto}`);
+  }
+  return linhas;
+}
+
+/** Texto para comparar na busca: sem acento, minúsculas, só letras e números separados por um espaço. */
+export function chaveDeBusca(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Todos os termos da busca aparecem em algum dos textos (sem acento e sem caixa); busca vazia aceita tudo. */
+export function correspondeBusca(textos: readonly (string | null | undefined)[], busca: string): boolean {
+  const termos = chaveDeBusca(busca).split(' ').filter(Boolean);
+  if (termos.length === 0) return true;
+  const alvo = textos.map((t) => (t ? chaveDeBusca(t) : '')).join(' ');
+  return termos.every((t) => alvo.includes(t));
+}
+
+// ─── Exportação ───────────────────────────────────────────────────────────────
+
+/**
+ * Formatos de exportação. CSV para o Excel em português (BOM, ";", CRLF, proteção contra fórmula); XLSX com fflate;
+ * PDF com pdf-lib, no layout do relatório. Regras em docs/RELATORIOS.md.
+ */
+export const FORMATOS_EXPORTACAO = {
+  pdf: { rotulo: 'PDF', extensao: 'pdf', tipoConteudo: 'application/pdf' },
+  xlsx: { rotulo: 'Excel (XLSX)', extensao: 'xlsx', tipoConteudo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+  csv: { rotulo: 'CSV (Excel em português)', extensao: 'csv', tipoConteudo: 'text/csv; charset=utf-8' },
+} as const;
+export type FormatoExportacao = keyof typeof FORMATOS_EXPORTACAO;
+export const LISTA_FORMATOS_EXPORTACAO = ['pdf', 'xlsx', 'csv'] as const satisfies readonly FormatoExportacao[];
+
+/** Nome do arquivo baixado: título sem acento em minúsculas e a data ("agendamentos-por-unidade_2026-03-01.pdf"). */
+export function nomeArquivoRelatorio(titulo: string, formato: FormatoExportacao, data: string): string {
+  const base = chaveDeBusca(titulo).replace(/ /g, '-').slice(0, 60).replace(/-+$/, '') || 'relatorio';
+  return `${base}_${data}.${FORMATOS_EXPORTACAO[formato].extensao}`;
+}
+
+/**
+ * Cabeçalhos da resposta da exportação (o arquivo vem no corpo, com Content-Type do formato e Content-Disposition com o
+ * nome de `nomeArquivoRelatorio`). X-Total-Rows já é exposto pelo CORS da API; X-Execucao-Id entra na lista exposta.
+ */
+export const CABECALHOS_EXPORTACAO = { linhas: 'X-Total-Rows', execucao: 'X-Execucao-Id' } as const;
+
+/** Começo de texto que a planilha leria como fórmula (=, +, -, @, tabulação, retorno e o sinal de menos −). */
+const FORMULA = /^[=+\-@\t\r−]/;
+
+/** Texto de uma célula do CSV: apóstrofo antes do que a planilha leria como fórmula; aspas com ; " ou quebra de linha. */
+export function textoCsv(texto: string): string {
+  const s = FORMULA.test(texto) ? `'${texto}` : texto;
+  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * Célula do CSV a partir do valor do resultado. Número com vírgula decimal e sem separador de milhar, nas casas da
+ * coluna, e sem apóstrofo (nem o negativo: é número, não fórmula); o resto como a tela mostra (`formatarValor`, com as
+ * máscaras de CPF, CNS e telefone, que mantêm os zeros à esquerda), protegido por `textoCsv`.
+ */
+export function celulaCsv(valor: ValorCelula, formato: FormatoValor): string {
+  if (typeof valor === 'number' && formato.tipo === 'numero') {
+    if (!Number.isFinite(valor)) return '';
+    return valor.toFixed(formato.casasDecimais ?? (Number.isInteger(valor) ? 0 : 2)).replace('.', ',');
+  }
+  return textoCsv(formatarValor(valor, formato));
+}
+
+/** Arquivo CSV para o Excel em português: BOM, ";" entre as colunas e CRLF no fim de cada linha (as células já prontas). */
+export function montarCsv(linhas: readonly (readonly string[])[]): string {
+  return `﻿${linhas.map((l) => `${l.join(';')}\r\n`).join('')}`;
+}
+
+// ─── Erros da API ─────────────────────────────────────────────────────────────
+
+/**
+ * Códigos de erro das rotas de relatório (DomainError: código, mensagem, status e detalhes). Além destes, valem os
+ * gerais: VALIDACAO 400 (corpo fora do formato), PROIBIDO 403 (sem a permissão da rota) e MODULO_DESLIGADO 403.
+ */
+export const ERROS_RELATORIO = {
+  /** Detalhes: ErroEspecificacao[]. */
+  ESPECIFICACAO_INVALIDA: { status: 400, mensagem: 'O relatório tem itens a corrigir.' },
+  /** Detalhes: ErroEspecificacao[]. */
+  FONTE_NAO_PERMITIDA: { status: 403, mensagem: 'Seu papel não tem acesso a esta fonte de dados.' },
+  /** Detalhes: ErroEspecificacao[]. */
+  CAMPO_NAO_PERMITIDO: { status: 403, mensagem: 'O relatório usa um campo que o seu papel não vê.' },
+  /** Detalhes: { campo: chave do formulário, mensagem }[]. */
+  FORMULARIO_INVALIDO: { status: 400, mensagem: 'Confira os filtros do relatório.' },
+  RELATORIO_NAO_ENCONTRADO: { status: 404, mensagem: 'Relatório não encontrado.' },
+  /** Também para o modelo de outra pessoa que não está compartilhado (não revela que existe). */
+  MODELO_NAO_ENCONTRADO: { status: 404, mensagem: 'Modelo não encontrado.' },
+  MODELO_SEM_ACESSO: { status: 403, mensagem: 'Só quem criou o modelo pode alterá-lo.' },
+  MODELO_NOME_DUPLICADO: { status: 409, mensagem: 'Você já tem um modelo com este nome.' },
+  MODELO_ALTERADO: { status: 409, mensagem: 'O modelo foi alterado em outro lugar. Recarregue e tente de novo.' },
+  PAGINA_INVALIDA: { status: 400, mensagem: 'Página fora do relatório.' },
+  /** Detalhes: { linhas, teto, formato }. */
+  LINHAS_DEMAIS: { status: 422, mensagem: 'O relatório passa do limite de linhas do formato. Use um período ou filtro menor.' },
+  CONSULTA_DEMORADA: { status: 422, mensagem: 'A consulta demorou demais. Use um período ou filtro menor.' },
+  CONSULTA_FALHOU: { status: 422, mensagem: 'Não foi possível gerar o relatório. Tente de novo; se continuar, avise o suporte.' },
+} as const;
+export type CodigoErroRelatorio = keyof typeof ERROS_RELATORIO;
+
+/** Mensagem curta de uma lista de erros: a do primeiro e quantos mais. */
+export function mensagemDosErros(erros: readonly { mensagem: string }[]): string {
+  if (erros.length === 0) return ERROS_RELATORIO.ESPECIFICACAO_INVALIDA.mensagem;
+  const resto = erros.length - 1;
+  return resto ? `${erros[0]?.mensagem} (e mais ${resto} ${resto === 1 ? 'item' : 'itens'} a corrigir)` : (erros[0]?.mensagem ?? '');
+}
+
+/** Como a API responde a uma validação recusada: a falta de acesso vira 403; o resto, 400 com todos os erros nos detalhes. */
+export function erroDaValidacao(erros: readonly ErroEspecificacao[]): { codigo: 'ESPECIFICACAO_INVALIDA' | 'FONTE_NAO_PERMITIDA' | 'CAMPO_NAO_PERMITIDO'; status: number; mensagem: string } {
+  const acesso = erros.find((e) => e.codigo === 'FONTE_NAO_PERMITIDA') ?? erros.find((e) => e.codigo === 'CAMPO_NAO_PERMITIDO');
+  if (acesso) {
+    const codigo = acesso.codigo as 'FONTE_NAO_PERMITIDA' | 'CAMPO_NAO_PERMITIDO';
+    return { codigo, status: ERROS_RELATORIO[codigo].status, mensagem: acesso.mensagem };
+  }
+  return { codigo: 'ESPECIFICACAO_INVALIDA', status: ERROS_RELATORIO.ESPECIFICACAO_INVALIDA.status, mensagem: mensagemDosErros(erros) };
+}
+
+// ─── Rotas da API ─────────────────────────────────────────────────────────────
+
+/** Rota da API de relatórios. */
+export interface RotaRelatorio {
+  metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  caminho: string;
+  /** Qualquer uma delas (RequirePermission na rota). */
+  permissoes: readonly Permission[];
+  /** Conferida no serviço, além de uma das `permissoes`: também uma destas (403 PROIBIDO). */
+  exigeTambem?: readonly Permission[];
+}
+
+/**
+ * Rotas (prefixo /api), todas com @ModuloAtivo('relatorios'); `permissoes` é "qualquer uma" (RequirePermission). A
+ * exportação pede, além de relatorios.exportar, o acesso de leitura da execução equivalente (`exigeTambem`). A
+ * permissão da fonte e dos campos é conferida pela validação, com o catálogo do usuário; o escopo, pelo serviço.
+ */
+export const ROTAS_RELATORIOS = {
+  catalogo: { metodo: 'GET', caminho: '/relatorios/catalogo', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+  opcoes: { metodo: 'GET', caminho: '/relatorios/opcoes/:lista', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+  executar: { metodo: 'POST', caminho: '/relatorios/executar', permissoes: ['relatorios.personalizar'] },
+  exportar: { metodo: 'POST', caminho: '/relatorios/exportar', permissoes: ['relatorios.exportar'], exigeTambem: ['relatorios.personalizar'] },
+  modelos: { metodo: 'GET', caminho: '/relatorios/modelos', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+  criarModelo: { metodo: 'POST', caminho: '/relatorios/modelos', permissoes: ['relatorios.personalizar'] },
+  modelo: { metodo: 'GET', caminho: '/relatorios/modelos/:id', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+  alterarModelo: { metodo: 'PATCH', caminho: '/relatorios/modelos/:id', permissoes: ['relatorios.personalizar'] },
+  duplicarModelo: { metodo: 'POST', caminho: '/relatorios/modelos/:id/duplicar', permissoes: ['relatorios.personalizar'] },
+  excluirModelo: { metodo: 'DELETE', caminho: '/relatorios/modelos/:id', permissoes: ['relatorios.personalizar', 'relatorios.compartilhar'] },
+  compartilharModelo: { metodo: 'POST', caminho: '/relatorios/modelos/:id/compartilhar', permissoes: ['relatorios.compartilhar'] },
+  executarModelo: { metodo: 'POST', caminho: '/relatorios/modelos/:id/executar', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+  exportarModelo: { metodo: 'POST', caminho: '/relatorios/modelos/:id/exportar', permissoes: ['relatorios.exportar'], exigeTambem: ['relatorios.ler', 'relatorios.personalizar'] },
+  fixos: { metodo: 'GET', caminho: '/relatorios/fixos', permissoes: ['relatorios.ler'] },
+  fixo: { metodo: 'GET', caminho: '/relatorios/fixos/:id', permissoes: ['relatorios.ler'] },
+  executarFixo: { metodo: 'POST', caminho: '/relatorios/fixos/:id/executar', permissoes: ['relatorios.ler'] },
+  exportarFixo: { metodo: 'POST', caminho: '/relatorios/fixos/:id/exportar', permissoes: ['relatorios.exportar'], exigeTambem: ['relatorios.ler'] },
+  historico: { metodo: 'GET', caminho: '/relatorios/historico', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+} as const satisfies Record<string, RotaRelatorio>;
+export type NomeRotaRelatorio = keyof typeof ROTAS_RELATORIOS;
+
+/** O usuário passa pela rota: uma das `permissoes` e, quando há, uma das `exigeTambem`. */
+export function podeUsarRota(rota: RotaRelatorio, permissoes: readonly Permission[]): boolean {
+  return rota.permissoes.some((p) => permissoes.includes(p)) && (!rota.exigeTambem || rota.exigeTambem.some((p) => permissoes.includes(p)));
+}
+
+const textoCurto = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .refine((s) => !CONTROLE.test(s), 'Texto com caractere inválido (de controle)');
+const nomeModelo = z
+  .string()
+  .trim()
+  .min(1, 'Informe o nome')
+  .max(LIMITES_RELATORIO.nomeModelo)
+  .refine((s) => !CONTROLE.test(s), 'Texto com caractere inválido (de controle)');
+const pagina = z.number().int().min(1).max(PAGINA_MAXIMA_RELATORIO).nullish();
+const formato = z.enum(LISTA_FORMATOS_EXPORTACAO);
+/** De onde veio a especificação avulsa: o construtor ou a IA (o histórico e a auditoria guardam). */
+const origemAvulsa = z.enum(['AVULSO', 'IA']).nullish();
+export const valorFormularioSchema = z.union([z.string(), z.boolean(), z.array(z.string()), z.strictObject({ de: z.string().nullish(), ate: z.string().nullish() }), z.null()]);
+
+/** POST /relatorios/executar. A especificação passa por `validarEspecificacao` (erros com código e caminho). */
+export const pedidoExecutarSchema = z.strictObject({ especificacao: z.unknown(), pagina, titulo: textoCurto(LIMITES_RELATORIO.titulo).nullish(), origem: origemAvulsa });
+/** POST /relatorios/exportar. */
+export const pedidoExportarSchema = z.strictObject({ especificacao: z.unknown(), formato, titulo: textoCurto(LIMITES_RELATORIO.titulo).nullish(), origem: origemAvulsa });
+/** POST /relatorios/modelos. */
+export const pedidoCriarModeloSchema = z.strictObject({
+  nome: nomeModelo,
+  descricao: textoCurto(LIMITES_RELATORIO.descricaoModelo).nullish(),
+  especificacao: z.unknown(),
+  compartilhado: z.boolean().nullish(),
+});
+/** PATCH /relatorios/modelos/:id (com a versão lida: outra alteração no meio dá MODELO_ALTERADO). */
+export const pedidoAlterarModeloSchema = z.strictObject({
+  versao: z.number().int().min(1),
+  nome: nomeModelo.optional(),
+  descricao: textoCurto(LIMITES_RELATORIO.descricaoModelo).nullish(),
+  especificacao: z.unknown().optional(),
+});
+/** POST /relatorios/modelos/:id/duplicar (sem nome: "<nome> (cópia)"). */
+export const pedidoDuplicarModeloSchema = z.strictObject({ nome: nomeModelo.nullish() });
+/** POST /relatorios/modelos/:id/compartilhar. */
+export const pedidoCompartilharModeloSchema = z.strictObject({ compartilhado: z.boolean(), versao: z.number().int().min(1).nullish() });
+/** POST /relatorios/modelos/:id/executar (o período, quando vem, troca o do modelo nesta execução). */
+export const pedidoExecutarModeloSchema = z.strictObject({ pagina, periodo: periodoSchema.nullish() });
+/** POST /relatorios/modelos/:id/exportar. */
+export const pedidoExportarModeloSchema = z.strictObject({ formato, periodo: periodoSchema.nullish() });
+/** POST /relatorios/fixos/:id/executar (valores: chave do campo do formulário → valor). */
+export const pedidoExecutarFixoSchema = z.strictObject({ valores: z.record(z.string(), valorFormularioSchema), pagina });
+/** POST /relatorios/fixos/:id/exportar. */
+export const pedidoExportarFixoSchema = z.strictObject({ valores: z.record(z.string(), valorFormularioSchema), formato });
+/** GET /relatorios/modelos?busca=&escopo=&fonte= */
+export const consultaModelosSchema = z.object({ busca: textoCurto(100).optional(), escopo: z.enum(['meus', 'compartilhados', 'todos']).optional(), fonte: z.enum(FONTES_RELATORIO).optional() });
+/** GET /relatorios/fixos?busca= */
+export const consultaFixosSchema = z.object({ busca: textoCurto(100).optional() });
+/** GET /relatorios/historico?busca=&pagina= (só as execuções do próprio usuário). */
+export const consultaHistoricoSchema = z.object({ busca: textoCurto(100).optional(), pagina: z.coerce.number().int().min(1).max(PAGINA_MAXIMA_HISTORICO).optional() });
+/** GET /relatorios/opcoes/:lista?busca=&limite= */
+export const consultaOpcoesSchema = z.object({ busca: textoCurto(100).optional(), limite: z.coerce.number().int().min(1).max(200).optional() });
+
+export type PedidoExecutar = z.infer<typeof pedidoExecutarSchema>;
+export type PedidoExportar = z.infer<typeof pedidoExportarSchema>;
+export type PedidoCriarModelo = z.infer<typeof pedidoCriarModeloSchema>;
+export type PedidoAlterarModelo = z.infer<typeof pedidoAlterarModeloSchema>;
+export type PedidoDuplicarModelo = z.infer<typeof pedidoDuplicarModeloSchema>;
+export type PedidoCompartilharModelo = z.infer<typeof pedidoCompartilharModeloSchema>;
+export type PedidoExecutarModelo = z.infer<typeof pedidoExecutarModeloSchema>;
+export type PedidoExportarModelo = z.infer<typeof pedidoExportarModeloSchema>;
+export type PedidoExecutarFixo = z.infer<typeof pedidoExecutarFixoSchema>;
+export type PedidoExportarFixo = z.infer<typeof pedidoExportarFixoSchema>;
+
+/** GET /relatorios/catalogo. */
+export interface RespostaCatalogo {
+  versao: typeof VERSAO_ESPECIFICACAO;
+  /** Hoje (AAAA-MM-DD) e o fuso da instituição: a tela resolve o período relativo e valida igual à API. */
+  hoje: string;
+  fusoHorario: string;
+  /** Nome da instituição (cabeçalho do PDF). */
+  instituicao: string;
+  /** Unidade da sessão (o escopo `unidade` usa esta). */
+  unidade: { id: string; nome: string };
+  fontes: FontePermitida[];
+  /** Formatos que o usuário pode baixar (vazio sem relatorios.exportar). */
+  formatos: FormatoExportacao[];
+  pode: { personalizar: boolean; compartilhar: boolean; exportar: boolean; rede: boolean };
+  tetos: typeof TETO_LINHAS_RELATORIO;
+  tamanhoPagina: number;
+  limites: typeof LIMITES_RELATORIO;
+}
+
+/** Item de GET /relatorios/opcoes/:lista (só o que está no escopo do usuário; o valor é o id). */
+export interface OpcaoLista {
+  valor: string;
+  rotulo: string;
+  /** Complemento ("CNES 1234567", "Cardiologia · UBS Centro"). */
+  detalhe: string | null;
+}
+export interface RespostaOpcoes {
+  itens: OpcaoLista[];
+}
+
+/**
+ * Coluna do resultado (`colunasDoResultado`): as dos grupos e exibidos que não são colunas do detalhe, por nível, e
+ * depois as do detalhe ou, no sintético, os totalizadores (`totalizadoresDoResultado`).
+ */
+export interface ColunaResultado extends FormatoValor {
+  /** Campo, `chaveDoGrupo` (grupo por data) ou id do totalizador. */
+  chave: string;
+  rotulo: string;
+  origem: 'campo' | 'grupo' | 'totalizador';
+  /** Nível (1 a 4) do grupo, na coluna de grupo. */
+  nivel: number | null;
+  granularidade: Granularidade | null;
+  unidadeMedida?: string;
+}
+
+/**
+ * Grupo do resultado (a página traz os grupos que a tocam, com os totais do grupo inteiro), em pré-ordem: cada grupo
+ * antes dos de dentro, na ordem das linhas. No sintético, os grupos são os níveis de fora e as linhas, o último nível.
+ */
+export interface GrupoResultado {
+  nivel: number;
+  /** Valores dos grupos até este nível (chave de `chaveDoGrupo` e exibidos), que o cabeçalho lê por `chaveDaParte`. */
+  valores: Record<string, ValorCelula>;
+  /** Índice (base 0, no relatório inteiro) da primeira linha do grupo; no grupo vazio, o da linha seguinte. */
+  inicio: number;
+  /** Linhas do grupo (0 no grupo vazio). */
+  linhas: number;
+  /**
+   * Totais do grupo (id do totalizador → valor): número, ou a data, a data e hora ou a hora no menor e no maior desses
+   * tipos (no formato da célula); vazio (null) na média, no menor e no maior sem linha e no derivado sem divisor.
+   */
+  totais: Record<string, ValorCelula>;
+}
+
+/** POST .../executar. */
+export interface ResultadoRelatorio {
+  /** Id da execução (report_runs; repetido no cabeçalho X-Execucao-Id da exportação). */
+  execucaoId: string;
+  titulo: string;
+  especificacao: EspecificacaoNormalizada;
+  /** Período resolvido (o relativo, na data da execução). */
+  periodo: { de: string; ate: string } | null;
+  escopo: { tipo: EscopoRelatorio; unidade: { id: string; nome: string } | null };
+  /** `colunasDoResultado(especificacao)`. */
+  colunas: ColunaResultado[];
+  /** `totalizadoresDoResultado(especificacao)`: rótulo e formato dos totais (rodapés e total geral). */
+  totalizadores: ColunaResultado[];
+  /** Linhas da página (chave da coluna → valor). */
+  linhas: Record<string, ValorCelula>[];
+  pagina: number;
+  tamanhoPagina: number;
+  /** Linhas do relatório inteiro (depois do limite da especificação). */
+  totalLinhas: number;
+  /** Páginas disponíveis na tela (até o teto). */
+  paginas: number;
+  /** Passou do teto da tela: as linhas acima dele não aparecem (os totais são de todas). */
+  truncado: boolean;
+  grupos: GrupoResultado[];
+  /** null quando a especificação não pede o total geral ou não tem totalizador. Valores como em `GrupoResultado.totais`. */
+  totalGeral: Record<string, ValorCelula> | null;
+  /** `descreverFormulario` no relatório fixo; `descreverFiltros` nos outros. */
+  filtrosDescritos: string[];
+  layout: LayoutRelatorio;
+  avisos: string[];
+  /** Data e hora da geração (ISO, UTC). */
+  geradoEm: string;
+  ms: number;
+}
+
+export interface PessoaResumo {
+  id: string;
+  nome: string;
+}
+
+/** Item de GET /relatorios/modelos. */
+export interface ResumoModeloRelatorio {
+  id: string;
+  nome: string;
+  descricao: string | null;
+  fonte: FonteRelatorio;
+  modo: ModoRelatorio;
+  compartilhado: boolean;
+  dono: PessoaResumo;
+  /** O usuário é o dono (pode alterar, excluir e compartilhar). */
+  meu: boolean;
+  versao: number;
+  alteradoEm: string;
+  /** Roda com o catálogo do usuário (falso: sem acesso, campo pendente ou campo que saiu do catálogo; `motivo` diz qual). */
+  disponivel: boolean;
+  motivo: string | null;
+  /**
+   * Por que não roda: `acesso` (fonte ou campo que o papel não vê) ou `ajuste` (campo que saiu ou mudou no catálogo,
+   * ou outro item a corrigir: o dono edita o modelo). Nulo quando roda.
+   */
+  impedimento: 'acesso' | 'ajuste' | null;
+}
+export interface ListaModelosRelatorio {
+  itens: ResumoModeloRelatorio[];
+}
+
+/** GET /relatorios/modelos/:id (e a resposta de criar, alterar, duplicar e compartilhar). */
+export interface ModeloRelatorio extends ResumoModeloRelatorio {
+  especificacao: EspecificacaoNormalizada;
+  criadoEm: string;
+  alteradoPor: PessoaResumo | null;
+}
+
+/** Item de GET /relatorios/fixos (só os que o usuário pode ver). */
+export interface ResumoRelatorioFixo {
+  id: string;
+  codigo: string;
+  titulo: string;
+  descricao: string;
+  categoria: string;
+  fonte: FonteRelatorio;
+  orientacao: OrientacaoPagina;
+  /** `situacaoDoFixo`: falso quando usa campo pendente ou que o papel não vê (um motivo por campo em `motivos`). */
+  disponivel: boolean;
+  motivos: string[];
+}
+export interface ListaRelatoriosFixos {
+  itens: ResumoRelatorioFixo[];
+}
+/** GET /relatorios/fixos/:id: a definição para montar o formulário (com os valores iniciais) e o layout. */
+export interface DetalheRelatorioFixo extends ResumoRelatorioFixo {
+  palavrasChave: string[];
+  formulario: CampoFormulario[];
+  valoresIniciais: Record<string, ValorFormulario>;
+  layout: LayoutRelatorio;
+  especificacao: EspecificacaoRelatorio;
+}
+
+export type AcaoExecucao = 'EXECUTAR' | 'EXPORTAR';
+export type OrigemExecucao = 'FIXO' | 'MODELO' | 'AVULSO' | 'IA';
+
+/**
+ * Item de GET /relatorios/historico: as execuções (só as da primeira página; a troca de página também é gravada, com
+ * a página, mas não repete o item) e as exportações do próprio usuário, da mais nova para a mais antiga.
+ */
+export interface ExecucaoRelatorio {
+  id: string;
+  em: string;
+  acao: AcaoExecucao;
+  formato: FormatoExportacao | null;
+  origem: OrigemExecucao;
+  relatorioId: string | null;
+  modeloId: string | null;
+  titulo: string;
+  fonte: FonteRelatorio;
+  /** Para repetir a execução. */
+  especificacao: EspecificacaoNormalizada;
+  periodo: { de: string; ate: string } | null;
+  linhas: number | null;
+  truncado: boolean;
+  ok: boolean;
+  /** Código do erro, quando não deu certo. */
+  erro: string | null;
+  ms: number;
+}
+export interface HistoricoRelatorios {
+  itens: ExecucaoRelatorio[];
+  pagina: number;
+  temMais: boolean;
+}
+
+// ─── Auditoria ────────────────────────────────────────────────────────────────
+
+/**
+ * Ações na trilha encadeada da instituição (AuditService.record, na mesma transação que grava report_runs ou
+ * report_models). entityType "ReportRun" (execução e exportação; entityId = id da execução) ou "ReportModel" (modelos;
+ * entityId = id do modelo). `recusar`: a especificação pediu fonte ou campo que o papel não vê (403).
+ */
+export const ACOES_AUDITORIA_RELATORIO = {
+  executar: 'relatorio.executar',
+  exportar: 'relatorio.exportar',
+  recusar: 'relatorio.recusado',
+  modeloCriar: 'relatorio.modelo.criar',
+  modeloAlterar: 'relatorio.modelo.alterar',
+  modeloDuplicar: 'relatorio.modelo.duplicar',
+  modeloCompartilhar: 'relatorio.modelo.compartilhar',
+  modeloExcluir: 'relatorio.modelo.excluir',
+} as const;
+export type AcaoAuditoriaRelatorio = (typeof ACOES_AUDITORIA_RELATORIO)[keyof typeof ACOES_AUDITORIA_RELATORIO];
+
+/** Filtro como vai à trilha: nos campos pessoais e clínicos, os valores saem (fica a quantidade). */
+export interface FiltroAuditoria {
+  campo: string;
+  operador: Operador;
+  valores: ValorFiltro[] | null;
+  quantidade: number;
+}
+
+/**
+ * Conteúdo (payload) da entrada de execução ou exportação na trilha. Quem (usuário, papel, unidade da sessão), o IP e o
+ * 2FA a trilha já grava em colunas próprias; a especificação inteira fica em report_runs, ligada pelo id e pelo hash.
+ */
+export interface ResumoAuditoriaRelatorio {
+  execucaoId: string;
+  acao: AcaoExecucao;
+  origem: OrigemExecucao;
+  relatorioId: string | null;
+  modeloId: string | null;
+  fonte: FonteRelatorio;
+  modo: ModoRelatorio;
+  escopo: EscopoRelatorio;
+  /** Unidade do escopo (a da sessão, no escopo `unidade`; null na rede). */
+  unidadeEscopo: string | null;
+  /** Período resolvido (o relativo, na data da execução). */
+  periodo: { campo: string; de: string; ate: string } | null;
+  filtros: FiltroAuditoria[];
+  /** Campos usados (`camposUsados`). */
+  campos: string[];
+  /** Os pessoais e clínicos entre eles: o dado sensível que a execução tocou. */
+  camposSensiveis: string[];
+  formato: FormatoExportacao | null;
+  /** Página vista (na execução); null na exportação. */
+  pagina: number | null;
+  linhas: number | null;
+  truncado: boolean;
+  ok: boolean;
+  /** Código do erro (ERROS_RELATORIO), quando não deu certo. */
+  erro: string | null;
+  ms: number;
+  /** sha256 (hex) do JSON da especificação normalizada, calculado na API. */
+  especificacaoHash: string;
+}
+
+/**
+ * Conteúdo de relatorio.recusado: a validação recusou fonte ou campo que o papel não vê (403). Só a trilha
+ * (recordStandalone), sem report_runs. Os erros são os de acesso (FONTE_NAO_PERMITIDA e CAMPO_NAO_PERMITIDO), com o
+ * caminho e a mensagem, que nomeia o campo pelo rótulo do catálogo.
+ */
+export interface RecusaAuditoriaRelatorio {
+  origem: OrigemExecucao;
+  relatorioId: string | null;
+  modeloId: string | null;
+  fonte: FonteRelatorio;
+  erros: ErroEspecificacao[];
+}
+
+/** Conteúdo das ações de modelo (entityType "ReportModel", entityId = id do modelo). */
+export interface ModeloAuditoriaRelatorio {
+  modeloId: string;
+  nome: string;
+  fonte: FonteRelatorio;
+  compartilhado: boolean;
+  /** Versão depois da ação (na exclusão, a última). */
+  versao: number;
+  /** sha256 (hex) da especificação normalizada guardada. */
+  especificacaoHash: string;
+  /** Na duplicação: o modelo de origem. */
+  duplicadoDe: string | null;
+  /** Na exclusão ou ao tirar o compartilhamento de modelo de outra pessoa: o dono. */
+  donoId: string | null;
+}
+
+export type DadosAuditoriaRelatorio = Omit<ResumoAuditoriaRelatorio, 'fonte' | 'modo' | 'periodo' | 'filtros' | 'campos' | 'camposSensiveis'> & {
+  periodo: { de: string; ate: string } | null;
+};
+
+/** Monta o payload da trilha a partir da especificação normalizada e do que a execução apurou. */
+export function resumoParaAuditoria(spec: EspecificacaoNormalizada, dados: DadosAuditoriaRelatorio): ResumoAuditoriaRelatorio {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  const sensivel = (chave: string) => (campoDaFonte(fonte, chave)?.sensibilidade ?? 'administrativo') !== 'administrativo';
+  const campos = camposUsados(spec);
+  return {
+    ...dados,
+    fonte: spec.fonte,
+    modo: spec.modo,
+    periodo: spec.periodo && dados.periodo ? { campo: spec.periodo.campo, de: dados.periodo.de, ate: dados.periodo.ate } : null,
+    filtros: spec.filtros.map((f) => ({ campo: f.campo, operador: f.operador, valores: sensivel(f.campo) ? null : [...f.valores], quantidade: f.valores.length })),
+    campos,
+    camposSensiveis: campos.filter(sensivel),
+  };
+}

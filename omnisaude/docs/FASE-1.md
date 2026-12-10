@@ -22,7 +22,7 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Gerar Atendimentos | parcial | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
 | Atendimento | parcial | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
 | Encaminhamentos | parcial | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
-| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | faltando | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
+| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | faltando (motor, tela e construtor **feitos** e integrados à agenda em 10/12/2026; falta publicar; os AG na entrega 4) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
 
 ### Relatórios do grupo Agenda
 
@@ -41,7 +41,8 @@ Nenhum existe hoje. Os dados dos agendamentos existem; o esforço supõe o motor
 O que os relatórios pediam dos dados da agenda existe desde a entrega 2 ([`AGENDA.md`](AGENDA.md), seção 13): a
 unidade solicitante gravada na marcação (AG02), a data no fuso da instituição (AG03), a linha do dia com as cotas e a
 grade versionada (AG04), o motivo, o canal e o autor da remarcação (AG08) e o vínculo único entre agendamento e
-atendimento (AG09). O motor e os relatórios continuam na entrega 4.
+atendimento (AG09). O motor já lê esses dados (seção "Motor de relatórios", abaixo; ainda não publicado); os
+relatórios continuam na entrega 4.
 
 ### Critérios de aceite
 
@@ -232,3 +233,30 @@ Worker: 27 telas de 13 papéis, entre elas Agendamentos, Gerar agenda e Manuten�
   [`AGENDA.md`](AGENDA.md) (seção 15) e de [`PENDENCIAS.md`](PENDENCIAS.md).
 - Cadastrar os feriados estaduais (Tocantins), municipais (Gurupi) e os pontos facultativos que a UNIRG segue antes da
   primeira marcação; e, antes de importar as agendas, os profissionais (com o CPF) e as unidades.
+
+### Motor de relatórios (segunda frente, 08 a 10/12/2026)
+
+Feito numa cópia separada do código, em paralelo à entrega 2, verificado (motor e tela) e corrigido; integrado à agenda
+publicada em 10/12/2026, com a migração `0037_relatorios` (nova, depois da `0036`; ainda não publicada). É a base das
+entregas 4, 5 e 6; o contrato e os detalhes estão em [`RELATORIOS.md`](RELATORIOS.md).
+
+- Tela **Relatórios** (`/relatorios`) com as abas "Relatórios" e "Relatórios Personalizados", cada uma com busca, e o
+  histórico das execuções; o **construtor** (fonte, colunas, filtros, período, grupos, totais, ordenação e limite, com
+  a validação no próprio campo) e os **modelos** salvos, compartilhados e reutilizados (critério 5); o resultado em
+  tela, PDF, XLSX e CSV.
+- Motor na API: especificação validada (nunca SQL livre), 7 fontes de dados, escopo pela unidade da sessão e pelas
+  permissões das telas, leitura na réplica só de leitura, e cada execução e exportação no histórico e na trilha de
+  auditoria.
+- Verificação e correção (09/12/2026): 4 achados graves (totais e linhas de retratos diferentes do banco, PDF que travava
+  a API com filtros ou textos longos, execução sem registro com página fora do formato) e 12 menores, todos corrigidos,
+  com testes. Tipos sem erro; suítes completas: bibliotecas 62 arquivos e 584 testes, web 48 arquivos e 582 testes, API
+  112 arquivos e 932 testes.
+- Integração com a agenda (10/12/2026): as views e o catálogo leem o modelo da `0036` (unidade solicitante, códigos de
+  exibição, prontuário, tipo de vaga, canal e encaixe; a fonte nova **Remarcações**, com o motivo, o canal e quem
+  remarcou; **Vagas e cotas** pela linha do dia da agenda, com as reservas por unidade solicitante); dos 4 índices
+  ficaram 3, conferidos de novo com `EXPLAIN ANALYZE`; o modelo salvo com campo que saiu abre com o aviso de ajuste, sem
+  erro. Testes novos: a migração sobre um banco na `0036` com dados (nenhuma linha da agenda muda) e do zero, e as
+  fontes da agenda (vagas do dia, códigos, remarcações, conferência e o escopo da unidade solicitante).
+- Falta: os sete AG registrados e conferidos com os PDFs do legado (entrega 4), a IA que gera a especificação na
+  entrega 6 e os dados que vêm da entrega 3 (código do atendimento e atendimento realizado). Pendências em
+  [`PENDENCIAS.md`](PENDENCIAS.md) (Publicação, motor de relatórios).
