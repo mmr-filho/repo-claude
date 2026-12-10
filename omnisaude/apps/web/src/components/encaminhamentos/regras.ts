@@ -15,6 +15,8 @@ import {
   SITUACOES_EXIBIDAS_ENCAMINHAMENTO,
   TIPOS_DESTINO,
   VIAS_ENCAMINHAMENTO,
+  cboLabel,
+  chaveDeBusca,
   codigoDoDestino,
   dataValida,
   diasEntre,
@@ -61,16 +63,7 @@ export function porCampo(lista: readonly ErroDeCampo[]): Record<string, string> 
 export type Tom = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'violet';
 
 /** As situações exibidas na ordem dos chips. */
-export const ORDEM_DAS_SITUACOES: readonly SituacaoExibidaEncaminhamento[] = [
-  'AGUARDANDO_VAGA',
-  'EMITIDO',
-  'AGENDADO',
-  'NAO_COMPARECEU',
-  'AGENDAMENTO_CANCELADO',
-  'REALIZADO',
-  'CONTRARREFERENCIA',
-  'CANCELADO',
-];
+export const ORDEM_DAS_SITUACOES: readonly SituacaoExibidaEncaminhamento[] = ['AGUARDANDO_VAGA', 'EMITIDO', 'AGENDADO', 'NAO_COMPARECEU', 'AGENDAMENTO_CANCELADO', 'REALIZADO', 'CONTRARREFERENCIA', 'CANCELADO'];
 
 /** O tom do selo da situação (o texto vai sempre junto: a cor nunca sozinha). */
 export const TOM_DA_SITUACAO: Record<SituacaoExibidaEncaminhamento, Tom> = {
@@ -171,6 +164,13 @@ export function consultaDaLista(f: FiltroDaLista): string | null {
 /** Os encaminhamentos do atendimento (a aba do atendimento): sem período. */
 export const consultaDoAtendimento = (atendimentoId: string) => `/encaminhamentos?atendimentoId=${encodeURIComponent(atendimentoId)}&porPagina=200`;
 
+/** Por que o Encaminhar não vale (quem registra encaminhamentos vê o botão desabilitado, com o motivo ao lado). */
+export function motivoSemEncaminhar(situacaoDoAtendimento: string): string {
+  if (situacaoDoAtendimento === 'CANCELADO') return 'O atendimento foi cancelado: não encaminha.';
+  if (situacaoDoAtendimento === 'ENCERRADO' || situacaoDoAtendimento === 'EVADIU') return 'O atendimento está encerrado: encaminhe num atendimento aberto.';
+  return 'Encaminhar não vale neste atendimento.';
+}
+
 /** Quantos filtros (fora a busca e o lado) estão ligados: o botão "Filtros" do celular mostra o número. */
 export function filtrosLigados(f: FiltroDaLista): number {
   return [f.periodo === 'ESCOLHIDO', !!f.via, !!f.destinoId, !!f.prioridade].filter(Boolean).length;
@@ -181,6 +181,15 @@ export function contagemDaSituacao(porSituacao: Partial<Record<SituacaoExibidaEn
   if (!porSituacao) return null;
   if (!s) return ORDEM_DAS_SITUACOES.reduce((t, x) => t + (porSituacao[x] ?? 0), 0);
   return porSituacao[s] ?? 0;
+}
+
+/** O vazio da lista: com busca ou filtro, o que limpar; sem nada, de onde vêm os encaminhamentos. */
+export function textoDoVazio(f: FiltroDaLista): { titulo: string; descricao: string; limpar: boolean } {
+  if (f.texto.trim() || f.situacao || filtrosLigados(f) > 0)
+    return { titulo: 'Nenhum encaminhamento com esta busca', descricao: 'Mude a busca ou tire um filtro (o período, a situação, a via, o destino ou a prioridade).', limpar: true };
+  if (f.lado === 'RECEBIDOS')
+    return { titulo: `Nenhum encaminhamento recebido nos últimos ${DIAS_DO_PERIODO_PADRAO} dias`, descricao: 'Aqui aparecem os encaminhamentos internos marcados nas agendas da unidade.', limpar: false };
+  return { titulo: `Nenhum encaminhamento nos últimos ${DIAS_DO_PERIODO_PADRAO} dias`, descricao: 'Os encaminhamentos se fazem no atendimento, na aba Encaminhamentos.', limpar: false };
 }
 
 export function anuncioDaLista(total: number, pagina: number, paginas: number): string {
@@ -195,9 +204,7 @@ export const totalDePaginas = (total: number, porPagina: number) => Math.max(1, 
 /** Os destinos ativos agrupados pela via (Interno e Externo), na ordem do catálogo. */
 export function gruposDeDestinos<D extends Pick<DestinoDto, 'via' | 'ativo' | 'ordem' | 'nome'>>(destinos: readonly D[]): { via: ViaEncaminhamento; rotulo: string; destinos: D[] }[] {
   const ordem = (a: D, b: D) => a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR');
-  return (['INTERNO', 'EXTERNO'] as const)
-    .map((via) => ({ via, rotulo: rotuloDaVia(via), destinos: destinos.filter((d) => d.ativo && d.via === via).sort(ordem) }))
-    .filter((g) => g.destinos.length > 0);
+  return (['INTERNO', 'EXTERNO'] as const).map((via) => ({ via, rotulo: rotuloDaVia(via), destinos: destinos.filter((d) => d.ativo && d.via === via).sort(ordem) })).filter((g) => g.destinos.length > 0);
 }
 
 /** O nome do destino na lista do Encaminhar ("Cardiologia", e o aviso do interno sem agenda ativa). */
@@ -301,10 +308,26 @@ export function trocarDestino(f: EncaminharForm, destinoId: string): EncaminharF
 
 export const MAX_OBSERVACAO = 2000;
 
+/**
+ * O horário que o pedido leva de fato: o externo não tem (null); o interno sem agenda ativa só fica aguardando vaga (o
+ * próximo livre recusaria com DESTINO_SEM_AGENDA, e a tela nem mostra os horários).
+ */
+export function modoDoPedido(f: Pick<EncaminharForm, 'modo'>, destino: Pick<DestinoDto, 'via' | 'agendasAtivas'> | null): ModoDaVaga | null {
+  if (!destino || destino.via !== 'INTERNO') return null;
+  return destino.agendasAtivas === 0 ? 'AGUARDAR' : f.modo;
+}
+
+/** O botão do Encaminhar diz o que vai acontecer: a guia (externo), marcar (interno) ou aguardar a vaga. */
+export function textoDoEncaminhar(destino: Pick<DestinoDto, 'via' | 'agendasAtivas'> | null, modo: ModoDaVaga): string {
+  if (!destino) return 'Encaminhar';
+  if (destino.via === 'EXTERNO') return 'Encaminhar e gerar a guia';
+  return modoDoPedido({ modo }, destino) === 'AGUARDAR' ? 'Encaminhar (aguardando vaga)' : 'Encaminhar e marcar';
+}
+
 /** validarEncaminhamento (a mesma conta da API) e o que é da tela: o horário escolhido e a observação. */
 export function errosDoEncaminhar(f: EncaminharForm, destino: Pick<DestinoDto, 'ativo' | 'via' | 'agendasAtivas'> | null): Record<string, string> {
   const erros = porCampo(validarEncaminhamento({ destinoId: f.destinoId, motivo: f.motivo, prioridade: f.prioridade as PrioridadeRegulacao, cid: f.cid }, destino));
-  if (destino?.via === 'INTERNO' && f.modo === 'ESCOLHIDA' && !f.vaga) erros.vaga ??= 'Escolha um horário da lista (ou o próximo livre)';
+  if (modoDoPedido(f, destino) === 'ESCOLHIDA' && !f.vaga) erros.vaga ??= 'Escolha um horário da lista (ou o próximo livre)';
   if (f.observacao.trim().length > MAX_OBSERVACAO) erros.observacao = `Até ${MAX_OBSERVACAO} caracteres`;
   return erros;
 }
@@ -313,7 +336,7 @@ export function errosDoEncaminhar(f: EncaminharForm, destino: Pick<DestinoDto, '
 export const ORDEM_DO_ENCAMINHAR = ['destinoId', 'prioridade', 'motivo', 'cid', 'vaga', 'observacao'] as const;
 
 /** POST /encaminhamentos: o interno leva o horário escolhido, o próximo livre ou fica aguardando vaga; o externo, nada disso. */
-export function corpoDoEncaminhamento(f: EncaminharForm, atendimentoId: string, destino: Pick<DestinoDto, 'via' | 'protocolo'>): NovoEncaminhamento {
+export function corpoDoEncaminhamento(f: EncaminharForm, atendimentoId: string, destino: Pick<DestinoDto, 'via' | 'protocolo' | 'agendasAtivas'>): NovoEncaminhamento {
   const base: NovoEncaminhamento = {
     atendimentoId,
     destinoId: f.destinoId,
@@ -323,9 +346,10 @@ export function corpoDoEncaminhamento(f: EncaminharForm, atendimentoId: string, 
     criterios: destino.protocolo ? [...f.criterios] : [],
     observacao: f.observacao.trim() || null,
   };
-  if (destino.via !== 'INTERNO') return base;
-  if (f.modo === 'ESCOLHIDA' && f.vaga) return { ...base, vaga: { ...f.vaga } };
-  return { ...base, vaga: null, proximaVaga: f.modo === 'PROXIMA' };
+  const modo = modoDoPedido(f, destino);
+  if (modo === null) return base;
+  if (modo === 'ESCOLHIDA' && f.vaga) return { ...base, vaga: { ...f.vaga } };
+  return { ...base, vaga: null, proximaVaga: modo === 'PROXIMA' };
 }
 
 /** POST /encaminhamentos/:id/agendar: o horário escolhido ou o próximo livre. */
@@ -412,11 +436,18 @@ export function errosDoAcompanhamento(f: AcompanhamentoForm, situacao: SituacaoE
   const c = camposDoAcompanhamento(f.acao);
   const erros: Record<string, string> = {};
   if (c.em && (f.data || f.hora) && instanteDoForm(f, fuso) === undefined) erros.em = dataValida(f.data) ? 'Informe a hora (como 08:30)' : 'Informe a data';
+  if (c.local && f.local.trim().length > LIMITES_DO_ACOMPANHAMENTO.local) erros.local = `Até ${LIMITES_DO_ACOMPANHAMENTO.local} caracteres`;
   const corpo = corpoDoAcompanhamento(f, fuso);
   return { ...porCampo(validarAcompanhamento(corpo, situacao, agora)), ...erros };
 }
 
 export const rotuloDaAcaoDeAcompanhamento = (a: AcaoAcompanhamento) => ACOES_ACOMPANHAMENTO[a] ?? a;
+
+/** Os limites dos campos do acompanhamento (o código externo é o do banco; o texto, o do comentário). */
+export const LIMITES_DO_ACOMPANHAMENTO = { local: 200, codigoExterno: 40, texto: 2000 } as const;
+
+/** A ordem dos campos do acompanhamento (o foco vai ao primeiro com erro). */
+export const ORDEM_DO_ACOMPANHAMENTO = ['acao', 'em', 'local', 'codigoExterno', 'texto'] as const;
 
 // ─── Cancelar ─────────────────────────────────────────────────────────────────
 
@@ -437,6 +468,56 @@ export function linhaDoEvento(ev: Pick<EventoDoEncaminhamento, 'rotulo' | 'de' |
   const passagem = ev.de && ev.para && ev.de !== ev.para ? ` (${SITUACOES_ENCAMINHAMENTO[ev.de]} → ${SITUACOES_ENCAMINHAMENTO[ev.para]})` : '';
   return `${ev.rotulo}${passagem}${ev.observacao ? `: ${ev.observacao}` : ''}`;
 }
+
+/** Quem fez e quando ("10/12/2026 09:12 · Dra. Clara Inventada"); o importado e o automático não têm pessoa. */
+export function autoriaDoEvento(ev: Pick<EventoDoEncaminhamento, 'tipo' | 'em' | 'usuario' | 'unidade'>, dataHora: (v: string) => string, unidadeId?: string): string {
+  const quem = ev.usuario?.nome ?? (ev.tipo === 'IMPORTADO' ? 'Importação do legado' : 'Sistema');
+  const onde = ev.unidade && unidadeId && ev.unidade.id !== unidadeId ? ` (${ev.unidade.nome})` : '';
+  return `${dataHora(ev.em)} · ${quem}${onde}`;
+}
+
+/** O histórico na ordem em que aconteceu (o mais antigo primeiro; empate pela ordem da API). */
+export function historicoEmOrdem<E extends Pick<EventoDoEncaminhamento, 'em'>>(eventos: readonly E[]): E[] {
+  return eventos
+    .map((ev, i) => ({ ev, i }))
+    .sort((a, b) => new Date(a.ev.em).getTime() - new Date(b.ev.em).getTime() || a.i - b.i)
+    .map((x) => x.ev);
+}
+
+// ─── Detalhe ──────────────────────────────────────────────────────────────────
+
+const ENCERRADAS: readonly SituacaoEncaminhamento[] = ['REALIZADO', 'CONTRARREFERENCIA', 'CANCELADO'];
+
+/**
+ * O aviso no alto do detalhe: a pessoa falecida (não se agenda: só se cancela), o interno à espera de horário (aguardando
+ * vaga, faltou ou teve o agendamento desmarcado) e o externo emitido (a guia está com a pessoa).
+ */
+export function avisoDoDetalhe(e: Pick<ItemEncaminhamento, 'via' | 'situacao' | 'exibida' | 'paciente' | 'acoes'>): { tom: 'info' | 'warn'; texto: string } | null {
+  if (ENCERRADAS.includes(e.situacao) || e.exibida === 'REALIZADO') return null;
+  if (e.paciente.falecidoEm) return { tom: 'warn', texto: `A pessoa faleceu em ${fmtData(e.paciente.falecidoEm)}: o encaminhamento não se agenda${e.acoes.cancelar ? '; cancele-o, com o motivo' : ''}.` };
+  if (e.via === 'INTERNO') {
+    const espera = e.situacao === 'AGUARDANDO_VAGA' ? 'Aguardando vaga' : e.exibida === 'NAO_COMPARECEU' ? 'A pessoa não compareceu' : e.exibida === 'AGENDAMENTO_CANCELADO' ? 'O agendamento foi desmarcado' : null;
+    if (!espera) return null;
+    return { tom: 'warn', texto: e.acoes.agendar ? `${espera}: agende no próximo horário livre do destino ou escolha um.` : `${espera}: quem encaminha ou a recepção marca o horário.` };
+  }
+  if (e.situacao === 'EMITIDO') return { tom: 'info', texto: 'Emitido: a pessoa leva a guia à regulação do município. Registre a marcação quando souber dela.' };
+  return null;
+}
+
+/** As ações do detalhe que valem (acoesDoEncaminhamento da API), na ordem da barra. */
+export type AcaoDoDetalhe = 'AGENDAR' | 'GUIA' | 'ACOMPANHAR' | 'CANCELAR';
+
+export function acoesDoDetalhe(a: ItemEncaminhamento['acoes']): AcaoDoDetalhe[] {
+  const out: AcaoDoDetalhe[] = [];
+  if (a.agendar) out.push('AGENDAR');
+  if (a.imprimirGuia) out.push('GUIA');
+  if (a.acompanhar.length) out.push('ACOMPANHAR');
+  if (a.cancelar) out.push('CANCELAR');
+  return out;
+}
+
+/** O título do painel e o nome acessível do botão que o abre. */
+export const tituloDoDetalhe = (e: Pick<ItemEncaminhamento, 'protocolo'>) => `Encaminhamento ${e.protocolo}`;
 
 // ─── Catálogo de destinos ─────────────────────────────────────────────────────
 
@@ -529,6 +610,65 @@ export function juntarDestinos(...listas: readonly (readonly DestinoDto[] | null
   const porId = new Map<string, DestinoDto>();
   for (const l of listas) for (const d of l ?? []) porId.set(d.id, d);
   return [...porId.values()].sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+/** O que o catálogo mostra: os ativos (o padrão), os desativados ou todos. */
+export type MostrarDestinos = 'ATIVOS' | 'DESATIVADOS' | 'TODOS';
+
+export interface FiltroDoCatalogo {
+  /** O nome, o código, o CBO ou a ocupação, sem acento (todas as palavras). */
+  texto: string;
+  via: ViaEncaminhamento | '';
+  mostrar: MostrarDestinos;
+}
+
+export const filtroInicialDoCatalogo = (): FiltroDoCatalogo => ({ texto: '', via: '', mostrar: 'ATIVOS' });
+
+const passaNoMostrar = (d: Pick<DestinoDto, 'ativo'>, mostrar: MostrarDestinos) => mostrar === 'TODOS' || (mostrar === 'ATIVOS') === d.ativo;
+
+/** Os destinos do catálogo que passam no filtro da gestão (a busca é na tela: o catálogo é pequeno e já veio inteiro). */
+export function filtrarDestinos(lista: readonly DestinoDto[], f: FiltroDoCatalogo): DestinoDto[] {
+  const termos = (chaveDeBusca(f.texto) ?? '').split(' ').filter(Boolean);
+  return lista.filter((d) => {
+    if (!passaNoMostrar(d, f.mostrar) || (f.via && d.via !== f.via)) return false;
+    if (!termos.length) return true;
+    const chave = chaveDeBusca([d.nome, d.codigo, d.cbo, d.cboRotulo, d.protocolo?.nome, d.unidade?.nome].filter(Boolean).join(' ')) ?? '';
+    return termos.every((t) => chave.includes(t));
+  });
+}
+
+/** A contagem dos chips do catálogo (ativos, desativados, todos), com a via escolhida. */
+export function contagemDoCatalogo(lista: readonly DestinoDto[], via: ViaEncaminhamento | ''): Record<MostrarDestinos, number> {
+  const daVia = lista.filter((d) => !via || d.via === via);
+  return { ATIVOS: daVia.filter((d) => d.ativo).length, DESATIVADOS: daVia.filter((d) => !d.ativo).length, TODOS: daVia.length };
+}
+
+export const ROTULO_DO_MOSTRAR: Record<MostrarDestinos, string> = { ATIVOS: 'Ativos', DESATIVADOS: 'Desativados', TODOS: 'Todos' };
+
+/**
+ * O protocolo escolhido no destino novo completa o que falta: o nome (e o código sugerido, enquanto não foi mexido à
+ * mão), o tipo especialidade e o CBO da especialidade, sem trocar o que a gestão já escreveu.
+ */
+export function escolherProtocolo(f: DestinoForm, codigo: string, novo: boolean): DestinoForm {
+  const p = codigo ? (ESPECIALIDADE_POR_CODIGO[codigo] ?? null) : null;
+  if (!p) return { ...f, protocolo: codigo };
+  const comNome = f.nome.trim() ? f : mudarNomeDoDestino(f, p.nome, novo);
+  return { ...comNome, protocolo: codigo, tipo: 'ESPECIALIDADE', cbo: f.cbo.trim() ? f.cbo : (p.cbos[0] ?? '') };
+}
+
+/** O nome da ocupação do CBO digitado (as sugestões de CBO 2002), para a dica do campo. */
+export function ocupacaoDoCbo(cbo: string): string | null {
+  return /^\d{6}$/.test(cbo.trim()) ? (cboLabel(cbo.trim()) ?? null) : null;
+}
+
+/** "Desativar" tira o destino do Encaminhar; os encaminhamentos já feitos ficam com o nome de quando foram emitidos. */
+export function consequenciasDeDesativar(d: Pick<DestinoDto, 'nome' | 'via'>): string[] {
+  return [
+    `${d.nome} sai da lista do Encaminhar`,
+    'Os encaminhamentos já feitos continuam, com o destino como estava na emissão',
+    d.via === 'INTERNO' ? 'Os agendamentos já marcados pelos encaminhamentos continuam na agenda' : 'As guias já impressas continuam valendo',
+    'Reativar traz o destino de volta',
+  ];
 }
 
 // ─── Atalhos ──────────────────────────────────────────────────────────────────

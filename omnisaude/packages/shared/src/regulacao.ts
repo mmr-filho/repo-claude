@@ -112,7 +112,7 @@ export const ESPECIALIDADES: ProtocoloEspecialidade[] = [
   {
     codigo: 'NEFROLOGIA',
     nome: 'Nefrologia',
-    cbos: ['225135'],
+    cbos: ['225109'],
     sigtapCode: CONSULTA_ESPECIALIZADA,
     criterios: [
       { codigo: 'TFG_ABAIXO_30', descricao: 'Taxa de filtração glomerular abaixo de 30 mL/min (DRC estágio 4 ou 5)', prioridade: 'AMARELA' },
@@ -217,7 +217,7 @@ export const ESPECIALIDADES: ProtocoloEspecialidade[] = [
   {
     codigo: 'DERMATOLOGIA',
     nome: 'Dermatologia',
-    cbos: ['225140'],
+    cbos: ['225135'],
     sigtapCode: CONSULTA_ESPECIALIZADA,
     criterios: [
       { codigo: 'LESAO_SUSPEITA_CANCER', descricao: 'Lesão com suspeita de melanoma ou carcinoma (crescimento, assimetria, sangramento)', prioridade: 'AMARELA' },

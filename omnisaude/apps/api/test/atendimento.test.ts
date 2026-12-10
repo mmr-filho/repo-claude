@@ -142,8 +142,7 @@ describe.runIf(enabled)('atendimento: chegada, cancelamento, chegada tardia, dat
   }
 
   const acao = (agendamentoId: string, nome: string, corpo: object = {}, token = tk.recepcao) => t.http().post(`/api/agenda/agendamentos/${agendamentoId}/${nome}`).set(auth(token)).send(corpo);
-  const acolher = (patientId: string, kind: 'AMBULATORIAL' | 'URGENCIA' | 'ODONTOLOGICO', token = tk.recepcao) =>
-    t.http().post('/api/reception/check-in').set(auth(token)).send({ patientId, kind, semAgendamento: true });
+  const acolher = (patientId: string, kind: 'AMBULATORIAL' | 'URGENCIA' | 'ODONTOLOGICO', token = tk.recepcao) => t.http().post('/api/reception/check-in').set(auth(token)).send({ patientId, kind, semAgendamento: true });
   const cancelar = (encounterId: string, token = tk.recepcao, motivo = MOTIVO) => t.http().post(`/api/atendimento/encounters/${encounterId}/cancelar`).set(auth(token)).send({ motivo });
   const desfazerChegada = (agendamentoId: string, token = tk.recepcao, motivo = MOTIVO) => t.http().post(`/api/atendimento/agendamentos/${agendamentoId}/desfazer-chegada`).set(auth(token)).send({ motivo });
   const painel = async (encounterId: string, token = tk.medica) => {
@@ -196,7 +195,13 @@ describe.runIf(enabled)('atendimento: chegada, cancelamento, chegada tardia, dat
       // Sem atendimento aberto: abre o do tipo da agenda, com o profissional dela.
       const r1 = await acao(gAbre!.id, 'chegada');
       expect(r1.status, JSON.stringify(r1.body)).toBe(200);
-      expect(await db.encounter.findUniqueOrThrow({ where: { id: r1.body.atendimentoId } })).toMatchObject({ appointmentId: gAbre!.id, kind: 'AMBULATORIAL', status: 'ABERTO', responsibleId: id.medica, createdBy: id.recepcao });
+      expect(await db.encounter.findUniqueOrThrow({ where: { id: r1.body.atendimentoId } })).toMatchObject({
+        appointmentId: gAbre!.id,
+        kind: 'AMBULATORIAL',
+        status: 'ABERTO',
+        responsibleId: id.medica,
+        createdBy: id.recepcao,
+      });
 
       // O avulso de hoje (acolhido sem o agendamento), do mesmo tipo e sem responsável: a chegada o liga ao agendamento.
       const avulso = await acolher(liga, 'AMBULATORIAL');
@@ -451,7 +456,11 @@ describe.runIf(enabled)('atendimento: chegada, cancelamento, chegada tardia, dat
     expect(pagina).toMatchObject({ pagina: 2, porPagina: 1 });
     expect(pagina.itens).toHaveLength(1);
     // O período tem até 31 dias; data e período não vão juntos.
-    const longo = await t.http().get('/api/atendimento/lista').query({ de: somarDias(hoje, -40), ate: hoje }).set(auth(tk.recepcao));
+    const longo = await t
+      .http()
+      .get('/api/atendimento/lista')
+      .query({ de: somarDias(hoje, -40), ate: hoje })
+      .set(auth(tk.recepcao));
     expect(erro(longo)).toEqual([400, 'VALIDACAO']);
     expect(erro(await t.http().get('/api/atendimento/lista').query({ data: hoje, de: hoje }).set(auth(tk.recepcao)))).toEqual([400, 'VALIDACAO']);
     // A outra unidade não vê os da UBS.

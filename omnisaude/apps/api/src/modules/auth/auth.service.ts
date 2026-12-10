@@ -126,13 +126,14 @@ export class AuthService {
   async me(ctx: RequestContext) {
     const user = await ctx.db.user.findUniqueOrThrow({ where: { id: ctx.session.userId } });
     const unit = await ctx.db.unit.findUniqueOrThrow({ where: { id: ctx.session.unitId } });
-    const { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled, ditadoEnabled } = ctx.tenant.settings;
+    const { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled, ditadoEnabled, regulacaoEnabled } = ctx.tenant.settings;
     return {
       user: { id: user.id, name: user.socialName ?? user.name, cpf: user.cpf, cns: user.cns, mfaEnabled: user.mfaEnabled, mustChangePassword: user.mustChangePassword },
       tenant: { id: ctx.tenant.id, slug: ctx.tenant.slug, name: ctx.tenant.name, timeZone: ctx.tenant.timeZone },
       context: { unitId: unit.id, unitName: unit.name, unitType: unit.type, role: ctx.session.role, roleLabel: ROLE_LABELS[ctx.session.role], cbo: ctx.cbo, mfa: ctx.session.mfa },
       permissions: ROLE_PERMISSIONS[ctx.session.role],
-      features: { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled, ditadoEnabled },
+      // regulacaoEnabled: desligada, a web tira a regulação própria do atendimento e do menu (as rotas continuam).
+      features: { aiEnabled, whatsappEnabled, rndsEnabled, icpBrasilEnabled, ditadoEnabled, regulacaoEnabled },
       // Módulos ligados na instituição (todos, sem a lista): o menu da web esconde os demais.
       modulos: modulosAtivos(ctx.tenant.settings.modulos),
       assignments: await this.assignments(ctx.db, user.id),

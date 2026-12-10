@@ -153,9 +153,7 @@ export function TabelaDoDia({ linhas, selecionados, onAlternar, fuso, abreAtendi
             return (
               <tr key={l.agendamento.id} className={marcado ? 'bg-brand-50/60 align-top' : 'align-top'}>
                 <td className="px-3 py-2">
-                  {l.acoes.chegada && (
-                    <input type="checkbox" data-caixa-da-linha className="mt-0.5 h-4 w-4" checked={marcado} onChange={() => onAlternar(l.agendamento.id)} aria-label={rotuloDaCaixa(l, fuso)} />
-                  )}
+                  {l.acoes.chegada && <input type="checkbox" data-caixa-da-linha className="mt-0.5 h-4 w-4" checked={marcado} onChange={() => onAlternar(l.agendamento.id)} aria-label={rotuloDaCaixa(l, fuso)} />}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-900">
                   {horarioDaLinha(l, fuso)}
@@ -197,9 +195,7 @@ export function CartoesDoDia({ linhas, selecionados, onAlternar, fuso, abreAtend
         return (
           <li key={l.agendamento.id} className={marcado ? 'rounded-xl border border-brand-600 bg-brand-50/60 p-3' : 'rounded-xl border border-slate-200 bg-white p-3'}>
             <div className="flex items-start gap-3">
-              {l.acoes.chegada && (
-                <input type="checkbox" data-caixa-da-linha className="mt-1 h-5 w-5 shrink-0" checked={marcado} onChange={() => onAlternar(l.agendamento.id)} aria-label={rotuloDaCaixa(l, fuso)} />
-              )}
+              {l.acoes.chegada && <input type="checkbox" data-caixa-da-linha className="mt-1 h-5 w-5 shrink-0" checked={marcado} onChange={() => onAlternar(l.agendamento.id)} aria-label={rotuloDaCaixa(l, fuso)} />}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold tabular-nums text-slate-900">{horarioDaLinha(l, fuso)}</span>

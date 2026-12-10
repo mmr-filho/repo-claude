@@ -14,8 +14,11 @@ export interface Me {
   tenant: { id: string; slug: string; name: string; timeZone: string };
   context: { unitId: string; unitName: string; unitType: string; role: Role; roleLabel: string; cbo: string; mfa: boolean };
   permissions: Permission[];
-  /** `ditadoEnabled`: ditado clínico e comando de voz (sem o campo, na cópia guardada de uma versão anterior: desligado). */
-  features: { aiEnabled: boolean; whatsappEnabled: boolean; rndsEnabled: boolean; icpBrasilEnabled: boolean; ditadoEnabled?: boolean };
+  /**
+   * `ditadoEnabled`: ditado clínico e comando de voz (sem o campo, na cópia guardada de uma versão anterior: desligado).
+   * `regulacaoEnabled`: a regulação própria (o item Regulação e a solicitação no atendimento); sem o campo: ligada.
+   */
+  features: { aiEnabled: boolean; whatsappEnabled: boolean; rndsEnabled: boolean; icpBrasilEnabled: boolean; ditadoEnabled?: boolean; regulacaoEnabled?: boolean };
   /** Módulos ligados na instituição (sem o campo, na cópia guardada de uma versão anterior: todos). */
   modulos?: Modulo[];
   assignments: Assignment[];

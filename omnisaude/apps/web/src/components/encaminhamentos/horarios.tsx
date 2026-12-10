@@ -80,12 +80,7 @@ export function EscolhaDoHorario({
         <Spinner label="Buscando os próximos horários…" className="py-3" />
       ) : (
         <>
-          {modos.length === 0 && (
-            <Alert tone="warn">
-              Nenhum horário livre nas agendas de {dados.destino.nome} agora. Tente mais tarde ou peça à gestão da agenda que abra
-              vagas.
-            </Alert>
-          )}
+          {modos.length === 0 && <Alert tone="warn">Nenhum horário livre nas agendas de {dados.destino.nome} agora. Tente mais tarde ou peça à gestão da agenda que abra vagas.</Alert>}
           {modos.includes('PROXIMA') && (
             <label className={opcao}>
               <input type="radio" className="mt-0.5 h-5 w-5" name={nome} checked={modo === 'PROXIMA'} onChange={() => onChange('PROXIMA', null)} />
@@ -104,13 +99,7 @@ export function EscolhaDoHorario({
                 {vagas.map((v) => (
                   <li key={`${v.agenda.id}|${v.inicio}`}>
                     <label className={opcao}>
-                      <input
-                        type="radio"
-                        className="mt-0.5 h-5 w-5"
-                        name={nome}
-                        checked={modo === 'ESCOLHIDA' && mesmaVagaDoPedido(vaga, v)}
-                        onChange={() => onChange('ESCOLHIDA', vagaDoPedido(v))}
-                      />
+                      <input type="radio" className="mt-0.5 h-5 w-5" name={nome} checked={modo === 'ESCOLHIDA' && mesmaVagaDoPedido(vaga, v)} onChange={() => onChange('ESCOLHIDA', vagaDoPedido(v))} />
                       <span className="text-slate-900">{rotuloDaVaga(v, fuso)}</span>
                     </label>
                   </li>
@@ -129,9 +118,7 @@ export function EscolhaDoHorario({
               <span>
                 <span className="block font-medium text-slate-900">Deixar aguardando vaga</span>
                 <span className="block text-slate-700">
-                  {dados.destino.agendasAtivas === 0
-                    ? 'O destino não tem agenda ativa: o encaminhamento espera, e a marcação se faz depois em Encaminhamentos.'
-                    : 'A marcação se faz depois, em Encaminhamentos.'}
+                  {dados.destino.agendasAtivas === 0 ? 'O destino não tem agenda ativa: o encaminhamento espera, e a marcação se faz depois em Encaminhamentos.' : 'A marcação se faz depois, em Encaminhamentos.'}
                 </span>
               </span>
             </label>

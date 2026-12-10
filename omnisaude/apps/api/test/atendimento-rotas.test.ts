@@ -89,11 +89,7 @@ describe('atendimento: as rotas da etapa API-ATENDIMENTO conferidas com o contra
   });
 
   it('@PermiteAcademico só nas rotas do contrato, em toda a API (as da sessão, os POPs e as do atendimento que ele conduz)', () => {
-    const doContrato = new Set([
-      ...ROTAS_ATENDIMENTO.filter((r) => r.academico).map(chave),
-      ...ROTAS_ALTERADAS.filter((r) => r.academico).map(chave),
-      ...ROTAS_DA_SESSAO_DO_ACADEMICO.map(chave),
-    ]);
+    const doContrato = new Set([...ROTAS_ATENDIMENTO.filter((r) => r.academico).map(chave), ...ROTAS_ALTERADAS.filter((r) => r.academico).map(chave), ...ROTAS_DA_SESSAO_DO_ACADEMICO.map(chave)]);
     const comDecorador = new Set(todas.filter((r) => r.academico).map(chave));
     // As da etapa API-FLUXOS ainda não existem nesta etapa; as que existem não têm o decorador fora do contrato.
     expect([...comDecorador].filter((k) => !doContrato.has(k))).toEqual([]);
@@ -104,7 +100,8 @@ describe('atendimento: as rotas da etapa API-ATENDIMENTO conferidas com o contra
     ];
     expect(daEtapa.filter((k) => !comDecorador.has(k))).toEqual([]);
     // A assinatura do registro e o certificado digital ficam fechados para ele.
-    for (const k of ['POST /clinical/notes/:id/sign', 'POST /clinical/encounters/:id/start', 'POST /clinical/encounters/:id/prescriptions', 'POST /clinical/encounters/:id/exams']) expect(comDecorador.has(k), k).toBe(false);
+    for (const k of ['POST /clinical/notes/:id/sign', 'POST /clinical/encounters/:id/start', 'POST /clinical/encounters/:id/prescriptions', 'POST /clinical/encounters/:id/exams'])
+      expect(comDecorador.has(k), k).toBe(false);
   });
 
   it('tempo real: o acadêmico conecta sem entrar na sala da unidade nem na do tenant; os outros papéis entram', async () => {

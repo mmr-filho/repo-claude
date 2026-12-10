@@ -85,8 +85,7 @@ const SUBCATEGORIAS = [
   'N450;;M;;Orquite, epididimite e epidídimo-orquite, com menção de abscesso;N45.0 Orquite epididimite epid-orq c/abscesso;;;',
   'O800;;F;;Parto espontâneo cefálico;O80.0 Parto espontaneo cefalico;;;',
 ];
-const cidZip = (categorias: string[], subcategorias: string[]) =>
-  zipar({ 'CID10CSV/CID-10-CATEGORIAS.CSV': `${categorias.join('\r\n')}\r\n`, 'CID10CSV/CID-10-SUBCATEGORIAS.CSV': `${subcategorias.join('\r\n')}\r\n` });
+const cidZip = (categorias: string[], subcategorias: string[]) => zipar({ 'CID10CSV/CID-10-CATEGORIAS.CSV': `${categorias.join('\r\n')}\r\n`, 'CID10CSV/CID-10-SUBCATEGORIAS.CSV': `${subcategorias.join('\r\n')}\r\n` });
 
 /** O corpo binário da resposta (o PDF). */
 function binario(res: NodeJS.EventEmitter, cb: (err: Error | null, body: Buffer) => void) {
@@ -180,7 +179,17 @@ describe.runIf(enabled)('atendimento no clínico: encerramento, procedimentos, d
     // A consulta automática da enfermagem (nível superior que não é médico), com a origem e o registro.
     const inicio = (await db.encounter.findUniqueOrThrow({ where: { id: e1.id } })).startedAt;
     expect(await producao(n.body.id)).toEqual([
-      { procedureCode: '0301010048', instrument: 'BPA_I', cbo: '223505', cid: 'I10', quantity: 1, origin: 'REGISTRO', professionalId: id.enfermeiro, competencia: competencia(inicio, tenant.timeZone), encounterId: e1.id },
+      {
+        procedureCode: '0301010048',
+        instrument: 'BPA_I',
+        cbo: '223505',
+        cid: 'I10',
+        quantity: 1,
+        origin: 'REGISTRO',
+        professionalId: id.enfermeiro,
+        competencia: competencia(inicio, tenant.timeZone),
+        encounterId: e1.id,
+      },
     ]);
     for (const desfecho of ['OBITO', 'INTERNACAO', 'TRANSFERENCIA']) expect(erro(await encerrar(e1.id, tk.enfermeiro, desfecho))).toEqual([403, 'DESFECHO_NAO_PERMITIDO']);
     const fim = await encerrar(e1.id, tk.enfermeiro, 'ALTA');
@@ -241,12 +250,29 @@ describe.runIf(enabled)('atendimento no clínico: encerramento, procedimentos, d
     expect(p1.procedimentos[0]!.critica.filter((c) => c.bloqueia)).toEqual([]);
     expect(p1.procedimentos[1]).toMatchObject({ codigo: '0999999999', nome: null, instrumento: null });
     expect(p1.procedimentos[1]!.critica).toContainEqual(expect.objectContaining({ regra: 'PROCEDIMENTO_INEXISTENTE', bloqueia: true }));
-    expect(caminhos(await alterar([{ codigo: '0301100039', quantidade: 1 }, { codigo: '0301100039', quantidade: 2 }]))).toEqual(['procedimentos.1.codigo']);
+    expect(
+      caminhos(
+        await alterar([
+          { codigo: '0301100039', quantidade: 1 },
+          { codigo: '0301100039', quantidade: 2 },
+        ]),
+      ),
+    ).toEqual(['procedimentos.1.codigo']);
     expect(erro(await alterar([{ codigo: '0301100039', quantidade: 1 }], tk.enfermeiro))).toEqual([403, 'PROIBIDO']);
     // O PATCH do registro sem procedimentos mantém os que ele tem.
-    const semProcedimentos = await t.http().patch(`/api/clinical/notes/${notaId}`).set(auth(tk.medica)).send({ data: { escala: 'dor 2' } });
+    const semProcedimentos = await t
+      .http()
+      .patch(`/api/clinical/notes/${notaId}`)
+      .set(auth(tk.medica))
+      .send({ data: { escala: 'dor 2' } });
     expect(semProcedimentos.status, JSON.stringify(semProcedimentos.body)).toBe(200);
-    expect(semProcedimentos.body.data).toEqual({ escala: 'dor 2', procedimentos: [{ codigo: '0301100039', quantidade: 1, cid: null }, { codigo: '0999999999', quantidade: 1, cid: null }] });
+    expect(semProcedimentos.body.data).toEqual({
+      escala: 'dor 2',
+      procedimentos: [
+        { codigo: '0301100039', quantidade: 1, cid: null },
+        { codigo: '0999999999', quantidade: 1, cid: null },
+      ],
+    });
     const bloqueada = await assinar(notaId, tk.medica);
     expect(erro(bloqueada)).toEqual([422, 'PROCEDIMENTO_BLOQUEADO']);
     expect(bloqueada.body.details.procedimentos).toEqual([{ codigo: '0999999999', critica: [expect.objectContaining({ regra: 'PROCEDIMENTO_INEXISTENTE', bloqueia: true })] }]);
@@ -311,7 +337,11 @@ describe.runIf(enabled)('atendimento no clínico: encerramento, procedimentos, d
     expect(atestado.status, JSON.stringify(atestado.body)).toBe(201);
     const pdfAtestado = await imprimir({ tipo: 'ATESTADO', registroId: atestado.body.noteId });
     expect(pdfAtestado.status).toBe(200);
-    expect(pdfAtestado.headers['x-documento-sha256']).toBe(createHash('sha256').update(pdfAtestado.body as Buffer).digest('hex'));
+    expect(pdfAtestado.headers['x-documento-sha256']).toBe(
+      createHash('sha256')
+        .update(pdfAtestado.body as Buffer)
+        .digest('hex'),
+    );
     // A recepção imprime o comprovante, não o atestado; o formato errado responde 400.
     expect((await imprimir({ tipo: 'COMPROVANTE' }, tk.recepcao)).status).toBe(200);
     expect(erro(await post(`/api/atendimento/encounters/${e.id}/documentos`, tk.recepcao, { tipo: 'ATESTADO', registroId: atestado.body.noteId }))).toEqual([422, 'DOCUMENTO_INDISPONIVEL']);

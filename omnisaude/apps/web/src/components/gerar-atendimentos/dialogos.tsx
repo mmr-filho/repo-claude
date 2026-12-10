@@ -21,15 +21,7 @@ import { RequiredLegend } from '@/components/ui/input';
 import { Alert } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
-import {
-  EXPLICACAO_CHEGADA_TARDIA,
-  EXPLICACAO_DO_LOTE,
-  avisosDoFechamento,
-  consequenciasDeDesfazer,
-  consequenciasDoCancelamentoDoAberto,
-  perguntaDoLote,
-  rotuloDoFechamento,
-} from './regras';
+import { EXPLICACAO_CHEGADA_TARDIA, EXPLICACAO_DO_LOTE, avisosDoFechamento, consequenciasDeDesfazer, consequenciasDoCancelamentoDoAberto, perguntaDoLote, rotuloDoFechamento } from './regras';
 
 /*
  * Os diálogos de Gerar atendimentos (docs/ATENDIMENTO.md, 8.3): a confirmação do lote, a chegada tardia, desfazer a
@@ -436,19 +428,7 @@ export function EvasaoAbertoDialog({ item, onFechar, onFeito, voltarFoco }: { it
 // ─── Fechar o dia ─────────────────────────────────────────────────────────────
 
 /** A confirmação do fechamento: o que vira falta, o que fica e a chegada tardia. Fechar de novo só lança o que faltar. */
-export function FecharDiaDialog({
-  previa,
-  dia,
-  onFechar,
-  onFeito,
-  voltarFoco,
-}: {
-  previa: PreviaFechamento;
-  dia: string;
-  onFechar: () => void;
-  onFeito: (r: ResultadoFechamento) => void;
-  voltarFoco?: VoltarFoco;
-}) {
+export function FecharDiaDialog({ previa, dia, onFechar, onFeito, voltarFoco }: { previa: PreviaFechamento; dia: string; onFechar: () => void; onFeito: (r: ResultadoFechamento) => void; voltarFoco?: VoltarFoco }) {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const rotulo = rotuloDoFechamento(previa.faltasALancar);

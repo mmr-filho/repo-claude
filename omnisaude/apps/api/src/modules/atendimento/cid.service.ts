@@ -69,10 +69,7 @@ function abreviada(texto: string, codigo: string): string | null {
  */
 function lerPlanilha(dados: Buffer, qual: keyof typeof PLANILHAS): LinhaCid[] {
   const p = PLANILHAS[qual];
-  const linhas = dados
-    .toString('latin1')
-    .replace(/^﻿/, '')
-    .split(/\r?\n/);
+  const linhas = dados.toString('latin1').replace(/^﻿/, '').split(/\r?\n/);
   const inicio = linhas.findIndex((l) => l.trim() !== '');
   if (inicio < 0) throw invalida(`${p.arquivo} está vazio`);
   const cabecalho = campos(linhas[inicio]!).map((c) => c.trim().toUpperCase());
@@ -136,8 +133,7 @@ export function lerCid10(zip: Buffer): LinhaCid[] {
   return [...new Map([...categorias, ...subcategorias].map((l) => [l.code, l])).values()];
 }
 
-const mesma = (a: LinhaCid, b: LinhaCid) =>
-  a.description === b.description && a.shortDescription === b.shortDescription && a.category === b.category && a.sexRestriction === b.sexRestriction;
+const mesma = (a: LinhaCid, b: LinhaCid) => a.description === b.description && a.shortDescription === b.shortDescription && a.category === b.category && a.sexRestriction === b.sexRestriction;
 
 /** O nome do arquivo enviado, limpo, para a trilha (sem caminho nem caracteres de controle). */
 export function nomeDoArquivo(nome: string | null | undefined): string | null {
@@ -228,9 +224,7 @@ export class CidService {
     return ctx.db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('omnisaude_cid10_carga'))`;
-        const atuais = new Map(
-          (await tx.cid10.findMany()).map((r) => [r.code, { ...r, sexRestriction: r.sexRestriction === 'M' || r.sexRestriction === 'F' ? r.sexRestriction : null } satisfies LinhaCid]),
-        );
+        const atuais = new Map((await tx.cid10.findMany()).map((r) => [r.code, { ...r, sexRestriction: r.sexRestriction === 'M' || r.sexRestriction === 'F' ? r.sexRestriction : null } satisfies LinhaCid]));
         const novas = linhas.filter((l) => !atuais.has(l.code));
         const alteradas = linhas.filter((l) => atuais.has(l.code) && !mesma(atuais.get(l.code)!, l));
         const ficam = new Set(linhas.map((l) => l.code));

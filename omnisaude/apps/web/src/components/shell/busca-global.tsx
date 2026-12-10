@@ -21,6 +21,8 @@ const SINONIMOS: Record<string, readonly string[]> = {
   '/agenda/gerar': ['grade', 'vagas', 'cotas', 'turno', 'fichas', 'nova agenda'],
   '/agenda/manutencao': ['feriado', 'bloqueio', 'férias', 'ausência', 'remanejar', 'afetados', 'encaixe'],
   '/atendimentos': ['prontuário', 'consulta', 'fila', 'soap'],
+  '/atendimentos/gerar': ['chegada', 'chegada em lote', 'faltas', 'fechar o dia', 'gerar atendimento'],
+  '/encaminhamentos': ['encaminhamento', 'guia de referência', 'referência', 'contrarreferência', 'especialidade', 'sisreg'],
   '/regulacao': ['encaminhamento', 'especialidade', 'exame'],
   '/administracao': ['unidades', 'profissionais', 'usuários', 'cnes'],
   '/configuracoes': ['senha', 'conta', 'duas etapas'],

@@ -503,11 +503,7 @@ export class AgendamentosService implements OnModuleInit {
     return this.registrarChegada(ctx, id, { tardia: motivo.trim() });
   }
 
-  private async registrarChegada(
-    ctx: RequestContext,
-    id: string,
-    o: { acolhimento?: { tipo: TipoDoAcolhimento; senhaId: string | null }; tardia?: string },
-  ): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
+  private async registrarChegada(ctx: RequestContext, id: string, o: { acolhimento?: { tipo: TipoDoAcolhimento; senhaId: string | null }; tardia?: string }): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
     const agora = this.agora();
     const fuso = ctx.tenant.timeZone;
     const unidadeId = ctx.session.unitId;
@@ -622,12 +618,7 @@ export class AgendamentosService implements OnModuleInit {
    * (situacaoAntesDaChegada), sem a chegada e com a vaga, e o evento CHEGADA_ANULADA (canal RECEPCAO) leva o motivo.
    * Depois do commit, quem chama avisa as telas da agenda (`depois`).
    */
-  async anularChegadaNaTransacao(
-    tx: Db,
-    ctx: RequestContext,
-    a: { id: string; confirmedAt: Date | null },
-    o: { motivo: string; atendimentoId: string; atendimentoMantido: boolean },
-  ): Promise<SituacaoAgendamento> {
+  async anularChegadaNaTransacao(tx: Db, ctx: RequestContext, a: { id: string; confirmedAt: Date | null }, o: { motivo: string; atendimentoId: string; atendimentoMantido: boolean }): Promise<SituacaoAgendamento> {
     const volta = situacaoAntesDaChegada(a.confirmedAt);
     await tx.appointment.update({ where: { id: a.id }, data: { status: volta, arrivedAt: null, arrivedBy: null } });
     await registrarEvento(tx, autorDaSessao(ctx.session), {

@@ -321,8 +321,7 @@ export default function GerarAtendimentosPage() {
           </div>
           <p className="text-xs text-slate-700">
             Atalhos: <kbd className="font-sans">/</kbd> vai à busca · <kbd className="font-sans">Espaço</kbd> marca a linha em foco (setas sobem e descem) ·{' '}
-            <kbd className="font-sans">{ATALHOS_DO_DIA.A_CHEGAR.texto}</kbd> seleciona os a chegar · <kbd className="font-sans">{ATALHOS_DO_DIA.REGISTRAR.texto}</kbd> registra a chegada dos
-            selecionados.
+            <kbd className="font-sans">{ATALHOS_DO_DIA.A_CHEGAR.texto}</kbd> seleciona os a chegar · <kbd className="font-sans">{ATALHOS_DO_DIA.REGISTRAR.texto}</kbd> registra a chegada dos selecionados.
           </p>
 
           {resultado && (
@@ -399,7 +398,13 @@ export default function GerarAtendimentosPage() {
                 {sel.size === 0 ? 'Nenhum selecionado' : sel.size === 1 ? '1 selecionado' : `${sel.size} selecionados`}
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" onClick={() => setSel((s) => selecionarAChegar(s, visiveis))} disabled={!podemChegar} aria-keyshortcuts={ATALHOS_DO_DIA.A_CHEGAR.aria} title={`Selecionar os a chegar (${ATALHOS_DO_DIA.A_CHEGAR.texto})`}>
+                <Button
+                  variant="secondary"
+                  onClick={() => setSel((s) => selecionarAChegar(s, visiveis))}
+                  disabled={!podemChegar}
+                  aria-keyshortcuts={ATALHOS_DO_DIA.A_CHEGAR.aria}
+                  title={`Selecionar os a chegar (${ATALHOS_DO_DIA.A_CHEGAR.texto})`}
+                >
                   Selecionar os a chegar
                 </Button>
                 {sel.size > 0 && (
@@ -435,22 +440,10 @@ export default function GerarAtendimentosPage() {
         />
       )}
       {dialogo?.tipo === 'tardia' && (
-        <ChegadaTardiaDialog
-          linha={dialogo.linha}
-          horario={horarioDaLinha(dialogo.linha, fuso)}
-          voltarFoco={voltarParaALista}
-          onFechar={() => setDialogo(null)}
-          onFeito={() => void recarregarEFocar()}
-        />
+        <ChegadaTardiaDialog linha={dialogo.linha} horario={horarioDaLinha(dialogo.linha, fuso)} voltarFoco={voltarParaALista} onFechar={() => setDialogo(null)} onFeito={() => void recarregarEFocar()} />
       )}
       {dialogo?.tipo === 'desfazer' && (
-        <DesfazerChegadaDialog
-          linha={dialogo.linha}
-          horario={horarioDaLinha(dialogo.linha, fuso)}
-          voltarFoco={voltarParaALista}
-          onFechar={() => setDialogo(null)}
-          onFeito={() => void recarregarEFocar()}
-        />
+        <DesfazerChegadaDialog linha={dialogo.linha} horario={horarioDaLinha(dialogo.linha, fuso)} voltarFoco={voltarParaALista} onFechar={() => setDialogo(null)} onFeito={() => void recarregarEFocar()} />
       )}
     </div>
   );

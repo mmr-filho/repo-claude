@@ -42,7 +42,18 @@ const encodeCode = (c: { system: 'CID10' | 'CIAP2'; code: string }) => `${c.syst
 const LIMITE_FILA = 500;
 
 /** O conteúdo do registro que a trilha prova (o envio, a devolução e a validação, como a assinatura). */
-const conteudo = (n: { id: string; encounterId: string; kind: string; subjective: string | null; objective: string | null; assessment: string | null; plan: string | null; codes: string[]; data: unknown; academicId: string | null }) => ({
+const conteudo = (n: {
+  id: string;
+  encounterId: string;
+  kind: string;
+  subjective: string | null;
+  objective: string | null;
+  assessment: string | null;
+  plan: string | null;
+  codes: string[];
+  data: unknown;
+  academicId: string | null;
+}) => ({
   registroId: n.id,
   atendimentoId: n.encounterId,
   kind: n.kind,

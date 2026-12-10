@@ -1,6 +1,6 @@
 import { MENU_SEMPRE_VISIVEL, moduloDoMenu, MODULOS, MODULOS_FASE_1, ROLE_PERMISSIONS, type Modulo, type Permission } from '@omnisaude/shared';
 import { describe, expect, it } from 'vitest';
-import { itensDoMenu, moduloLigado, NAV } from '../src/lib/nav';
+import { itensDoMenu, moduloLigado, NAV, regulacaoLigada } from '../src/lib/nav';
 
 /*
  * Entrega 0 da Fase 1: o menu esconde os módulos desligados na instituição (tenants.settings.modulos, que a API devolve
@@ -84,5 +84,76 @@ describe('menu por módulos da instituição', () => {
   it('com a senha provisória, só "Minha conta", com qualquer conjunto de módulos', () => {
     expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, MODULOS_FASE_1), { provisoria: true }))).toEqual(['/configuracoes']);
     expect(caminhos(itensDoMenu(sessao(ROLE_PERMISSIONS.GESTOR, []), { provisoria: true }))).toEqual(['/configuracoes']);
+  });
+});
+
+/*
+ * Entrega 3 da Fase 1 (docs/ATENDIMENTO.md, 7): Gerar atendimentos no módulo atendimento (atendimento.gerar) e
+ * Encaminhamentos no módulo regulacao ("Encaminhamentos e regulação"), com encaminhamento.ler ou .registrar. A Regulação
+ * própria some com a chave regulacaoEnabled desligada (a UNIRG); sem a chave (a demonstração), continua.
+ */
+describe('menu da entrega 3: Gerar atendimentos, Encaminhamentos e a chave da regulação', () => {
+  const comChave = (permissions: readonly Permission[], regulacaoEnabled?: boolean, modulos: readonly Modulo[] = MODULOS_FASE_1) => ({
+    ...sessao(permissions, modulos),
+    features: regulacaoEnabled === undefined ? {} : { regulacaoEnabled },
+  });
+
+  it('os dois itens novos, cada um no módulo e com a permissão do contrato', () => {
+    const gerar = NAV.find((n) => n.href === '/atendimentos/gerar');
+    const encaminhamentos = NAV.find((n) => n.href === '/encaminhamentos');
+    expect(gerar?.label).toBe('Gerar atendimentos');
+    expect(gerar?.any).toEqual(['atendimento.gerar']);
+    expect(encaminhamentos?.label).toBe('Encaminhamentos');
+    expect(encaminhamentos?.any).toEqual(['encaminhamento.ler', 'encaminhamento.registrar']);
+    expect(moduloDoMenu('/atendimentos/gerar')).toBe('atendimento');
+    expect(moduloDoMenu('/encaminhamentos')).toBe('regulacao');
+    // Os encaminhamentos vêm logo antes da Regulação, e Gerar atendimentos logo depois de Atendimentos.
+    const ordem = caminhos(NAV);
+    expect(ordem.indexOf('/encaminhamentos') + 1).toBe(ordem.indexOf('/regulacao'));
+    expect(ordem.indexOf('/atendimentos') + 1).toBe(ordem.indexOf('/atendimentos/gerar'));
+  });
+
+  it('na UNIRG (Fase 1, chave desligada): a recepção e a gestão veem Gerar atendimentos e Encaminhamentos, sem a Regulação', () => {
+    for (const papel of ['RECEPCAO', 'GESTOR'] as const) {
+      const itens = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS[papel], false)));
+      expect(itens, papel).toEqual(expect.arrayContaining(['/atendimentos/gerar', '/encaminhamentos']));
+      expect(itens, papel).not.toContain('/regulacao');
+    }
+    // Quem atende encaminha (encaminhamento.registrar) e não gera atendimentos.
+    for (const papel of ['MEDICO', 'ENFERMAGEM', 'MULTIPROFISSIONAL'] as const) {
+      const itens = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS[papel], false)));
+      expect(itens, papel).toContain('/encaminhamentos');
+      expect(itens, papel).toContain('/atendimentos');
+      expect(itens, papel).not.toContain('/atendimentos/gerar');
+      expect(itens, papel).not.toContain('/regulacao');
+    }
+    // O acadêmico não vê nenhum dos dois.
+    const academico = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.ACADEMICO, false)));
+    expect(academico).not.toContain('/encaminhamentos');
+    expect(academico).not.toContain('/atendimentos/gerar');
+  });
+
+  it('a demonstração (sem a chave e sem a lista de módulos) continua com a Regulação e ganha os itens novos', () => {
+    const gestor = caminhos(itensDoMenu({ permissions: [...ROLE_PERMISSIONS.GESTOR] }));
+    expect(gestor).toEqual(expect.arrayContaining(['/regulacao', '/encaminhamentos', '/atendimentos/gerar']));
+    const medico = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.MEDICO, undefined, MODULOS)));
+    expect(medico).toEqual(expect.arrayContaining(['/regulacao', '/encaminhamentos']));
+    // A chave ligada, explícita, é o mesmo que sem ela.
+    expect(caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.MEDICO, true, MODULOS)))).toEqual(medico);
+    expect(regulacaoLigada({})).toBe(true);
+    expect(regulacaoLigada({ features: { regulacaoEnabled: true } })).toBe(true);
+    expect(regulacaoLigada({ features: { regulacaoEnabled: false } })).toBe(false);
+  });
+
+  it('a chave só tira a Regulação: os encaminhamentos ficam; o módulo desligado tira os dois', () => {
+    const ligada = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.MEDICO, true)));
+    const desligada = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.MEDICO, false)));
+    expect(ligada.filter((h) => !desligada.includes(h))).toEqual(['/regulacao']);
+    const semRegulacao = MODULOS_FASE_1.filter((m) => m !== 'regulacao');
+    const fora = caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.GESTOR, true, semRegulacao)));
+    expect(fora).not.toContain('/encaminhamentos');
+    expect(fora).not.toContain('/regulacao');
+    const semAtendimento = MODULOS_FASE_1.filter((m) => m !== 'atendimento');
+    expect(caminhos(itensDoMenu(comChave(ROLE_PERMISSIONS.RECEPCAO, false, semAtendimento)))).not.toContain('/atendimentos/gerar');
   });
 });

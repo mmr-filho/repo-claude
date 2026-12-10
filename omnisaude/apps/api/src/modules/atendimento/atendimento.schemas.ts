@@ -166,7 +166,10 @@ export const dataPassadaSchema = z.object({
     .nullish()
     .transform((v) => v ?? null),
   tipo: z.enum(['AMBULATORIAL', 'ODONTOLOGICO', 'DOMICILIAR'], { message: 'Tipo: ambulatorial, odontológico ou domiciliar' }).optional(),
-  motivo: z.string({ message: 'Informe o motivo' }).max(2000, 'Até 500 caracteres').refine((s) => !CONTROLE_NA_LINHA.test(s.trim()), MSG_CONTROLE),
+  motivo: z
+    .string({ message: 'Informe o motivo' })
+    .max(2000, 'Até 500 caracteres')
+    .refine((s) => !CONTROLE_NA_LINHA.test(s.trim()), MSG_CONTROLE),
 });
 export type DataPassadaEntrada = z.infer<typeof dataPassadaSchema>;
 

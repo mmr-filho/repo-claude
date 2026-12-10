@@ -298,7 +298,12 @@ export class ProcedimentosService {
   async conferirParaAssinar(
     db: Db,
     ctx: RequestContext,
-    a: { atendimento: AtendimentoDaCritica & { responsibleId: string | null }; tipoDaUnidade: string; registro: { id: string; kind: string; assessment: string | null; codes: string[]; data: unknown }; assinante: Assinante },
+    a: {
+      atendimento: AtendimentoDaCritica & { responsibleId: string | null };
+      tipoDaUnidade: string;
+      registro: { id: string; kind: string; assessment: string | null; codes: string[]; data: unknown };
+      assinante: Assinante;
+    },
   ): Promise<void> {
     if (a.registro.kind === 'SOAP' && !a.registro.assessment?.trim()) throw new DomainError('AVALIACAO_OBRIGATORIA', 'Preencha a avaliação antes de assinar');
     if (a.registro.kind === 'SOAP' && a.registro.codes.length === 0) throw new DomainError('CID_OBRIGATORIO', 'Informe ao menos um CID-10 ou CIAP-2');
@@ -317,18 +322,17 @@ export class ProcedimentosService {
    * (sem repetir a consulta), cada um com o instrumento pela SIGTAP e a competência do lançamento; no SOAP, o RAC da
    * RNDS pelo outbox, se ligado. Na atenção básica, a produção segue pelo e-SUS APS.
    */
-  async efeitosDaAssinatura(
-    tx: Db,
-    ctx: RequestContext,
-    a: { atendimento: AtendimentoDaCritica; tipoDaUnidade: string; registro: { id: string; kind: string; codes: string[]; data: unknown } },
-  ): Promise<void> {
+  async efeitosDaAssinatura(tx: Db, ctx: RequestContext, a: { atendimento: AtendimentoDaCritica; tipoDaUnidade: string; registro: { id: string; kind: string; codes: string[]; data: unknown } }): Promise<void> {
     if (a.tipoDaUnidade !== 'UBS') {
       const cid = cidPrincipalDe(a.registro.codes);
       const consulta = a.registro.kind === 'SOAP' ? consultaAutomatica(ctx.cbo, a.atendimento.kind === 'URGENCIA') : null;
       const base = { encounterId: a.atendimento.id, patientId: a.atendimento.patientId, at: a.atendimento.startedAt, noteId: a.registro.id, origin: 'REGISTRO' as const };
       if (consulta) await recordProduction(tx, ctx, { ...base, procedureCode: consulta, instrument: 'BPA_I', cid, competencia: await this.competenciaDoLancamento(tx, ctx, a.atendimento, 'BPA_I') });
       const itens = procedimentosParaProducao(procedimentosDe(a.registro.data), consulta);
-      const regras = await this.regras(tx, itens.map((i) => i.codigo));
+      const regras = await this.regras(
+        tx,
+        itens.map((i) => i.codigo),
+      );
       for (const item of itens) {
         const instrumento = instrumentoDoProcedimento(regras.get(item.codigo)?.instruments ?? []);
         if (!instrumento) continue;
@@ -356,11 +360,7 @@ export class ProcedimentosService {
  * conduz; só o autor; o assinado não muda; o que está com o preceptor espera a devolução (409 REGISTRO_COM_PRECEPTOR).
  * O devolvido volta a ser editável mesmo com o atendimento encerrado (como o rascunho que a internação deixou ao lado).
  */
-export function conferirRascunhoDoAutor(
-  ctx: RequestContext,
-  atendimento: { academicId: string | null },
-  registro: { authorId: string; status: string; submittedAt: Date | null; returnedAt: Date | null },
-): void {
+export function conferirRascunhoDoAutor(ctx: RequestContext, atendimento: { academicId: string | null }, registro: { authorId: string; status: string; submittedAt: Date | null; returnedAt: Date | null }): void {
   if (ctx.session.role === 'ACADEMICO' && atendimento.academicId !== ctx.session.userId) throw erroAtendimento('ACADEMICO_FORA_DO_ATENDIMENTO');
   if (registro.authorId !== ctx.session.userId) throw forbidden('Somente o autor altera ou assina o registro');
   if (registro.status === 'ASSINADO') throw new DomainError('REGISTRO_ASSINADO', 'Registro já assinado: registre uma nova evolução');

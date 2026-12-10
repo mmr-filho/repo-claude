@@ -103,11 +103,7 @@ export class DocumentosService {
   /** O profissional que assina o documento: a lotação na unidade (a do papel gravado, ou a clínica), o conselho e o CBO. */
   private async profissional(db: Db, usuarioId: string, unidadeId: string, papel?: string | null, cbo?: string | null): Promise<DocumentModel['professional']> {
     const u = await db.user.findUniqueOrThrow({ where: { id: usuarioId }, include: { assignments: { where: { unitId: unidadeId } } } });
-    const lotacao =
-      u.assignments.find((a) => a.role === papel) ??
-      u.assignments.find((a) => a.active && PAPEIS_QUE_ASSINAM.includes(a.role as Role)) ??
-      u.assignments.find((a) => a.active) ??
-      u.assignments[0];
+    const lotacao = u.assignments.find((a) => a.role === papel) ?? u.assignments.find((a) => a.active && PAPEIS_QUE_ASSINAM.includes(a.role as Role)) ?? u.assignments.find((a) => a.active) ?? u.assignments[0];
     const role = (lotacao?.role ?? papel ?? 'MEDICO') as Role;
     return { name: u.socialName ?? u.name, council: lotacao?.council ?? null, cbo: cbo ?? lotacao?.cbo ?? '', roleLabel: ROLE_LABELS[role] ?? role };
   }
@@ -126,7 +122,10 @@ export class DocumentosService {
       ctx.db.clinicalNote.findMany({ where: { encounterId: id, kind: 'ATESTADO', status: 'ASSINADO' }, orderBy: { signedAt: 'asc' }, select: { id: true, data: true, signedAt: true } }),
       ctx.db.referral.findMany({ where: { encounterId: id, route: 'EXTERNO', status: { not: 'CANCELADO' } }, orderBy: { createdAt: 'asc' }, select: { id: true, protocol: true, destinationName: true } }),
     ]);
-    const produtos = await this.listasDosProdutos(ctx.db, receitas.flatMap((r) => r.items.map((i) => i.productId)));
+    const produtos = await this.listasDosProdutos(
+      ctx.db,
+      receitas.flatMap((r) => r.items.map((i) => i.productId)),
+    );
     const assinados = await ctx.db.signedDocument.findMany({
       where: { entityId: { in: [...receitas.map((r) => r.id), ...atestados.map((a) => a.id)] } },
       orderBy: { signedAt: 'desc' },
@@ -146,7 +145,10 @@ export class DocumentosService {
       const m = motivo('RECEITA') ?? suspensa ?? semItem;
       out.push({
         tipo: 'RECEITA',
-        rotulo: grupos.CONTROLE_ESPECIAL.length && grupos.COMUM.length ? `${RECEITAS_DO_ITEM.COMUM} e ${RECEITAS_DO_ITEM.CONTROLE_ESPECIAL.toLowerCase()}` : RECEITAS_DO_ITEM[grupos.CONTROLE_ESPECIAL.length && !grupos.COMUM.length ? 'CONTROLE_ESPECIAL' : 'COMUM'],
+        rotulo:
+          grupos.CONTROLE_ESPECIAL.length && grupos.COMUM.length
+            ? `${RECEITAS_DO_ITEM.COMUM} e ${RECEITAS_DO_ITEM.CONTROLE_ESPECIAL.toLowerCase()}`
+            : RECEITAS_DO_ITEM[grupos.CONTROLE_ESPECIAL.length && !grupos.COMUM.length ? 'CONTROLE_ESPECIAL' : 'COMUM'],
         referenciaId: r.id,
         descricao: `Prescrita em ${formatDateTime(r.signedAt, fuso)} · ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}`,
         disponivel: m === null,
@@ -203,7 +205,10 @@ export class DocumentosService {
       take: 200,
       select: { at: true, userId: true, entityId: true },
     });
-    const usuarios = await carregarUsuarios(ctx.db, rows.map((r) => r.userId));
+    const usuarios = await carregarUsuarios(
+      ctx.db,
+      rows.map((r) => r.userId),
+    );
     return rows.flatMap((r) => {
       const [, tipo, referencia, sha256] = (r.entityId ?? '').split(':');
       if (!tipo || !sha256 || !(tipo in TIPOS_DOCUMENTO)) return [];
@@ -234,10 +239,7 @@ export class DocumentosService {
       signer: { name: quem.socialName ?? quem.name, cpf: quem.cpf },
     };
     const feitos = await this.documentos(ctx, e, pedido, base);
-    const pdf = await juntar(
-      feitos.partes,
-      `${TIPOS_DOCUMENTO[pedido.tipo]} · atendimento ${e.code}`,
-    );
+    const pdf = await juntar(feitos.partes, `${TIPOS_DOCUMENTO[pedido.tipo]} · atendimento ${e.code}`);
     const sha256 = createHash('sha256').update(pdf).digest('hex');
     await this.audit.recordStandalone(ctx, {
       action: 'documento.imprimir',
@@ -263,7 +265,10 @@ export class DocumentosService {
         if (!r || r.encounterId !== e.id) throw indisponivel('A prescrição não é deste atendimento');
         if (r.kind !== 'AMBULATORIAL') throw indisponivel('A prescrição hospitalar não sai como receita');
         if (r.status === 'SUSPENSA') throw indisponivel('A prescrição está suspensa');
-        const produtos = await this.listasDosProdutos(ctx.db, r.items.map((i) => i.productId));
+        const produtos = await this.listasDosProdutos(
+          ctx.db,
+          r.items.map((i) => i.productId),
+        );
         const grupos = separarReceitas(r.items.filter((i) => !i.suspendedAt).map((i) => ({ ...i, lista: i.productId ? (produtos.get(i.productId) ?? null) : null })));
         if (!grupos.COMUM.length && !grupos.CONTROLE_ESPECIAL.length) throw indisponivel('Todos os itens pedem notificação de receita ou formulário próprio');
         const professional = await this.profissional(ctx.db, r.prescriberId, e.unitId);
@@ -272,10 +277,21 @@ export class DocumentosService {
           const itens = grupos[receita];
           if (!itens.length) continue;
           for (const via of VIAS_DA_RECEITA[receita]) {
-            const sections: DocumentModel['sections'] = [{ heading: via, paragraphs: [] }, { heading: 'Medicamentos', paragraphs: itens.map((i, n) => linhaDoItem(i, n + 1)) }];
+            const sections: DocumentModel['sections'] = [
+              { heading: via, paragraphs: [] },
+              { heading: 'Medicamentos', paragraphs: itens.map((i, n) => linhaDoItem(i, n + 1)) },
+            ];
             if (receita === 'CONTROLE_ESPECIAL')
               sections.push(
-                { heading: 'Identificação do comprador', paragraphs: ['Nome: ____________________________________________', 'Identidade: ______________ Órgão emissor: ________', 'Endereço: _________________________________________', 'Telefone: __________________'] },
+                {
+                  heading: 'Identificação do comprador',
+                  paragraphs: [
+                    'Nome: ____________________________________________',
+                    'Identidade: ______________ Órgão emissor: ________',
+                    'Endereço: _________________________________________',
+                    'Telefone: __________________',
+                  ],
+                },
                 { heading: 'Identificação do fornecedor', paragraphs: ['Assinatura do farmacêutico: _______________________ Data: ____/____/______'] },
               );
             sections.push({ paragraphs: linhasDaAssinatura({ nome: professional.name, conselho: professional.council, cbo: professional.cbo }) });

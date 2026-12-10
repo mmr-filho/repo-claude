@@ -44,17 +44,7 @@ import { AgendamentosService, situacaoNaoPermite } from '../agenda/agendamentos.
 import { carregarUsuarios, foraDasSolicitacoes, unidadeRef } from '../agenda/apresentacao';
 import { autorDaSessao, registrarEvento } from '../agenda/eventos';
 import { VagasService } from '../agenda/vagas.service';
-import {
-  agendamentosDoAtendimento,
-  atendimentoRef,
-  atorDaSessao,
-  carregarParaAcoes,
-  pacienteDoAtendimento,
-  procedimentosDe,
-  prontuarios,
-  registroDaRegra,
-  usuarioDe,
-} from './apresentacao';
+import { agendamentosDoAtendimento, atendimentoRef, atorDaSessao, carregarParaAcoes, pacienteDoAtendimento, procedimentosDe, prontuarios, registroDaRegra, usuarioDe } from './apresentacao';
 import type { DataPassadaEntrada, FiltroAtendimentosEntrada } from './atendimento.schemas';
 import { cidPrincipalDe, ProcedimentosService } from './procedimentos.service';
 import { aberto, dadosInvalidos, erroAtendimento, operacaoSimultanea, travarAtendimento } from './travas';
@@ -191,11 +181,7 @@ export class AtendimentoService {
     return { itens, total, pagina: f.pagina, porPagina: f.porPagina, porSituacao };
   }
 
-  private async itens(
-    ctx: RequestContext,
-    rows: TenantPrisma.EncounterGetPayload<{ select: typeof SELECT_ITEM }>[],
-    o: { agora: Date; hoje: string; de: string; academico: boolean },
-  ): Promise<ItemAtendimento[]> {
+  private async itens(ctx: RequestContext, rows: TenantPrisma.EncounterGetPayload<{ select: typeof SELECT_ITEM }>[], o: { agora: Date; hoje: string; de: string; academico: boolean }): Promise<ItemAtendimento[]> {
     if (!rows.length) return [];
     const fuso = ctx.tenant.timeZone;
     const [numeros, agendamentos, usuarios, carregados, ator] = await Promise.all([

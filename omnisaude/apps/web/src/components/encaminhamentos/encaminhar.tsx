@@ -36,6 +36,7 @@ import {
   protocoloDoDestino,
   recusaDaVaga,
   rotuloDaPrioridade,
+  textoDoEncaminhar,
   TOM_DA_PRIORIDADE,
   trocarDestino,
   type EncaminharForm,
@@ -95,13 +96,13 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
   const protocolo = protocoloDoDestino(destino);
   const sugerida = prioridadeDosCriterios(protocolo, f.criterios);
   const local = errosDoEncaminhar(f, destino);
-  const erros = { ...form.visiveis(local), ...(erroDoCid && !f.cid ? { cid: erroDoCid } : {}) };
+  const erros: Record<string, string> = { ...form.visiveis(local), ...(erroDoCid && !f.cid ? { cid: erroDoCid } : {}) };
   const interno = destino?.via === 'INTERNO';
 
   async function salvar() {
     if (pronto) return;
     form.setEnviado(true);
-    const extra = cidDigitadoSemEscolher(f.cid) ? { cid: 'Escolha um CID da lista ou apague o campo' } : {};
+    const extra: Record<string, string> = cidDigitadoSemEscolher(f.cid) ? { cid: 'Escolha um CID da lista ou apague o campo' } : {};
     setErroDoCid(extra.cid ?? null);
     const primeiro = primeiroCampoComErro({ ...local, ...extra }, ORDEM_DO_ENCAMINHAR);
     if (primeiro || !destino) return focar(ID_DO_CAMPO[primeiro ?? 'destinoId']!);
@@ -167,8 +168,7 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
             </p>
           </Alert>
           <p className="text-sm text-slate-800">
-            Imprima a guia e entregue à pessoa: ela leva a guia à regulação do município, que marca no serviço de destino. A marcação, a realização e a
-            contrarreferência se registram depois, em Encaminhamentos.
+            Imprima a guia e entregue à pessoa: ela leva a guia à regulação do município, que marca no serviço de destino. A marcação, a realização e a contrarreferência se registram depois, em Encaminhamentos.
           </p>
           <Button id="enc-imprimir" onClick={() => void imprimirGuia()} loading={imprimindo === `guia-${pronto.encaminhamento.id}`} className="self-start">
             <Printer className="h-4 w-4" aria-hidden /> Imprimir a guia
@@ -177,7 +177,7 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
       </Dialog>
     );
 
-  const textoDoBotao = !destino ? 'Encaminhar' : destino.via === 'EXTERNO' ? 'Encaminhar e gerar a guia' : f.modo === 'AGUARDAR' ? 'Encaminhar (aguardando vaga)' : 'Encaminhar e marcar';
+  const textoDoBotao = textoDoEncaminhar(destino, f.modo);
   return (
     <Dialog
       open
@@ -225,8 +225,7 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
               error={erros.destinoId}
               hint={
                 destino
-                  ? (destino.orientacoes ??
-                    (destino.via === 'EXTERNO' ? 'Externo: sai com a guia de referência para a regulação do município.' : 'Interno: marca na agenda da instituição.'))
+                  ? (destino.orientacoes ?? (destino.via === 'EXTERNO' ? 'Externo: sai com a guia de referência para a regulação do município.' : 'Interno: marca na agenda da instituição.'))
                   : 'Interno: marca na agenda da instituição. Externo: sai com a guia de referência.'
               }
             >
@@ -306,17 +305,8 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
               </legend>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {ORDEM_DAS_PRIORIDADES.map((p) => (
-                  <label
-                    key={p}
-                    className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50"
-                  >
-                    <input
-                      type="radio"
-                      className="h-5 w-5"
-                      name="enc-prioridade-opcao"
-                      checked={f.prioridade === p}
-                      onChange={() => form.mudar({ prioridade: p }, 'prioridade')}
-                    />
+                  <label key={p} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50">
+                    <input type="radio" className="h-5 w-5" name="enc-prioridade-opcao" checked={f.prioridade === p} onChange={() => form.mudar({ prioridade: p }, 'prioridade')} />
                     <Badge tone={TOM_DA_PRIORIDADE[p]}>{rotuloDaPrioridade(p)}</Badge>
                     {sugerida === p && <span className="text-xs text-slate-700">sugerida</span>}
                   </label>
@@ -353,32 +343,27 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
               erro={erros.cid ?? null}
             />
 
-            {destino && interno && (destino.agendasAtivas === 0 ? (
-              <Alert tone="warn" title="Sem agenda ativa">
-                {destino.nome} não tem agenda ativa: o encaminhamento fica aguardando vaga, e a marcação se faz depois em Encaminhamentos.
-              </Alert>
-            ) : (
-              <EscolhaDoHorario
-                id={ID_DO_CAMPO.vaga!}
-                destinoId={destino.id}
-                pacienteId={paciente.id}
-                modo={f.modo}
-                vaga={f.vaga}
-                onChange={(modo, vaga) => form.mudar({ modo, vaga }, 'vaga')}
-                erro={erros.vaga}
-                versao={versaoVagas}
-              />
-            ))}
+            {destino &&
+              interno &&
+              (destino.agendasAtivas === 0 ? (
+                <Alert tone="warn" title="Sem agenda ativa">
+                  {destino.nome} não tem agenda ativa: o encaminhamento fica aguardando vaga, e a marcação se faz depois em Encaminhamentos.
+                </Alert>
+              ) : (
+                <EscolhaDoHorario
+                  id={ID_DO_CAMPO.vaga!}
+                  destinoId={destino.id}
+                  pacienteId={paciente.id}
+                  modo={f.modo}
+                  vaga={f.vaga}
+                  onChange={(modo, vaga) => form.mudar({ modo, vaga }, 'vaga')}
+                  erro={erros.vaga}
+                  versao={versaoVagas}
+                />
+              ))}
 
             <Field label="Observação para quem recebe" htmlFor={ID_DO_CAMPO.observacao} error={erros.observacao} hint="Opcional. Ex.: trazer os exames recentes.">
-              <Textarea
-                id={ID_DO_CAMPO.observacao}
-                rows={2}
-                maxLength={MAX_OBSERVACAO}
-                value={f.observacao}
-                onChange={(e) => form.mudar({ observacao: e.target.value })}
-                onBlur={() => form.tocar('observacao')}
-              />
+              <Textarea id={ID_DO_CAMPO.observacao} rows={2} maxLength={MAX_OBSERVACAO} value={f.observacao} onChange={(e) => form.mudar({ observacao: e.target.value })} onBlur={() => form.tocar('observacao')} />
             </Field>
           </>
         )}

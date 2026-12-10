@@ -270,8 +270,7 @@ export function mensagemDaChegada(i: Pick<ItemChegadaEmLote, 'resultado' | 'aten
 
 // ─── Chegada tardia e desfazer a chegada ──────────────────────────────────────
 
-export const EXPLICACAO_CHEGADA_TARDIA =
-  'A pessoa chegou depois que a falta foi lançada (no fechamento do dia). A falta se desfaz, com o motivo, e a chegada abre o atendimento. Vale só no próprio dia.';
+export const EXPLICACAO_CHEGADA_TARDIA = 'A pessoa chegou depois que a falta foi lançada (no fechamento do dia). A falta se desfaz, com o motivo, e a chegada abre o atendimento. Vale só no próprio dia.';
 
 /** O que a chegada desfeita faz, sem o painel do atendimento (a recepção não lê o prontuário): o geral e o motivo. */
 export function consequenciasDeDesfazer(l: Pick<LinhaDoDia, 'agendamento' | 'atendimento'>): string[] {

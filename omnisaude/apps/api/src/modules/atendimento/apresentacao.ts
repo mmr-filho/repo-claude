@@ -32,15 +32,7 @@ type Db = TenantPrisma.TransactionClient;
 const dataTexto = (d: Date) => d.toISOString().slice(0, 10);
 
 /** O registro clínico como as regras o veem (situacaoDoRegistro, recusaDoCancelamento, conferirEncerramento). */
-export function registroDaRegra(n: {
-  kind: string;
-  status: string;
-  authorId: string;
-  academicId: string | null;
-  submittedAt: Date | null;
-  returnedAt: Date | null;
-  validatedBy: string | null;
-}): RegistroDoAtendimento {
+export function registroDaRegra(n: { kind: string; status: string; authorId: string; academicId: string | null; submittedAt: Date | null; returnedAt: Date | null; validatedBy: string | null }): RegistroDoAtendimento {
   return {
     tipo: n.kind as TipoRegistro,
     status: n.status as 'RASCUNHO' | 'ASSINADO',
@@ -198,9 +190,7 @@ export async function carregarParaAcoes(db: Db, ids: readonly string[]): Promise
   const rows = await db.encounter.findMany({ where: { id: { in: [...new Set(ids)] } }, select: SELECT_PARA_ACOES });
   const agendamentos = rows.map((r) => r.appointment?.id).filter((x): x is string => !!x);
   const realizadas = agendamentos.length
-    ? new Set(
-        (await db.regulationRequest.findMany({ where: { appointmentId: { in: agendamentos }, status: 'REALIZADA' }, select: { appointmentId: true } })).map((r) => r.appointmentId),
-      )
+    ? new Set((await db.regulationRequest.findMany({ where: { appointmentId: { in: agendamentos }, status: 'REALIZADA' }, select: { appointmentId: true } })).map((r) => r.appointmentId))
     : new Set<string | null>();
   for (const r of rows) out.set(r.id, paraAcoes(r, realizadas));
   return out;

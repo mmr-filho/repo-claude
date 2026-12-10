@@ -64,6 +64,8 @@ const updateSchema = z.object({
       simulador: z.boolean().optional(),
       /** Ditado clínico e comando de voz (o reconhecimento de voz do navegador envia o áudio a terceiros). */
       ditadoEnabled: z.boolean().optional(),
+      /** Regulação própria no atendimento e no menu (desligada, só os encaminhamentos; as rotas da regulação continuam). */
+      regulacaoEnabled: z.boolean().optional(),
     })
     .optional(),
 });

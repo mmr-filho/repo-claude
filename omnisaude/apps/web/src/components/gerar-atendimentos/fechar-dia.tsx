@@ -138,8 +138,7 @@ export function FecharODia({
             </label>
           </div>
           <p className="text-sm text-slate-700">
-            Para cada um: encerre (com o desfecho), cancele (aberto por engano, com o motivo), marque a evasão (saiu sem terminar) ou deixe aberto. O fechamento não muda
-            os abertos: eles entram no resumo.
+            Para cada um: encerre (com o desfecho), cancele (aberto por engano, com o motivo), marque a evasão (saiu sem terminar) ou deixe aberto. O fechamento não muda os abertos: eles entram no resumo.
           </p>
           {abertos.error && !lista ? (
             <Alert tone="error">
@@ -151,7 +150,9 @@ export function FecharODia({
           ) : !lista ? (
             <Spinner label="Carregando os abertos…" />
           ) : lista.itens.length === 0 ? (
-            <p className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-700">{texto.trim() ? 'Nenhum atendimento aberto com essa busca.' : 'Nenhum atendimento aberto: o dia está pronto para fechar.'}</p>
+            <p className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-700">
+              {texto.trim() ? 'Nenhum atendimento aberto com essa busca.' : 'Nenhum atendimento aberto: o dia está pronto para fechar.'}
+            </p>
           ) : (
             <ul className="flex flex-col gap-2" aria-label="Atendimentos abertos">
               {lista.itens.map((i) => (
@@ -162,9 +163,7 @@ export function FecharODia({
                         <span className="font-medium text-slate-900">{i.paciente.nome}</span>
                         <span className="text-slate-700"> · atendimento nº {i.codigo}</span>
                       </p>
-                      <p className="break-words text-xs text-slate-700">
-                        {[horaNoFuso(i.inicio, fuso), rotuloDoAgendamento(i.agendamento) ?? 'Sem agendamento', linhaDoResponsavel(i)].join(' · ')}
-                      </p>
+                      <p className="break-words text-xs text-slate-700">{[horaNoFuso(i.inicio, fuso), rotuloDoAgendamento(i.agendamento) ?? 'Sem agendamento', linhaDoResponsavel(i)].join(' · ')}</p>
                       <div className="mt-1 flex flex-wrap gap-1">
                         <SeloDoAtendimento exibida={i.exibida} />
                         {marcasDaLinha(i, formatarData).map((m) => (
@@ -259,14 +258,7 @@ function AcoesDoAberto({ item, mantido, onAcao }: { item: ItemAtendimento; manti
               {a.rotulo}
             </Button>
           ) : (
-            <Button
-              key={a.acao}
-              size="sm"
-              variant={a.sugerida ? 'primary' : 'secondary'}
-              disabled={!a.permitida}
-              aria-describedby={!a.permitida && a.motivo ? idMotivos : undefined}
-              onClick={() => onAcao(a)}
-            >
+            <Button key={a.acao} size="sm" variant={a.sugerida ? 'primary' : 'secondary'} disabled={!a.permitida} aria-describedby={!a.permitida && a.motivo ? idMotivos : undefined} onClick={() => onAcao(a)}>
               {a.rotulo}
             </Button>
           ),

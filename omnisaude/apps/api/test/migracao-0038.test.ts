@@ -92,8 +92,7 @@ const NOTA_DO_ACADEMICO = `INSERT INTO clinical_notes (id, encounter_id, author_
 /** A validação: o registro passa a ser do preceptor ($2), com academic_id guardando quem escreveu. */
 const VALIDAR = `UPDATE clinical_notes SET status = 'ASSINADO', signed_at = $3, validated_by = $2, author_id = $2, role = 'MEDICO', cbo = '225125' WHERE id = $1 AND status = 'RASCUNHO' AND submitted_at IS NOT NULL`;
 const ENCERRAR = `UPDATE encounters SET status = 'ENCERRADO', ended_at = $3, ended_by = $2 WHERE id = $1`;
-const realizadoEm = async (c: Client, atendimento: string) =>
-  (await c.query(`SELECT to_char(realized_at, 'YYYY-MM-DD HH24:MI') AS em FROM encounters WHERE id = $1`, [atendimento])).rows[0].em as string | null;
+const realizadoEm = async (c: Client, atendimento: string) => (await c.query(`SELECT to_char(realized_at, 'YYYY-MM-DD HH24:MI') AS em FROM encounters WHERE id = $1`, [atendimento])).rows[0].em as string | null;
 
 /** Os nomes que o Prisma daria aos índices declarados no schema.prisma. */
 function indicesDoSchema(schema: string): Set<string> {
@@ -195,8 +194,7 @@ describe.runIf(enabled)('Migração 0038: atendimento convertido sem perda, regr
 
     // A agenda e três agendamentos: o atendido (com a chegada que abriu o atendimento), a falta e o marcado.
     await db.query(`INSERT INTO schedules (id, unit_id, professional_id, name, cbo) VALUES ($1, $2, $3, 'Clínica médica - Dra. Carla', '225125')`, [S1, U1, P1]);
-    for (const data of ['2026-11-30', '2026-12-01'])
-      await db.query(`INSERT INTO schedule_days (id, schedule_id, date, capacity, blocked, offered) VALUES ($1, $2, $3, 12, 0, 12)`, [id(), S1, data]);
+    for (const data of ['2026-11-30', '2026-12-01']) await db.query(`INSERT INTO schedule_days (id, schedule_id, date, capacity, blocked, offered) VALUES ($1, $2, $3, 12, 0, 12)`, [id(), S1, data]);
     const agendamento = `INSERT INTO appointments (id, schedule_id, unit_id, patient_id, professional_id, starts_at, ends_at, kind, status, created_by, date, seat, requesting_unit_id, channel)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, $3, $12)`;
     await db.query(agendamento, [AP.atendido, S1, U1, pac.A, P1, '2026-11-30 13:00', '2026-11-30 13:20', 'PRIMEIRA_CONSULTA', 'ATENDIDO', R1, '2026-11-30', 'RECEPCAO']);
@@ -230,10 +228,19 @@ describe.runIf(enabled)('Migração 0038: atendimento convertido sem perda, regr
     ];
     for (const [chave, unidade, pessoa, tipo, situacao, inicio, fim, ag, desfecho] of atendimentos) {
       E[chave] = id();
-      await db.query(
-        `INSERT INTO encounters (id, unit_id, patient_id, kind, status, started_at, ended_at, appointment_id, outcome, responsible_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [E[chave], unidade, pessoa, tipo, situacao, inicio, fim, ag, desfecho, unidade === U1 ? P1 : P3, R1],
-      );
+      await db.query(`INSERT INTO encounters (id, unit_id, patient_id, kind, status, started_at, ended_at, appointment_id, outcome, responsible_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, [
+        E[chave],
+        unidade,
+        pessoa,
+        tipo,
+        situacao,
+        inicio,
+        fim,
+        ag,
+        desfecho,
+        unidade === U1 ? P1 : P3,
+        R1,
+      ]);
     }
     for (const [chave, autor, tipo, em] of [
       ['evadiu', P3, 'SOAP', '2026-11-30 12:20'],
@@ -246,7 +253,11 @@ describe.runIf(enabled)('Migração 0038: atendimento convertido sem perda, regr
     ] as const)
       await db.query(NOTA_ASSINADA, [E[chave], autor, tipo, em]);
     await db.query(NOTA_RASCUNHO, [E.tarde, P1, 'EVOLUCAO']);
-    await db.query(`INSERT INTO triages (id, encounter_id, nurse_id, complaint, suggested_color, risk_color, classified_at) VALUES ($1, $2, $3, 'Cefaleia há dois dias', 'VERDE', 'VERDE', '2026-11-30 13:05')`, [id(), E.consulta, N1]);
+    await db.query(`INSERT INTO triages (id, encounter_id, nurse_id, complaint, suggested_color, risk_color, classified_at) VALUES ($1, $2, $3, 'Cefaleia há dois dias', 'VERDE', 'VERDE', '2026-11-30 13:05')`, [
+      id(),
+      E.consulta,
+      N1,
+    ]);
     await db.query(`INSERT INTO prescriptions (id, encounter_id, patient_id, prescriber_id, kind, signed_at) VALUES ($1, $2, $3, $4, 'AMBULATORIAL', '2026-11-30 13:36')`, [id(), E.consulta, pac.A, P1]);
     await db.query(`INSERT INTO exam_requests (id, encounter_id, patient_id, requester_id, sigtap_code, name) VALUES ($1, $2, $3, $4, '0202020380', 'Hemograma completo')`, [id(), E.consulta, pac.A, P1]);
     await db.query(
@@ -355,9 +366,7 @@ describe.runIf(enabled)('Migração 0038: atendimento convertido sem perda, regr
       { code: '0301100039', search_key: '0301100039 AFERICAO DE PRESSAO ARTERIAL' },
     ]);
     expect((await db.query(`SELECT count(*) FILTER (WHERE preceptor OR default_preceptor_id IS NOT NULL)::int AS n FROM user_assignments`)).rows[0].n).toBe(0);
-    expect(
-      (await db.query(`SELECT count(*) FILTER (WHERE academic_id IS NOT NULL OR submitted_at IS NOT NULL OR returned_at IS NOT NULL OR validated_by IS NOT NULL)::int AS n FROM clinical_notes`)).rows[0].n,
-    ).toBe(0);
+    expect((await db.query(`SELECT count(*) FILTER (WHERE academic_id IS NOT NULL OR submitted_at IS NOT NULL OR returned_at IS NOT NULL OR validated_by IS NOT NULL)::int AS n FROM clinical_notes`)).rows[0].n).toBe(0);
     expect((await db.query(`SELECT (SELECT count(*) FROM cid10)::int AS cid, (SELECT count(*) FROM referrals)::int AS encaminhamentos, (SELECT count(*) FROM day_closings)::int AS fechamentos`)).rows[0]).toEqual({
       cid: 0,
       encaminhamentos: 0,
@@ -678,10 +687,10 @@ describe.runIf(enabled)('Migração 0038: atendimento convertido sem perda, regr
           const erro = await pb;
           await b.query(erro ? 'ROLLBACK' : 'COMMIT');
           const linhas = (
-            await obs.query(
-              `SELECT runs, to_char(first_closed_at, 'HH24:MI:SS.MS') AS primeiro, to_char(closed_at, 'HH24:MI:SS.MS') AS ultimo, closed_by, summary FROM day_closings WHERE unit_id = $1 AND date = $2`,
-              [U1, data],
-            )
+            await obs.query(`SELECT runs, to_char(first_closed_at, 'HH24:MI:SS.MS') AS primeiro, to_char(closed_at, 'HH24:MI:SS.MS') AS ultimo, closed_by, summary FROM day_closings WHERE unit_id = $1 AND date = $2`, [
+              U1,
+              data,
+            ])
           ).rows;
           expect(parou).toBe(true);
           if (variante === 'GREATEST') {
@@ -748,9 +757,11 @@ describe.runIf(enabled)('Migração 0038 do zero', () => {
     expect(aplicadas.some((m) => m.startsWith('0035'))).toBe(false);
     expect((await db.query(`SELECT 'ACADEMICO' = ANY(enum_range(NULL::"Role")::text[]) AS tem`)).rows[0].tem).toBe(true);
     expect((await db.query(`SELECT code, name, kind, route, cbo, protocol, sort_order, active FROM referral_destinations ORDER BY sort_order`)).rows).toEqual(destinosEsperados());
-    expect(
-      (await db.query(`SELECT (SELECT count(*) FROM encounters)::int AS atendimentos, (SELECT count(*) FROM cid10)::int AS cid, (SELECT nextval('encounters_code_seq'))::int AS proximo`)).rows[0],
-    ).toEqual({ atendimentos: 0, cid: 0, proximo: 1 });
+    expect((await db.query(`SELECT (SELECT count(*) FROM encounters)::int AS atendimentos, (SELECT count(*) FROM cid10)::int AS cid, (SELECT nextval('encounters_code_seq'))::int AS proximo`)).rows[0]).toEqual({
+      atendimentos: 0,
+      cid: 0,
+      proximo: 1,
+    });
   });
 
   it('os índices da 0038 têm o nome que o Prisma daria ao declarado no schema.prisma (fora o parcial da fila do preceptor), e todo índice declarado nas tabelas dela existe', async () => {

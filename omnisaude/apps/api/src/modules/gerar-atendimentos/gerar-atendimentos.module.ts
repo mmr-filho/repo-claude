@@ -1,9 +1,16 @@
 import { Module } from '@nestjs/common';
+import { AgendaModule } from '../agenda/agenda.module';
+import { DiaController } from './dia.controller';
+import { DiaService } from './dia.service';
 
 /**
  * Gerar Atendimentos (Fase 1, entrega 3, docs/ATENDIMENTO.md, seção 9.2): o dia, a chegada em lote e o fechamento do
- * dia. Esqueleto do contrato, já registrado no AppModule: a etapa API-FLUXOS é a dona deste arquivo e completa o
- * módulo (imports, controllers, providers); o app.module.ts não muda nas etapas.
+ * dia. A chegada é a da agenda (AgendamentosService.chegada, com a trava e a regra dela) e o fechamento lança as faltas
+ * pela baixa de faltas da agenda (AgendamentosService.baixaDeFaltas); o AuditService vem do CoreModule.
  */
-@Module({})
+@Module({
+  imports: [AgendaModule],
+  controllers: [DiaController],
+  providers: [DiaService],
+})
 export class GerarAtendimentosModule {}

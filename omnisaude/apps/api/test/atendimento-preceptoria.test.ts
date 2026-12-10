@@ -19,6 +19,8 @@ import { MSG_ACADEMICO_FORA } from '../src/core/academico';
 import { TenantsService } from '../src/core/database';
 import { AgendasService } from '../src/modules/agenda/agendas.service';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
+import { textoDoPdf } from './helpers/relatorios';
+import { makeTestPfx } from './test-certificate';
 
 /**
  * O acadêmico e o preceptor (docs/ATENDIMENTO.md, decisão (c), e seção 9.1): a guarda do acadêmico, o que ele vê,
@@ -51,6 +53,8 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
   const instante = (data: string, hora: string) => instanteLocal(data, hora, fuso).toISOString();
   /** Os atendimentos de hoje na UBS: o avulso (sem agenda), o da agenda médica e o da agenda do serviço social. */
   const enc = { avulso: '', medico: '', social: '', troca: '' };
+  /** O registro da acadêmica validado pela médica (o segundo teste), que o último assina com o certificado. */
+  let registroValidado = '';
 
   beforeAll(async () => {
     t = await startTestApp('atendpreceptoria');
@@ -126,7 +130,11 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
   /** A chegada de hoje na agenda (abre o atendimento ligado a ela). */
   async function chegou(agendaId: string, pacienteId: string, hora: string) {
     const g = await comRelogio(instante(hoje, '06:00'), async () => {
-      const r = await t.http().post('/api/agenda/agendamentos').set(auth(tk.recepcao)).send({ agendaId, pacienteId, inicio: instante(hoje, hora), tipo: 'PRIMEIRA_CONSULTA' });
+      const r = await t
+        .http()
+        .post('/api/agenda/agendamentos')
+        .set(auth(tk.recepcao))
+        .send({ agendaId, pacienteId, inicio: instante(hoje, hora), tipo: 'PRIMEIRA_CONSULTA' });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       return r.body as DetalheAgendamento;
     });
@@ -211,7 +219,12 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
     expect(erro(await assumir(enc.avulso, id.medica, tk.medica))).toEqual([403, 'PROIBIDO']);
     const r = await assumir(enc.avulso, id.medica);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body as PainelAtendimento).toMatchObject({ situacao: 'EM_ATENDIMENTO', academico: { id: id.academica }, responsavel: { id: id.medica }, acoes: { registrar: true, assumir: false, assumirComoAcademico: false, prescrever: false, encerrar: false } });
+    expect(r.body as PainelAtendimento).toMatchObject({
+      situacao: 'EM_ATENDIMENTO',
+      academico: { id: id.academica },
+      responsavel: { id: id.medica },
+      acoes: { registrar: true, assumir: false, assumirComoAcademico: false, prescrever: false, encerrar: false },
+    });
     expect(await auditou('atendimento.academico', enc.avulso)).toBe(1);
     expect((await assumir(enc.avulso, id.medica)).status).toBe(200);
     expect(erro(await assumir(enc.avulso, id.cardiologista))).toEqual([409, 'ATENDIMENTO_COM_ACADEMICO']);
@@ -284,6 +297,33 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
     expect(realizado).toMatchObject({ exibida: 'REALIZADO' });
     expect(realizado.realizadoEm).not.toBeNull();
     expect((await fila(tk.medica)).aguardando).toEqual([]);
+    registroValidado = notaId;
+  });
+
+  it('o registro validado é assinado com o certificado pela preceptora (a autora), e o PDF diz quem registrou e quem validou; o acadêmico não assina', async () => {
+    expect(registroValidado).not.toBe('');
+    const medica = await db.user.findUniqueOrThrow({ where: { id: id.medica }, select: { name: true, cpf: true } });
+    const academica = await db.user.findUniqueOrThrow({ where: { id: id.academica }, select: { name: true, socialName: true } });
+    const certificado = makeTestPfx({ cpf: medica.cpf, name: medica.name.toUpperCase(), password: 'senha-da-preceptora' });
+    expect((await post('/api/signatures/certificates', tk.medica, { pfxBase64: certificado.pfxBase64, password: certificado.password })).status).toBe(201);
+    const pedido = { entityType: 'ClinicalNote', entityId: registroValidado, password: certificado.password };
+    expect(erro(await post('/api/signatures/sign', tk.academica, pedido))).toEqual([403, 'PROIBIDO']);
+    const assinado = await post('/api/signatures/sign', tk.medica, pedido);
+    expect(assinado.status, JSON.stringify(assinado.body)).toBe(201);
+    expect(assinado.body).toMatchObject({ kind: 'PRONTUARIO', entityId: registroValidado, cpf: medica.cpf });
+    const pdf = await t
+      .http()
+      .get(`/api/signatures/${assinado.body.id}/pdf`)
+      .set(auth(tk.medica))
+      .buffer(true)
+      .parse((res, cb) => {
+        const partes: Buffer[] = [];
+        res.on('data', (c: Buffer) => partes.push(c));
+        res.on('end', () => cb(null, Buffer.concat(partes)));
+      });
+    expect(pdf.status).toBe(200);
+    const texto = textoDoPdf(pdf.body as Buffer).replace(/\s+/g, ' ');
+    expect(texto).toContain(`Registrado por ${academica.socialName ?? academica.name}; validado e assinado por ${medica.name}`);
   });
 
   it('a troca de preceptor (o acadêmico ou a gestão, com motivo) e as lotações de Administração > Preceptoria', async () => {

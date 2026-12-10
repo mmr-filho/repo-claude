@@ -15,6 +15,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Droplet,
+  FileSymlink,
   FileChartColumn,
   FileOutput,
   FileSearch,
@@ -37,6 +38,7 @@ import {
   Syringe,
   Target,
   type LucideIcon,
+  UserCheck,
   UserRoundSearch,
   Users,
 } from 'lucide-react';
@@ -63,12 +65,17 @@ export const NAV: NavItem[] = [
   { href: '/agenda/manutencao', label: 'Manutenção da agenda', icon: CalendarX, any: ['agenda.ler'] },
   { href: '/triagem', label: 'Classificação de risco', icon: HeartPulse, any: ['triagem.registrar'] },
   { href: '/atendimentos', label: 'Atendimentos', icon: Stethoscope, any: ['prontuario.evoluir'] },
+  // Gerar atendimentos (Fase 1, entrega 3): a chegada em lote dos agendados do dia e o fechamento do dia (as faltas).
+  { href: '/atendimentos/gerar', label: 'Gerar atendimentos', icon: UserCheck, any: ['atendimento.gerar'] },
   // Pessoas (Fase 1): lista, busca e cadastro para quem cadastra (recepção, ACS) ou lê o prontuário; a ficha só mostra
   // o prontuário a quem tem prontuario.ler. O endereço antigo /pacientes leva para cá.
   { href: '/pessoas', label: 'Pessoas', icon: UserRoundSearch, any: ['paciente.cadastrar', 'paciente.unificar', 'prontuario.ler'] },
   { href: '/farmacia', label: 'Farmácia', icon: Pill, any: ['estoque.ler', 'dispensacao.registrar'] },
   { href: '/beira-leito', label: 'Beira-leito', icon: ScanLine, any: ['administracao.registrar'] },
   { href: '/leitos', label: 'Leitos (NIR)', icon: BedDouble, any: ['leitos.ler'] },
+  // Encaminhamentos (Fase 1, entrega 3): o interno marca na agenda da instituição; o externo sai com a guia de referência
+  // e fica para acompanhar. A Regulação própria some com a chave regulacaoEnabled desligada (a UNIRG).
+  { href: '/encaminhamentos', label: 'Encaminhamentos', icon: FileSymlink, any: ['encaminhamento.ler', 'encaminhamento.registrar'] },
   { href: '/regulacao', label: 'Regulação', icon: Scale, any: ['regulacao.ler'] },
   { href: '/central-leitos', label: 'Central de leitos', icon: Hospital, any: ['leitos_rede.ler', 'aih.ler'] },
   { href: '/tfd', label: 'TFD', icon: Plane, any: ['tfd.ler'] },
@@ -106,15 +113,22 @@ export function moduloLigado(me: Pick<Me, 'modulos'>, modulo: Modulo): boolean {
   return (me.modulos ?? MODULOS).includes(modulo);
 }
 
+/** A regulação própria está ligada na instituição (`features.regulacaoEnabled`; sem o campo: ligada, como na demonstração). */
+export function regulacaoLigada(me: { features?: { regulacaoEnabled?: boolean } }): boolean {
+  return me.features?.regulacaoEnabled !== false;
+}
+
 /**
  * Itens do menu da sessão: a permissão do papel e o módulo do item ligado na instituição (MODULO_INFO, em
  * @omnisaude/shared, diz que itens cada módulo cobre; o item fora de qualquer módulo, como Início e Minha conta,
- * depende só da permissão). Com a senha provisória, só "Minha conta", onde ela é trocada.
+ * depende só da permissão). Com a senha provisória, só "Minha conta", onde ela é trocada. A Regulação some com a chave
+ * `regulacaoEnabled` desligada (docs/ATENDIMENTO.md, 7): os encaminhamentos continuam.
  */
-export function itensDoMenu(me: Pick<Me, 'permissions' | 'modulos'>, opcoes: { provisoria?: boolean } = {}): NavItem[] {
+export function itensDoMenu(me: Pick<Me, 'permissions' | 'modulos'> & { features?: { regulacaoEnabled?: boolean } }, opcoes: { provisoria?: boolean } = {}): NavItem[] {
   if (opcoes.provisoria) return NAV.filter((n) => n.href === '/configuracoes');
   return NAV.filter((n) => {
     if (n.any.length > 0 && !n.any.some((p) => me.permissions.includes(p))) return false;
+    if (n.href === '/regulacao' && !regulacaoLigada(me)) return false;
     const modulo = moduloDoMenu(n.href);
     return !modulo || moduloLigado(me, modulo);
   });
