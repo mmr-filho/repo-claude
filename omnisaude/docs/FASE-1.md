@@ -232,3 +232,24 @@ Worker: 27 telas de 13 papéis, entre elas Agendamentos, Gerar agenda e Manuten�
   [`AGENDA.md`](AGENDA.md) (seção 15) e de [`PENDENCIAS.md`](PENDENCIAS.md).
 - Cadastrar os feriados estaduais (Tocantins), municipais (Gurupi) e os pontos facultativos que a UNIRG segue antes da
   primeira marcação; e, antes de importar as agendas, os profissionais (com o CPF) e as unidades.
+
+### Motor de relatórios (segunda frente, 08 e 09/12/2026)
+
+Feito numa cópia separada do código, em paralelo à entrega 2, verificado (motor e tela) e corrigido; entra no código
+principal depois da entrega 2, com a migração `0035_relatorios` (nova, ainda não publicada). É a base das entregas 4, 5
+e 6; o contrato e os detalhes estão em [`RELATORIOS.md`](RELATORIOS.md).
+
+- Tela **Relatórios** (`/relatorios`) com as abas "Relatórios" e "Relatórios Personalizados", cada uma com busca, e o
+  histórico das execuções; o **construtor** (fonte, colunas, filtros, período, grupos, totais, ordenação e limite, com
+  a validação no próprio campo) e os **modelos** salvos, compartilhados e reutilizados (critério 5); o resultado em
+  tela, PDF, XLSX e CSV.
+- Motor na API: especificação validada (nunca SQL livre), 6 fontes de dados, escopo pela unidade da sessão e pelas
+  permissões das telas, leitura na réplica só de leitura, e cada execução e exportação no histórico e na trilha de
+  auditoria.
+- Verificação e correção (09/12/2026): 4 achados graves (totais e linhas de retratos diferentes do banco, PDF que travava
+  a API com filtros ou textos longos, execução sem registro com página fora do formato) e 12 menores, todos corrigidos,
+  com testes. Tipos sem erro; suítes completas: bibliotecas 62 arquivos e 584 testes, web 48 arquivos e 582 testes, API
+  112 arquivos e 932 testes.
+- Falta: os sete AG registrados e conferidos com os PDFs do legado (entrega 4), a IA que gera a especificação na
+  entrega 6 e os dados que vêm das entregas 2 e 3 (remarcação, unidade solicitante, atendimento realizado). Pendências
+  em [`PENDENCIAS.md`](PENDENCIAS.md) (Publicação, motor de relatórios).

@@ -1,0 +1,58 @@
+import { camposAgendaSql, camposPacienteSql, camposProfissionalSql, camposUnidadeSql, type FonteSql } from './tipos';
+
+/**
+ * Fonte agendamentos (bi.rel_agendamentos). A data agendada é a data civil do agendamento (appointments.date, já no
+ * fuso da instituição: o período usa os índices da agenda pela unidade e pela data); as horas e o dia da semana saem do
+ * início e do fim no fuso; a idade do paciente é a da data agendada.
+ */
+export const AGENDAMENTOS_SQL: FonteSql = {
+  chave: 'agendamentos',
+  de: 'bi.rel_agendamentos r',
+  relacoes: ['bi.rel_agendamentos'],
+  id: ['id'],
+  campos: {
+    data_agendada: { valor: 'data', data: 'civil', instante: 'inicio' },
+    hora_inicial: { valor: 'inicio', data: 'instante' },
+    hora_final: { valor: 'fim', data: 'instante' },
+    data_hora_agendada: { valor: 'inicio', data: 'instante' },
+    dia_semana: { derivado: { tipo: 'dia_semana', instante: 'inicio' } },
+    ficha: { valor: 'ficha' },
+    posicao: { valor: 'posicao' },
+    encaixe: { valor: 'encaixe' },
+    situacao: { valor: 'situacao' },
+    tipo: { valor: 'tipo' },
+    tipo_nome: { valor: 'tipo_nome', chave: ['tipo_nome_chave'] },
+    canal: { valor: 'canal' },
+    ...camposUnidadeSql('unidade_realizadora', 'unidade'),
+    ...camposUnidadeSql('unidade_solicitante', 'unidade_solicitante'),
+    ...camposProfissionalSql('profissional', 'profissional'),
+    especialidade: { valor: 'cbo' },
+    cbo: { valor: 'cbo' },
+    ...camposAgendaSql(),
+    agendamento_codigo: { valor: 'codigo', ordem: ['codigo_numero'] },
+    agendamento_codigo_legado: { valor: 'codigo_legado' },
+    ...camposPacienteSql('inicio', { contato: true, prontuario: true }),
+    marcado_por: { valor: 'marcado_por_nome', id: 'marcado_por_id' },
+    marcado_por_cpf: { valor: 'marcado_por_cpf' },
+    marcado_em: { valor: 'marcado_em', data: 'instante' },
+    confirmado_em: { valor: 'confirmado_em', data: 'instante' },
+    confirmado_por: { valor: 'confirmado_por_nome', id: 'confirmado_por_id' },
+    canal_confirmacao: { valor: 'canal_confirmacao' },
+    cancelado_em: { valor: 'cancelado_em', data: 'instante' },
+    cancelado_por: { valor: 'cancelado_por_nome', id: 'cancelado_por_id' },
+    canal_cancelamento: { valor: 'canal_cancelamento' },
+    motivo_cancelamento: { valor: 'motivo_cancelamento', chave: ['motivo_cancelamento_chave'] },
+    falta_em: { valor: 'falta_em', data: 'instante' },
+    falta_por: { valor: 'falta_por_nome', id: 'falta_por_id' },
+    chegada_em: { valor: 'chegada_em', data: 'instante' },
+    remarcacao: { valor: 'remarcacao' },
+    remarcado_de: { valor: 'remarcado_de', data: 'instante' },
+    chegada_registrada: { valor: 'chegada_registrada' },
+    atendimento_situacao: { valor: 'atendimento_situacao' },
+    executado: { valor: 'executado' },
+    nao_compareceu: { valor: 'nao_compareceu' },
+    nao_compareceu_sem_atendimento: { valor: 'nao_compareceu_sem_atendimento' },
+    veio_da_regulacao: { valor: 'veio_da_regulacao' },
+    protocolo_regulacao: { valor: 'protocolo_regulacao' },
+  },
+};
