@@ -15,6 +15,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Droplet,
+  FileChartColumn,
   FileOutput,
   FileSearch,
   HeartPulse,
@@ -47,6 +48,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Visível se o papel ativo tiver qualquer uma destas permissões (vazio = todos). */
   any: Permission[];
+  /** false: o link não busca a tela antes do clique (no menu e no Início). */
+  prefetch?: false;
 }
 
 export const NAV: NavItem[] = [
@@ -84,6 +87,9 @@ export const NAV: NavItem[] = [
   { href: '/territorio', label: 'Território', icon: MapIcon, any: ['territorio.ler'] },
   { href: '/campo-ace', label: 'Campo do ACE', icon: Droplet, any: ['endemias.campo'] },
   { href: '/endemias', label: 'Endemias', icon: Bug, any: ['endemias.ler', 'endemias.supervisionar'] },
+  // Relatórios (Fase 1): os prontos, os modelos e o construtor; a recepção roda os prontos e os compartilhados. Sem a
+  // busca antecipada do link: a tela traz o validador das especificações (zod, uns 670 KB), que só baixa para quem a abre.
+  { href: '/relatorios', label: 'Relatórios', icon: FileChartColumn, any: ['relatorios.ler', 'relatorios.personalizar'], prefetch: false },
   { href: '/gestao', label: 'Gestão', icon: Activity, any: ['gestao.paineis'] },
   { href: '/bi', label: 'BI conversacional', icon: BarChart3, any: ['bi.consultar'] },
   { href: '/servico-social', label: 'Busca ativa', icon: MessagesSquare, any: ['busca_ativa.gerir'] },

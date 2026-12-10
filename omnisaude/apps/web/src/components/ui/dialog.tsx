@@ -26,6 +26,7 @@ export function Dialog({
   onSubmitShortcut,
   fullScreenOnMobile,
   returnFocusFallback,
+  focoAoFechar,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -43,6 +44,8 @@ export function Dialog({
    * removida, o do lote depois de a escolha esvaziar): o título da lista, em vez do começo da página.
    */
   returnFocusFallback?: () => HTMLElement | null | undefined;
+  /** Para onde o foco vai ao fechar, no lugar de quem abriu (o "Excluir" do item excluído, que vai sumir); null: quem abriu. */
+  focoAoFechar?: () => HTMLElement | null | undefined;
 }) {
   const width = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' }[size];
   // Quem abriu o diálogo (o botão da tela): o foco volta para ele ao fechar. O diálogo aberto pelo estado da tela não
@@ -68,7 +71,7 @@ export function Dialog({
             }
           }}
           onCloseAutoFocus={(e) => {
-            const alvo = focoDeVolta([abriu.current, returnFocusFallback?.()], document.body);
+            const alvo = focoDeVolta([focoAoFechar?.(), abriu.current, returnFocusFallback?.()], document.body);
             if (alvo) {
               e.preventDefault();
               alvo.focus();
