@@ -8,8 +8,10 @@
 --   "realizado" (realized_at: encerrado com registro assinado e nada com o preceptor, mantido pelo banco em todo
 --   caminho), quem encerrou, o cancelamento (quando, quem e por quê), o agendamento da chegada desfeita, o acadêmico
 --   que atendeu, o motivo do registro com data passada e o código no sistema anterior.
--- * O registro clínico do acadêmico vai ao preceptor (submitted_at), pode voltar com comentário (returned_*) e é
---   validado e assinado pelo preceptor (validated_by); o autor continua sendo o acadêmico.
+-- * O registro clínico do acadêmico (academic_id: quem escreveu) vai ao preceptor (submitted_at), pode voltar com
+--   comentário (returned_*) e é validado e assinado pelo preceptor (validated_by), que passa a ser o autor (author_id,
+--   role e cbo dele): é quem responde pelo ato e quem o e-SUS APS, a RNDS, a assinatura com certificado, a produção, os
+--   indicadores e a pesquisa de satisfação já leem como o profissional do registro.
 -- * A produção liga ao atendimento (chave estrangeira, que não existia) e ao registro clínico que a gerou (note_id),
 --   com a origem do lançamento.
 -- * Tabela CID-10 (cid10), vazia: entra pela carga do arquivo oficial do DATASUS. A busca sem acento usa a chave
@@ -104,19 +106,33 @@ CREATE INDEX encounters_academic_id_idx ON encounters (academic_id);
 -- último envio) e validado (ASSINADO com validated_by). Só o envio mais recente e a devolução mais recente ficam aqui;
 -- cada um fica, com o conteúdo, na trilha de auditoria.
 ALTER TABLE clinical_notes
+  -- O acadêmico que escreveu o registro. Enquanto é rascunho (com ele ou com o preceptor), o autor (author_id) é o
+  -- próprio acadêmico; na validação, author_id, role e cbo passam a ser os do preceptor e este campo guarda quem
+  -- escreveu. Nulo no registro do profissional.
+  ADD COLUMN academic_id uuid,
   ADD COLUMN submitted_at timestamp(3),
   ADD COLUMN returned_at timestamp(3),
   ADD COLUMN returned_by uuid,
   ADD COLUMN return_comment text,
-  -- O preceptor que conferiu e assinou (o autor, author_id, é o acadêmico); nulo no registro assinado pelo próprio
-  -- autor.
+  -- O preceptor que conferiu e assinou o registro do acadêmico (o autor, depois da validação); nulo no registro do
+  -- profissional.
   ADD COLUMN validated_by uuid,
+  ADD CONSTRAINT clinical_notes_academic_id_fkey FOREIGN KEY (academic_id) REFERENCES users(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  -- Só o registro do acadêmico vai ao preceptor; ele é rascunho do próprio acadêmico ou está validado.
+  ADD CONSTRAINT clinical_notes_academico CHECK (
+    (submitted_at IS NULL OR academic_id IS NOT NULL)
+    AND (academic_id IS NULL OR (status = 'RASCUNHO' AND author_id = academic_id) OR (status = 'ASSINADO' AND validated_by IS NOT NULL))
+  ),
   ADD CONSTRAINT clinical_notes_devolucao CHECK (
     (returned_at IS NULL) = (returned_by IS NULL) AND (returned_at IS NULL OR (submitted_at IS NOT NULL AND nullif(btrim(return_comment), '') IS NOT NULL))
   ),
-  ADD CONSTRAINT clinical_notes_validacao CHECK (validated_by IS NULL OR (status = 'ASSINADO' AND submitted_at IS NOT NULL AND validated_by <> author_id));
+  ADD CONSTRAINT clinical_notes_validacao CHECK (
+    validated_by IS NULL OR (status = 'ASSINADO' AND submitted_at IS NOT NULL AND academic_id IS NOT NULL AND validated_by = author_id AND academic_id <> author_id)
+  );
 -- A fila do preceptor: os registros enviados e ainda não assinados.
 CREATE INDEX clinical_notes_aguardando_preceptor_idx ON clinical_notes (submitted_at) WHERE status = 'RASCUNHO' AND submitted_at IS NOT NULL;
+-- Os registros de cada acadêmico (os devolvidos para corrigir).
+CREATE INDEX clinical_notes_academic_id_idx ON clinical_notes (academic_id);
 
 -- ─── Realizado ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -149,14 +165,18 @@ END
 $$;
 
 -- O registro assinado, validado, devolvido ou descartado muda o realizado do atendimento já encerrado (no aberto o
--- cálculo dá nulo e o atendimento não é tocado: nenhuma trava a mais). O rascunho que passa para outro atendimento
--- muda os dois (o assinado não muda de atendimento: clinical_notes_signed_immutable).
+-- cálculo dá nulo e o atendimento não muda). O rascunho que passa para outro atendimento muda os dois (o assinado não
+-- muda de atendimento: clinical_notes_signed_immutable). O atendimento é travado antes do cálculo (FOR NO KEY UPDATE,
+-- a ordem da API: atendimento e depois registro): sem a trava, a validação e o encerramento simultâneos liam um o
+-- estado de antes do outro e o atendimento ficava encerrado, com o registro validado, sem o realizado. Com ela, quem
+-- chega depois espera e calcula com o que o outro gravou (a função é VOLATILE: cada comando vê o que já foi gravado).
 CREATE OR REPLACE FUNCTION omni_clinical_notes_realizado() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
   antes uuid := CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE OLD.encounter_id END;
   depois uuid := CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE NEW.encounter_id END;
 BEGIN
+  PERFORM 1 FROM encounters e WHERE e.id IN (antes, depois) AND e.legacy_source IS NULL ORDER BY e.id FOR NO KEY UPDATE;
   UPDATE encounters e SET realized_at = omni_realizado_em(e.id, e.status::text, e.ended_at, e.started_at)
   WHERE e.id IN (antes, depois) AND e.legacy_source IS NULL
     AND e.realized_at IS DISTINCT FROM omni_realizado_em(e.id, e.status::text, e.ended_at, e.started_at);
@@ -276,7 +296,8 @@ ALTER TABLE appointments
 -- abertos: ResumoFechamento de @omnisaude/shared).
 -- Fechar de novo é idempotente: só lança o que ainda falta e atualiza a linha.
 CREATE TABLE day_closings (
-  id uuid PRIMARY KEY,
+  -- Com o valor padrão: o fechamento grava por INSERT ... ON CONFLICT (unit_id, date) DO UPDATE (runs + 1).
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   unit_id uuid NOT NULL REFERENCES units(id) ON DELETE RESTRICT ON UPDATE CASCADE,
   date date NOT NULL,
   first_closed_at timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

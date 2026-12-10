@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CANAIS_AGENDAMENTO, CANAIS_DA_EQUIPE, DIAS_PARA_DESFAZER_FALTA, EVENTOS_AGENDAMENTO, EVENTOS_COM_MOTIVO } from '../src/agenda';
-import { AUDITORIA_ATENDIMENTO, codigoDoCancelamento, ERROS_ATENDIMENTO, ROTAS_ALTERADAS, ROTAS_ATENDIMENTO } from '../src/atendimento-api';
+import { AUDITORIA_ATENDIMENTO, codigoDoCancelamento, ERROS_ATENDIMENTO, ROTAS_ALTERADAS, ROTAS_ATENDIMENTO, ROTAS_DA_SESSAO_DO_ACADEMICO } from '../src/atendimento-api';
 import {
   ACOES_ACOMPANHAMENTO,
   acoesDoAtendimento,
@@ -67,6 +67,7 @@ import {
   validarMotivo,
   validarProcedimentos,
   VIAS_DA_RECEITA,
+  visivelAoAcademico,
   type AtendimentoAbertoDaPessoa,
   type AtendimentoParaAcoes,
   type AtorDoAtendimento,
@@ -101,6 +102,7 @@ const atendimento = (a: Partial<AtendimentoParaAcoes> = {}): AtendimentoParaAcoe
   temInternacao: false,
   temProducaoExportada: false,
   temProducaoIndividual: false,
+  regulacaoRealizada: false,
   ...a,
 });
 
@@ -151,24 +153,30 @@ describe('registro do acadêmico e realizado', () => {
 
 describe('cancelamento e chegada desfeita', () => {
   it('cancela só o que não aconteceu, até o prazo da chegada', () => {
-    expect(recusaDoCancelamento(atendimento(), HOJE)).toBeNull();
-    expect(recusaDoCancelamento(atendimento({ situacao: 'ENCERRADO' }), HOJE)).toBe('NAO_ABERTO');
-    expect(recusaDoCancelamento(atendimento({ situacao: 'EVADIU' }), HOJE)).toBe('NAO_ABERTO');
-    expect(recusaDoCancelamento(atendimento({ registros: [soap({ status: 'ASSINADO' })] }), HOJE)).toBe('REGISTRO_ASSINADO');
-    expect(recusaDoCancelamento(atendimento({ registros: [{ tipo: 'ATESTADO', status: 'ASSINADO' }] }), HOJE)).toBe('REGISTRO_ASSINADO');
-    expect(recusaDoCancelamento(atendimento({ registros: [soap({ autorId: ACADEMICO, enviadoEm: '2026-12-10T12:00:00Z' })] }), HOJE)).toBe('REGISTRO_ASSINADO');
-    // O rascunho nunca enviado não impede: é descartado no cancelamento.
-    expect(recusaDoCancelamento(atendimento({ registros: [soap()] }), HOJE)).toBeNull();
-    expect(recusaDoCancelamento(atendimento({ temPrescricao: true }), HOJE)).toBe('PRESCRICAO');
-    expect(recusaDoCancelamento(atendimento({ temExameColetado: true }), HOJE)).toBe('EXAME_COLETADO');
-    expect(recusaDoCancelamento(atendimento({ temEncaminhamentoAtivo: true }), HOJE)).toBe('ENCAMINHAMENTO');
-    expect(recusaDoCancelamento(atendimento({ temInternacao: true }), HOJE)).toBe('INTERNACAO');
-    expect(recusaDoCancelamento(atendimento({ temProducaoExportada: true }), HOJE)).toBe('PRODUCAO_EXPORTADA');
-    expect(recusaDoCancelamento(atendimento({ temProducaoIndividual: true }), HOJE)).toBe('PRODUCAO_INDIVIDUAL');
-    expect(recusaDoCancelamento(atendimento({ agendamento: { id: 'a', data: '2026-12-03' } }), HOJE)).toBeNull();
-    expect(recusaDoCancelamento(atendimento({ agendamento: { id: 'a', data: '2026-12-02' } }), HOJE)).toBe('PRAZO');
+    expect(recusaDoCancelamento(atendimento(), HOJE, MEDICO)).toBeNull();
+    expect(recusaDoCancelamento(atendimento({ situacao: 'ENCERRADO' }), HOJE, MEDICO)).toBe('NAO_ABERTO');
+    expect(recusaDoCancelamento(atendimento({ situacao: 'EVADIU' }), HOJE, MEDICO)).toBe('NAO_ABERTO');
+    expect(recusaDoCancelamento(atendimento({ registros: [soap({ status: 'ASSINADO' })] }), HOJE, MEDICO)).toBe('REGISTRO_ASSINADO');
+    expect(recusaDoCancelamento(atendimento({ registros: [{ tipo: 'ATESTADO', status: 'ASSINADO' }] }), HOJE, MEDICO)).toBe('REGISTRO_ASSINADO');
+    expect(recusaDoCancelamento(atendimento({ registros: [soap({ autorId: ACADEMICO, enviadoEm: '2026-12-10T12:00:00Z' })] }), HOJE, MEDICO)).toBe('REGISTRO_ASSINADO');
+    // O rascunho nunca enviado de quem cancela é descartado junto; o de outro profissional impede (a recepção que fecha o
+    // dia não apaga a evolução que o médico esqueceu).
+    expect(recusaDoCancelamento(atendimento({ registros: [soap()] }), HOJE, MEDICO)).toBeNull();
+    expect(recusaDoCancelamento(atendimento({ registros: [soap()] }), HOJE, RECEPCAO)).toBe('RASCUNHO_DE_OUTRO');
+    expect(recusaDoCancelamento(atendimento({ registros: [soap({ autorId: undefined })] }), HOJE, RECEPCAO)).toBe('RASCUNHO_DE_OUTRO');
+    // A regulação que já deu o agendamento como realizado não deixa desfazer a chegada (a RNDS já foi avisada).
+    expect(recusaDoCancelamento(atendimento({ regulacaoRealizada: true }), HOJE, MEDICO)).toBe('REGULACAO_REALIZADA');
+    expect(recusaDoCancelamento(atendimento({ regulacaoRealizada: true, agendamento: null }), HOJE, MEDICO)).toBeNull();
+    expect(recusaDoCancelamento(atendimento({ temPrescricao: true }), HOJE, MEDICO)).toBe('PRESCRICAO');
+    expect(recusaDoCancelamento(atendimento({ temExameColetado: true }), HOJE, MEDICO)).toBe('EXAME_COLETADO');
+    expect(recusaDoCancelamento(atendimento({ temEncaminhamentoAtivo: true }), HOJE, MEDICO)).toBe('ENCAMINHAMENTO');
+    expect(recusaDoCancelamento(atendimento({ temInternacao: true }), HOJE, MEDICO)).toBe('INTERNACAO');
+    expect(recusaDoCancelamento(atendimento({ temProducaoExportada: true }), HOJE, MEDICO)).toBe('PRODUCAO_EXPORTADA');
+    expect(recusaDoCancelamento(atendimento({ temProducaoIndividual: true }), HOJE, MEDICO)).toBe('PRODUCAO_INDIVIDUAL');
+    expect(recusaDoCancelamento(atendimento({ agendamento: { id: 'a', data: '2026-12-03' } }), HOJE, MEDICO)).toBeNull();
+    expect(recusaDoCancelamento(atendimento({ agendamento: { id: 'a', data: '2026-12-02' } }), HOJE, MEDICO)).toBe('PRAZO');
     // Sem agendamento, não há prazo (o avulso aberto há dias pode ser cancelado).
-    expect(recusaDoCancelamento(atendimento({ agendamento: null }), HOJE)).toBeNull();
+    expect(recusaDoCancelamento(atendimento({ agendamento: null }), HOJE, MEDICO)).toBeNull();
   });
 
   it('devolve o agendamento à situação de antes da chegada', () => {
@@ -194,6 +202,8 @@ describe('quem faz o quê no atendimento', () => {
     });
     const deOutro = acoesDoAtendimento(atendimento({ responsavelId: 'u-outro' }), ator(MEDICO, 'MEDICO'), HOJE);
     expect(deOutro.cancelar).toBe(false);
+    // O atendimento que um acadêmico conduz não se assume: o preceptor muda pela troca.
+    expect(acoesDoAtendimento({ ...aguardando, academicoId: ACADEMICO }, ator(MEDICO, 'MEDICO'), HOJE).assumir).toBe(false);
   });
 
   it('dá à enfermagem o encerramento só do que é dela, o pedido de exame e o encaminhamento, sem atestado nem receita', () => {
@@ -204,6 +214,10 @@ describe('quem faz o quê no atendimento', () => {
     expect(roleHasPermission('ENFERMAGEM', 'prontuario.encerrar')).toBe(false);
     expect(roleHasPermission('ENFERMAGEM', 'prontuario.encerrar_proprio')).toBe(true);
     expect(podeEmitirAtestado('ENFERMAGEM')).toBe(false);
+    // Como na consulta de enfermagem: alta, encaminhamento e evasão; internação, transferência e óbito são do médico.
+    const enfermeira = ator(ENFERMEIRA, 'ENFERMAGEM');
+    expect((['ALTA', 'ENCAMINHAMENTO', 'EVASAO', 'INTERNACAO', 'TRANSFERENCIA', 'OBITO'] as const).map((d) => desfechoPermitido(enfermeira, d))).toEqual([true, true, true, false, false, false]);
+    expect(desfechoPermitido(ator('u-multi', 'MULTIPROFISSIONAL'), 'TRANSFERENCIA')).toBe(true);
   });
 
   it('deixa o acadêmico só no atendimento que conduz: registra, envia ao preceptor e encerra, sem prescrever nem documentos', () => {
@@ -257,6 +271,21 @@ describe('quem faz o quê no atendimento', () => {
     expect(podeValidarRegistro(ator(MEDICO, 'MEDICO', true), a, { ...enviado, autorId: MEDICO })).toBe(false);
     expect(podeValidarRegistro(ator(MEDICO, 'MEDICO', true), { ...a, situacao: 'CANCELADO' }, enviado)).toBe(false);
     expect(podeValidarRegistro(ator(ENFERMEIRA, 'ENFERMAGEM', true), { ...a, responsavelId: ENFERMEIRA }, enviado)).toBe(true);
+    // Validado, o registro passa ao preceptor (o autor) e guarda quem escreveu.
+    expect(situacaoDoRegistro({ ...enviado, autorId: MEDICO, academicoId: ACADEMICO, status: 'ASSINADO', validadoPor: MEDICO })).toBe('VALIDADO');
+  });
+
+  it('mostra ao acadêmico só o que conduz e os aguardando da profissão dele', () => {
+    const academico = { usuarioId: ACADEMICO, cbo: '225125' };
+    const da = (a: Partial<Parameters<typeof visivelAoAcademico>[0]>) => visivelAoAcademico({ situacao: 'ABERTO', academicoId: null, cboDaAgenda: '225125', ...a }, academico);
+    expect(da({})).toBe(true);
+    expect(da({ situacao: 'TRIADO', cboDaAgenda: '225120' })).toBe(true);
+    expect(da({ cboDaAgenda: null })).toBe(true);
+    expect(da({ cboDaAgenda: '223505' })).toBe(false);
+    expect(da({ situacao: 'EM_ATENDIMENTO' })).toBe(false);
+    expect(da({ academicoId: 'u-outro-academico' })).toBe(false);
+    expect(da({ situacao: 'ENCERRADO', academicoId: ACADEMICO, cboDaAgenda: '223505' })).toBe(true);
+    expect(visivelAoAcademico({ situacao: 'ABERTO', academicoId: null, cboDaAgenda: null }, { usuarioId: ACADEMICO, cbo: '999999' })).toBe(false);
   });
 });
 
@@ -371,8 +400,10 @@ describe('Gerar Atendimentos: o dia, a chegada em lote e o fechamento', () => {
     expect(chegadaPermitida({ situacao: 'CONFIRMADO', data: HOJE }, HOJE)).toBe(true);
     expect(chegadaPermitida({ situacao: 'AGENDADO', data: '2026-12-11' }, HOJE)).toBe(false);
     expect(chegadaPermitida({ situacao: 'FALTOU', data: HOJE }, HOJE)).toBe(false);
-    const falta = { situacao: 'FALTOU' as const, data: HOJE, temAtendimento: false, remarcacaoAtiva: false };
+    const falta = { situacao: 'FALTOU' as const, data: HOJE, temAtendimento: false, remarcacaoAtiva: false, foraDaSolicitacao: false };
     expect(chegadaTardiaPermitida(falta, HOJE)).toBe(true);
+    expect(chegadaTardiaPermitida({ ...falta, foraDaSolicitacao: true }, HOJE)).toBe(false);
+    expect(chegadaTardiaPermitida({ ...falta, temAtendimento: true }, HOJE)).toBe(false);
     expect(chegadaTardiaPermitida({ ...falta, data: '2026-12-09' }, HOJE)).toBe(false);
     expect(chegadaTardiaPermitida({ ...falta, remarcacaoAtiva: true }, HOJE)).toBe(false);
     expect(chegadaTardiaPermitida({ ...falta, situacao: 'CANCELADO' }, HOJE)).toBe(false);
@@ -566,17 +597,20 @@ describe('encaminhamentos', () => {
   it('diz o que a equipe faz com cada encaminhamento', () => {
     const recepcao = ROLE_PERMISSIONS.RECEPCAO;
     const medico = ROLE_PERMISSIONS.MEDICO;
-    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGUARDANDO_VAGA' }, 'AGUARDANDO_VAGA', medico)).toEqual({ agendar: true, imprimirGuia: false, acompanhar: [], cancelar: true });
-    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGENDADO' }, 'NAO_COMPARECEU', recepcao).agendar).toBe(true);
-    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGENDADO' }, 'REALIZADO', recepcao)).toEqual({ agendar: false, imprimirGuia: false, acompanhar: [], cancelar: false });
-    expect(acoesDoEncaminhamento({ via: 'EXTERNO', situacao: 'EMITIDO' }, 'EMITIDO', recepcao)).toEqual({
+    const viva = { falecida: false };
+    // A pessoa falecida não é agendada (o óbito cancelou o agendamento): o encaminhamento só se cancela.
+    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGENDADO' }, 'AGENDAMENTO_CANCELADO', recepcao, { falecida: true })).toMatchObject({ agendar: false, cancelar: true });
+    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGUARDANDO_VAGA' }, 'AGUARDANDO_VAGA', medico, viva)).toEqual({ agendar: true, imprimirGuia: false, acompanhar: [], cancelar: true });
+    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGENDADO' }, 'NAO_COMPARECEU', recepcao, viva).agendar).toBe(true);
+    expect(acoesDoEncaminhamento({ via: 'INTERNO', situacao: 'AGENDADO' }, 'REALIZADO', recepcao, viva)).toEqual({ agendar: false, imprimirGuia: false, acompanhar: [], cancelar: false });
+    expect(acoesDoEncaminhamento({ via: 'EXTERNO', situacao: 'EMITIDO' }, 'EMITIDO', recepcao, viva)).toEqual({
       agendar: false,
       imprimirGuia: true,
       acompanhar: ['MARCADO_FORA', 'REALIZADO', 'CONTRARREFERENCIA', 'OBSERVACAO'],
       cancelar: true,
     });
-    expect(acoesDoEncaminhamento({ via: 'EXTERNO', situacao: 'CANCELADO' }, 'CANCELADO', recepcao)).toEqual({ agendar: false, imprimirGuia: false, acompanhar: ['OBSERVACAO'], cancelar: false });
-    expect(acoesDoEncaminhamento({ via: 'EXTERNO', situacao: 'EMITIDO' }, 'EMITIDO', ROLE_PERMISSIONS.FARMACIA)).toEqual({ agendar: false, imprimirGuia: false, acompanhar: [], cancelar: false });
+    expect(acoesDoEncaminhamento({ via: 'EXTERNO', situacao: 'CANCELADO' }, 'CANCELADO', recepcao, viva)).toEqual({ agendar: false, imprimirGuia: false, acompanhar: ['OBSERVACAO'], cancelar: false });
+    expect(acoesDoEncaminhamento({ via: 'EXTERNO', situacao: 'EMITIDO' }, 'EMITIDO', ROLE_PERMISSIONS.FARMACIA, viva)).toEqual({ agendar: false, imprimirGuia: false, acompanhar: [], cancelar: false });
     expect(Object.keys(ACOES_ACOMPANHAMENTO)).toEqual(['MARCADO_FORA', 'DESMARCADO_FORA', 'REALIZADO', 'CONTRARREFERENCIA', 'OBSERVACAO']);
   });
 });
@@ -633,6 +667,15 @@ describe('contrato das rotas', () => {
     }
     expect(ROTAS_ATENDIMENTO.filter((r) => r.etapa === 'API-ATENDIMENTO')).toHaveLength(24);
     expect(ROTAS_ATENDIMENTO.filter((r) => r.etapa === 'API-FLUXOS')).toHaveLength(15);
+    expect(ROTAS_ALTERADAS.map((r) => `${r.etapa} ${r.metodo} ${r.caminho}`)).toContain('API-ATENDIMENTO POST /reception/check-in');
+    expect(ROTAS_ALTERADAS.filter((r) => r.etapa === 'API-FLUXOS').map((r) => r.caminho)).toEqual(['/patients/:id/merge']);
+    // As rotas da sessão do acadêmico não repetem as do catálogo.
+    const daSessao = ROTAS_DA_SESSAO_DO_ACADEMICO.map((r) => `${r.metodo} ${r.caminho}`);
+    expect(daSessao.filter((c) => chaves.includes(c))).toEqual([]);
+    expect(daSessao).toContain('GET /auth/me');
+    // Validar documento está no menu de todos; o certificado digital, não (o acadêmico não assina).
+    expect(daSessao).toContain('POST /signatures/validate');
+    expect(daSessao.filter((c) => c.includes('/signatures/certificates') || c === 'POST /signatures/sign')).toEqual([]);
     // A chegada tardia muda a chegada da agenda: é da etapa que muda a chegada, ao lado de desfazer a chegada.
     expect(ROTAS_ATENDIMENTO.find((r) => r.caminho.endsWith('/chegada-tardia'))).toMatchObject({ etapa: 'API-ATENDIMENTO', caminho: '/atendimento/agendamentos/:id/chegada-tardia', entrada: 'ChegadaTardia' });
     expect(ROTAS_ATENDIMENTO.filter((r) => r.academico).map((r) => r.caminho)).toEqual([
@@ -655,6 +698,8 @@ describe('contrato das rotas', () => {
     expect(codigoDoCancelamento('PRAZO')).toBe('CANCELAMENTO_PRAZO');
     expect(ERROS_ATENDIMENTO.CANCELAMENTO_PRAZO).toEqual({ status: 422, mensagem: 'A chegada só se desfaz até 7 dias depois do agendamento' });
     expect(ERROS_ATENDIMENTO.ACADEMICO_NAO_ASSINA.status).toBe(403);
+    expect(ERROS_ATENDIMENTO.CANCELAMENTO_RASCUNHO_DE_OUTRO.status).toBe(422);
+    expect(ERROS_ATENDIMENTO.CANCELAMENTO_REGULACAO_REALIZADA.status).toBe(422);
     expect(Object.keys(AUDITORIA_ATENDIMENTO).every((a) => /^[a-z0-9]+\.[a-z_]+$/.test(a))).toBe(true);
   });
 });

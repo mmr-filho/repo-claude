@@ -65,6 +65,7 @@ export const REGISTROS_QUE_NAO_REALIZAM: readonly TipoRegistro[] = ['ATESTADO'];
  * Situação do registro clínico. O do profissional vai de rascunho a assinado. O do acadêmico: rascunho; enviado ao
  * preceptor (submitted_at depois da última devolução); devolvido com comentário (returned_at depois do último envio),
  * que o acadêmico corrige e envia de novo; validado (o preceptor conferiu, pode ter editado, e assinou: validated_by).
+ * Na validação o registro passa a ser do preceptor (author_id, role e cbo dele) e quem escreveu fica em academic_id.
  */
 export const SITUACOES_REGISTRO = {
   RASCUNHO: 'Rascunho',
@@ -79,7 +80,14 @@ export type SituacaoRegistro = keyof typeof SITUACOES_REGISTRO;
 export interface RegistroDoAtendimento {
   tipo: TipoRegistro;
   status: 'RASCUNHO' | 'ASSINADO';
+  /**
+   * O autor (author_id): quem escreve e assina. No registro do acadêmico, é o acadêmico até a validação e o preceptor
+   * depois dela (é ele quem responde pelo ato e quem o e-SUS APS, a RNDS, a assinatura com certificado, a produção e
+   * os indicadores leem como o profissional do registro).
+   */
   autorId?: string;
+  /** O acadêmico que escreveu o registro (clinical_notes.academic_id); null no registro do profissional. */
+  academicoId?: string | null;
   /** Último envio ao preceptor (submitted_at). */
   enviadoEm?: Date | string | null;
   /** Última devolução (returned_at). */
@@ -189,38 +197,50 @@ export interface AtendimentoParaAcoes {
    * exemplo). A consolidada da classificação de risco (BPA-C) não impede: o ato aconteceu e fica.
    */
   temProducaoIndividual: boolean;
+  /**
+   * O agendamento da chegada é de uma solicitação da regulação própria que ela já deu como realizada (regulation_requests
+   * REALIZADA ligada a ele: a regulação conclui quando o agendamento fica ATENDIDO, e a RNDS já foi avisada).
+   */
+  regulacaoRealizada: boolean;
 }
 
 export const RECUSAS_CANCELAMENTO = {
   NAO_ABERTO: 'Só se cancela o atendimento aberto (o encerrado tem registro; a evasão fica como está)',
   REGISTRO_ASSINADO: 'Há registro clínico assinado ou enviado ao preceptor: o atendimento aconteceu (encerre-o)',
+  RASCUNHO_DE_OUTRO: 'Há registro em rascunho de outro profissional: quem escreveu assina ou descarta antes',
   PRESCRICAO: 'Há prescrição neste atendimento',
   EXAME_COLETADO: 'Há exame coletado ou com resultado neste atendimento',
   ENCAMINHAMENTO: 'Há encaminhamento neste atendimento: cancele-o antes',
   INTERNACAO: 'O atendimento virou internação',
   PRODUCAO_EXPORTADA: 'A produção deste atendimento já foi exportada no BPA',
   PRODUCAO_INDIVIDUAL: 'Há procedimento lançado para a pessoa neste atendimento: encerre-o',
+  REGULACAO_REALIZADA: 'A regulação já deu este agendamento como realizado: a correção é com a regulação',
   PRAZO: `A chegada só se desfaz até ${DIAS_PARA_DESFAZER_FALTA} dias depois do agendamento`,
 } as const;
 export type RecusaCancelamento = keyof typeof RECUSAS_CANCELAMENTO;
 
 /**
- * Por que o atendimento não pode ser cancelado (aberto por engano), ou null. Cancela-se o que não aconteceu: nada
- * assinado nem enviado ao preceptor (o atestado também conta), sem prescrição, exame coletado, encaminhamento ativo,
- * internação nem procedimento lançado para a pessoa. No cancelamento, os rascunhos nunca enviados são descartados, os
- * pedidos de exame só solicitados passam a cancelados e a classificação de risco fica (o ato aconteceu), com a produção
- * consolidada dela. O do agendamento desfaz a chegada (o agendamento volta à situação de antes, com a vaga) e só vale
- * até DIAS_PARA_DESFAZER_FALTA dias depois do dia dele: depois disso o histórico da agenda (AG07, AG09) não muda mais.
+ * Por que o atendimento não pode ser cancelado (aberto por engano) por quem pede (usuarioId), ou null. Cancela-se o que
+ * não aconteceu: nada assinado nem enviado ao preceptor (o atestado também conta), sem prescrição, exame coletado,
+ * encaminhamento ativo, internação nem procedimento lançado para a pessoa. O rascunho de outro profissional também
+ * impede (o texto clínico não se apaga por quem não o escreveu: a recepção que fecha o dia não descarta a evolução que o
+ * médico esqueceu); os rascunhos de quem cancela são descartados junto. Os pedidos de exame só solicitados passam a
+ * cancelados e a classificação de risco fica (o ato aconteceu), com a produção consolidada dela. O do agendamento desfaz
+ * a chegada (o agendamento volta à situação de antes, com a vaga): não vale quando a regulação já deu o agendamento como
+ * realizado e só vale até DIAS_PARA_DESFAZER_FALTA dias depois do dia dele (depois disso o histórico da agenda, AG07 e
+ * AG09, não muda mais).
  */
-export function recusaDoCancelamento(a: AtendimentoParaAcoes, hoje: string): RecusaCancelamento | null {
+export function recusaDoCancelamento(a: AtendimentoParaAcoes, hoje: string, usuarioId: string): RecusaCancelamento | null {
   if (!SITUACOES_ABERTAS.includes(a.situacao)) return 'NAO_ABERTO';
   if (a.registros.some((r) => r.status === 'ASSINADO' || registroComPreceptor(r))) return 'REGISTRO_ASSINADO';
+  if (a.registros.some((r) => situacaoDoRegistro(r) === 'RASCUNHO' && r.autorId !== usuarioId)) return 'RASCUNHO_DE_OUTRO';
   if (a.temPrescricao) return 'PRESCRICAO';
   if (a.temExameColetado) return 'EXAME_COLETADO';
   if (a.temEncaminhamentoAtivo) return 'ENCAMINHAMENTO';
   if (a.temInternacao) return 'INTERNACAO';
   if (a.temProducaoExportada) return 'PRODUCAO_EXPORTADA';
   if (a.temProducaoIndividual) return 'PRODUCAO_INDIVIDUAL';
+  if (a.agendamento && a.regulacaoRealizada) return 'REGULACAO_REALIZADA';
   if (a.agendamento && diasEntre(a.agendamento.data, hoje) > DIAS_PARA_DESFAZER_FALTA) return 'PRAZO';
   return null;
 }
@@ -234,8 +254,10 @@ export function situacaoAntesDaChegada(confirmadoEm: Date | string | null | unde
 }
 
 /**
- * O desfecho que quem fecha o dia (atendimento.gerar, sem prontuario.encerrar) pode dar: alta e encaminhamento quando
- * há registro assinado, e a evasão. Internação, transferência e óbito são do profissional.
+ * O desfecho de quem encerra sem prontuario.encerrar (a enfermagem no atendimento dela, o acadêmico no que conduz e
+ * quem fecha o dia): alta e encaminhamento quando há registro assinado, e a evasão. Internação, transferência e óbito
+ * são do médico e da equipe multiprofissional (o óbito aciona a vigilância; a internação e a transferência são decisão
+ * médica), como na consulta de enfermagem.
  */
 export const DESFECHOS_ADMINISTRATIVOS: readonly DesfechoAtendimento[] = ['ALTA', 'ENCAMINHAMENTO', 'EVASAO'];
 
@@ -269,9 +291,12 @@ const tem = (ator: AtorDoAtendimento, ...p: Permission[]) => p.some((x) => ator.
  * - o acadêmico só mexe no atendimento que ele conduz (academicoId), registra e envia ao preceptor, encerra (o registro
  *   enviado fica aguardando o preceptor), não prescreve, não pede exame, não encaminha e não emite documento;
  * - prontuario.encerrar encerra qualquer atendimento da unidade; prontuario.encerrar_proprio (a enfermagem), só aquele
- *   de que é o responsável; atendimento.gerar (quem fecha o dia) encerra com DESFECHOS_ADMINISTRATIVOS;
+ *   de que é o responsável; atendimento.gerar (quem fecha o dia) encerra; os dois últimos e o acadêmico, só com
+ *   DESFECHOS_ADMINISTRATIVOS (desfechoPermitido);
+ * - assumir (o profissional) não vale no atendimento que um acadêmico conduz: o preceptor muda pela troca;
  * - o cancelamento e a chegada desfeita (atendimento.cancelar): a recepção e a gestão em qualquer atendimento da
- *   unidade; o profissional só no que abriu ou de que é o responsável;
+ *   unidade; o profissional só no que abriu ou de que é o responsável; ninguém apaga o rascunho de outro
+ *   (recusaDoCancelamento);
  * - o atestado é do médico e da equipe multiprofissional (podeEmitirAtestado).
  */
 export function acoesDoAtendimento(a: AtendimentoParaAcoes, ator: AtorDoAtendimento, hoje: string): AcoesDoAtendimento {
@@ -285,12 +310,12 @@ export function acoesDoAtendimento(a: AtendimentoParaAcoes, ator: AtorDoAtendime
     ? meu && tem(ator, 'prontuario.encerrar', 'prontuario.encerrar_proprio')
     : tem(ator, 'prontuario.encerrar', 'atendimento.gerar') || (tem(ator, 'prontuario.encerrar_proprio') && a.responsavelId === ator.usuarioId);
   const encerramento = conferirEncerramento({ registros: a.registros, desfecho: 'ALTA' });
-  const recusa = recusaDoCancelamento(a, hoje);
+  const recusa = recusaDoCancelamento(a, hoje, ator.usuarioId);
   const quemCancela = tem(ator, 'atendimento.cancelar') && (papelClinico(ator.papel) ? a.criadoPor === ator.usuarioId || a.responsavelId === ator.usuarioId : true);
   const naoCancelado = a.situacao !== 'CANCELADO';
   const rascunho = a.registros.some((r) => situacaoDoRegistro(r) === 'RASCUNHO');
   return {
-    assumir: !academico && tem(ator, 'prontuario.evoluir') && (a.situacao === 'ABERTO' || a.situacao === 'TRIADO'),
+    assumir: !academico && tem(ator, 'prontuario.evoluir') && (a.situacao === 'ABERTO' || a.situacao === 'TRIADO') && a.academicoId === null,
     assumirComoAcademico: academico && tem(ator, 'prontuario.evoluir') && (a.situacao === 'ABERTO' || a.situacao === 'TRIADO') && (a.academicoId === null || meu),
     registrar,
     enviarAoPreceptor: academico && meu && proprios.some((r) => situacaoDoRegistro(r) === 'RASCUNHO' || situacaoDoRegistro(r) === 'DEVOLVIDO'),
@@ -313,13 +338,13 @@ export function acoesDoAtendimento(a: AtendimentoParaAcoes, ator: AtorDoAtendime
 }
 
 /**
- * O desfecho vale para quem encerra: o profissional dá qualquer um; o acadêmico e quem só fecha o dia, os
- * administrativos (internação, transferência e óbito ficam com o preceptor ou o profissional).
+ * O desfecho vale para quem encerra: quem tem prontuario.encerrar (o médico e a equipe multiprofissional) dá qualquer
+ * um; a enfermagem (prontuario.encerrar_proprio), o acadêmico e quem só fecha o dia (atendimento.gerar), os
+ * administrativos (internação, transferência e óbito ficam com o médico, o preceptor ou o multiprofissional).
  */
 export function desfechoPermitido(ator: Pick<AtorDoAtendimento, 'papel' | 'permissoes'>, desfecho: DesfechoAtendimento): boolean {
-  if (ator.papel === 'ACADEMICO') return DESFECHOS_ADMINISTRATIVOS.includes(desfecho);
-  if (ator.permissoes.includes('prontuario.encerrar') || ator.permissoes.includes('prontuario.encerrar_proprio')) return true;
-  return ator.permissoes.includes('atendimento.gerar') && DESFECHOS_ADMINISTRATIVOS.includes(desfecho);
+  if (ator.papel !== 'ACADEMICO' && ator.permissoes.includes('prontuario.encerrar')) return true;
+  return (ator.permissoes.includes('prontuario.encerrar_proprio') || ator.permissoes.includes('atendimento.gerar')) && DESFECHOS_ADMINISTRATIVOS.includes(desfecho);
 }
 
 /**
@@ -336,6 +361,21 @@ export function podeValidarRegistro(ator: AtorDoAtendimento, atendimento: Pick<A
     registro.autorId !== ator.usuarioId &&
     situacaoDoRegistro(registro) === 'AGUARDANDO_PRECEPTOR'
   );
+}
+
+/**
+ * O que o acadêmico vê (a lista, o painel e o atendimento): o que ele conduz e, para assumir, os aguardando (ABERTO,
+ * TRIADO) sem acadêmico da profissão dele, pelo CBO da agenda do agendamento (o avulso, sem agenda, também). Nada mais
+ * da unidade: os outros atendimentos, de outras profissões e os já assumidos ficam fora (LGPD, art. 6º, III).
+ */
+export function visivelAoAcademico(
+  a: Pick<AtendimentoParaAcoes, 'situacao' | 'academicoId'> & { cboDaAgenda: string | null },
+  academico: { usuarioId: string; cbo: string },
+): boolean {
+  if (a.academicoId === academico.usuarioId) return true;
+  if (a.academicoId !== null || (a.situacao !== 'ABERTO' && a.situacao !== 'TRIADO')) return false;
+  const profissao = profissaoDoCbo(academico.cbo);
+  return profissao !== null && (a.cboDaAgenda === null || profissaoDoCbo(a.cboDaAgenda) === profissao);
 }
 
 // ─── Preceptor da mesma profissão ─────────────────────────────────────────────
@@ -582,9 +622,16 @@ export function chegadaPermitida(a: { situacao: SituacaoAgendamento; data: strin
   return SITUACOES_ATIVAS.includes(a.situacao) && a.data === hoje;
 }
 
-/** A chegada depois do fechamento: a falta lançada hoje volta e a chegada abre o atendimento (só no próprio dia). */
-export function chegadaTardiaPermitida(a: { situacao: SituacaoAgendamento; data: string; temAtendimento: boolean; remarcacaoAtiva: boolean }, hoje: string): boolean {
-  return a.situacao === 'FALTOU' && a.data === hoje && !a.temAtendimento && !a.remarcacaoAtiva;
+/**
+ * A chegada depois do fechamento: a falta lançada hoje volta e a chegada abre o atendimento (só no próprio dia). Como
+ * desfazer a falta na agenda: sem atendimento, sem remarcação ativa e fora do agendamento da regulação que a
+ * solicitação não acompanha mais (foraDaSolicitacao: a falta já devolveu a solicitação à regulação, que agenda de novo).
+ */
+export function chegadaTardiaPermitida(
+  a: { situacao: SituacaoAgendamento; data: string; temAtendimento: boolean; remarcacaoAtiva: boolean; foraDaSolicitacao: boolean },
+  hoje: string,
+): boolean {
+  return a.situacao === 'FALTOU' && a.data === hoje && !a.temAtendimento && !a.remarcacaoAtiva && !a.foraDaSolicitacao;
 }
 
 /** O lote de chegadas: sem repetir, ao menos um e até LIMITE_CHEGADAS_POR_LOTE. */
@@ -642,10 +689,17 @@ export function validarFechamento(e: EntradaFechamento, hoje: string): ErroDeCam
   return [];
 }
 
-/** O resumo gravado no fechamento do dia (day_closings.summary) e devolvido à tela. */
+/**
+ * O resumo gravado no fechamento do dia (day_closings.summary) e devolvido à tela: a fotografia do dia lida depois das
+ * faltas lançadas (dois fechamentos simultâneos gravam a mesma; a baixa trava os agendamentos e o segundo não lança de
+ * novo). Só faltasLancadas é da execução; o resto é o estado do dia.
+ */
 export interface ResumoFechamento {
   agendados: number;
   chegadas: number;
+  /** Os agendamentos do dia em falta depois desta execução (os desta, os de antes e os lançados à mão). */
+  faltas: number;
+  /** As faltas que esta execução lançou (0 quando o dia já estava fechado). */
   faltasLancadas: number;
   realizados: number;
   aguardandoPreceptor: number;
@@ -1084,7 +1138,7 @@ export function validarAcompanhamento(e: EntradaAcompanhamento, situacao: Situac
 }
 
 export interface AcoesDoEncaminhamento {
-  /** Interno aguardando vaga, que faltou ou foi desmarcado: marcar (de novo) na agenda. */
+  /** Interno aguardando vaga, que faltou ou foi desmarcado: marcar (de novo) na agenda (a pessoa falecida, não). */
   agendar: boolean;
   imprimirGuia: boolean;
   /** Os registros do acompanhamento que valem agora (externo). */
@@ -1095,13 +1149,23 @@ export interface AcoesDoEncaminhamento {
 /**
  * O que a equipe pode fazer com o encaminhamento: agendar o interno (encaminhamento.registrar ou agenda.marcar), imprimir
  * a guia do externo (encaminhamento.ler), registrar o acompanhamento do externo (encaminhamento.acompanhar) e cancelar o
- * que não foi realizado (quem registra ou acompanha; o interno agendado desmarca o agendamento junto).
+ * que não foi realizado (quem registra ou acompanha; o interno agendado desmarca o agendamento junto). A pessoa falecida
+ * não é agendada (o óbito cancela os agendamentos dela, e a marcação recusa): o encaminhamento só se cancela.
  */
-export function acoesDoEncaminhamento(e: { via: ViaEncaminhamento; situacao: SituacaoEncaminhamento }, exibida: SituacaoExibidaEncaminhamento, permissoes: readonly Permission[]): AcoesDoEncaminhamento {
+export function acoesDoEncaminhamento(
+  e: { via: ViaEncaminhamento; situacao: SituacaoEncaminhamento },
+  exibida: SituacaoExibidaEncaminhamento,
+  permissoes: readonly Permission[],
+  pessoa: { falecida: boolean },
+): AcoesDoEncaminhamento {
   const p = (...x: Permission[]) => x.some((y) => permissoes.includes(y));
   const aberto = !['REALIZADO', 'CONTRARREFERENCIA', 'CANCELADO'].includes(e.situacao) && exibida !== 'REALIZADO';
   return {
-    agendar: e.via === 'INTERNO' && p('encaminhamento.registrar', 'agenda.marcar') && (e.situacao === 'AGUARDANDO_VAGA' || exibida === 'NAO_COMPARECEU' || exibida === 'AGENDAMENTO_CANCELADO'),
+    agendar:
+      e.via === 'INTERNO' &&
+      !pessoa.falecida &&
+      p('encaminhamento.registrar', 'agenda.marcar') &&
+      (e.situacao === 'AGUARDANDO_VAGA' || exibida === 'NAO_COMPARECEU' || exibida === 'AGENDAMENTO_CANCELADO'),
     imprimirGuia: e.via === 'EXTERNO' && e.situacao !== 'CANCELADO' && p('encaminhamento.ler'),
     acompanhar:
       e.via === 'EXTERNO' && p('encaminhamento.acompanhar')

@@ -1289,7 +1289,8 @@ model WaitlistEntry {
 }
 
 /// Fechamento do dia de uma unidade (Gerar Atendimentos, Fase 1, entrega 3): quem fechou primeiro e por último,
-/// quantas vezes e o resumo da última vez (ResumoFechamento de @omnisaude/shared). Fechar de novo é idempotente.
+/// quantas vezes e o resumo da última vez (ResumoFechamento de @omnisaude/shared). Fechar de novo é idempotente: a API
+/// grava por INSERT ... ON CONFLICT (unit_id, date) DO UPDATE (o id tem valor padrão no SQL).
 model DayClosing {
   id            String   @id @default(uuid(7)) @db.Uuid
   unitId        String   @map("unit_id") @db.Uuid
@@ -2203,9 +2204,12 @@ model ClinicalNote {
   signature   String?
   createdAt   DateTime   @default(now()) @map("created_at")
   updatedAt   DateTime   @updatedAt @map("updated_at")
-  /// Registro do acadêmico (Fase 1, entrega 3): o último envio ao preceptor, a última devolução (quem, quando e o
-  /// comentário: CHECK clinical_notes_devolucao) e o preceptor que conferiu e assinou (o autor continua o acadêmico;
-  /// CHECK clinical_notes_validacao). A situação: situacaoDoRegistro de @omnisaude/shared.
+  /// Registro do acadêmico (Fase 1, entrega 3): quem escreveu (academicId; o autor é o acadêmico até a validação e o
+  /// preceptor depois dela, com o papel e o CBO dele: CHECK clinical_notes_academico; a chave estrangeira fica só no
+  /// SQL), o último envio ao preceptor, a última devolução (quem, quando e o comentário: CHECK clinical_notes_devolucao)
+  /// e o preceptor que conferiu e assinou (CHECK clinical_notes_validacao). A situação: situacaoDoRegistro de
+  /// @omnisaude/shared.
+  academicId    String?   @map("academic_id") @db.Uuid
   submittedAt   DateTime? @map("submitted_at")
   returnedAt    DateTime? @map("returned_at")
   returnedBy    String?   @map("returned_by") @db.Uuid
@@ -2218,6 +2222,7 @@ model ClinicalNote {
   @@index([encounterId])
   @@index([status, createdAt])
   @@index([status, signedAt])
+  @@index([academicId])
   @@map("clinical_notes")
 }
 

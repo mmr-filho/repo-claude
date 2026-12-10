@@ -110,9 +110,12 @@ export interface RegistroResumo {
   tipo: TipoRegistro;
   /** situacaoDoRegistro. */
   situacao: SituacaoRegistro;
+  /** O autor: quem assina (no registro do acadêmico, o acadêmico até a validação e o preceptor depois dela). */
   autor: UsuarioRef;
   papel: Role | string;
   cbo: string;
+  /** O acadêmico que escreveu (clinical_notes.academic_id): "Registrado por <acadêmico>; validado por <preceptor>". */
+  academico: UsuarioRef | null;
   criadoEm: string;
   assinadoEm: string | null;
   enviadoEm: string | null;
@@ -172,7 +175,10 @@ export interface FiltroAtendimentos {
   pacienteId?: string;
   /** Só os registrados com data passada. */
   dataPassada?: boolean;
-  /** Nome, CNS ou código do atendimento (o CPF só acha, não volta). */
+  /**
+   * Nome, CNS ou código do atendimento (o CPF só acha, não volta). Para o acadêmico, só nome ou código; a lista dele
+   * traz só o que visivelAoAcademico deixa, com a pessoa sem CNS, prontuário nem código do legado.
+   */
   texto?: string;
   pagina?: number;
   /** Padrão 50, máximo 200. */
@@ -221,6 +227,7 @@ export interface ResultadoCancelamentoAtendimento {
    * atendimento continua aberto, como antes.
    */
   atendimentoMantido: boolean;
+  /** Os rascunhos de quem cancelou, descartados junto (o de outro profissional recusa: CANCELAMENTO_RASCUNHO_DE_OUTRO). */
   rascunhosDescartados: number;
   examesCancelados: number;
 }
@@ -561,7 +568,11 @@ export interface ItemChegadaEmLote {
   agendamentoId: string;
   resultado: ResultadoDaChegada;
   atendimento: AtendimentoRef | null;
-  /** Na recusa: o código e a mensagem do erro da chegada (CHEGADA_FORA_DO_DIA, SITUACAO_NAO_PERMITE, ATENDIMENTO_ABERTO). */
+  /**
+   * Na recusa: o código e a mensagem do erro da chegada (CHEGADA_FORA_DO_DIA, SITUACAO_NAO_PERMITE, ATENDIMENTO_ABERTO,
+   * PACIENTE_FALECIDO, PACIENTE_UNIFICADO, OPERACAO_SIMULTANEA). Em ATENDIMENTO_ABERTO, `atendimento` é o aberto que
+   * impede (a tela leva a ele para encerrar, cancelar ou marcar a evasão).
+   */
   erro: { codigo: string; mensagem: string } | null;
 }
 
@@ -878,7 +889,8 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     permissoes: CLINICO,
     academico: true,
     descricao: 'O atendimento com os registros',
-    mudanca: 'aceita prontuario.evoluir (o acadêmico, só no que conduz) e devolve code, realizedAt, academicId, cancelReason, lateEntryReason',
+    mudanca:
+      'na unidade da sessão (404 fora dela); aceita prontuario.evoluir (o acadêmico: o que conduz e o aguardando que ele vê, visivelAoAcademico) e devolve code, realizedAt, academicId, cancelReason, lateEntryReason e, nos registros, academicId',
   },
   {
     etapa: A,
@@ -887,7 +899,7 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     permissoes: ['prontuario.evoluir'],
     academico: false,
     descricao: 'Assume o atendimento',
-    mudanca: 'recusa o acadêmico (usa /atendimento/encounters/:id/academico)',
+    mudanca: 'recusa o acadêmico (usa /atendimento/encounters/:id/academico) e o atendimento que um acadêmico conduz (409 ATENDIMENTO_COM_ACADEMICO: o preceptor muda pela troca)',
   },
   {
     etapa: A,
@@ -945,6 +957,41 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
   },
   { etapa: A, metodo: 'GET', caminho: '/pops', permissoes: ['pop.consultar'], academico: true, descricao: 'POPs', mudanca: 'aceita o acadêmico (@PermiteAcademico)' },
   { etapa: A, metodo: 'GET', caminho: '/pops/:id', permissoes: ['pop.consultar'], academico: true, descricao: 'Um POP', mudanca: 'aceita o acadêmico (@PermiteAcademico)' },
+  {
+    etapa: A,
+    metodo: 'POST',
+    caminho: '/reception/check-in',
+    permissoes: ['fila.emitir'],
+    academico: false,
+    descricao: 'Acolhimento: abre o atendimento',
+    mudanca:
+      'trava a pessoa antes de conferir os abertos; com agendamento, decide a chegada (decidirChegada: liga o avulso de hoje ou recusa 409 ATENDIMENTO_ABERTO); sem agendamento, o aberto na unidade recusa (409 ATENDIMENTO_ABERTO), conferido depois da trava',
+  },
+  {
+    etapa: F,
+    metodo: 'POST',
+    caminho: '/patients/:id/merge',
+    permissoes: ['paciente.unificar'],
+    academico: false,
+    descricao: 'Unifica o cadastro duplicado',
+    mudanca: 'leva os encaminhamentos (referrals) do duplicado para o cadastro que fica (moved.referrals)',
+  },
+];
+
+/**
+ * As rotas da sessão (@Authenticated, sem permissão) que aceitam o acadêmico (@PermiteAcademico): as que o shell, Minha
+ * conta e Validar documento (no menu de todos) chamam. A validação do PDF só confere a assinatura de um documento que a
+ * pessoa já tem. As outras rotas da sessão (o certificado digital e a assinatura com ele) o recusam, como toda rota sem
+ * o decorador; Minha conta não mostra o certificado ao acadêmico.
+ */
+export const ROTAS_DA_SESSAO_DO_ACADEMICO: readonly { metodo: 'GET' | 'POST'; caminho: string }[] = [
+  { metodo: 'GET', caminho: '/auth/me' },
+  { metodo: 'POST', caminho: '/auth/password' },
+  { metodo: 'POST', caminho: '/auth/mfa/setup' },
+  { metodo: 'POST', caminho: '/auth/mfa/enable' },
+  { metodo: 'GET', caminho: '/directory' },
+  { metodo: 'GET', caminho: '/accessibility/config' },
+  { metodo: 'POST', caminho: '/signatures/validate' },
 ];
 
 /** Erros próprios desta entrega (além de VALIDACAO 400, NAO_ENCONTRADO 404, PROIBIDO 403 e OPERACAO_SIMULTANEA 409). */
@@ -953,10 +1000,10 @@ export const ERROS_ATENDIMENTO = {
   ATENDIMENTO_ENCERRADO: { status: 422, mensagem: 'Atendimento encerrado, cancelado ou com evasão' },
   ...Object.fromEntries(Object.entries(RECUSAS_ENCERRAMENTO).map(([codigo, mensagem]) => [codigo, { status: 422, mensagem }])),
   ...Object.fromEntries(Object.entries(RECUSAS_CANCELAMENTO).map(([codigo, mensagem]) => [`CANCELAMENTO_${codigo}`, { status: 422, mensagem }])),
-  DESFECHO_NAO_PERMITIDO: { status: 403, mensagem: 'Este desfecho é do profissional (internação, transferência e óbito)' },
+  DESFECHO_NAO_PERMITIDO: { status: 403, mensagem: 'Internação, transferência e óbito são desfechos do médico ou da equipe multiprofissional' },
   ACADEMICO_NAO_ASSINA: { status: 403, mensagem: 'O registro do acadêmico vai ao preceptor, que confere e assina' },
   ACADEMICO_FORA_DO_ATENDIMENTO: { status: 403, mensagem: 'O acadêmico só vê e registra no atendimento que conduz' },
-  ATENDIMENTO_COM_ACADEMICO: { status: 409, mensagem: 'Outro acadêmico já conduz este atendimento' },
+  ATENDIMENTO_COM_ACADEMICO: { status: 409, mensagem: 'Um acadêmico já conduz este atendimento (o preceptor muda pela troca de preceptor)' },
   PRECEPTOR_INELEGIVEL: { status: 422, mensagem: 'Escolha um preceptor habilitado da mesma profissão, lotado nesta unidade' },
   REGISTRO_COM_PRECEPTOR: { status: 409, mensagem: 'O registro está com o preceptor: espere a devolução para alterar' },
   REGISTRO_NAO_ENVIADO: { status: 409, mensagem: 'O registro não está aguardando o preceptor' },
@@ -1038,5 +1085,6 @@ export const AUDITORIA_ATENDIMENTO = {
   'encaminhamento.acompanhar': 'Acompanhamento do encaminhamento externo',
   'encaminhamento.cancelar': 'Encaminhamento cancelado',
   'encaminhamento.guia': 'Guia de referência impressa',
+  'encaminhamento.visualizar': 'Encaminhamento aberto (o detalhe, com o motivo e o CID)',
 } as const;
 export type AcaoAuditoriaAtendimento = keyof typeof AUDITORIA_ATENDIMENTO;
