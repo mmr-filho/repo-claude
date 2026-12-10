@@ -19,6 +19,7 @@ export const ROLES = [
   'ACE',
   'SUPERVISOR_ENDEMIAS',
   'COORDENADOR_ENDEMIAS',
+  'ACADEMICO',
 ] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -38,6 +39,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   ACE: 'Agente de Combate às Endemias',
   SUPERVISOR_ENDEMIAS: 'Supervisor de Campo de Endemias',
   COORDENADOR_ENDEMIAS: 'Coordenação de Endemias (controle vetorial)',
+  ACADEMICO: 'Acadêmico (estágio supervisionado)',
 };
 
 export const PERMISSIONS = [
@@ -91,6 +93,16 @@ export const PERMISSIONS = [
   'prontuario.ler',
   'prontuario.evoluir',
   'prontuario.encerrar',
+  /**
+   * Encerrar só o atendimento de que é o responsável (a enfermagem) ou que conduz (o acadêmico), sem o atestado nem a
+   * alta da internação (Fase 1, entrega 3).
+   */
+  'prontuario.encerrar_proprio',
+  /**
+   * Preceptor (Fase 1, entrega 3): conferir, editar, devolver e validar (assinar) o registro do acadêmico. Só vale na
+   * lotação habilitada como preceptor (user_assignments.preceptor) e no atendimento de que é o responsável.
+   */
+  'prontuario.validar',
   'prescricao.emitir',
   'exame.solicitar',
   'odontograma.registrar',
@@ -156,6 +168,23 @@ export const PERMISSIONS = [
   'endemias.coordenar',
   /** Migração do legado (Fase 1): importar os dados do sistema anterior (prévia, aplicação e conferência). Só a gestão. */
   'migracao.importar',
+  /** Gerar Atendimentos (Fase 1, entrega 3): a chegada em lote dos agendados do dia e o fechamento do dia. */
+  'atendimento.gerar',
+  /**
+   * Cancelar o atendimento aberto por engano e desfazer a chegada: a recepção e a gestão em qualquer atendimento da
+   * unidade; o profissional no que abriu ou de que é o responsável (acoesDoAtendimento).
+   */
+  'atendimento.cancelar',
+  /** Registrar o atendimento de um dia que passou (até DIAS_DATA_PASSADA dias, com o motivo e a marca de registro posterior). */
+  'atendimento.data_passada',
+  /** Ver os encaminhamentos da unidade (busca por pessoa, protocolo e período) e imprimir a guia de referência. */
+  'encaminhamento.ler',
+  /** Encaminhar no atendimento: o interno marca na agenda de outra especialidade; o externo sai com a guia de referência. */
+  'encaminhamento.registrar',
+  /** Acompanhar: agendar o interno que aguarda vaga e registrar a marcação fora, a realização e a contrarreferência do externo. */
+  'encaminhamento.acompanhar',
+  /** Manter o catálogo de destinos de encaminhamento da instituição. */
+  'encaminhamento.destinos',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -182,6 +211,10 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'fila.emitir',
     'fila.chamar',
     'pulseira.emitir',
+    'atendimento.gerar',
+    'atendimento.cancelar',
+    'encaminhamento.ler',
+    'encaminhamento.acompanhar',
   ],
   ENFERMAGEM: [
     'notificacao.registrar',
@@ -204,6 +237,14 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'triagem.registrar',
     'prontuario.ler',
     'prontuario.evoluir',
+    'prontuario.encerrar_proprio',
+    'prontuario.validar',
+    'exame.solicitar',
+    'atendimento.cancelar',
+    'atendimento.data_passada',
+    'encaminhamento.ler',
+    'encaminhamento.registrar',
+    'encaminhamento.acompanhar',
     'administracao.registrar',
     'estoque.ler',
     'leitos.ler',
@@ -227,8 +268,14 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'prontuario.ler',
     'prontuario.evoluir',
     'prontuario.encerrar',
+    'prontuario.validar',
     'prescricao.emitir',
     'exame.solicitar',
+    'atendimento.cancelar',
+    'atendimento.data_passada',
+    'encaminhamento.ler',
+    'encaminhamento.registrar',
+    'encaminhamento.acompanhar',
     'leitos.ler',
     'regulacao.solicitar',
     'regulacao.ler',
@@ -249,8 +296,14 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'prontuario.ler',
     'prontuario.evoluir',
     'prontuario.encerrar',
+    'prontuario.validar',
     'exame.solicitar',
     'odontograma.registrar',
+    'atendimento.cancelar',
+    'atendimento.data_passada',
+    'encaminhamento.ler',
+    'encaminhamento.registrar',
+    'encaminhamento.acompanhar',
   ],
   SERVICO_SOCIAL: [
     'notificacao.registrar',
@@ -359,6 +412,11 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'esus.ler',
     'esus.gerir',
     'migracao.importar',
+    'atendimento.gerar',
+    'atendimento.cancelar',
+    'encaminhamento.ler',
+    'encaminhamento.acompanhar',
+    'encaminhamento.destinos',
   ],
   ACS: ['acs.campo', 'acs.territorio', 'territorio.ler', 'vacinas.ler', 'aps.programas', ...COMMON, 'paciente.cadastrar', 'cadsus.consultar'],
   VIGILANCIA_EPIDEMIOLOGICA: [
@@ -404,6 +462,10 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   // O estoque de larvicidas fica na própria tela de endemias (sem a farmácia).
   SUPERVISOR_ENDEMIAS: ['endemias.supervisionar', 'endemias.ler', 'endemias.campo', 'territorio.ler', 'pop.consultar', 'libras.acionar'],
   COORDENADOR_ENDEMIAS: ['endemias.coordenar', 'endemias.supervisionar', 'endemias.ler', 'territorio.ler', 'territorio.editar', 'pop.consultar', 'libras.acionar'],
+  // O acadêmico só lê e escreve no atendimento que conduz (LGPD, art. 6º, III): sem a busca de pessoas (paciente.ler),
+  // sem o prontuário fora do atendimento (prontuario.ler) e sem chamar a fila; a API recusa o papel em toda rota sem
+  // @PermiteAcademico (docs/ATENDIMENTO.md).
+  ACADEMICO: ['pop.consultar', 'libras.acionar', 'prontuario.evoluir', 'prontuario.encerrar_proprio'],
 };
 
 export function isRole(value: unknown): value is Role {

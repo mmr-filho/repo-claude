@@ -47,7 +47,7 @@ export const MODULO_INFO: Record<Modulo, { rotulo: string; menu: readonly string
   recepcao: { rotulo: 'Recepção', menu: ['/recepcao'] },
   agenda: { rotulo: 'Agenda', menu: ['/agenda'] },
   atendimento: { rotulo: 'Atendimento', menu: ['/atendimentos'] },
-  regulacao: { rotulo: 'Encaminhamentos e regulação', menu: ['/regulacao'] },
+  regulacao: { rotulo: 'Encaminhamentos e regulação', menu: ['/encaminhamentos', '/regulacao'] },
   relatorios: { rotulo: 'Relatórios', menu: ['/relatorios'] },
   administracao: { rotulo: 'Administração e auditoria', menu: ['/administracao', '/auditoria'] },
   triagem: { rotulo: 'Classificação de risco', menu: ['/triagem'] },

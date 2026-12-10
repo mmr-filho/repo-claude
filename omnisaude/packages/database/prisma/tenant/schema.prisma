@@ -110,6 +110,8 @@ enum Role {
   SUPERVISOR_ENDEMIAS
   /// Coordenação de endemias: parâmetros do bloqueio e estoque de larvicidas.
   COORDENADOR_ENDEMIAS
+  /// Acadêmico em estágio supervisionado (Fase 1, entrega 3): registra a evolução; o preceptor confere e assina.
+  ACADEMICO
 }
 
 /// Profissionais e colaboradores do tenant. O login é por CPF dentro do tenant.
@@ -409,9 +411,15 @@ model UserAssignment {
   role     Role
   /// Ocupação (CBO 2002, 6 dígitos): usada no faturamento e na compatibilidade com a SIGTAP.
   cbo      String  @db.Char(6)
-  /// Registro no conselho, ex.: "CRM-SP 123456", "COREN-SP 98765".
+  /// Registro no conselho, ex.: "CRM-SP 123456", "COREN-SP 98765". No acadêmico: o curso e a matrícula.
   council  String?
   active   Boolean @default(true)
+  /// Preceptor habilitado na unidade (Fase 1, entrega 3): o acadêmico escolhe o preceptor entre estes, da mesma
+  /// profissão (familiaDoCbo de @omnisaude/shared). Não vale na lotação de acadêmico.
+  preceptor Boolean @default(false)
+  /// Na lotação do acadêmico: o preceptor sugerido em cada atendimento (users.id; chave estrangeira só no SQL). CHECK
+  /// user_assignments_preceptor_padrao.
+  defaultPreceptorId String? @map("default_preceptor_id") @db.Uuid
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   unit Unit @relation(fields: [unitId], references: [id])
@@ -527,6 +535,7 @@ model Patient {
   activeSearchCases ActiveSearchCase[]
   homeVisits  HomeVisit[]
   regulationRequests RegulationRequest[]
+  referrals          Referral[]
   tfdProcesses TfdProcess[]
   transportPassengers TransportPassenger[]
   bedRequests BedRequest[]
@@ -1200,6 +1209,8 @@ model Appointment {
   rescheduledTo   Appointment[]      @relation("Remarcacao")
   events          AppointmentEvent[]
   encounter       Encounter?
+  /// O encaminhamento interno que marcou este agendamento (referrals.appointment_id, único).
+  referral        Referral?
 
   @@unique([legacySource, legacyCode])
   @@index([scheduleId, startsAt])
@@ -1275,6 +1286,127 @@ model WaitlistEntry {
 
   @@index([unitId, cbo, status])
   @@map("waitlist_entries")
+}
+
+/// Fechamento do dia de uma unidade (Gerar Atendimentos, Fase 1, entrega 3): quem fechou primeiro e por último,
+/// quantas vezes e o resumo da última vez (ResumoFechamento de @omnisaude/shared). Fechar de novo é idempotente.
+model DayClosing {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  unitId        String   @map("unit_id") @db.Uuid
+  date          DateTime @db.Date
+  firstClosedAt DateTime @default(now()) @map("first_closed_at")
+  firstClosedBy String   @map("first_closed_by") @db.Uuid
+  closedAt      DateTime @default(now()) @map("closed_at")
+  closedBy      String   @map("closed_by") @db.Uuid
+  runs          Int      @default(1)
+  summary       Json     @default("{}")
+
+  @@unique([unitId, date])
+  @@map("day_closings")
+}
+
+// ───────────────────────────── Encaminhamentos (Fase 1, entrega 3) ─────────────────────────────
+
+/// Destino do catálogo de encaminhamentos da instituição: especialidade ou serviço, interno (marca nas agendas ativas
+/// com o CBO, na unidade do destino ou, sem unidade, na de quem encaminha, no tipo de vaga) ou externo (guia de referência).
+/// kind, route: TIPOS_DESTINO e VIAS_ENCAMINHAMENTO de @omnisaude/shared; protocol: o protocolo de encaminhamento
+/// (ESPECIALIDADES), opcional. unitId e slotType: chaves estrangeiras só no SQL. CHECK referral_destinations_*.
+model ReferralDestination {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  code         String   @unique @db.VarChar(30)
+  name         String   @db.VarChar(80)
+  kind         String   @db.VarChar(13)
+  route        String   @db.VarChar(7)
+  cbo          String?  @db.Char(6)
+  unitId       String?  @map("unit_id") @db.Uuid
+  slotType     String?  @map("slot_type") @db.VarChar(30)
+  protocol     String?  @db.VarChar(30)
+  instructions String?
+  active       Boolean  @default(true)
+  sortOrder    Int      @default(100) @map("sort_order")
+  createdBy    String?  @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  referrals Referral[]
+
+  @@map("referral_destinations")
+}
+
+/// Encaminhamento feito no atendimento. protocol: ENC-AAAA-NNNNNN (protocoloEncaminhamento de @omnisaude/shared). O
+/// destino, a via e o CBO como eram na emissão. status: SITUACOES_ENCAMINHAMENTO (o interno AGUARDANDO_VAGA ou
+/// AGENDADO, com o agendamento; o externo de EMITIDO a CONTRARREFERENCIA; CANCELADO). CHECK referrals_*.
+model Referral {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  code                Int       @unique @default(autoincrement())
+  protocol            String    @unique @db.VarChar(20)
+  patientId           String    @map("patient_id") @db.Uuid
+  encounterId         String?   @map("encounter_id") @db.Uuid
+  unitId              String    @map("unit_id") @db.Uuid
+  destinationId       String    @map("destination_id") @db.Uuid
+  destinationName     String    @map("destination_name") @db.VarChar(80)
+  route               String    @db.VarChar(7)
+  cbo                 String?   @db.Char(6)
+  requesterId         String?   @map("requester_id") @db.Uuid
+  requesterCbo        String?   @map("requester_cbo") @db.Char(6)
+  priority            String    @default("AZUL") @db.VarChar(8)
+  reason              String
+  cid                 String?   @db.VarChar(5)
+  criteria            String[]  @default([])
+  protocolIssues      String[]  @default([]) @map("protocol_issues")
+  status              String    @db.VarChar(17)
+  appointmentId       String?   @unique @map("appointment_id") @db.Uuid
+  externalScheduledAt DateTime? @map("external_scheduled_at")
+  externalPlace       String?   @map("external_place")
+  externalCode        String?   @map("external_code") @db.VarChar(40)
+  performedAt         DateTime? @map("performed_at")
+  counterReferralAt   DateTime? @map("counter_referral_at")
+  counterReferral     String?   @map("counter_referral")
+  cancelledAt         DateTime? @map("cancelled_at")
+  cancelledBy         String?   @map("cancelled_by") @db.Uuid
+  cancelReason        String?   @map("cancel_reason")
+  createdBy           String?   @map("created_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at")
+  legacySource        String?   @map("legacy_source") @db.VarChar(20)
+  legacyCode          String?   @map("legacy_code") @db.VarChar(40)
+  legacyData          Json?     @map("legacy_data")
+
+  patient     Patient             @relation(fields: [patientId], references: [id])
+  encounter   Encounter?          @relation(fields: [encounterId], references: [id], onDelete: Restrict)
+  destination ReferralDestination @relation(fields: [destinationId], references: [id])
+  appointment Appointment?        @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  events      ReferralEvent[]
+
+  @@unique([legacySource, legacyCode])
+  @@index([patientId, createdAt])
+  @@index([unitId, createdAt])
+  @@index([destinationId, createdAt])
+  @@index([status, createdAt])
+  @@index([encounterId])
+  @@map("referrals")
+}
+
+/// Histórico do encaminhamento (EVENTOS_ENCAMINHAMENTO de @omnisaude/shared): quem, quando, a situação de antes e de
+/// depois, a observação (obrigatória no cancelamento, na desmarcação fora e na observação da equipe: CHECK
+/// referral_events_motivo) e o que mudou (data).
+model ReferralEvent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  referralId String   @map("referral_id") @db.Uuid
+  kind       String   @db.VarChar(17)
+  at         DateTime @default(now())
+  userId     String?  @map("user_id") @db.Uuid
+  role       String?  @db.VarChar(30)
+  unitId     String?  @map("unit_id") @db.Uuid
+  fromStatus String?  @map("from_status") @db.VarChar(17)
+  toStatus   String?  @map("to_status") @db.VarChar(17)
+  notes      String?
+  data       Json     @default("{}")
+
+  referral Referral @relation(fields: [referralId], references: [id], onDelete: Cascade)
+
+  @@index([referralId, at])
+  @@map("referral_events")
 }
 
 // ───────────────────────────── Regulação ambulatorial (fila única) ─────────────────────────────
@@ -1934,8 +2066,18 @@ enum EncounterOutcome {
   EVASAO
 }
 
+/// Atendimento. Fase 1, entrega 3 (docs/ATENDIMENTO.md): code é o código de exibição (AG09); startedAt, quando
+/// aconteceu, e createdAt, quando foi registrado (diferem no registro com data passada, que tem lateEntryReason).
+/// Realizado (realizedAt, mantido pelo banco: gatilhos encounters_calcula_realizado e clinical_notes_calcula_realizado)
+/// = encerrado com ao menos um registro do atendimento assinado (o atestado sozinho não conta) e nenhum em rascunho
+/// (atendimentoRealizado de @omnisaude/shared; CHECK encounters_realizado: só ENCERRADO). O cancelamento (aberto por
+/// engano) grava quando, quem e o motivo (CHECK encounters_cancelamento); a chegada desfeita tira o vínculo com o
+/// agendamento e o guarda em formerAppointmentId (chave estrangeira só no SQL). Com acadêmico (academicId), o responsável
+/// (responsibleId) é o preceptor.
 model Encounter {
   id            String            @id @default(uuid(7)) @db.Uuid
+  /// Código de exibição, sequencial na instituição (encounters_code_seq; o importado guarda o do legado se livre).
+  code          Int               @unique @default(autoincrement())
   unitId        String            @map("unit_id") @db.Uuid
   patientId     String            @map("patient_id") @db.Uuid
   kind          EncounterKind
@@ -1949,6 +2091,20 @@ model Encounter {
   startedAt     DateTime          @default(now()) @map("started_at")
   endedAt       DateTime?         @map("ended_at")
   createdBy     String            @map("created_by") @db.Uuid
+  createdAt     DateTime          @default(now()) @map("created_at")
+  realizedAt    DateTime?         @map("realized_at")
+  endedBy       String?           @map("ended_by") @db.Uuid
+  cancelledAt   DateTime?         @map("cancelled_at")
+  cancelledBy   String?           @map("cancelled_by") @db.Uuid
+  cancelReason  String?           @map("cancel_reason")
+  formerAppointmentId String?     @map("former_appointment_id") @db.Uuid
+  /// O acadêmico que atendeu (users.id; chave estrangeira só no SQL).
+  academicId    String?           @map("academic_id") @db.Uuid
+  lateEntryReason String?         @map("late_entry_reason")
+  legacySource  String?           @map("legacy_source") @db.VarChar(20)
+  legacyCode    String?           @map("legacy_code") @db.VarChar(40)
+  /// Campos do sistema anterior sem lugar no modelo (importação do histórico).
+  legacyData    Json?             @map("legacy_data")
 
   unit          Unit            @relation(fields: [unitId], references: [id])
   patient       Patient         @relation(fields: [patientId], references: [id])
@@ -1958,9 +2114,15 @@ model Encounter {
   prescriptions Prescription[]
   examRequests  ExamRequest[]
   admission     Admission?
+  production    ProductionRecord[]
+  referrals     Referral[]
 
+  @@unique([legacySource, legacyCode])
   @@index([patientId, startedAt])
   @@index([unitId, status])
+  @@index([unitId, startedAt])
+  @@index([responsibleId, status])
+  @@index([academicId])
   @@map("encounters")
   survey SatisfactionSurvey?
 }
@@ -2040,8 +2202,17 @@ model ClinicalNote {
   signature   String?
   createdAt   DateTime   @default(now()) @map("created_at")
   updatedAt   DateTime   @updatedAt @map("updated_at")
+  /// Registro do acadêmico (Fase 1, entrega 3): o último envio ao preceptor, a última devolução (quem, quando e o
+  /// comentário: CHECK clinical_notes_devolucao) e o preceptor que conferiu e assinou (o autor continua o acadêmico;
+  /// CHECK clinical_notes_validacao). A situação: situacaoDoRegistro de @omnisaude/shared.
+  submittedAt   DateTime? @map("submitted_at")
+  returnedAt    DateTime? @map("returned_at")
+  returnedBy    String?   @map("returned_by") @db.Uuid
+  returnComment String?   @map("return_comment")
+  validatedBy   String?   @map("validated_by") @db.Uuid
 
-  encounter Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  encounter  Encounter          @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  production ProductionRecord[]
 
   @@index([encounterId])
   @@index([status, createdAt])
@@ -2768,9 +2939,32 @@ model ProductionRecord {
   issues         Json              @default("[]")
   exportId       String?           @map("export_id") @db.Uuid
   createdAt      DateTime          @default(now()) @map("created_at")
+  /// O registro clínico assinado que gerou o lançamento (a consulta e os procedimentos informados nele; quem escreveu
+  /// é o autor do registro). origin: ORIGENS_PRODUCAO de @omnisaude/shared (CHECK production_records_origem).
+  noteId         String?           @map("note_id") @db.Uuid
+  origin         String            @default("SISTEMA") @db.VarChar(12)
+
+  encounter Encounter?    @relation(fields: [encounterId], references: [id], onDelete: SetNull)
+  note      ClinicalNote? @relation(fields: [noteId], references: [id], onDelete: SetNull)
 
   @@index([unitId, competencia, status])
+  @@index([encounterId])
+  @@index([noteId])
   @@map("production_records")
+}
+
+/// CID-10 da versão oficial do DATASUS (categorias e subcategorias), carregada do arquivo oficial (tabela vazia até a
+/// carga). code sem o ponto (A00, A000). A chave de busca sem acento (search_key, coluna gerada por omni_chave_busca)
+/// fica só no SQL, como a da SIGTAP (sigtap_procedures.search_key): a busca é por SQL.
+model Cid10 {
+  code             String  @id @db.VarChar(4)
+  description      String
+  shortDescription String? @map("short_description") @db.VarChar(120)
+  category         Boolean
+  /// RESTRSEXO do DATASUS: M ou F; nulo sem restrição.
+  sexRestriction   String? @map("sex_restriction") @db.Char(1)
+
+  @@map("cid10")
 }
 
 model BillingExport {
