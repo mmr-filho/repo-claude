@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { PermiteAcademico } from '../../core/academico';
 import { Authenticated, Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { DomainError } from '../../core/errors';
 import { zv } from '../../core/zod';
@@ -72,6 +73,7 @@ export class SignaturesController {
   @Post('validate')
   @HttpCode(200)
   @Authenticated()
+  @PermiteAcademico()
   validate(@Ctx() ctx: RequestContext, @Body(zv(validateSchema)) body: z.infer<typeof validateSchema>) {
     return this.signatures.validate(ctx, body.pdfBase64);
   }

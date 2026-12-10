@@ -183,6 +183,7 @@ solicitações da regulação, as mesmas contagens antes e depois.
 |---|---|
 | Atendimentos do dia da unidade (Gerar Atendimentos, lista, fechamento, AG09 "Sem Agenda") | `encounters (unit_id, started_at)` |
 | Os do responsável (a fila do preceptor junta pelos dele) e os do acadêmico | `encounters (responsible_id, status)`, `encounters (academic_id)` |
+| O atendimento da chegada desfeita, pelo agendamento (a chave estrangeira apaga em `SET NULL`; a importação do histórico grava) | `encounters (former_appointment_id)` |
 | Fila do preceptor | `clinical_notes (submitted_at) WHERE status = 'RASCUNHO' AND submitted_at IS NOT NULL` |
 | Os registros do acadêmico (os devolvidos para corrigir) | `clinical_notes (academic_id)` |
 | Produção do atendimento e do registro | `production_records (encounter_id)`, `(note_id)` |
@@ -205,6 +206,20 @@ situação que não é da via, interno agendado sem agendamento, desmarcação f
 desconhecido); o canal `ENCAMINHADO` e o evento `CHEGADA_ANULADA`; os 13 destinos com o CBO certo; e a paridade de
 `omni_chave_busca` com `chaveDeBusca`. A etapa API-ATENDIMENTO transforma esse roteiro no teste
 `apps/api/test/migracao-0038.test.ts` (seção 9).
+
+Na revisão do desenho (10/12/2026), de novo do zero, sobre a demonstração semeada até a `0036` com o código de antes
+(com casos de borda gravados antes: o cancelado sem data, a evasão com registro assinado, o encerrado só com o atestado,
+a assinatura depois do encerramento com um rascunho ao lado, o encerrado sem `ended_at`, dois inícios no mesmo instante,
+a produção com atendimento inexistente e a de quantidade zero) e com a carga nova: as contagens e o conteúdo dos
+registros, triagens, prescrições, exames, agendamentos e atendimentos iguais antes e depois; o cancelado de antes com a
+data e o motivo genérico; o código desempatando pelo id; a produção solta perdendo só o vínculo; os CHECK do acadêmico
+(o rascunho dele tem ele como autor, só o registro dele vai ao preceptor, ele não assina nem valida, a validação passa
+o autor ao preceptor e o validado não volta); os índices da `0038` com os nomes que o Prisma daria; e, em conexões
+separadas, com as transações de verdade: a validação e o encerramento ao mesmo tempo, nas duas ordens (um espera a trava
+e o realizado sai certo; sem a trava do gatilho, os dois casos deixavam o atendimento encerrado e validado sem o
+realizado); dois preceptores validando o mesmo registro (uma validação só); dois fechamentos do mesmo dia (uma linha,
+`runs = 2`; sem o `GREATEST` em `closed_at`, o segundo esbarrava no CHECK `day_closings_ordem`); e o cancelamento com
+o pedido de exame no meio (com a trava do atendimento o pedido vê o cancelado; sem ela, ficava pendente no cancelado).
 
 ## 4. Regras (`packages/shared/src/atendimento.ts`)
 
@@ -249,9 +264,12 @@ acadêmico só acessa o atendimento que conduz") em toda rota que não é `@Publ
 e `POST /signatures/validate`, as que o shell, Minha conta e Validar documento chamam),
 `GET /pops` e `GET /pops/:id`, as rotas novas com "acadêmico: sim" e as alteradas com "acadêmico: sim" (a Libras é o
 gateway de WebSocket, fora da guarda HTTP, como hoje). Nelas, o serviço confere o atendimento (`academic_id` = a
-sessão; na lista, no painel e na leitura do atendimento, também os aguardando de `visivelAoAcademico`): fora dele, 403
-`ACADEMICO_FORA_DO_ATENDIMENTO`. O certificado digital e a assinatura com ele ficam fechados para ele (Minha conta
-não mostra o cartão do certificado ao acadêmico).
+sessão; na lista e no painel, também os aguardando de `visivelAoAcademico`, sem o conteúdo clínico; a leitura do
+atendimento, `GET /clinical/encounters/:id`, só o que conduz): fora dele, 403 `ACADEMICO_FORA_DO_ATENDIMENTO`. O
+certificado digital e a assinatura com ele ficam fechados para ele (Minha conta não mostra o cartão do certificado ao
+acadêmico). O tempo real (`/rt`, `core/realtime.gateway.ts`) também fica fora da guarda HTTP: a sessão do acadêmico
+conecta, mas não entra nas salas da unidade nem do tenant (nelas passam o alerta da classificação vermelha com a
+queixa, o primeiro nome da senha chamada e os eventos que vierem); a lista dele atualiza ao voltar à aba e a cada 30 s.
 
 ### 5.1 Rotas da etapa API-ATENDIMENTO (24)
 
@@ -304,19 +322,22 @@ não mostra o cartão do certificado ao acadêmico).
 
 Nenhuma rota da API-FLUXOS aceita o acadêmico.
 
-### 5.3 Rotas que já existem e mudam (13: 12 da API-ATENDIMENTO e 1 da API-FLUXOS)
+### 5.3 Rotas que já existem e mudam (16: 15 da API-ATENDIMENTO e 1 da API-FLUXOS)
 
 | Método e caminho | Permissão | Acadêmico | O que muda |
 |---|---|---|---|
 | `POST /agenda/agendamentos/:id/chegada` | `agenda.marcar` | | `decidirChegada` (o avulso de hoje é ligado; outro aberto recusa 409 `ATENDIMENTO_ABERTO`) e o tipo pela agenda (`tipoDoAtendimentoDaAgenda`) |
-| `GET /clinical/encounters/:id` | `prontuario.ler`, `prontuario.evoluir` | sim | Na unidade da sessão; aceita `prontuario.evoluir` (o acadêmico: o que conduz e o aguardando de `visivelAoAcademico`) e devolve `code`, `realizedAt`, `academicId`, `cancelReason`, `lateEntryReason` e, nos registros, `academicId` |
-| `POST /clinical/encounters/:id/start` | `prontuario.evoluir` | | Recusa o acadêmico (ele usa `/atendimento/encounters/:id/academico`) e o atendimento que um acadêmico conduz (409 `ATENDIMENTO_COM_ACADEMICO`: o preceptor muda pela troca) |
-| `POST /clinical/encounters/:id/notes` | `prontuario.evoluir` | sim | O acadêmico só no atendimento que conduz, e o registro dele nasce com `academic_id` = o autor (CHECK `clinical_notes_academico`); `data.procedimentos` validado (`validarProcedimentos`) |
+| `GET /clinical/encounters/:id` | `prontuario.ler`, `prontuario.evoluir` | sim | Na unidade da sessão; aceita `prontuario.evoluir` (o acadêmico lê só o que conduz: o aguardando de `visivelAoAcademico` ele vê no painel, sem o conteúdo clínico); a pessoa só com os campos da tela (`id`, `name`, `socialName`, `cpf`, `cns`, `birthDate`, `sex`, `age`, `allergies` e as `conditions` ativas; para o acadêmico, `cpf` e `cns` nulos), não mais a ficha inteira (endereço, telefones, filiação, documentos); devolve `code`, `realizedAt`, `academicId`, `cancelReason`, `lateEntryReason` e, nos registros, `academicId` |
+| `POST /clinical/encounters/:id/start` | `prontuario.evoluir` | | Recusa o acadêmico (ele usa `/atendimento/encounters/:id/academico`), o atendimento que um acadêmico conduz (409 `ATENDIMENTO_COM_ACADEMICO`: o preceptor muda pela troca) e o que não está aberto (422 `ATENDIMENTO_ENCERRADO`, também a evasão, que hoje voltava a `EM_ATENDIMENTO`) |
+| `POST /clinical/encounters/:id/notes` | `prontuario.evoluir` | sim | Só no atendimento aberto (422 `ATENDIMENTO_ENCERRADO`, também na evasão); o acadêmico só no que conduz, e o registro dele nasce com `academic_id` = o autor (CHECK `clinical_notes_academico`); `data.procedimentos` validado (`validarProcedimentos`) |
 | `PATCH /clinical/notes/:id` | `prontuario.evoluir` | sim | Recusa o registro aguardando o preceptor (409 `REGISTRO_COM_PRECEPTOR`); o devolvido volta a ser editável, mesmo com o atendimento encerrado |
 | `DELETE /clinical/notes/:id` | `prontuario.evoluir` | sim | Recusa o registro que já foi ao preceptor (409 `REGISTRO_JA_ENVIADO`) |
 | `POST /clinical/notes/:id/sign` | `prontuario.evoluir` | | Recusa o acadêmico (403 `ACADEMICO_NAO_ASSINA`); crítica que bloqueia (422 `PROCEDIMENTO_BLOQUEADO`); produção dos procedimentos (`note_id`, `REGISTRO`) e `consultaAutomatica` pelo CBO |
 | `POST /clinical/encounters/:id/close` | `prontuario.encerrar`, `prontuario.encerrar_proprio`, `atendimento.gerar` | sim | `conferirEncerramento` (o registro enviado ao preceptor não impede), quem encerra (`acoesDoAtendimento`), `desfechoPermitido`, `ended_by`; recusa o cancelado e a evasão |
 | `POST /clinical/encounters/:id/certificate` | `prontuario.encerrar` | | Só `podeEmitirAtestado` (médico e multiprofissional); o PDF sai por `POST /atendimento/encounters/:id/documentos` |
+| `POST /clinical/encounters/:id/prescriptions` | `prescricao.emitir` | | Na unidade da sessão; trava o atendimento (`FOR NO KEY UPDATE`) e relê: só no aberto (422 `ATENDIMENTO_ENCERRADO`; hoje a evasão aceita), para a prescrição não entrar no atendimento que o cancelamento está cancelando |
+| `POST /clinical/encounters/:id/exams` | `exame.solicitar` | | Na unidade da sessão; trava o atendimento e relê: só no aberto (422 `ATENDIMENTO_ENCERRADO`; hoje o pedido entra até no encerrado e no cancelado) |
+| `POST /clinical/encounters/:id/protocol-exams` | `exame.solicitar` | | As mesmas do pedido de exames (chama o mesmo pedido) |
 | `GET /pops` e `GET /pops/:id` | `pop.consultar` | sim | Aceitam o acadêmico |
 | `POST /reception/check-in` | `fila.emitir` | | Trava a pessoa antes de conferir os abertos; com agendamento, a decisão é a da chegada (`decidirChegada`: liga o avulso de hoje ou recusa 409 `ATENDIMENTO_ABERTO`); sem agendamento, o aberto na unidade recusa (409 `ATENDIMENTO_ABERTO`), conferido depois da trava |
 | `POST /patients/:id/merge` (API-FLUXOS) | `paciente.unificar` | | Leva os encaminhamentos (`referrals`) do duplicado para o cadastro que fica (`moved.referrals`) |
@@ -359,7 +380,11 @@ validado e assinado por <preceptor>" (`academic_id`).
   a assinatura (a avaliação e o CID no SOAP, os procedimentos sem bloqueio); a validação grava, num comando, o conteúdo
   conferido, `author_id`, `role` e `cbo` do preceptor (o CBO da lotação dele na unidade), `status = ASSINADO`,
   `signed_at` e `validated_by` (o `academic_id` fica), e tem os mesmos efeitos da assinatura (a produção em nome dele,
-  a RNDS, a notificação compulsória), numa função só usada pelos dois caminhos.
+  a RNDS, a notificação compulsória), numa função só usada pelos dois caminhos. A prescrição e os pedidos de exame (também os do
+  protocolo) travam o atendimento do mesmo modo e só entram no aberto: o cancelamento, que confere a prescrição e
+  cancela os pedidos pendentes, não deixa nenhum para trás num atendimento cancelado. Iniciar (`start`) e o registro
+  novo recusam também a evasão (422 `ATENDIMENTO_ENCERRADO`); o resultado do exame continua entrando depois do
+  encerramento, como hoje.
 - **Produção** (`core/production.ts`): `recordProduction` aceita `competencia` (a de `competenciaDoLancamento`, pelas
   competências já exportadas da unidade e do instrumento, a partir da competência do `started_at` no fuso da
   instituição: o atendimento que começou às 23:50 do último dia do mês e foi assinado depois da meia-noite fica no mês
@@ -383,7 +408,9 @@ validado e assinado por <preceptor>" (`academic_id`).
   `CHEGADA_FORA_DO_DIA`, `SITUACAO_NAO_PERMITE`, `ATENDIMENTO_ABERTO`); audita `atendimento.chegada_lote` com as
   contagens. O fechamento confere `validarFechamento` (`DIA_FUTURO`, `FECHAMENTO_FORA_DO_PRAZO`), chama
   `AgendamentosService.baixaDeFaltas(ctx, { data, agendaId: null })`, lê o resumo do dia depois dela e grava
-  `day_closings` (`INSERT ... ON CONFLICT (unit_id, date) DO UPDATE`, `runs + 1`, `closed_at`/`closed_by` e o resumo);
+  `day_closings` (`INSERT ... ON CONFLICT (unit_id, date) DO UPDATE`, `runs + 1`, `closed_by`, o resumo e `closed_at =
+  GREATEST(day_closings.closed_at, EXCLUDED.closed_at)`: o fechamento que começou antes e gravou depois, esperando o
+  outro, não volta o relógio nem esbarra no CHECK `day_closings_ordem`);
   audita `atendimento.fechar_dia`. A recusa `ATENDIMENTO_ABERTO` de cada item do lote leva o atendimento que impede em
   `ItemChegadaEmLote.atendimento`.
 - **Encaminhamentos** (API-FLUXOS): `POST /encaminhamentos` trava a pessoa (`VagasService.travarPessoa`, `FOR SHARE`,
@@ -394,8 +421,14 @@ validado e assinado por <preceptor>" (`academic_id`).
   quando o destino é de outra), no horário escolhido ou no primeiro livre das agendas ativas com o CBO do destino (sem
   agenda, 422 `DESTINO_SEM_AGENDA`). O horário escolhido que outro pedido levou desfaz a transação inteira (409
   `VAGA_OCUPADA` ou 422 `SEM_VAGA` da agenda, nada gravado); com `proximaVaga`, a recusa da agenda passa ao horário
-  seguinte (até 3 tentativas, na mesma transação: a recusa da marcação é da aplicação, não do banco) e, sem nenhum,
-  fica aguardando vaga, com `aviso`. O cancelamento do interno agendado chama `AgendamentosService.cancelar` (canal
+  seguinte (até 3 tentativas, na mesma transação: a recusa da marcação é da aplicação, conferida depois da trava do
+  dia, antes de gravar) e, sem nenhum, fica aguardando vaga, com `aviso`; um erro do banco (a vaga única, `23505`, que
+  `emTransacao` traduz) aborta a transação e responde 409 `VAGA_OCUPADA` ao pedido inteiro, sem passar ao seguinte. Na
+  mesma transação audita `agenda.marcar` (os dados que `marcar` grava, com o canal `ENCAMINHADO`) e
+  `encaminhamento.criar` (em `POST .../agendar`, `encaminhamento.agendar`); depois do commit, `AgendamentosService.depois(ator, { confirmar: [id], avisar: [gravado]
+  })`, como `marcar`: a confirmação pelo WhatsApp e o aviso `agenda.alterada` às telas da agenda (sem isso, o
+  agendamento do encaminhamento ficava sem confirmação e sem trilha na agenda). `POST .../agendar` segue o mesmo
+  caminho. O cancelamento do interno agendado chama `AgendamentosService.cancelar` (canal
   `ENCAMINHADO`, na transação dele) e depois cancela o encaminhamento; o agendamento que já não se cancela (o dia
   passou) fica como está, e o histórico do encaminhamento diz; se a segunda transação falhar, a situação exibida já
   mostra o agendamento cancelado e cancelar de novo completa. O agendamento de pessoa falecida não se faz
@@ -458,6 +491,7 @@ registro). O `data` de `referral_events` segue a mesma regra.
 | Unificação de pessoas | Move os atendimentos, a produção, a regulação e o resto para o cadastro que fica | Move também os encaminhamentos (`patients.service.ts`, API-FLUXOS); se os dois cadastros tinham atendimento aberto, ficam os dois, e a lista e o fechamento do dia mostram |
 | Gestão, produtividade e indicadores | Pelos atendimentos encerrados, pelo responsável e pelo autor dos registros; os abertos há mais de 12 horas | Sem mudança (o cancelado não é encerrado; o autor do validado é o preceptor) |
 | App do cidadão e Meu SUS Digital | As unidades em que a pessoa esteve; os registros dela | As unidades deixam de contar o atendimento cancelado (`citizen.service.ts`, API-ATENDIMENTO); o Meu SUS Digital continua listando tudo (é o acesso da pessoa aos dados dela) |
+| Tempo real (`/rt`) | Toda sessão com unidade entra na sala da unidade e na do tenant (as filas, a senha chamada com o primeiro nome, o alerta da classificação vermelha com a queixa, o censo e a regulação por id) | O acadêmico conecta sem entrar nas salas (`core/realtime.gateway.ts`, API-ATENDIMENTO); a lista dele atualiza ao voltar à aba e a cada 30 s. Os outros papéis, sem mudança |
 | BI (`bi.atendimentos`) e relatórios | A visão da `0002` | Sem mudança aqui; a entrega 4 usa a seção 11 |
 | Importação da agenda (entrega 2) | O agendamento com atendimento ou com evento de outro canal mudou no OmniSaúde | Sem mudança: a chegada desfeita é um evento da equipe e conta como mudança |
 
@@ -469,7 +503,7 @@ registro). O `data` de `referral_events` segue a mesma regra.
   tempo; `FOR SHARE` em quem só marca (a agenda e o encaminhamento interno, que espera a abertura terminar). O
   agendamento: `FOR NO KEY UPDATE` em ordem de id (`travarAgendamentos`). A linha do dia da agenda só na marcação, depois
   da pessoa, como na agenda; ninguém trava o atendimento depois dela. O atendimento: `FOR NO KEY UPDATE` em toda escrita
-  nele e nos registros dele; `FOR SHARE` no encaminhamento. O registro: `FOR UPDATE`. Depois de cada trava, a situação é
+  nele e nos registros dele (também a prescrição e os pedidos de exame); `FOR SHARE` no encaminhamento. O registro: `FOR UPDATE`. Depois de cada trava, a situação é
   lida de novo. O impasse (`40P01`) e a serialização (`40001`) respondem 409 `OPERACAO_SIMULTANEA`, como na agenda.
 - **Os casos**: o lote e a chegada pela recepção do mesmo agendamento (a trava do agendamento: o segundo vê "já tinha
   chegado"); o lote e o fechamento do dia (a baixa relê a situação depois da trava: quem chegou não vira falta; quem
@@ -478,7 +512,10 @@ registro). O `data` de `referral_events` segue a mesma regra.
   segundo recebe 409 `REGISTRO_NAO_ENVIADO`, uma produção só); a validação e o encerramento (o gatilho trava o
   atendimento: o realizado sai certo em qualquer ordem); fechar o dia duas vezes ao mesmo tempo (as faltas uma vez só;
   `runs` soma as duas); o encaminhamento interno e a recepção pela última vaga (a trava do dia da agenda: um marca, o
-  outro recebe 409 `VAGA_OCUPADA` ou 422 `SEM_VAGA` sem gravar nada).
+  outro recebe 409 `VAGA_OCUPADA` ou 422 `SEM_VAGA` sem gravar nada); o cancelamento e a prescrição ou o pedido de
+  exame no mesmo atendimento (a trava do atendimento: o que chega depois do cancelamento recebe 422
+  `ATENDIMENTO_ENCERRADO`; a prescrição que chegou antes faz o cancelamento recusar, e o pedido pendente é cancelado
+  junto).
 - **Fuso**: as datas civis são do fuso da instituição (`America/Araguaina` na UNIRG, sem horário de verão) e "hoje" é o
   do relógio do servidor nesse fuso, a cada pedido (`VagasService.hoje`): o lote preparado antes da meia-noite e enviado
   depois recusa cada item com `CHEGADA_FORA_DO_DIA` (a tela recarrega o dia). O dia local vira, nas consultas, o
@@ -570,10 +607,12 @@ filtros a mais nestas mesmas telas, sem mudar as rotas.
   a pessoa (busca de pessoas), a data (de ontem a 7 dias atrás), os agendamentos dela naquele dia (escolher um ou "sem
   agendamento", com o horário), o tipo e o motivo; abre o atendimento e leva a ele.
 - **O que o acadêmico vê**: Atendimentos mostra só os dele e os aguardando da profissão dele (`visivelAoAcademico`),
-  sem CNS nem prontuário, com a busca por nome ou código; no atendimento, a Evolução e os procedimentos, "Enviar ao
-  preceptor" no lugar de Assinar, a faixa do comentário quando foi devolvido; sem Prescrição, Exames, Encaminhamentos,
-  Imprimir, busca de pessoas, histórico da pessoa, IA e ditado (a tela só chama as rotas com "acadêmico: sim" e as de
-  `ROTAS_DA_SESSAO_DO_ACADEMICO`; o menu dele tem só Atendimentos e os POPs).
+  sem CNS nem prontuário, com a busca por nome ou código, e atualiza ao voltar à aba e a cada 30 s (ele não recebe o
+  tempo real); o aguardando abre só o cabeçalho do painel, com Assumir como acadêmico (o conteúdo clínico,
+  `GET /clinical/encounters/:id`, vem depois de assumir); no que conduz, a Evolução e os procedimentos, "Enviar ao
+  preceptor" no lugar de Assinar, a faixa do comentário quando foi devolvido, a pessoa sem CPF nem CNS; sem Prescrição,
+  Exames, Encaminhamentos, Imprimir, busca de pessoas, histórico da pessoa, IA, ditado e comando de voz (a tela só chama
+  as rotas com "acadêmico: sim" e as de `ROTAS_DA_SESSAO_DO_ACADEMICO`; o menu dele tem só Atendimentos e os POPs).
 - **Enfermagem**: Encerrar no atendimento dela (alta, encaminhamento ou evasão), a aba Exames com Solicitar, o pedido
   de exames e o comprovante.
 - **Atalhos**: `Ctrl+Enter` assina (o acadêmico envia ao preceptor); `Alt+1` a `Alt+4` trocam de aba.
@@ -662,7 +701,8 @@ data passada), `procedimentos.service.ts` (SIGTAP, crítica e a produção do re
 `atendimento.module.ts` já existe, vazio e registrado: a etapa o completa (importa o `AgendaModule`). E
 `apps/api/src/core/academico.ts` (`PermiteAcademico`).
 
-Alterados: `core/auth.guard.ts` (a recusa do acadêmico); `core/production.ts`; `modules/clinical/clinical.controller.ts`,
+Alterados: `core/auth.guard.ts` (a recusa do acadêmico); `core/realtime.gateway.ts` (o acadêmico conecta sem entrar nas
+salas); `core/production.ts`; `modules/clinical/clinical.controller.ts`,
 `clinical.service.ts` e `clinical.module.ts` (as rotas da seção 5.3, na unidade da sessão e com as travas da seção
 5.8); `modules/agenda/agendamentos.service.ts` (a chegada, com a trava da pessoa, a chegada tardia e desfazer a
 chegada; os métodos públicos que a API-FLUXOS usa não mudam de assinatura; o `AgendaModule` continua exportando o
@@ -681,8 +721,11 @@ rascunho de outro e a regulação realizada; a chegada com aberto (ligar e recus
 acolhimento simultâneos da mesma pessoa abrem um atendimento só; duas chegadas da mesma pessoa não ligam o mesmo avulso;
 a pessoa falecida e a unificada não chegam; a chegada tardia, também a do agendamento devolvido à regulação; o
 realizado pelo encerramento, pela validação e pelo fechamento, e a validação e o encerramento simultâneos; o acadêmico
-recusado fora das rotas dele e fora do atendimento que conduz, sem o aguardando de outra profissão e sem o CNS; o
-profissional não assume o que o acadêmico conduz; o fluxo enviar, devolver, corrigir, validar, com o preceptor como
+recusado fora das rotas dele e fora do atendimento que conduz, sem o aguardando de outra profissão e sem o CNS, com a
+leitura clínica só do que conduz e a pessoa sem CPF nem CNS, e fora das salas do tempo real (o evento da unidade não
+chega a ele); a leitura do atendimento sem os campos da ficha que a tela não usa; o profissional não assume o que o
+acadêmico conduz; iniciar, o registro novo, a prescrição e o pedido de exame recusam a evasão e o cancelado, e o
+pedido de exame que chega durante o cancelamento não fica no cancelado; o fluxo enviar, devolver, corrigir, validar, com o preceptor como
 autor (o e-SUS e a RNDS leem o autor) e dois preceptores validando com uma produção só; a produção em nome do
 preceptor; a enfermagem encerra só o dela, sem óbito, e pede exame; as rotas do clínico noutra unidade dão 404;
 procedimentos, crítica e bloqueio; consulta automática pelo CBO; data passada com a competência seguinte; documentos
@@ -700,8 +743,9 @@ a chegada em lote e o fechamento). Novos em `apps/api/src/modules/encaminhamento
 (`gerar-atendimentos.module.ts` e `encaminhamentos.module.ts`) já existem, vazios e registrados: a etapa os completa
 (importam o `AgendaModule`). Dois controladores com o prefixo `atendimento` convivem (o da API-ATENDIMENTO não tem rota
 `/atendimento/:id` de um segmento só). Da agenda, só os métodos públicos que já existem, sem mudar `modules/agenda/`
-(é da API-ATENDIMENTO): `AgendamentosService.chegada`, `baixaDeFaltas`, `emTransacao`, `marcarNaTransacao`, `cancelar`,
-`proximosHorarios` e `agendasComProximas`, e `VagasService.travarPessoa` e `hoje`.
+(é da API-ATENDIMENTO): `AgendamentosService.chegada`, `baixaDeFaltas`, `emTransacao`, `marcarNaTransacao`, `depois`
+(depois do commit da marcação), `cancelar`, `proximosHorarios` e `agendasComProximas`, e `VagasService.travarPessoa` e
+`hoje`; a auditoria `agenda.marcar` do interno é gravada pela etapa com o `AuditService`, na transação.
 
 Alterados: `modules/auth/auth.service.ts` (`features.regulacaoEnabled`); `modules/platform/platform.controller.ts` (a
 chave no `PATCH`); `modules/patients/patients.service.ts` (a unificação leva os encaminhamentos: `moved.referrals`);
@@ -717,7 +761,8 @@ lançadas, e dois fechamentos simultâneos lançam uma vez e somam `runs`; o fus
 meia-noite e enviado depois; 404 noutra unidade) e `apps/api/test/encaminhamentos.test.ts` (o catálogo, com o CBO dos
 13 destinos da `0038` igual ao de `ESPECIALIDADES`; o interno no próximo horário, no escolhido e aguardando vaga; a
 última vaga disputada com a recepção (um marca, o outro recebe 409 ou 422 sem nada gravado) e o próximo livre que passa
-ao seguinte; o canal e o solicitante no histórico do agendamento; a situação exibida pelo agendamento, inclusive
+ao seguinte; o canal e o solicitante no histórico do agendamento, a auditoria `agenda.marcar` e a confirmação agendada
+como na marcação pela recepção; a situação exibida pelo agendamento, inclusive
 remarcado; o externo com a guia e o acompanhamento; cancelar desmarca; a pessoa falecida não se agenda; a unificação
 leva os encaminhamentos; o detalhe audita `encaminhamento.visualizar`; o protocolo no ano local às 22:00 de 31/12; a
 busca por pessoa, protocolo e período, paginada; `regulacaoEnabled` no `/auth/me`). A recusa `ATENDIMENTO_ABERTO` no
@@ -732,7 +777,9 @@ verdade em `components/atendimento/cid-busca.tsx` (as propriedades de `CidBuscaP
 `components/clinical/soap-editor.tsx`, `close-dialog.tsx`, `certificate-dialog.tsx`, `codes-input.tsx`,
 `exams-panel.tsx`, `prescription-editor.tsx` e `types.ts`; `app/(app)/administracao/page.tsx` (as duas abas) e novos
 `components/admin/preceptoria.tsx` e `components/admin/tabela-cid.tsx`; `app/(app)/configuracoes/page.tsx` (sem o
-cartão do certificado para o acadêmico). Teste novo: `apps/web/test/atendimento-telas.test.ts`.
+cartão do certificado para o acadêmico). Para o acadêmico, `atendimento/page.tsx` lê primeiro o painel e só chama
+`GET /clinical/encounters/:id` no atendimento que ele conduz, sem o comando de voz, o ditado e o histórico; a lista dele
+atualiza ao voltar à aba e a cada 30 s (o tempo real não chega a ele). Teste novo: `apps/web/test/atendimento-telas.test.ts`.
 
 ### 9.4 TELAS-FLUXOS
 
@@ -861,6 +908,14 @@ Da revisão do desenho (10/12/2026):
 - A chegada em lote de 10 ou mais pede confirmação.
 - Os três módulos da API já estão registrados no `app.module.ts`, que fica congelado com os documentos: nenhum arquivo
   tem dois donos.
+- O acadêmico lê o conteúdo clínico só do atendimento que conduz (o aguardando, só o cabeçalho do painel, para
+  assumir) e não entra nas salas do tempo real; a leitura do atendimento traz da pessoa só o que a tela usa, para todos
+  (antes ia a ficha inteira: endereço, telefones, filiação, documentos).
+- O encaminhamento interno faz o que a marcação da recepção faz: a auditoria `agenda.marcar` na transação e, depois do
+  commit, a confirmação pelo WhatsApp e o aviso às telas da agenda (`AgendamentosService.depois`); as novas tentativas
+  do "próximo livre" só depois da recusa da aplicação.
+- Iniciar, o registro novo, a prescrição e o pedido de exame só no atendimento aberto (a evasão e o cancelado recusam),
+  com a trava do atendimento: o cancelamento e o pedido de exame ao mesmo tempo não deixam pedido num cancelado.
 
 ## 13. Perguntas em aberto
 

@@ -75,6 +75,7 @@ import {
   type RegistroDoAtendimento,
   type SituacaoNoDia,
 } from '../src/atendimento';
+import { competencia, localDateString } from '../src/dates';
 import { moduloDoMenu } from '../src/modulos';
 import { PERMISSIONS, ROLE_PERMISSIONS, ROLES, roleHasPermission, type Role } from '../src/roles';
 
@@ -343,6 +344,28 @@ describe('textos, data passada e competência', () => {
     expect(competenciaDoLancamento('202611', [])).toBe('202611');
     expect(competenciaDoLancamento('202611', ['202611'])).toBe('202612');
     expect(competenciaDoLancamento('202611', ['202611', '202612'])).toBe('202701');
+  });
+
+  it('usa o fuso da instituição perto da meia-noite, na virada do mês e do ano', () => {
+    const fuso = 'America/Araguaina';
+    // Começou às 23:50 de 30/11 em Araguaína (02:50 UTC de 01/12) e foi assinado depois da meia-noite: fica em novembro.
+    const inicio = new Date('2026-12-01T02:50:00Z');
+    expect(localDateString(inicio, fuso)).toBe('2026-11-30');
+    expect(competencia(inicio, fuso)).toBe('202611');
+    expect(competenciaDoLancamento(competencia(inicio, fuso), [])).toBe('202611');
+    // Com novembro já exportado no BPA, vai para dezembro (o performed_at continua o dia verdadeiro).
+    expect(competenciaDoLancamento(competencia(inicio, fuso), ['202611'])).toBe('202612');
+    // Às 22:00 de 31/12 em Araguaína (01:00 UTC de 01/01) o protocolo ainda é do ano que termina.
+    const emissao = new Date('2027-01-01T01:00:00Z');
+    expect(protocoloEncaminhamento(Number(localDateString(emissao, fuso).slice(0, 4)), 123)).toBe('ENC-2026-000123');
+    // O lote preparado às 23:59 e enviado à 00:01: o agendamento de ontem já não chega.
+    const hojeNoEnvio = localDateString(new Date('2026-12-10T03:01:00Z'), fuso);
+    expect(hojeNoEnvio).toBe('2026-12-10');
+    expect(chegadaPermitida({ situacao: 'AGENDADO', data: '2026-12-09' }, hojeNoEnvio)).toBe(false);
+    // O registro de ontem, feito à 00:01, é de data passada; às 23:59 do mesmo dia, ainda é de hoje.
+    const motivo = { horario: '08:30', motivo: 'Sistema fora do ar na unidade' };
+    expect(validarDataPassada({ ...motivo, data: '2026-12-09' }, hojeNoEnvio)).toEqual([]);
+    expect(validarDataPassada({ ...motivo, data: '2026-12-09' }, localDateString(new Date('2026-12-10T02:59:00Z'), fuso))).toEqual([{ campo: 'data', mensagem: 'Para hoje, registre o atendimento normalmente' }]);
   });
 });
 
@@ -668,7 +691,20 @@ describe('contrato das rotas', () => {
     expect(ROTAS_ATENDIMENTO.filter((r) => r.etapa === 'API-ATENDIMENTO')).toHaveLength(24);
     expect(ROTAS_ATENDIMENTO.filter((r) => r.etapa === 'API-FLUXOS')).toHaveLength(15);
     expect(ROTAS_ALTERADAS.map((r) => `${r.etapa} ${r.metodo} ${r.caminho}`)).toContain('API-ATENDIMENTO POST /reception/check-in');
+    expect(ROTAS_ALTERADAS.filter((r) => r.etapa === 'API-ATENDIMENTO')).toHaveLength(15);
     expect(ROTAS_ALTERADAS.filter((r) => r.etapa === 'API-FLUXOS').map((r) => r.caminho)).toEqual(['/patients/:id/merge']);
+    // A prescrição e os pedidos de exame só no atendimento aberto, com a trava: o cancelamento não deixa nenhum para trás.
+    const alteradas = ROTAS_ALTERADAS.map((r) => `${r.metodo} ${r.caminho}`);
+    for (const c of ['POST /clinical/encounters/:id/prescriptions', 'POST /clinical/encounters/:id/exams', 'POST /clinical/encounters/:id/protocol-exams']) expect(alteradas).toContain(c);
+    expect(ROTAS_ALTERADAS.filter((r) => r.academico).map((r) => `${r.metodo} ${r.caminho}`)).toEqual([
+      'GET /clinical/encounters/:id',
+      'POST /clinical/encounters/:id/notes',
+      'PATCH /clinical/notes/:id',
+      'DELETE /clinical/notes/:id',
+      'POST /clinical/encounters/:id/close',
+      'GET /pops',
+      'GET /pops/:id',
+    ]);
     // As rotas da sessão do acadêmico não repetem as do catálogo.
     const daSessao = ROTAS_DA_SESSAO_DO_ACADEMICO.map((r) => `${r.metodo} ${r.caminho}`);
     expect(daSessao.filter((c) => chaves.includes(c))).toEqual([]);

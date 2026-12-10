@@ -2125,6 +2125,7 @@ model Encounter {
   @@index([unitId, startedAt])
   @@index([responsibleId, status])
   @@index([academicId])
+  @@index([formerAppointmentId])
   @@map("encounters")
   survey SatisfactionSurvey?
 }

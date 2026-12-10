@@ -98,6 +98,9 @@ CREATE INDEX encounters_unit_id_started_at_idx ON encounters (unit_id, started_a
 -- Os atendimentos de cada profissional (a fila do preceptor junta pelos dele) e os do acadêmico.
 CREATE INDEX encounters_responsible_id_status_idx ON encounters (responsible_id, status);
 CREATE INDEX encounters_academic_id_idx ON encounters (academic_id);
+-- O atendimento cuja chegada foi desfeita, pelo agendamento (a chave estrangeira apaga em SET NULL; a importação do
+-- histórico também o grava).
+CREATE INDEX encounters_former_appointment_id_idx ON encounters (former_appointment_id);
 
 -- ─── Registro clínico do acadêmico ────────────────────────────────────────────────────────────────────────────────
 
@@ -296,7 +299,8 @@ ALTER TABLE appointments
 -- abertos: ResumoFechamento de @omnisaude/shared).
 -- Fechar de novo é idempotente: só lança o que ainda falta e atualiza a linha.
 CREATE TABLE day_closings (
-  -- Com o valor padrão: o fechamento grava por INSERT ... ON CONFLICT (unit_id, date) DO UPDATE (runs + 1).
+  -- Com o valor padrão: o fechamento grava por INSERT ... ON CONFLICT (unit_id, date) DO UPDATE (runs + 1, closed_at =
+  -- GREATEST(day_closings.closed_at, EXCLUDED.closed_at): o fechamento simultâneo que começou antes e gravou depois).
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   unit_id uuid NOT NULL REFERENCES units(id) ON DELETE RESTRICT ON UPDATE CASCADE,
   date date NOT NULL,

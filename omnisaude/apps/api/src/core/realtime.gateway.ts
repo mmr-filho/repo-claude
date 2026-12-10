@@ -10,7 +10,7 @@ const SALA_ENDEMIAS: Permission[] = ['endemias.ler', 'endemias.supervisionar', '
 /**
  * Canal de tempo real (Socket.IO, namespace /rt): painel de chamada de senhas, filas e censo de leitos.
  * O cliente entra na sala da unidade do seu token (sessão de acesso ou token de painel), na do tenant e, se o papel
- * lê, supervisiona ou executa as endemias, na sala das endemias (ordens de bloqueio).
+ * lê, supervisiona ou executa as endemias, na sala das endemias (ordens de bloqueio). O acadêmico não entra em sala.
  */
 @WebSocketGateway({ namespace: '/rt', cors: { origin: true } })
 export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection {
@@ -31,6 +31,12 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection {
     if (!claims || (claims.stage !== 'access' && claims.stage !== 'panel') || !claims.unit) {
       client.emit('erro', { message: 'Sessão inválida' });
       client.disconnect(true);
+      return;
+    }
+    // O acadêmico conecta, mas não entra nas salas da unidade nem do tenant (a senha chamada com o primeiro nome, o
+    // alerta da classificação vermelha com a queixa): a lista dele atualiza ao voltar à aba e a cada 30 s.
+    if (claims.stage === 'access' && claims.role === 'ACADEMICO') {
+      client.emit('conectado', { unitId: claims.unit });
       return;
     }
     await client.join(RealtimeService.unitRoom(claims.tid, claims.unit));

@@ -9,8 +9,9 @@
  * erros de formato e de regra de campo respondem 400 VALIDACAO com `details: { path, message }[]` (detalhesDaGrade).
  *
  * Acadêmico (LGPD, art. 6º, III): a API recusa o papel ACADEMICO em toda rota sem o decorador @PermiteAcademico (403
- * PROIBIDO); nas que o têm, ele só vê e mexe no atendimento que conduz (encounters.academic_id) e, nas listas, nos
- * aguardando da unidade (para assumir). Sem busca de pessoas, linha do tempo nem prontuário fora do atendimento.
+ * PROIBIDO); nas que o têm, ele só lê e mexe no atendimento que conduz (encounters.academic_id) e, na lista e no painel,
+ * vê também os aguardando da profissão dele (visivelAoAcademico), para assumir. Sem busca de pessoas, linha do tempo nem
+ * prontuário fora do atendimento; no tempo real (/rt), não entra nas salas da unidade nem do tenant.
  *
  * Dados pessoais: as listas trazem a pessoa como PacienteRef (sem CPF nem telefones); o histórico (`dados`) e a trilha
  * de auditoria guardam ids, datas, códigos e contagens, nunca nome, CPF, CNS, telefone ou texto clínico.
@@ -466,9 +467,9 @@ export interface DevolverRegistro {
 
 /**
  * POST /atendimento/notes/:id/validar: o preceptor confere, pode editar (os mesmos campos de PATCH /clinical/notes/:id
- * e os procedimentos) e assina: status ASSINADO, signed_at, validated_by = o preceptor; o autor continua o acadêmico. A
- * produção sai em nome do preceptor (o CBO da lotação dele), com note_id e origem REGISTRO. Audita prontuario.validar
- * { registroId, atendimentoId, editou }.
+ * e os procedimentos) e assina: o registro passa a ser dele (author_id, role e o CBO da lotação dele na unidade), com
+ * status ASSINADO, signed_at e validated_by = o preceptor; academic_id guarda quem escreveu. A produção sai em nome do
+ * preceptor, com note_id e origem REGISTRO. Audita prontuario.validar { registroId, atendimentoId, editou }.
  */
 export interface ValidarRegistro {
   subjective?: string;
@@ -890,7 +891,7 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     academico: true,
     descricao: 'O atendimento com os registros',
     mudanca:
-      'na unidade da sessão (404 fora dela); aceita prontuario.evoluir (o acadêmico: o que conduz e o aguardando que ele vê, visivelAoAcademico) e devolve code, realizedAt, academicId, cancelReason, lateEntryReason e, nos registros, academicId',
+      'na unidade da sessão (404 fora dela); aceita prontuario.evoluir (o acadêmico lê só o que conduz: o aguardando ele vê no painel, sem o conteúdo clínico); a pessoa só com os campos da tela (id, name, socialName, cpf, cns, birthDate, sex, age, allergies e as conditions ativas; para o acadêmico, cpf e cns null), não mais a ficha inteira; devolve code, realizedAt, academicId, cancelReason, lateEntryReason e, nos registros, academicId',
   },
   {
     etapa: A,
@@ -899,7 +900,8 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     permissoes: ['prontuario.evoluir'],
     academico: false,
     descricao: 'Assume o atendimento',
-    mudanca: 'recusa o acadêmico (usa /atendimento/encounters/:id/academico) e o atendimento que um acadêmico conduz (409 ATENDIMENTO_COM_ACADEMICO: o preceptor muda pela troca)',
+    mudanca:
+      'recusa o acadêmico (usa /atendimento/encounters/:id/academico), o atendimento que um acadêmico conduz (409 ATENDIMENTO_COM_ACADEMICO: o preceptor muda pela troca) e o que não está aberto (422 ATENDIMENTO_ENCERRADO, também a evasão, que hoje reabria)',
   },
   {
     etapa: A,
@@ -908,7 +910,7 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     permissoes: ['prontuario.evoluir'],
     academico: true,
     descricao: 'Novo registro',
-    mudanca: 'o acadêmico só no atendimento que conduz; data.procedimentos validado (validarProcedimentos)',
+    mudanca: 'só no atendimento aberto (422 ATENDIMENTO_ENCERRADO, também na evasão); o acadêmico só no que conduz; data.procedimentos validado (validarProcedimentos)',
   },
   {
     etapa: A,
@@ -954,6 +956,34 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     academico: false,
     descricao: 'Emite o atestado',
     mudanca: 'só podeEmitirAtestado (médico e multiprofissional); o PDF sai por POST /atendimento/encounters/:id/documentos',
+  },
+  {
+    etapa: A,
+    metodo: 'POST',
+    caminho: '/clinical/encounters/:id/prescriptions',
+    permissoes: ['prescricao.emitir'],
+    academico: false,
+    descricao: 'Prescreve',
+    mudanca:
+      'na unidade da sessão; trava o atendimento (FOR NO KEY UPDATE) e relê: só no aberto (422 ATENDIMENTO_ENCERRADO; hoje a evasão aceita), para a prescrição não entrar no atendimento que o cancelamento está cancelando',
+  },
+  {
+    etapa: A,
+    metodo: 'POST',
+    caminho: '/clinical/encounters/:id/exams',
+    permissoes: ['exame.solicitar'],
+    academico: false,
+    descricao: 'Pede exames',
+    mudanca: 'na unidade da sessão; trava o atendimento (FOR NO KEY UPDATE) e relê: só no aberto (422 ATENDIMENTO_ENCERRADO; hoje o pedido entra até no encerrado e no cancelado)',
+  },
+  {
+    etapa: A,
+    metodo: 'POST',
+    caminho: '/clinical/encounters/:id/protocol-exams',
+    permissoes: ['exame.solicitar'],
+    academico: false,
+    descricao: 'Pede os exames do protocolo',
+    mudanca: 'as mesmas de POST /clinical/encounters/:id/exams (chama o mesmo pedido)',
   },
   { etapa: A, metodo: 'GET', caminho: '/pops', permissoes: ['pop.consultar'], academico: true, descricao: 'POPs', mudanca: 'aceita o acadêmico (@PermiteAcademico)' },
   { etapa: A, metodo: 'GET', caminho: '/pops/:id', permissoes: ['pop.consultar'], academico: true, descricao: 'Um POP', mudanca: 'aceita o acadêmico (@PermiteAcademico)' },

@@ -1,12 +1,14 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { verifyAuditChain } from '@omnisaude/database';
 import { ROLE_LABELS } from '@omnisaude/shared';
+import { PermiteAcademico } from '../../core/academico';
 import { Authenticated, Ctx, RequirePermission, type RequestContext } from '../../core/context';
 
 @Controller()
 export class DirectoryController {
   /** Unidades e profissionais do tenant (seleção em agendas, transferências, internações). */
   @Authenticated()
+  @PermiteAcademico()
   @Get('directory')
   async directory(@Ctx() ctx: RequestContext, @Query('unitId') unitId?: string) {
     const units = await ctx.db.unit.findMany({ where: { active: true, external: false }, orderBy: { name: 'asc' }, select: { id: true, name: true, type: true, cnes: true } });
