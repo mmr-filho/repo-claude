@@ -1,10 +1,19 @@
 import { Module } from '@nestjs/common';
+import { AgendaModule } from '../agenda/agenda.module';
+import { DestinosController } from './destinos.controller';
+import { DestinosService } from './destinos.service';
+import { EncaminhamentosController } from './encaminhamentos.controller';
+import { EncaminhamentosService } from './encaminhamentos.service';
 
 /**
  * Encaminhamentos (Fase 1, entrega 3, docs/ATENDIMENTO.md, seção 9.2): o catálogo de destinos, o encaminhamento
- * interno (marca na agenda) e o externo (guia de referência), o acompanhamento e a busca. Esqueleto do contrato, já
- * registrado no AppModule: a etapa API-FLUXOS é a dona deste arquivo e completa o módulo (imports, controllers,
- * providers); o app.module.ts não muda nas etapas.
+ * interno (marca na agenda, com a marcação da agenda: AgendamentosService e VagasService do AgendaModule) e o externo
+ * (guia de referência), o acompanhamento e a busca. O DestinosController vem antes do EncaminhamentosController (a rota
+ * `/encaminhamentos/destinos` antes da `/encaminhamentos/:id`); o AuditService vem do CoreModule.
  */
-@Module({})
+@Module({
+  imports: [AgendaModule],
+  controllers: [DestinosController, EncaminhamentosController],
+  providers: [DestinosService, EncaminhamentosService],
+})
 export class EncaminhamentosModule {}
