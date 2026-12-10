@@ -1,6 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import type { TenantPrisma } from '@omnisaude/database';
-import { cboLabel, chaveDeBusca, ESPECIALIDADE_POR_CODIGO, instanteLocal, validarDestino, type DestinoDto, type EntradaDestino, type ErroDeCampo, type TipoDestino, type VagaLivre, type VagasDoDestino, type ViaEncaminhamento } from '@omnisaude/shared';
+import {
+  cboLabel,
+  chaveDeBusca,
+  ESPECIALIDADE_POR_CODIGO,
+  instanteLocal,
+  validarDestino,
+  type DestinoDto,
+  type EntradaDestino,
+  type ErroDeCampo,
+  type TipoDestino,
+  type VagaLivre,
+  type VagasDoDestino,
+  type ViaEncaminhamento,
+} from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { notFound } from '../../core/errors';
@@ -208,9 +221,7 @@ export class DestinosService {
         rows.map((d) => d.unitId),
       ),
       db.slotType.findMany({ where: { code: { in: [...new Set(rows.map((d) => d.slotType).filter((x): x is string => !!x))] } }, select: { code: true, label: true } }),
-      internos.length
-        ? this.vagas.carregarAgendas(db, { unitId: { in: unidadesDasAgendas }, active: true, cbo: { in: [...new Set(internos.map((d) => d.cbo!))] } }, fuso)
-        : Promise.resolve([]),
+      internos.length ? this.vagas.carregarAgendas(db, { unitId: { in: unidadesDasAgendas }, active: true, cbo: { in: [...new Set(internos.map((d) => d.cbo!))] } }, fuso) : Promise.resolve([]),
     ]);
     const rotulo = new Map(tipos.map((t) => [t.code, t.label]));
     return rows.map((d): DestinoDto => {

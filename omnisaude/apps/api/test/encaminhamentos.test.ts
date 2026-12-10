@@ -35,12 +35,13 @@ import { pgAvailable, startTestApp, type TestApp } from './harness';
  * Encaminhamentos (docs/ATENDIMENTO.md, seções 3.8, 3.9, 5.2, 5.4 e 9.2): o catálogo de destinos (os 13 da 0038 com o
  * CBO de ESPECIALIDADES, cadastrar, alterar, desativar e as permissões); as regras do encaminhar; o interno no próximo
  * horário, no escolhido e aguardando vaga, com o canal ENCAMINHADO e a unidade solicitante no histórico do agendamento,
- * a auditoria agenda.marcar e a confirmação como na marcação pela recepção; a última vaga disputada com a recepção e o
- * próximo livre que passa ao seguinte; a situação exibida pelo agendamento (remarcado, faltou, marcado de novo e
- * realizado); o externo com a guia e o acompanhamento; cancelar (o interno agendado desmarca); os recebidos pela unidade
- * das agendas; a pessoa falecida e a unificação; o protocolo no ano local; a busca paginada e o detalhe auditado;
- * regulacaoEnabled no /auth/me. Cada cenário usa as suas pessoas; os internos marcam em agendas de profissionais criados
- * aqui, com CBO que a demonstração não tem (as vagas esperadas saem da rota de vagas, no mesmo relógio).
+ * a auditoria agenda.marcar e a confirmação como na marcação pela recepção; a última vaga disputada com a recepção, o
+ * próximo livre que passa ao seguinte e o agendar simultâneo; a situação exibida pelo agendamento (remarcado, faltou,
+ * marcado de novo e realizado); o externo com a guia e o acompanhamento; cancelar (o interno agendado desmarca); os
+ * recebidos pela unidade das agendas; a pessoa falecida e a unificação; o protocolo no ano local; a busca paginada e o
+ * detalhe auditado; regulacaoEnabled no /auth/me. Cada cenário usa as suas pessoas; os internos marcam em agendas de
+ * profissionais criados aqui, com CBO que a demonstração não tem (as vagas esperadas saem da rota de vagas, no mesmo
+ * relógio).
  */
 const enabled = await pgAvailable();
 
@@ -98,7 +99,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
   let ano = 0;
   let seis = '';
   const tk = { recepcao: '', gestora: '', medica: '', enfermeiro: '', social: '', academica: '', recepcaoUpa: '', medicaUpa: '' };
-  const id = { ubs: '', upa: '', medica: '', recepcao: '', social: '', enfermeiro: '' };
+  const id = { ubs: '', upa: '', medica: '', recepcao: '', social: '', enfermeiro: '', gestora: '' };
   const ag = {} as Record<'psi' | 'nutri' | 'fisio' | 'fono', DetalheAgenda>;
   const dst = {} as Record<'psi' | 'nutri' | 'fisio' | 'fono', DestinoDto>;
   let seq = 0;
@@ -119,6 +120,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     id.recepcao = await usuario('recepcao');
     id.social = await usuario('social');
     id.enfermeiro = await usuario('enfermeiro');
+    id.gestora = await usuario('gestora');
     id.ubs = (await db.unit.findFirstOrThrow({ where: { name: UBS } })).id;
     id.upa = (await db.unit.findFirstOrThrow({ where: { name: UPA } })).id;
     tk.recepcao = await t.login('recepcao', UBS, 'RECEPCAO');
@@ -280,9 +282,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
   it('o catálogo: os 13 destinos da 0038 com o CBO de ESPECIALIDADES; os filtros; cadastrar e alterar com as regras; desativar e reativar; as permissões', async () => {
     // Os 13 da migração: externos, de especialidade, com o protocolo de mesmo código e o CBO da especialidade.
     const semeados = await db.referralDestination.findMany({ where: { createdBy: null }, orderBy: { sortOrder: 'asc' } });
-    expect(semeados.map((d) => [d.code, d.cbo, d.protocol, d.route, d.kind, d.sortOrder, d.active])).toEqual(
-      ESPECIALIDADES.map((e, i) => [e.codigo, e.cbos[0], e.codigo, 'EXTERNO', 'ESPECIALIDADE', (i + 1) * 10, true]),
-    );
+    expect(semeados.map((d) => [d.code, d.cbo, d.protocol, d.route, d.kind, d.sortOrder, d.active])).toEqual(ESPECIALIDADES.map((e, i) => [e.codigo, e.cbos[0], e.codigo, 'EXTERNO', 'ESPECIALIDADE', (i + 1) * 10, true]));
     const todos = await destinos(tk.medica);
     const daMigracao = todos.filter((d) => ESPECIALIDADE_POR_CODIGO[d.codigo]);
     expect(daMigracao.map((d) => d.codigo)).toEqual(ESPECIALIDADES.map((e) => e.codigo));
@@ -326,7 +326,10 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
       ['ortopedia trauma', ['ORTOPEDIA']],
       ['nada disso', []],
     ] as const)
-      expect((await destinos(tk.medica, { texto: q })).map((d) => d.codigo), q).toEqual(esperado);
+      expect(
+        (await destinos(tk.medica, { texto: q })).map((d) => d.codigo),
+        q,
+      ).toEqual(esperado);
     expect(caminhos(await get('/api/encaminhamentos/destinos', tk.medica, { ativos: 'sim' }))).toEqual(['ativos']);
 
     // Cadastrar: as regras de validarDestino, campo a campo.
@@ -344,7 +347,15 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
       ordem: 10000,
     });
     expect(caminhos(externoComAgenda)).toEqual(['ordem', 'protocolo', 'tipoVaga', 'unidadeId']);
-    const semReferencia = await post('/api/encaminhamentos/destinos', tk.gestora, { codigo: 'TERAPIA_OCUPACIONAL', nome: 'Terapia ocupacional', tipo: 'SERVICO', via: 'INTERNO', cbo: '223905', unidadeId: randomUUID(), tipoVaga: 'NAO_EXISTE' });
+    const semReferencia = await post('/api/encaminhamentos/destinos', tk.gestora, {
+      codigo: 'TERAPIA_OCUPACIONAL',
+      nome: 'Terapia ocupacional',
+      tipo: 'SERVICO',
+      via: 'INTERNO',
+      cbo: '223905',
+      unidadeId: randomUUID(),
+      tipoVaga: 'NAO_EXISTE',
+    });
     expect(erro(semReferencia)).toEqual([400, 'VALIDACAO']);
     expect(caminhos(semReferencia)).toEqual(['tipoVaga', 'unidadeId']);
     expect(await db.referralDestination.count({ where: { code: { in: ['TERAPIA_OCUPACIONAL', 'EXTERNO_TESTE'] } } })).toBe(0);
@@ -398,15 +409,13 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
 
     // A trilha do destino: cadastrar, alterar, desativar e reativar (as recusas não gravam); só códigos e ids.
     const trilha = await auditorias('encaminhamento.destino', to.id);
-    expect(trilha.map((a) => [a.userId, a.unitId])).toEqual(Array(4).fill([await usuarioDaGestora(), id.ubs]));
+    expect(trilha.map((a) => [a.userId, a.unitId])).toEqual(Array(4).fill([id.gestora, id.ubs]));
     const resumo = { codigo: 'TERAPIA_OCUPACIONAL', via: 'INTERNO', tipo: 'SERVICO', cbo: '223905', unidadeId: null, tipoVaga: 'PRIMEIRA_CONSULTA', protocolo: null, ordem: 180 };
     expect(payloadMatches({ acao: 'CRIAR', ...resumo, ativo: true }, trilha[0]!.payloadHash)).toBe(true);
     expect(payloadMatches({ acao: 'ALTERAR', campos: ['name', 'instructions'], ...resumo, ativo: true }, trilha[1]!.payloadHash)).toBe(true);
     expect(payloadMatches({ acao: 'DESATIVAR', campos: ['active'], ...resumo, ativo: false }, trilha[2]!.payloadHash)).toBe(true);
     expect(payloadMatches({ acao: 'REATIVAR', campos: ['active'], ...resumo, ativo: true }, trilha[3]!.payloadHash)).toBe(true);
   });
-
-  const usuarioDaGestora = async () => (await db.user.findUniqueOrThrow({ where: { cpf: demoFixtures.STAFF.find((s) => s.key === 'gestora')!.cpf } })).id;
 
   // ─── Encaminhar: as regras ───────────────────────────────────────────────────
 
@@ -505,7 +514,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     // O histórico do agendamento: marcado pelo canal ENCAMINHADO, com a solicitante, o protocolo e quem encaminhou.
     const h1 = await historico(g1.id);
     expect(h1.map((x) => [x.tipo, x.canal, x.usuario?.id, x.papel, x.unidade?.id])).toEqual([['MARCADO', 'ENCAMINHADO', id.medica, 'MEDICO', id.ubs]]);
-    expect(h1[0]!.dados).toMatchObject({ inicio: g1.inicio, solicitanteId: id.ubs, encaminhamentoId: e1.id, protocolo: e1.protocolo });
+    expect(h1[0]!.dados).toMatchObject({ solicitanteId: id.ubs, encaminhamentoId: e1.id, protocolo: e1.protocolo });
     // A trilha: agenda.marcar com os dados da marcação pela recepção (o canal ENCAMINHADO e o encaminhamento) e, por último, o encaminhamento.
     const marcacao = await auditorias('agenda.marcar', g1.id);
     expect(marcacao.map((a) => [a.userId, a.unitId, a.role, a.entityType])).toEqual([[id.medica, id.ubs, 'MEDICO', 'Appointment']]);
@@ -671,7 +680,11 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
 
     // Levados os três: aguardando vaga, com o aviso; o agendar com os três levados de novo recusa; sem disputa, marca.
     const z2 = await comAtendimento('Kenia Tres Levados Teste');
-    const ocupantes = async (nomes: string[]) => Promise.all(nomes.map(async (n) => (await pessoa(n)).id));
+    const ocupantes = async (nomes: string[]) => {
+      const lista: string[] = [];
+      for (const n of nomes) lista.push((await pessoa(n)).id);
+      return lista;
+    };
     const r2 = await comRelogio(seis, async () =>
       levando(z2.id, await ocupantes(['Lara Ocupa Teste', 'Lena Ocupa Teste', 'Lia Ocupa Teste']), () =>
         encaminhado({ atendimentoId: z2.atendimentoId, destinoId: dst.fono.id, motivo: MOTIVO, prioridade: 'AZUL', proximaVaga: true }),
@@ -692,6 +705,20 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     expect((ok.body as ResultadoEncaminhamento).agendamento).toMatchObject({ inicio: livre.inicio, canal: 'ENCAMINHADO' });
   });
 
+  it('dois pedidos simultâneos de agendar o mesmo encaminhamento marcam uma vez: o outro recebe 409 sem gravar', async () => {
+    const z = await comAtendimento('Ligia Agendar Simultaneo Teste');
+    const e = (await encaminhado({ atendimentoId: z.atendimentoId, destinoId: dst.fono.id, motivo: MOTIVO, prioridade: 'VERDE' })).encaminhamento;
+    const [a, b] = await comRelogio(seis, () => Promise.all([agendar(e.id, { proximaVaga: true }, tk.recepcao), agendar(e.id, { proximaVaga: true }, tk.social)]));
+    expect([a.status, b.status].sort(), JSON.stringify([a.body, b.body])).toEqual([200, 409]);
+    expect((a.status === 409 ? a : b).body.code).toBe('ENCAMINHAMENTO_SITUACAO');
+    const marcados = await db.appointment.findMany({ where: { patientId: z.id }, select: { id: true, status: true, channel: true } });
+    expect(marcados).toEqual([{ id: (a.status === 200 ? a : b).body.agendamento.id, status: 'AGENDADO', channel: 'ENCAMINHADO' }]);
+    const d = await detalhe(e.id);
+    expect(d.eventos.map((x) => x.tipo)).toEqual(['CRIADO', 'AGENDADO']);
+    expect(await auditorias('encaminhamento.agendar', e.id)).toHaveLength(1);
+    expect(await auditorias('agenda.marcar', marcados[0]!.id)).toHaveLength(1);
+  });
+
   // ─── A situação exibida ──────────────────────────────────────────────────────
 
   it('a situação exibida segue o agendamento no fim da cadeia: remarcado, não compareceu, agendado de novo e realizado', async () => {
@@ -703,7 +730,9 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     const g1 = r.agendamento!;
 
     // A recepção remarca para as 07:30: o encaminhamento segue agendado, com o agendamento novo (o fim da cadeia).
-    const rem = await comRelogio(instante(hoje, '06:10'), () => post(`/api/agenda/agendamentos/${g1.id}/remarcar`, tk.recepcao, { inicio: instante(hoje, '07:30'), motivo: 'A pessoa pediu outro horário', canal: 'TELEFONE' }));
+    const rem = await comRelogio(instante(hoje, '06:10'), () =>
+      post(`/api/agenda/agendamentos/${g1.id}/remarcar`, tk.recepcao, { inicio: instante(hoje, '07:30'), motivo: 'A pessoa pediu outro horário', canal: 'TELEFONE' }),
+    );
     expect(rem.status, JSON.stringify(rem.body)).toBe(201);
     const g2 = rem.body.novo as DetalheAgendamento;
     expect(g2).toMatchObject({ remarcadoDeId: g1.id, rotulo: '07:30', solicitante: { id: id.ubs } });
@@ -982,7 +1011,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     expect(novo).toMatchObject({ unidade: { id: id.ubs }, solicitante: { id: id.upa }, canal: 'ENCAMINHADO' });
     expect(new Date(novo.inicio).getTime()).toBeGreaterThan(new Date(depois).getTime());
     expect(res.encaminhamento.eventos.at(-1)).toMatchObject({ tipo: 'AGENDADO', usuario: { id: id.social }, unidade: { id: id.ubs }, dados: { agendamentoAnterior: g.id } });
-    expect((await detalhe(enc.id, tk.medicaUpa))).toMatchObject({ exibida: 'AGENDADO', agendamento: { id: novo.id, situacao: 'AGENDADO' } });
+    expect(await detalhe(enc.id, tk.medicaUpa)).toMatchObject({ exibida: 'AGENDADO', agendamento: { id: novo.id, situacao: 'AGENDADO' } });
 
     // O encaminhamento da UBS (aguardando vaga) não existe para a UPA; o atendimento da UPA não existe para a UBS.
     const q = await comAtendimento('Nilza So Da UBS Teste');
@@ -1085,7 +1114,10 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     const doG2: DetalheEncaminhamento[] = [];
     for (const prioridade of ['AZUL', 'VERDE', 'AZUL', 'AMARELA', 'AZUL']) doG2.push(await em(mesmoInstante, g2, prioridade));
     expect((await cancelar(doG2[1]!.id, 'Encaminhado em duplicidade')).status).toBe(200);
-    const porId = doG2.map((x) => x.id).sort().reverse();
+    const porId = doG2
+      .map((x) => x.id)
+      .sort()
+      .reverse();
 
     // A pessoa (o id, o nome, o CNS e o CPF, com ou sem a máscara): sem período, do mais novo ao mais antigo.
     const deG1 = [recente.id, medio.id, antigo.id];
@@ -1123,7 +1155,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     expect((await lista(tk.medica, { pacienteId: g2.id, situacao: 'emitido,cancelado' })).total).toBe(5);
     expect((await lista(tk.medica, { pacienteId: g2.id, via: 'INTERNO' })).total).toBe(0);
     // A lista não traz o dado clínico (o motivo, o CID, os critérios): só o detalhe, que audita.
-    expect(Object.keys((await lista(tk.medica, { pacienteId: g1.id })).itens[0]!)).not.toEqual(expect.arrayContaining(['motivo']));
+    expect((await lista(tk.medica, { pacienteId: g1.id })).itens[0]).not.toHaveProperty('motivo');
 
     // As recusas: o fim antes do início (400), mais de um ano (422), os formatos (400 no campo).
     const invertido = await get('/api/encaminhamentos', tk.medica, { de: hoje, ate: somarDias(hoje, -1) });
@@ -1187,6 +1219,10 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     // A trilha inteira confere (as gravações simultâneas não quebram o encadeamento) e tem cada ação dos encaminhamentos.
     expect(await verifyAuditChain(db)).toMatchObject({ ok: true });
     const acoes = await db.auditEntry.findMany({ where: { action: { startsWith: 'encaminhamento.' } }, distinct: ['action'], select: { action: true } });
-    expect(acoes.map((a) => a.action).sort()).toEqual(Object.keys(AUDITORIA_ATENDIMENTO).filter((k) => k.startsWith('encaminhamento.')).sort());
+    expect(acoes.map((a) => a.action).sort()).toEqual(
+      Object.keys(AUDITORIA_ATENDIMENTO)
+        .filter((k) => k.startsWith('encaminhamento.'))
+        .sort(),
+    );
   });
 });

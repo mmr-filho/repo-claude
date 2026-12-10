@@ -351,10 +351,7 @@ export class DiaService {
   }
 }
 
-function fechamentoDto(
-  l: { date: Date; firstClosedAt: Date; firstClosedBy: string; closedAt: Date; closedBy: string; runs: number; summary: unknown },
-  usuarios: ReadonlyMap<string, UsuarioRef>,
-): FechamentoDoDia {
+function fechamentoDto(l: { date: Date; firstClosedAt: Date; firstClosedBy: string; closedAt: Date; closedBy: string; runs: number; summary: unknown }, usuarios: ReadonlyMap<string, UsuarioRef>): FechamentoDoDia {
   return {
     data: dataTexto(l.date),
     primeiroEm: l.firstClosedAt.toISOString(),

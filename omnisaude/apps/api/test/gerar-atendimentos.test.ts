@@ -95,13 +95,21 @@ describe('gerar atendimentos: as rotas da etapa API-FLUXOS conferidas com o cont
     expect(declaradas.filter((r) => r.academico)).toEqual([]);
     // Os controladores estão registrados (o AppModule os alcança) e nenhuma outra rota da API repete uma da etapa.
     const todas = controladoresDaApi().flatMap(rotasDoControlador).map(chave);
-    for (const r of daEtapa) expect(todas.filter((k) => k === chave(r)), chave(r)).toHaveLength(1);
+    for (const r of daEtapa)
+      expect(
+        todas.filter((k) => k === chave(r)),
+        chave(r),
+      ).toHaveLength(1);
   });
 
   it('a rota que muda na etapa (ROTAS_ALTERADAS): a unificação continua com paciente.unificar e sem o acadêmico', () => {
     const daEtapa = ROTAS_ALTERADAS.filter((r) => r.etapa === 'API-FLUXOS');
     expect(daEtapa.map(chave)).toEqual(['POST /patients/:id/merge']);
-    const porChave = new Map(controladoresDaApi().flatMap(rotasDoControlador).map((r) => [chave(r), r]));
+    const porChave = new Map(
+      controladoresDaApi()
+        .flatMap(rotasDoControlador)
+        .map((r) => [chave(r), r]),
+    );
     for (const r of daEtapa) {
       const d = porChave.get(chave(r));
       expect(d, `${chave(r)} não existe na API`).toBeDefined();
@@ -435,13 +443,7 @@ describe.runIf(enabled)('gerar atendimentos: o dia, a chegada em lote e o fecham
     expect(r1.faltasLancadas).toBe(2);
     expect(r1.fechamento).toMatchObject({ data: hoje, vezes: 1, primeiroEm: instante(hoje, '09:00'), ultimoEm: instante(hoje, '09:00'), primeiroPor: { id: id.gestora }, ultimoPor: { id: id.gestora } });
     expect(r1.fechamento.resumo).toMatchObject({ agendados: 4, chegadas: 1, faltas: 2, faltasLancadas: 2, deixadosAbertos: base.abertosDoDia + 1, pendentesAnteriores: base.pendentesAnteriores });
-    expect([await situacao(sete.id), await situacao(seteMeia.id), await situacao(oito.id), await situacao(oitoMeia.id), await situacao(onzeMeia.id)]).toEqual([
-      'FALTOU',
-      'FALTOU',
-      'ATENDIDO',
-      'CANCELADO',
-      'AGENDADO',
-    ]);
+    expect([await situacao(sete.id), await situacao(seteMeia.id), await situacao(oito.id), await situacao(oitoMeia.id), await situacao(onzeMeia.id)]).toEqual(['FALTOU', 'FALTOU', 'ATENDIDO', 'CANCELADO', 'AGENDADO']);
     expect(await db.appointment.findUniqueOrThrow({ where: { id: sete.id } })).toMatchObject({ noShowBy: id.gestora, noShowAt: new Date(instante(hoje, '09:00')) });
     // O fechamento não encerra nenhum atendimento: o de quem chegou continua aberto.
     expect((await db.encounter.findUniqueOrThrow({ where: { id: chegou.body.atendimentoId } })).status).toBe('ABERTO');

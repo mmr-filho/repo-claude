@@ -4,7 +4,9 @@ import {
   chaveDoValor,
   COLUNAS_AGENDAMENTOS,
   COLUNAS_AGENDAS,
+  COLUNAS_ATENDIMENTOS,
   COLUNAS_COTAS_DIA,
+  COLUNAS_ENCAMINHAMENTOS,
   COLUNAS_PESSOAS,
   colunasDaEntidade,
   dependenciaDaEntidade,
@@ -26,14 +28,14 @@ import {
 } from '../src';
 
 /*
- * Fase 1, entregas 1 e 2 (migração do legado): o registro das entidades e a ordem delas, os modelos de pessoas, das
- * agendas, das cotas do dia e dos agendamentos (colunas, sinônimos e a linha de exemplo sintética), as regras do
- * mapeamento e do de-para e as faixas da conferência.
+ * Fase 1, entregas 1 a 3 (migração do legado): o registro das entidades e a ordem delas, os modelos de pessoas, das
+ * agendas, das cotas do dia, dos agendamentos, dos atendimentos e dos encaminhamentos (colunas, sinônimos e a linha de
+ * exemplo sintética), as regras do mapeamento e do de-para e as faixas da conferência.
  */
 
 describe('entidades da migração', () => {
-  it('pessoas, agendas, cotas do dia e agendamentos disponíveis; atendimentos e encaminhamentos registrados para a entrega 3', () => {
-    expect(ENTIDADES_DISPONIVEIS).toEqual(['PESSOAS', 'AGENDAS', 'COTAS_DIA', 'AGENDAMENTOS']);
+  it('todas disponíveis: pessoas (entrega 1), agendas, cotas do dia e agendamentos (entrega 2), atendimentos e encaminhamentos (entrega 3)', () => {
+    expect(ENTIDADES_DISPONIVEIS).toEqual(['PESSOAS', 'AGENDAS', 'COTAS_DIA', 'AGENDAMENTOS', 'ATENDIMENTOS', 'ENCAMINHAMENTOS']);
     expect(Object.entries(ENTIDADES_MIGRACAO).map(([k, v]) => [k, v.entrega])).toEqual([
       ['PESSOAS', 1],
       ['AGENDAS', 2],
@@ -46,15 +48,19 @@ describe('entidades da migração', () => {
     expect(isEntidadeMigracao('COTAS_DIA')).toBe(true);
     expect(isEntidadeMigracao('toString')).toBe(false);
     expect(colunasDaEntidade('AGENDAS')).toBe(COLUNAS_AGENDAS);
-    expect(colunasDaEntidade('ATENDIMENTOS')).toEqual([]);
+    expect(colunasDaEntidade('ATENDIMENTOS')).toBe(COLUNAS_ATENDIMENTOS);
+    expect(colunasDaEntidade('ENCAMINHAMENTOS')).toBe(COLUNAS_ENCAMINHAMENTOS);
   });
 
-  it('a ordem: pessoas, agendas, as cotas do dia (opcional) e agendamentos, cada uma depois da anterior', () => {
+  it('a ordem: pessoas, agendas, as cotas do dia (opcional), agendamentos, atendimentos e encaminhamentos, cada uma depois da anterior', () => {
     expect(dependenciaDaEntidade('PESSOAS')).toBeNull();
     expect(dependenciaDaEntidade('AGENDAS')).toBe('PESSOAS');
     expect(dependenciaDaEntidade('COTAS_DIA')).toBe('AGENDAS');
     // Os agendamentos não exigem as cotas do dia (o legado pode não exportar o AG04).
     expect(dependenciaDaEntidade('AGENDAMENTOS')).toBe('AGENDAS');
+    // O atendimento liga o agendamento importado; o encaminhamento, o atendimento importado.
+    expect(dependenciaDaEntidade('ATENDIMENTOS')).toBe('AGENDAMENTOS');
+    expect(dependenciaDaEntidade('ENCAMINHAMENTOS')).toBe('ATENDIMENTOS');
   });
 
   it('só a gestão tem a permissão de importar', () => {
@@ -133,6 +139,49 @@ describe('modelos da agenda', () => {
     expect(chaveDoValor('  Não  compareceu ')).toBe('NAO COMPARECEU');
     expect(chaveDoValor('Segunda-feira')).toBe('SEGUNDA-FEIRA');
     expect(chaveDoValor('')).toBe('');
+  });
+});
+
+describe('modelos do atendimento', () => {
+  const modelos = { ATENDIMENTOS: COLUNAS_ATENDIMENTOS, ENCAMINHAMENTOS: COLUNAS_ENCAMINHAMENTOS };
+
+  it('campos únicos e sinônimos sem dono repetido em cada modelo; as obrigatórias e os grupos', () => {
+    for (const [nome, colunas] of Object.entries(modelos)) {
+      const campos = colunas.map((c) => c.campo);
+      expect(new Set(campos).size, nome).toBe(campos.length);
+      const dono = new Map<string, string>();
+      for (const c of colunas)
+        for (const s of [c.campo, ...c.sinonimos].map(normalizarCabecalho)) {
+          expect(dono.get(s) ?? c.campo, `${nome}: "${s}" em ${dono.get(s)} e ${c.campo}`).toBe(c.campo);
+          dono.set(s, c.campo);
+        }
+    }
+    expect(COLUNAS_ATENDIMENTOS.filter((c) => c.obrigatoria).map((c) => c.campo)).toEqual(['codigo_atendimento', 'codigo_paciente', 'inicio', 'situacao', 'unidade', 'cpf_profissional']);
+    expect(COLUNAS_ENCAMINHAMENTOS.filter((c) => c.obrigatoria).map((c) => c.campo)).toEqual(['codigo_encaminhamento', 'data', 'codigo_paciente', 'destino', 'unidade']);
+    expect(gruposDaEntidade(COLUNAS_ATENDIMENTOS)).toEqual(['Atendimento', 'Profissional e unidade']);
+    expect(gruposDaEntidade(COLUNAS_ENCAMINHAMENTOS)).toEqual(['Encaminhamento', 'Profissional e unidade', 'Acompanhamento']);
+    // O cabeçalho do AG09 ("Código do Atendimento") e o do agendamento importado chegam sozinhos aos campos.
+    expect(COLUNAS_ATENDIMENTOS.find((c) => c.sinonimos.includes('codigo_do_atendimento'))!.campo).toBe('codigo_atendimento');
+    expect(COLUNAS_ATENDIMENTOS.find((c) => c.sinonimos.includes('codigo_do_agendamento'))!.campo).toBe('codigo_agendamento');
+  });
+
+  it('linha de exemplo sintética: os códigos marcados, CPF com dígitos certos, explicação e formato em todas as colunas, sem ponto e vírgula', () => {
+    for (const colunas of Object.values(modelos)) {
+      expect(colunas[0]!.exemplo.startsWith(PREFIXO_EXEMPLO)).toBe(true);
+      for (const c of colunas) {
+        expect(c.descricao.length, c.campo).toBeGreaterThan(10);
+        expect(c.formato.length, c.campo).toBeGreaterThan(2);
+        expect(`${c.rotulo}${c.descricao}${c.formato}${c.exemplo}`, c.campo).not.toContain(';');
+      }
+    }
+    expect(isValidCpf(COLUNAS_ATENDIMENTOS.find((c) => c.campo === 'cpf_profissional')!.exemplo)).toBe(true);
+    expect(isValidCpf(COLUNAS_ENCAMINHAMENTOS.find((c) => c.campo === 'cpf_solicitante')!.exemplo)).toBe(true);
+    // O atendimento e o encaminhamento do exemplo apontam para a pessoa, o agendamento e o atendimento do exemplo.
+    expect(COLUNAS_ATENDIMENTOS.find((c) => c.campo === 'codigo_agendamento')!.exemplo.startsWith(PREFIXO_EXEMPLO)).toBe(true);
+    expect(COLUNAS_ENCAMINHAMENTOS.find((c) => c.campo === 'codigo_atendimento')!.exemplo.startsWith(PREFIXO_EXEMPLO)).toBe(true);
+    for (const m of ['ATENDIMENTO_NAO_IMPORTADO', 'AGENDAMENTO_NAO_IMPORTADO', 'AGENDAMENTO_DE_OUTRA_PESSOA', 'REGISTRO_DE_OUTRA_PESSOA', 'DATA_FUTURA']) expect(Object.keys(MOTIVOS_RECUSA)).toContain(m);
+    for (const m of ['AGENDAMENTO_COM_OUTRO_ATENDIMENTO', 'AGENDAMENTO_EM_OUTRA_SITUACAO', 'HORA_DESCONHECIDA', 'CID_INVALIDO', 'SOLICITANTE_NAO_ENCONTRADO', 'MUDOU_NO_OMNISAUDE'])
+      expect(Object.keys(MOTIVOS_AVISO)).toContain(m);
   });
 });
 

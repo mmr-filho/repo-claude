@@ -142,10 +142,7 @@ export async function exibidasDosEncaminhamentos(
     const f = r.route === 'INTERNO' && r.appointmentId ? (fins.get(r.appointmentId) ?? r.appointmentId) : null;
     if (f) fim.set(r.id, f);
     const ag = f ? (agendamentos.get(f) ?? null) : null;
-    exibida.set(
-      r.id,
-      situacaoExibidaDoEncaminhamento({ via: r.route as ViaEncaminhamento, situacao: r.status as SituacaoEncaminhamento }, ag ? { situacao: ag.situacao, realizado: !!ag.realizadoEm } : null),
-    );
+    exibida.set(r.id, situacaoExibidaDoEncaminhamento({ via: r.route as ViaEncaminhamento, situacao: r.status as SituacaoEncaminhamento }, ag ? { situacao: ag.situacao, realizado: !!ag.realizadoEm } : null));
   }
   return { exibida, fim, agendamentos };
 }

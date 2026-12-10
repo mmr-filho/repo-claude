@@ -116,15 +116,15 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     await t.http().get('/api/migracao/importacoes').set(auth(gestora)).expect(200);
   });
 
-  it('entidades registradas e modelos para baixar (CSV e XLSX); entidade das próximas entregas é recusada', async () => {
+  it('entidades registradas e modelos para baixar (CSV e XLSX); a entidade sem a anterior aplicada é recusada', async () => {
     const e = (await t.http().get('/api/migracao/entidades').set(auth(gestora)).expect(200)).body as { entidade: string; disponivel: boolean; entrega: number; colunas: unknown[] }[];
     expect(e.map((x) => [x.entidade, x.disponivel, x.entrega])).toEqual([
       ['PESSOAS', true, 1],
       ['AGENDAS', true, 2],
       ['COTAS_DIA', true, 2],
       ['AGENDAMENTOS', true, 2],
-      ['ATENDIMENTOS', false, 3],
-      ['ENCAMINHAMENTOS', false, 3],
+      ['ATENDIMENTOS', true, 3],
+      ['ENCAMINHAMENTOS', true, 3],
     ]);
     expect(e[0]!.colunas.length).toBeGreaterThan(30);
     const c = await t.http().get('/api/migracao/entidades/PESSOAS/modelo?formato=csv').set(auth(gestora)).buffer(true).expect(200);
@@ -145,7 +145,7 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     expect(x.headers['content-type']).toMatch(/spreadsheetml/);
     expect((x.body as Buffer).subarray(0, 2).toString()).toBe('PK');
     const r = await t.http().post('/api/migracao/importacoes?entidade=ATENDIMENTOS&nome=a.csv').set(auth(gestora)).set('content-type', 'application/octet-stream').send(csv(LINHAS_BASE)).expect(422);
-    expect(r.body).toMatchObject({ code: 'ENTIDADE_INDISPONIVEL', message: expect.stringMatching(/entrega 3/) });
+    expect(r.body).toMatchObject({ code: 'DEPENDENCIA_PENDENTE', message: expect.stringMatching(/^Aplique antes a importação de agendamentos/) });
   });
 
   it('envio: guarda o arquivo (RECEBIDA) com a estrutura e o mapeamento automático; nada vai para o cadastro', async () => {

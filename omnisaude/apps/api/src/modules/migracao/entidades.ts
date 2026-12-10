@@ -16,8 +16,10 @@ import { DomainError } from '../../core/errors';
 import type { VagasService } from '../agenda/vagas.service';
 import { AGENDAMENTOS } from './agendamentos';
 import { AGENDAS } from './agendas';
+import { ATENDIMENTOS } from './atendimentos';
 import { calcularConferencia } from './conferencia';
 import { COTAS_DIA } from './cotas-dia';
+import { ENCAMINHAMENTOS } from './encaminhamentos';
 import { ROTULO_CAMPO, type ContextoNormalizacao, type QuemImporta } from './pessoas';
 import { contarDecisoes, gravarLote, resolverLote, type Decisao } from './pessoas-banco';
 import { ClassificadorDoArquivo, type Acumulador, type DuplicadaDoArquivo, type LinhaClassificada, type LinhaDuplicada, type LinhaValida, type NaoAceitos } from './processamento';
@@ -29,8 +31,9 @@ import { ClassificadorDoArquivo, type Acumulador, type DuplicadaDoArquivo, type 
  *
  * Pessoas (entrega 1): pessoas.ts, processamento.ts, pessoas-banco.ts e conferencia.ts. Agendas, cotas do dia e
  * agendamentos (entrega 2): agendas.ts, cotas-dia.ts e agendamentos.ts, com a leitura comum em agenda-legado.ts e a
- * conferência em conferencia-agenda.ts. Para a próxima entidade (atendimentos e encaminhamentos na 3): as colunas do
- * modelo em @omnisaude/shared (COLUNAS_DA_ENTIDADE, e `disponivel: true` em ENTIDADES_MIGRACAO) e uma implementação
+ * conferência em conferencia-agenda.ts. Atendimentos e encaminhamentos (entrega 3): atendimentos.ts e
+ * encaminhamentos.ts, com as tabelas da conferência em conferencia-atendimento.ts. Para a próxima entidade: as colunas
+ * do modelo em @omnisaude/shared (COLUNAS_DA_ENTIDADE, e `disponivel: true` em ENTIDADES_MIGRACAO) e uma implementação
  * aqui, no mesmo molde: a normalização da linha, as chaves da duplicidade, a resolução contra o banco (o código do
  * legado pelo vínculo; as pessoas, os profissionais e as unidades das linhas pelos vínculos das entidades já
  * importadas), a gravação do lote e a conferência de totais com as quebras da entidade.
@@ -127,6 +130,8 @@ const IMPLEMENTACOES: Partial<Record<EntidadeMigracao, Qualquer>> = {
   AGENDAS: AGENDAS as unknown as Qualquer,
   COTAS_DIA: COTAS_DIA as unknown as Qualquer,
   AGENDAMENTOS: AGENDAMENTOS as unknown as Qualquer,
+  ATENDIMENTOS: ATENDIMENTOS as unknown as Qualquer,
+  ENCAMINHAMENTOS: ENCAMINHAMENTOS as unknown as Qualquer,
 };
 
 export function implementacaoDaEntidade(entidade: EntidadeMigracao): Qualquer {

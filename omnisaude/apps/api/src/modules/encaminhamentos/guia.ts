@@ -77,10 +77,7 @@ export async function modeloDaGuia(
 ): Promise<DocumentModel> {
   const protocolo = r.destination.protocol ? ESPECIALIDADE_POR_CODIGO[r.destination.protocol] : undefined;
   const prioridade = PRIORIDADES[r.priority as PrioridadeRegulacao];
-  const [cid, professional] = await Promise.all([
-    r.cid ? db.cid10.findUnique({ where: { code: r.cid }, select: { description: true } }) : Promise.resolve(null),
-    profissionalDaGuia(db, r, o.quemImprime),
-  ]);
+  const [cid, professional] = await Promise.all([r.cid ? db.cid10.findUnique({ where: { code: r.cid }, select: { description: true } }) : Promise.resolve(null), profissionalDaGuia(db, r, o.quemImprime)]);
   const ocupacao = r.cbo ? cboLabel(r.cbo) : undefined;
   const criterio = (codigo: string) => (protocolo?.criterios.find((c) => c.codigo === codigo) ?? ESPECIALIDADES.flatMap((e) => e.criterios).find((c) => c.codigo === codigo))?.descricao ?? codigo;
   const p = r.patient;
@@ -97,12 +94,7 @@ export async function modeloDaGuia(
     },
     {
       heading: 'Dados da pessoa',
-      paragraphs: [
-        `Sexo: ${SEXOS[p.sex] ?? p.sex}`,
-        `Nome da mãe: ${p.motherName?.trim() || 'não informado'}`,
-        `Telefone: ${telefone(p.phone) ?? 'não informado'}`,
-        `Município: ${municipio || 'não informado'}`,
-      ],
+      paragraphs: [`Sexo: ${SEXOS[p.sex] ?? p.sex}`, `Nome da mãe: ${p.motherName?.trim() || 'não informado'}`, `Telefone: ${telefone(p.phone) ?? 'não informado'}`, `Município: ${municipio || 'não informado'}`],
     },
     { heading: 'Motivo do encaminhamento', paragraphs: [r.reason] },
   ];

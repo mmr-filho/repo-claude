@@ -43,16 +43,7 @@ import { VagasService } from '../agenda/vagas.service';
 import { OPCOES_TX } from '../atendimento/atendimento.service';
 import { aberto, dadosInvalidos, erroAtendimento, operacaoSimultanea } from '../atendimento/travas';
 import { renderDocument } from '../signatures/pdf';
-import {
-  atendeODestino,
-  detalheDeEncaminhamento,
-  exibidasDosEncaminhamentos,
-  itensDeEncaminhamento,
-  SELECT_ENCAMINHAMENTO,
-  SITUACOES_FINAIS,
-  visivelNaUnidade,
-  type EncaminhamentoLido,
-} from './apresentacao';
+import { atendeODestino, detalheDeEncaminhamento, exibidasDosEncaminhamentos, itensDeEncaminhamento, SELECT_ENCAMINHAMENTO, SITUACOES_FINAIS, visivelNaUnidade, type EncaminhamentoLido } from './apresentacao';
 import type { AcompanhamentoEntrada, AgendarEncaminhamentoEntrada, FiltroEncaminhamentosEntrada, NovoEncaminhamentoEntrada } from './encaminhamentos.schemas';
 import { modeloDaGuia, SELECT_GUIA } from './guia';
 
@@ -187,7 +178,8 @@ export class EncaminhamentosService {
       const [{ codigo }] = await tx.$queryRaw<{ codigo: number }[]>`SELECT nextval('referrals_code_seq')::int AS codigo`;
       const protocolo = protocoloEncaminhamento(Number(localDateString(agora, fuso).slice(0, 4)), codigo);
       const pendencias = destino.protocol
-        ? verificarProtocolo({ tipo: 'CONSULTA', codigo: destino.protocol, criterios: [...b.criterios], prioridade: prioridade!, justificativa: motivo }, await this.examesDoPaciente(tx, pacienteId, agora), agora).pendencias
+        ? verificarProtocolo({ tipo: 'CONSULTA', codigo: destino.protocol, criterios: [...b.criterios], prioridade: prioridade!, justificativa: motivo }, await this.examesDoPaciente(tx, pacienteId, agora), agora)
+            .pendencias
         : [];
       const situacao: SituacaoEncaminhamento = destino.route === 'EXTERNO' ? 'EMITIDO' : 'AGUARDANDO_VAGA';
       const criado = await tx.referral.create({
