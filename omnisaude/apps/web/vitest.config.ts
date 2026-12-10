@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: /^@\//, replacement: daqui('./src/') },
+      { find: '@omnisaude/shared/relatorios', replacement: daqui('../../packages/shared/src/relatorios.ts') },
       { find: '@omnisaude/shared', replacement: daqui('../../packages/shared/src/index.ts') },
     ],
   },

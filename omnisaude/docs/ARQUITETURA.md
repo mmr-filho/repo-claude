@@ -14,14 +14,15 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
  │ guarda global (nega por padrão) → contexto Tenant + Unidade + Papel          │
  │ módulos: pacientes · agenda · recepção · triagem · clínico · farmácia ·      │
  │ leitos · POPs · faturamento · BI · gestão · serviço social · integrações ·   │
- │ acessibilidade · plataforma                                                  │
+ │ acessibilidade · plataforma · relatórios                                     │
  │ trilha de auditoria SHA-256 encadeada · outbox RNDS · eventos em tempo real  │
  └──────┬──────────────────┬──────────────────────┬─────────────────┬──────────┘
         │                  │                      │                 │
   master_auth_db     tenant_db_<id> (OLTP)   tenant_db_<id>     Redis + BullMQ ── worker
   (roteamento,       um banco por tenant     _readonly           (WhatsApp, RNDS, SIGTAP)
-   licenças,         prontuário único        réplica: BI e
-   integrações)      da rede                 Text-to-SQL
+   licenças,         prontuário único        réplica: BI,
+   integrações)      da rede                 Text-to-SQL e
+                                             relatórios
 ```
 
 ## Multitenancy: um banco por contratante
@@ -30,12 +31,12 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   (configuração + referência ao segredo) e o **catálogo de roteamento** (`tenant_databases`: host do
   primário, host da réplica, nome do banco, conjunto de credenciais). Senhas de banco não ficam no
   catálogo: `credentialsRef` aponta para variáveis do cofre/ambiente.
-- **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 133 tabelas): todos os dados assistenciais,
+- **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 145 tabelas): todos os dados assistenciais,
   operacionais e de faturamento do contratante. Cada banco tem backup, restauração e expurgo próprios.
-- **Réplica de leitura** (`tenant_db_<slug>_readonly` no catálogo): a mesma base replicada por streaming.
-  O BI e o Text-to-SQL só usam a réplica, com o papel `omni_bi_reader` (grupo `omni_bi`), que enxerga
-  apenas as views do schema `bi`. O pool define `search_path=bi`, `default_transaction_read_only=on` e
-  `statement_timeout`.
+- **Réplica de leitura** (`tenant_db_<slug>_readonly` no catálogo): a mesma base replicada por streaming. O BI, o
+  Text-to-SQL e os relatórios só usam a réplica, com o papel `omni_bi_reader` (grupo `omni_bi`), que enxerga apenas as
+  views do schema `bi` (as dos relatórios, `bi.rel_*`, ficam fora da lista do BI). O pool define `search_path=bi`,
+  `default_transaction_read_only=on` e `statement_timeout`.
 - **Roteamento dinâmico** (`packages/database/src/tenancy.ts`): `TenantConnectionManager` resolve o tenant
   no catálogo (cache de 60 s por instância, pelo slug e pelo id), abre um `PrismaClient` com o adaptador `pg` por
   banco (LRU com limite de tenants abertos) e confere o status a cada uso: um tenant suspenso perde o acesso mesmo
@@ -89,16 +90,16 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   ou o gestor não existe, sem dizer qual; 400 para CPF inválido; 403 `TENANT_INDISPONIVEL` para a instituição suspensa
   ou encerrada. Trilhas: `tenant.gestor_senha` e `tenant.gestor_senha_recusada` na auditoria da plataforma (IP e CPF
   mascarado, sem a senha) e `plataforma.gestor_senha` na trilha encadeada da instituição.
-- **Módulos por instituição** (`tenants.settings.modulos`; chaves estáveis em `packages/shared/src/modulos.ts`): a
-  lista dos módulos ligados; ausente ou nula quer dizer todos (a demonstração e as instituições anteriores à Fase 1).
+- **Módulos por instituição** (`tenants.settings.modulos`; chaves estáveis em `packages/shared/src/modulos.ts`): a lista
+  dos módulos ligados; ausente ou nula quer dizer todos (a demonstração e as instituições anteriores à Fase 1).
   `MODULO_INFO` diz que itens do menu cada módulo cobre; Início, Validar documento e Minha conta ficam sempre (só pela
-  permissão). `GET /auth/me` devolve `modulos` (a lista resolvida) e a web mostra o item do menu, o cartão do Início e
-  o botão de POPs só com a permissão do papel e o módulo ligado (`itensDoMenu` em `apps/web/src/lib/nav.ts`; um teste
-  confere que todo item do menu está num módulo ou na lista dos sempre visíveis). Na API, só o BI conversacional
-  recusa com o módulo desligado (`core/modulo.guard.ts`, 403 `MODULO_DESLIGADO`, depois da conferência da permissão),
-  porque aceita SQL; os demais módulos só saem do menu. O conjunto da Fase 1 (`MODULOS_FASE_1`, ou `--modules fase1`)
-  é pessoas, recepção, agenda, atendimento, regulação, relatórios e administração. A plataforma define a lista na
-  criação e no `PATCH /platform/tenants/:id` (`{"settings": {"modulos": [...]}}`; null volta a todos).
+  permissão). `GET /auth/me` devolve `modulos` (a lista resolvida) e a web mostra o item do menu, o cartão do Início e o
+  botão de POPs só com a permissão do papel e o módulo ligado (`itensDoMenu` em `apps/web/src/lib/nav.ts`; um teste
+  confere que todo item do menu está num módulo ou na lista dos sempre visíveis). Na API, o BI conversacional (que
+  aceita SQL) e os relatórios recusam com o módulo desligado (`core/modulo.guard.ts`, 403 `MODULO_DESLIGADO`, depois da
+  conferência da permissão); os demais módulos só saem do menu. O conjunto da Fase 1 (`MODULOS_FASE_1`, ou
+  `--modules fase1`) é pessoas, recepção, agenda, atendimento, regulação, relatórios e administração. A plataforma
+  define a lista na criação e no `PATCH /platform/tenants/:id` (`{"settings": {"modulos": [...]}}`; null volta a todos).
 - **Simulador por instituição** (`tenants.settings.simulador`, padrão false): só a instituição com o indicador ligado
   usa o simulador do container (`MOCKS_URL`) nas integrações sem configuração própria. Ver *Integrações*.
 - **Prontuário único na rede**: unidades (UBS, UPA, hospital, policlínica, CEO, farmácia central,
@@ -122,7 +123,7 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   (`/auth/context`, 401 `SESSAO_ENCERRADA`), pela conferência do 2FA e pelo cadastro do 2FA pendente. Hoje só a
   recuperação do acesso do gestor pela plataforma grava o instante (truncado no segundo, como o `iat`). O WebSocket do
   tempo real não confere o usuário (como antes).
-- **RBAC híbrido** (`packages/shared/src/roles.ts`): 15 papéis × 93 permissões. A guarda global nega por
+- **RBAC híbrido** (`packages/shared/src/roles.ts`): 15 papéis × 98 permissões. A guarda global nega por
   padrão: toda rota declara `@Public`, `@Authenticated` ou `@RequirePermission`. A troca de unidade/papel
   emite um novo token sem novo login.
 - **Trilha de auditoria imutável** (`packages/database/src/audit.ts`): cada registro clínico ou ação
@@ -283,6 +284,49 @@ contra PostgreSQL real (`apps/api/test/harness.ts`). O `fileParallelism: false` 
    `pg_read_file`, `set_config`...), catálogos do sistema bloqueados.
 3. Executa na réplica, em transação somente leitura, com `statement_timeout` e paginação.
 4. Mesmo que algo escape do validador, o papel `omni_bi` não lê tabelas nem escreve.
+
+## Motor de relatórios
+
+Base dos relatórios prontos, do construtor e da IA de relatórios (critérios C4, C5 e C6 da Fase 1). O contrato, o
+catálogo, o compilador, a exportação e as decisões estão em [`RELATORIOS.md`](RELATORIOS.md).
+
+- **Especificação, não SQL** (`packages/shared/src/relatorios.ts`): o pedido é um JSON versionado (`v: 1`) com fonte,
+  colunas, filtros, período, agrupamentos (até 4 níveis), totalizadores (contagem, condicional, soma, média, mínimo,
+  máximo, derivados), ordenação e limite, validado pelo mesmo esquema zod na tela e na API. O catálogo é lista fechada:
+  7 fontes (`pessoas`, `agendamentos`, `remarcacoes`, `vagas`, `atendimentos`, `encaminhamentos`, `conferencia`), com
+  rótulo, tipo, operadores e sensibilidade de cada campo. O SQL de cada campo fica só na API (`modules/relatorios/catalogo`), e o
+  compilador (`compilador.ts`) monta o SQL com os valores como parâmetros (`$n`), sobre as views `bi.rel_*`.
+- **Escopo e permissões**: a fonte e o campo seguem as permissões das telas equivalentes (o campo pessoal pede
+  `paciente.ler`; o clínico, `prontuario.ler`), e a recusa (403) vai para a trilha como `relatorio.recusado`. Sem
+  `relatorios.rede` (ou a permissão da fonte que já abre a rede, como `regulacao.regular` nos encaminhamentos), o
+  relatório vê só a unidade da sessão, e o filtro do pedido não abre outra; as pessoas são o cadastro da rede. Cinco
+  permissões novas: `relatorios.ler`, `relatorios.exportar`, `relatorios.personalizar`, `relatorios.compartilhar` e
+  `relatorios.rede`; a recepção tem as duas primeiras, a gestão as cinco.
+- **Execução** (`execucao.ts`): na réplica, no pool só de leitura do papel `omni_bi`, numa transação
+  `REPEATABLE READ READ ONLY` (a contagem, os grupos, os totais, a página e o cursor da exportação veem o mesmo retrato
+  do banco), com `statement_timeout` de 15 s na tela e 60 s na exportação e no máximo 2 relatórios por instituição ao
+  mesmo tempo. Todo SQL gerado passa de novo pelo `validateBiQuery`, com as views dos relatórios, os parâmetros
+  (`allowParams`) e tetos próprios de tamanho (200.000 caracteres) e de nós (20.000); o BI continua sem parâmetros, com
+  5.000 nós e sem alcançar as `bi.rel_*`, que têm CPF, telefone e endereço.
+- **Saídas**: a tela lê páginas de 200 linhas (até 50 páginas, o teto de 10.000 linhas), com os totais de todas as
+  linhas; a exportação lê em lotes de 1.000 (cursor) e escreve PDF (pdf-lib), XLSX (fflate) ou CSV, até 30.000,
+  100.000 e 200.000 linhas, e recusa acima do teto (422 `LINHAS_DEMAIS`), sem cortar o arquivo.
+- **Registro**: cada execução (inclusive a troca de página) e cada exportação, com sucesso ou não, grava uma linha em
+  `report_runs` e uma entrada na trilha encadeada (`relatorio.executar`, `relatorio.exportar`), no primário e na mesma
+  transação; se o registro falha, o resultado não sai. A trilha não leva os valores dos filtros pessoais e clínicos; a
+  especificação inteira fica em `report_runs`, que só o próprio usuário vê (no histórico).
+- **Modelos e relatórios prontos**: os modelos salvos ficam em `report_models` (dono, compartilhamento com a
+  instituição e versão otimista; trilha `relatorio.modelo.*`); os relatórios prontos (os AG do legado) são definições
+  em código registradas na entrega 4.
+- **Banco** (migração `0037_relatorios`, depois da `0036_agenda`): 2 tabelas (`report_models` e `report_runs`, com um
+  índice cada), 8 views sobre o modelo da agenda da `0036` (`bi.rel_pessoas`, `bi.rel_agendamentos`,
+  `bi.rel_remarcacoes`, `bi.rel_agenda_dias`, `bi.rel_agenda_bloqueios`, `bi.rel_atendimentos`,
+  `bi.rel_encaminhamentos` e `bi.rel_conferencia`) com grant explícito ao `omni_bi` e 3 índices em tabelas existentes
+  (o vínculo do agendamento com a regulação; a unidade com o período pelo instante em agendamentos, para a conferência,
+  e em atendimentos). O vínculo do atendimento com o agendamento usa o índice único da `0036`.
+- **API e tela**: 18 rotas em `/api/relatorios` (catálogo, opções, executar, exportar, modelos, relatórios prontos e
+  histórico), todas com o módulo `relatorios` ligado (403 `MODULO_DESLIGADO`); a tela `/relatorios` tem as abas
+  "Relatórios" e "Relatórios Personalizados", cada uma com busca, o construtor e o histórico.
 
 ## Tempo real e jobs
 
