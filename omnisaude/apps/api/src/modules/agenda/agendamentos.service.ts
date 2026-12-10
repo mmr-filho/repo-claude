@@ -2,12 +2,15 @@ import { HttpStatus, Injectable, Logger, type OnModuleInit } from '@nestjs/commo
 import type { TenantClient, TenantInfo, TenantPrisma } from '@omnisaude/database';
 import {
   CBO_DENTISTA_PREFIXO,
+  chegadaTardiaPermitida,
   conferirEncaixe,
   conferirMarcacao,
+  decidirChegada,
   dentroDoHorizonte,
   DIAS_PARA_DESFAZER_FALTA,
   diasEntre,
   ERROS_AGENDA,
+  ERROS_ATENDIMENTO,
   faltaPodeSerLancada,
   fimDoTurnoDeFichas,
   instanteLocal,
@@ -15,11 +18,16 @@ import {
   localDateString,
   roleHasPermission,
   rotuloDaVaga,
+  situacaoAntesDaChegada,
+  situacaoExibidaDoAtendimento,
   SITUACOES_AGENDAMENTO,
   SITUACOES_ATIVAS,
   SITUACOES_QUE_OCUPAM,
   somarDias,
+  tipoDoAtendimentoDaAgenda,
   type AgendamentosDoPaciente,
+  type AtendimentoAbertoDaPessoa,
+  type AtendimentoRef,
   type CanalAgendamento,
   type CanalDaEquipe,
   type CodigoErroAgenda,
@@ -32,6 +40,8 @@ import {
   type ListaAgendamentos,
   type ResumoAgenda,
   type SituacaoAgendamento,
+  type SituacaoAtendimento,
+  type TipoAtendimento,
   type VagaLivre,
   type VagasDaSolicitacao,
 } from '@omnisaude/shared';
@@ -55,6 +65,18 @@ const agendaOdontologica = (cbo: string) => cbo.startsWith(CBO_DENTISTA_PREFIXO)
 
 /** O tipo do atendimento que o acolhimento da recepção abre (encounters.kind). */
 export type TipoDoAcolhimento = 'URGENCIA' | 'AMBULATORIAL' | 'ODONTOLOGICO';
+
+/** O atendimento aberto da pessoa na unidade (decidirChegada), com o início (o AtendimentoRef do 409). */
+export type AbertoDaPessoa = AtendimentoAbertoDaPessoa & { inicio: string };
+
+/**
+ * 409 ATENDIMENTO_ABERTO (a chegada e o acolhimento) com o atendimento que impede em `details.atendimento` (a chegada
+ * em lote o devolve no item; a tela leva a ele para encerrar, cancelar ou marcar a evasão).
+ */
+export function erroAtendimentoAberto(e: AbertoDaPessoa): DomainError {
+  const atendimento: AtendimentoRef = { id: e.id, codigo: e.codigo, tipo: e.tipo, situacao: e.situacao, exibida: situacaoExibidaDoAtendimento({ situacao: e.situacao, registros: [] }), inicio: e.inicio };
+  return new DomainError('ATENDIMENTO_ABERTO', ERROS_ATENDIMENTO.ATENDIMENTO_ABERTO.mensagem, HttpStatus.CONFLICT, { encounterId: e.id, atendimento });
+}
 export const erroAgenda = (codigo: CodigoErroAgenda, mensagem?: string, details?: unknown) => new DomainError(codigo, mensagem ?? ERROS_AGENDA[codigo].mensagem, ERROS_AGENDA[codigo].status as HttpStatus, details);
 const campoInvalido = (path: string, message: string) => new DomainError('VALIDACAO', 'Dados inválidos', HttpStatus.BAD_REQUEST, [{ path, message }]);
 
@@ -456,38 +478,105 @@ export class AgendamentosService implements OnModuleInit {
   }
 
   /**
-   * Registra a chegada (só no dia) e abre o atendimento ambulatorial, um por agendamento: repetir devolve o mesmo
-   * (jaRegistrada). A trava do agendamento faz a segunda chegada simultânea esperar a primeira e ver o atendimento dela;
-   * o índice único de encounters.appointment_id segura o resto (a segunda tentativa lê o que ficou). Pelo acolhimento da
-   * recepção (`acolhimento`), o atendimento leva o tipo escolhido e a senha, que fica finalizada na mesma transação.
+   * Registra a chegada (só no dia) e abre o atendimento, um por agendamento: repetir devolve o mesmo (jaRegistrada).
+   * Lê o agendamento sem trava para saber a pessoa, trava a pessoa (FOR NO KEY UPDATE: a unificada e a falecida recusam)
+   * e o agendamento, relê (a pessoa que mudou no meio, pela unificação, responde 409 OPERACAO_SIMULTANEA) e decide com os
+   * atendimentos abertos da pessoa na unidade (decidirChegada, docs/ATENDIMENTO.md seção 5.4): sem aberto, abre o do
+   * tipo da agenda (tipoDoAtendimentoDaAgenda); o avulso de hoje que combina é ligado ao agendamento (o responsável vazio
+   * vira o profissional da agenda); outro aberto recusa (409 ATENDIMENTO_ABERTO, com o atendimento que impede). A trava
+   * da pessoa faz a chegada e o acolhimento simultâneos da mesma pessoa abrirem um atendimento só; a do agendamento faz a
+   * segunda chegada simultânea esperar a primeira e ver o atendimento dela. Pelo acolhimento da recepção
+   * (`acolhimento`), o atendimento leva o tipo escolhido e a senha, que fica finalizada na mesma transação (ligada ao
+   * atendimento que já existia, quando a chegada liga).
    */
   async chegada(ctx: RequestContext, id: string, acolhimento?: { tipo: TipoDoAcolhimento; senhaId: string | null }): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
+    return this.registrarChegada(ctx, id, { acolhimento });
+  }
+
+  /**
+   * A chegada tardia (POST /atendimento/agendamentos/:id/chegada-tardia): a falta lançada hoje (pela baixa ou pelo
+   * fechamento do dia) volta e a chegada abre o atendimento, na mesma transação, com o motivo no evento FALTA_DESFEITA.
+   * Só no dia, sem atendimento, sem remarcação ativa e fora do agendamento que a falta devolveu à regulação
+   * (chegadaTardiaPermitida; senão 422 CHEGADA_TARDIA_NAO_PERMITIDA).
+   */
+  async chegadaTardia(ctx: RequestContext, id: string, motivo: string): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
+    return this.registrarChegada(ctx, id, { tardia: motivo.trim() });
+  }
+
+  private async registrarChegada(
+    ctx: RequestContext,
+    id: string,
+    o: { acolhimento?: { tipo: TipoDoAcolhimento; senhaId: string | null }; tardia?: string },
+  ): Promise<{ atendimentoId: string; jaRegistrada: boolean }> {
     const agora = this.agora();
     const fuso = ctx.tenant.timeZone;
+    const unidadeId = ctx.session.unitId;
+    const acolhimento = o.acolhimento;
     const tentar = () =>
       ctx.db.$transaction(async (tx) => {
-        const a = await this.travarAgendamento(tx, id, { unidadeId: ctx.session.unitId });
+        const lido = await tx.appointment.findUnique({ where: { id }, select: { patientId: true, unitId: true } });
+        if (!lido || lido.unitId !== unidadeId) throw notFound('Agendamento');
+        const hoje = this.vagas.hoje(fuso, agora);
+        await this.vagas.travarPessoaDoAtendimento(tx, lido.patientId, hoje);
+        const a = await this.travarAgendamento(tx, id, { unidadeId });
+        if (a.patientId !== lido.patientId) throw new DomainError('OPERACAO_SIMULTANEA', MSG_OPERACAO_SIMULTANEA, HttpStatus.CONFLICT);
         const existente = await tx.encounter.findUnique({ where: { appointmentId: id }, select: { id: true } });
         if (existente) return { a, atendimentoId: existente.id, jaRegistrada: true };
-        if (!ativa(a.status)) throw situacaoNaoPermite(a);
-        if (dataTexto(a.date) !== this.vagas.hoje(fuso, agora)) throw erroAgenda('CHEGADA_FORA_DO_DIA');
-        await tx.appointment.update({ where: { id }, data: { status: 'ATENDIDO', arrivedAt: agora, arrivedBy: ctx.session.userId } });
-        const enc = await tx.encounter.create({
-          data: {
-            unitId: a.unitId,
-            patientId: a.patientId,
-            kind: acolhimento?.tipo ?? 'AMBULATORIAL',
-            appointmentId: a.id,
-            ticketId: acolhimento?.senhaId ?? null,
-            responsibleId: a.professionalId,
-            createdBy: ctx.session.userId,
-          },
-          select: { id: true },
+        const autor = autorDaSessao(ctx.session);
+        if (o.tardia !== undefined) {
+          const permitida = chegadaTardiaPermitida(
+            { situacao: a.status as SituacaoAgendamento, data: dataTexto(a.date), temAtendimento: false, remarcacaoAtiva: await this.remarcacaoAtiva(tx, a.id), foraDaSolicitacao: await this.foraDaSolicitacao(tx, a) },
+            hoje,
+          );
+          if (!permitida) throw new DomainError('CHEGADA_TARDIA_NAO_PERMITIDA', ERROS_ATENDIMENTO.CHEGADA_TARDIA_NAO_PERMITIDA.mensagem, HttpStatus.UNPROCESSABLE_ENTITY);
+          const volta = situacaoAntesDaChegada(a.confirmedAt);
+          await registrarEvento(tx, autor, { agendamentoId: id, tipo: 'FALTA_DESFEITA', canal: 'RECEPCAO', motivo: o.tardia, dados: { situacaoAnterior: volta, chegadaTardia: true } });
+        } else {
+          if (!ativa(a.status)) throw situacaoNaoPermite(a);
+          if (dataTexto(a.date) !== hoje) throw erroAgenda('CHEGADA_FORA_DO_DIA');
+        }
+        const { cbo } = await tx.schedule.findUniqueOrThrow({ where: { id: a.scheduleId }, select: { cbo: true } });
+        const tipo: TipoAtendimento = acolhimento?.tipo ?? tipoDoAtendimentoDaAgenda(cbo);
+        const abertos = await this.abertosDaPessoa(tx, a.patientId, unidadeId, fuso);
+        const decisao = decidirChegada({ abertos, hoje, tipoDaAgenda: tipo, profissionalDaAgenda: a.professionalId });
+        if (decisao.acao === 'RECUSAR') throw erroAtendimentoAberto(abertos.find((x) => x.id === decisao.atendimento.id)!);
+        await tx.appointment.update({ where: { id }, data: { status: 'ATENDIDO', arrivedAt: agora, arrivedBy: ctx.session.userId, noShowAt: null, noShowBy: null } });
+        let atendimentoId: string;
+        if (decisao.acao === 'LIGAR') {
+          atendimentoId = decisao.atendimentoId;
+          const ligado = abertos.find((x) => x.id === atendimentoId)!;
+          await tx.encounter.update({ where: { id: atendimentoId }, data: { appointmentId: a.id, formerAppointmentId: null, ...(ligado.responsavelId ? {} : { responsibleId: a.professionalId }) } });
+        } else {
+          const enc = await tx.encounter.create({
+            data: {
+              unitId: a.unitId,
+              patientId: a.patientId,
+              kind: tipo,
+              appointmentId: a.id,
+              ticketId: acolhimento?.senhaId ?? null,
+              responsibleId: a.professionalId,
+              startedAt: agora,
+              createdBy: ctx.session.userId,
+            },
+            select: { id: true },
+          });
+          atendimentoId = enc.id;
+        }
+        if (acolhimento?.senhaId) await tx.ticket.update({ where: { id: acolhimento.senhaId }, data: { patientId: a.patientId, encounterId: atendimentoId, status: 'FINALIZADA' } });
+        await registrarEvento(tx, autor, {
+          agendamentoId: id,
+          tipo: 'CHEGADA',
+          canal: 'RECEPCAO',
+          dados: { atendimentoId, ...(decisao.acao === 'LIGAR' ? { ligado: true } : {}), ...(o.tardia !== undefined ? { tardia: true } : {}) },
         });
-        if (acolhimento?.senhaId) await tx.ticket.update({ where: { id: acolhimento.senhaId }, data: { patientId: a.patientId, encounterId: enc.id, status: 'FINALIZADA' } });
-        await registrarEvento(tx, autorDaSessao(ctx.session), { agendamentoId: id, tipo: 'CHEGADA', canal: 'RECEPCAO', dados: { atendimentoId: enc.id } });
-        await auditar(tx, ctx, { action: 'agenda.chegada', entityType: 'Encounter', entityId: enc.id, payload: { appointmentId: a.id, ...(acolhimento ? { acolhimento } : {}) } });
-        return { a, atendimentoId: enc.id, jaRegistrada: false };
+        if (o.tardia !== undefined) await auditar(tx, ctx, { action: 'agenda.falta_desfeita', entityType: 'Appointment', entityId: id, payload: { situacao: 'ATENDIDO', chegadaTardia: true, atendimentoId } });
+        await auditar(tx, ctx, {
+          action: 'agenda.chegada',
+          entityType: 'Encounter',
+          entityId: atendimentoId,
+          payload: { appointmentId: a.id, ...(decisao.acao === 'LIGAR' ? { ligado: true } : {}), ...(o.tardia !== undefined ? { tardia: true } : {}), ...(acolhimento ? { acolhimento } : {}) },
+        });
+        return { a, atendimentoId, jaRegistrada: false };
       }, OPCOES_TX);
     let r: Awaited<ReturnType<typeof tentar>>;
     try {
@@ -498,6 +587,57 @@ export class AgendamentosService implements OnModuleInit {
     }
     if (!r.jaRegistrada) this.agendas.avisar(ctx, r.a.unitId, r.a.scheduleId, dataTexto(r.a.date));
     return { atendimentoId: r.atendimentoId, jaRegistrada: r.jaRegistrada };
+  }
+
+  /**
+   * Os atendimentos abertos da pessoa na unidade, travados (FOR NO KEY UPDATE, em ordem de id, depois da pessoa e do
+   * agendamento) e lidos de novo: o encerramento que terminou enquanto a chegada esperava já não conta.
+   */
+  async abertosDaPessoa(tx: Db, pacienteId: string, unidadeId: string, fuso: string): Promise<AbertoDaPessoa[]> {
+    const ids = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM encounters
+       WHERE patient_id = ${pacienteId}::uuid AND unit_id = ${unidadeId}::uuid AND status IN ('ABERTO', 'TRIADO', 'EM_ATENDIMENTO')
+       ORDER BY id FOR NO KEY UPDATE`;
+    if (!ids.length) return [];
+    const rows = await tx.encounter.findMany({
+      where: { id: { in: ids.map((x) => x.id) }, status: { in: ['ABERTO', 'TRIADO', 'EM_ATENDIMENTO'] } },
+      select: { id: true, code: true, status: true, kind: true, startedAt: true, responsibleId: true, appointment: { select: { id: true, date: true } } },
+      orderBy: [{ startedAt: 'asc' }, { code: 'asc' }],
+    });
+    return rows.map((e) => ({
+      id: e.id,
+      codigo: e.code,
+      situacao: e.status as SituacaoAtendimento,
+      tipo: e.kind as TipoAtendimento,
+      data: localDateString(e.startedAt, fuso),
+      responsavelId: e.responsibleId,
+      agendamento: e.appointment ? { id: e.appointment.id, data: dataTexto(e.appointment.date) } : null,
+      inicio: e.startedAt.toISOString(),
+    }));
+  }
+
+  /**
+   * Desfaz a chegada na transação de quem chama (cancelar o atendimento e desfazer a chegada, docs/ATENDIMENTO.md seção
+   * 5.4, que já travou a pessoa, o agendamento e o atendimento): o agendamento volta à situação de antes
+   * (situacaoAntesDaChegada), sem a chegada e com a vaga, e o evento CHEGADA_ANULADA (canal RECEPCAO) leva o motivo.
+   * Depois do commit, quem chama avisa as telas da agenda (`depois`).
+   */
+  async anularChegadaNaTransacao(
+    tx: Db,
+    ctx: RequestContext,
+    a: { id: string; confirmedAt: Date | null },
+    o: { motivo: string; atendimentoId: string; atendimentoMantido: boolean },
+  ): Promise<SituacaoAgendamento> {
+    const volta = situacaoAntesDaChegada(a.confirmedAt);
+    await tx.appointment.update({ where: { id: a.id }, data: { status: volta, arrivedAt: null, arrivedBy: null } });
+    await registrarEvento(tx, autorDaSessao(ctx.session), {
+      agendamentoId: a.id,
+      tipo: 'CHEGADA_ANULADA',
+      canal: 'RECEPCAO',
+      motivo: o.motivo,
+      dados: { atendimentoId: o.atendimentoId, situacao: volta, atendimentoMantido: o.atendimentoMantido },
+    });
+    return volta;
   }
 
   /**

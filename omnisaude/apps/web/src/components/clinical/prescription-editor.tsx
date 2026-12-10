@@ -1,8 +1,10 @@
 'use client';
 
 import { ALERT_SEVERITY_LABELS, ROUTES_OF_ADMINISTRATION } from '@omnisaude/shared';
-import { AlertTriangle, Plus, ShieldAlert, Trash2, Volume2 } from 'lucide-react';
+import { AlertTriangle, Plus, Printer, ShieldAlert, Trash2, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useImpressao } from '@/components/atendimento/documentos';
+import { nomeDoPdf } from '@/components/atendimento/regras';
 import { Badge, severityTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select, Textarea } from '@/components/ui/input';
@@ -99,10 +101,29 @@ interface Product {
   unit: string;
 }
 
-/** Prescrição eletrônica com copiloto clínico em tempo real (alertas graduados; GRAVE exige justificativa). */
-export function PrescriptionEditor({ encounter, items, setItems, onChanged }: { encounter: EncounterDetail; items: ItemDraft[]; setItems: (f: (s: ItemDraft[]) => ItemDraft[]) => void; onChanged: () => void }) {
+/**
+ * Prescrição eletrônica com copiloto clínico em tempo real (alertas graduados; GRAVE exige justificativa). `podePrescrever`
+ * (acoesDoAtendimento: o atendimento aberto e prescricao.emitir) mostra o formulário; cada prescrição sai em PDF (a
+ * receita comum ou a de controle especial, em duas vias) para assinar à mão.
+ */
+export function PrescriptionEditor({
+  encounter,
+  items,
+  setItems,
+  onChanged,
+  podePrescrever,
+  podeImprimir = true,
+}: {
+  encounter: EncounterDetail;
+  items: ItemDraft[];
+  setItems: (f: (s: ItemDraft[]) => ItemDraft[]) => void;
+  onChanged: () => void;
+  podePrescrever?: boolean;
+  podeImprimir?: boolean;
+}) {
   const session = useSession();
   const toast = useToast();
+  const impressao = useImpressao();
   const [analysis, setAnalysis] = useState<PrescriptionAnalysis | null>(null);
   const [checking, setChecking] = useState(false);
   const [justification, setJustification] = useState('');
@@ -188,7 +209,7 @@ export function PrescriptionEditor({ encounter, items, setItems, onChanged }: { 
 
   return (
     <div className="flex flex-col gap-5">
-      {!closed && session.can('prescricao.emitir') ? (
+      {(podePrescrever ?? (!closed && session.can('prescricao.emitir'))) ? (
         <>
           <div className="flex flex-col gap-4">
             {items.map((i, idx) => (
@@ -327,7 +348,19 @@ export function PrescriptionEditor({ encounter, items, setItems, onChanged }: { 
                 ))}
               </ul>
               {p.justification && <p className="mt-1 text-xs text-slate-600">Justificativa: {p.justification}</p>}
-              <div className="mt-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {podeImprimir && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={impressao.imprimindo === `RECEITA:${p.id}`}
+                    onClick={() =>
+                      void impressao.imprimir(`RECEITA:${p.id}`, { caminho: `/atendimento/encounters/${encodeURIComponent(encounter.id)}/documentos`, corpo: { tipo: 'RECEITA', prescricaoId: p.id } }, nomeDoPdf('RECEITA', encounter.code ?? 'sem-numero'))
+                    }
+                  >
+                    <Printer className="h-4 w-4" aria-hidden /> Imprimir receita
+                  </Button>
+                )}
                 <SignWithCertificate entityType="Prescription" entityId={p.id} doc={signedDocs.byEntity.get(p.id)} canSign={!!myCertificate.certificate && p.prescriberId === session.me?.user.id} onSigned={() => void signedDocs.reload()} />
               </div>
             </article>

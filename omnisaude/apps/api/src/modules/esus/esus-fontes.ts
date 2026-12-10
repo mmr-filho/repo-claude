@@ -683,7 +683,8 @@ const CID_MENTAL = /^F/;
 
 export async function fichasCadastroIndividual(ctx: FonteContexto): Promise<FichaGerada[]> {
   const { db, unit } = ctx;
-  const where = { mergedIntoId: null, OR: [{ family: { household: { unitId: unit.id } } }, { encounters: { some: { unitId: unit.id } } }] } satisfies TenantPrisma.PatientWhereInput;
+  // O atendimento cancelado (aberto por engano) não faz da pessoa alguém atendido na unidade.
+  const where = { mergedIntoId: null, OR: [{ family: { household: { unitId: unit.id } } }, { encounters: { some: { unitId: unit.id, status: { not: 'CANCELADO' } } } }] } satisfies TenantPrisma.PatientWhereInput;
   const include = { family: { include: { responsible: true, household: true } }, conditions: { where: { active: true } } } satisfies TenantPrisma.PatientInclude;
   // O cadastro é atualização (vai de novo quando muda): não entra no registro do que já foi exportado.
   const patients = await linhas(

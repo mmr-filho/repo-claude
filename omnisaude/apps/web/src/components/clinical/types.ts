@@ -22,6 +22,11 @@ export interface ClinicalNote {
   signedAt: string | null;
   auditHash: string | null;
   createdAt: string;
+  /**
+   * O acadêmico que escreveu (entrega 3). O status do banco fica RASCUNHO enquanto ele não é validado: a situação
+   * (enviado ao preceptor, devolvido) vem do painel (PainelAtendimento.registros).
+   */
+  academicId?: string | null;
 }
 
 export interface PrescriptionItem {
@@ -93,6 +98,12 @@ export interface EncounterDetail {
   startedAt: string;
   endedAt: string | null;
   responsibleId: string | null;
+  /** Entrega 3: o número do atendimento, quando ficou realizado, o acadêmico que conduz e os motivos do cancelamento e da data passada. */
+  code?: number;
+  realizedAt?: string | null;
+  academicId?: string | null;
+  cancelReason?: string | null;
+  lateEntryReason?: string | null;
   unit: { name: string; type: string; cnes: string };
   patient: {
     id: string;

@@ -6,7 +6,9 @@ import { TenantsService } from '../../core/database';
 import { DomainError, notFound } from '../../core/errors';
 import { RealtimeService } from '../../core/realtime.service';
 import { TokenService } from '../../core/tokens';
-import { AgendamentosService, type TipoDoAcolhimento } from '../agenda/agendamentos.service';
+import { AgendamentosService, erroAtendimentoAberto, type TipoDoAcolhimento } from '../agenda/agendamentos.service';
+import { OPCOES_TX } from '../agenda/agendas.service';
+import { VagasService } from '../agenda/vagas.service';
 
 const PREFIX = { NORMAL: 'N', PRIORIDADE: 'P' } as const;
 
@@ -23,6 +25,7 @@ export class ReceptionService {
     private readonly tokens: TokenService,
     private readonly tenants: TenantsService,
     private readonly agendamentos: AgendamentosService,
+    private readonly vagas: VagasService,
   ) {}
 
   /** Emite a próxima senha do dia; a numeração recomeça a cada dia e é separada por tipo. */
@@ -103,13 +106,14 @@ export class ReceptionService {
   /**
    * Acolhimento: vincula a senha ao paciente e abre o atendimento, que entra na fila da classificação de risco. Com
    * agendamento hoje na unidade, o acolhimento é a chegada dele (AgendamentosService.agendamentoDoAcolhimento: o único
-   * que combina com o tipo liga sozinho; senão 409 AGENDADOS_HOJE, e a recepção escolhe o agendamento ou acolhe sem ele).
+   * que combina com o tipo liga sozinho; senão 409 AGENDADOS_HOJE, e a recepção escolhe o agendamento ou acolhe sem ele),
+   * e a chegada decide com os atendimentos abertos da pessoa (liga o avulso de hoje ou recusa 409 ATENDIMENTO_ABERTO).
+   * Sem agendamento, trava a pessoa (FOR NO KEY UPDATE, como a chegada) e recusa o aberto na unidade lido depois da trava:
+   * o acolhimento e a chegada simultâneos da mesma pessoa abrem um atendimento só (docs/ATENDIMENTO.md, seção 5.8).
    */
   async checkIn(ctx: RequestContext, input: { patientId: string; kind: TipoDoAcolhimento; ticketId?: string; agendamentoId?: string; semAgendamento?: boolean }) {
-    const patient = await ctx.db.patient.findUnique({ where: { id: input.patientId } });
+    const patient = await ctx.db.patient.findUnique({ where: { id: input.patientId }, select: { id: true } });
     if (!patient) throw notFound('Paciente');
-    const open = await ctx.db.encounter.findFirst({ where: { patientId: input.patientId, unitId: ctx.session.unitId, status: { in: ['ABERTO', 'TRIADO', 'EM_ATENDIMENTO'] } } });
-    if (open) throw new DomainError('ATENDIMENTO_ABERTO', 'Paciente já tem atendimento aberto nesta unidade', HttpStatus.CONFLICT, { encounterId: open.id });
     const agendamentoId = await this.agendamentos.agendamentoDoAcolhimento(ctx, {
       pacienteId: input.patientId,
       tipo: input.kind,
@@ -121,14 +125,19 @@ export class ReceptionService {
       this.realtime.emitToUnit(ctx.tenant.id, ctx.session.unitId, 'fila.atualizada', { encounterId: r.atendimentoId });
       return ctx.db.encounter.findUniqueOrThrow({ where: { id: r.atendimentoId } });
     }
+    const fuso = ctx.tenant.timeZone;
+    const agora = this.agendamentos.agora();
     const enc = await ctx.db.$transaction(async (tx) => {
+      await this.vagas.travarPessoaDoAtendimento(tx, input.patientId, this.vagas.hoje(fuso, agora));
+      const [aberto] = await this.agendamentos.abertosDaPessoa(tx, input.patientId, ctx.session.unitId, fuso);
+      if (aberto) throw erroAtendimentoAberto(aberto);
       const e = await tx.encounter.create({
-        data: { unitId: ctx.session.unitId, patientId: input.patientId, kind: input.kind, ticketId: input.ticketId ?? null, createdBy: ctx.session.userId },
+        data: { unitId: ctx.session.unitId, patientId: input.patientId, kind: input.kind, ticketId: input.ticketId ?? null, startedAt: agora, createdBy: ctx.session.userId },
       });
       if (input.ticketId) await tx.ticket.update({ where: { id: input.ticketId }, data: { patientId: input.patientId, encounterId: e.id, status: 'FINALIZADA' } });
       await this.audit.record(ctx, tx, { action: 'recepcao.acolhimento', entityType: 'Encounter', entityId: e.id, payload: input });
       return e;
-    });
+    }, OPCOES_TX);
     this.realtime.emitToUnit(ctx.tenant.id, ctx.session.unitId, 'fila.atualizada', { encounterId: enc.id });
     return enc;
   }

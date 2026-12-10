@@ -1,8 +1,11 @@
 'use client';
 
-import { EXAMES_VIGILANCIA, exameVigilancia, RESULTADO_LABEL, RESULTADOS_DA_TECNICA, type ResultadoQualitativo } from '@omnisaude/shared';
-import { BookMarked, ClipboardCheck, FlaskConical, Plus } from 'lucide-react';
+import { EXAMES_VIGILANCIA, exameVigilancia, RESULTADO_LABEL, RESULTADOS_DA_TECNICA, type RespostaSigtap, type ResultadoQualitativo } from '@omnisaude/shared';
+import { BookMarked, ClipboardCheck, FlaskConical, Plus, Printer } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { ComboBusca, useBuscaDaApi } from '@/components/atendimento/busca';
+import { useImpressao } from '@/components/atendimento/documentos';
+import { anuncioDaBuscaDeCodigo, caminhoDaBuscaSigtap, formatarSigtap, nomeDoPdf } from '@/components/atendimento/regras';
 import { Dialog } from '@/components/ui/dialog';
 import { AvisoNotificacoes } from '@/components/vigilancia/aviso';
 import type { NotificacaoCriada } from '@/components/vigilancia/types';
@@ -25,11 +28,39 @@ interface Pathway {
 }
 
 const STATUS_TONE = { SOLICITADO: 'slate', COLETADO: 'blue', RESULTADO: 'green', CANCELADO: 'red' } as const;
+const STATUS_LABEL = { SOLICITADO: 'Solicitado', COLETADO: 'Coletado', RESULTADO: 'Com resultado', CANCELADO: 'Cancelado' } as const;
 
-/** Exames solicitados e linha de cuidado (protocolo do Ministério da Saúde) a partir do diagnóstico. */
-export function ExamsPanel({ encounter, onChanged, prefill }: { encounter: EncounterDetail; onChanged: () => void; prefill?: string[] }) {
+/** Os erros do pedido de um exame: o nome e o código SIGTAP (10 dígitos). */
+export function errosDoExame(nome: string, sigtap: string): { nome?: string; sigtap?: string } {
+  const out: { nome?: string; sigtap?: string } = {};
+  if (nome.trim().length < 2) out.nome = 'Informe o exame (ao menos 2 letras)';
+  const digitos = sigtap.replace(/\D/g, '');
+  if (!digitos) out.sigtap = 'Informe o código SIGTAP (ou escolha o exame na busca)';
+  else if (digitos.length !== 10) out.sigtap = 'O código SIGTAP tem 10 dígitos (02.02.02.038-0)';
+  return out;
+}
+
+/**
+ * Exames solicitados e linha de cuidado (protocolo do Ministério da Saúde) a partir do diagnóstico. `podeSolicitar`
+ * (acoesDoAtendimento: o atendimento aberto, quem tem exame.solicitar; a enfermagem também) mostra os pedidos; com
+ * pedidos feitos, o pedido de exames sai em PDF para assinar à mão.
+ */
+export function ExamsPanel({
+  encounter,
+  onChanged,
+  prefill,
+  podeSolicitar,
+  podeImprimir,
+}: {
+  encounter: EncounterDetail;
+  onChanged: () => void;
+  prefill?: string[];
+  podeSolicitar?: boolean;
+  podeImprimir?: boolean;
+}) {
   const session = useSession();
   const toast = useToast();
+  const impressao = useImpressao();
   const lastCodes = encounter.notes.flatMap((n) => n.codes).map(parseStoredCode);
   const conditionCodes: CodeRef[] = encounter.patient.conditions.map((c) => ({ system: c.system === 'CIAP2' ? 'CIAP2' : 'CID10', code: c.code }));
   const candidates = [...(encounter.mainCid ? [{ system: 'CID10' as const, code: encounter.mainCid }] : []), ...lastCodes, ...conditionCodes].filter(
@@ -40,9 +71,20 @@ export function ExamsPanel({ encounter, onChanged, prefill }: { encounter: Encou
   const [pathwayMsg, setPathwayMsg] = useState<string | null>(null);
   const [name, setName] = useState(prefill?.join(', ') ?? '');
   const [sigtap, setSigtap] = useState('');
+  const [tentou, setTentou] = useState(false);
   const [busy, setBusy] = useState(false);
-  const canRequest = session.can('exame.solicitar');
+  const canRequest = podeSolicitar ?? (session.can('exame.solicitar') && encounter.status !== 'ENCERRADO');
   const canResult = session.can('prontuario.evoluir');
+  const canPrint = podeImprimir ?? session.me?.context.role !== 'ACADEMICO';
+  // O exame pela busca da SIGTAP (o nome sem acento ou o código); sem a tabela, o nome e o código digitados.
+  const buscaSigtap = canRequest && session.can('prontuario.evoluir', 'prontuario.validar');
+  const caminho = buscaSigtap ? caminhoDaBuscaSigtap(name) : null;
+  const busca = useBuscaDaApi<RespostaSigtap>(caminho);
+  const valida = !!caminho && busca.de === caminho && !busca.carregando;
+  const opcoes = valida ? (busca.resposta?.itens ?? []) : [];
+  const tabela = valida && busca.resposta ? busca.resposta.tabelaCarregada : null;
+  const errosPedido = tentou ? errosDoExame(name, sigtap) : {};
+  const pedidos = encounter.examRequests.filter((x) => x.status !== 'CANCELADO');
   const [resultado, setResultado] = useState<{ id: string; nome: string; examKey: string; qualitative: string; collectedAt: string; method: string; text: string } | null>(null);
   const [notificacoes, setNotificacoes] = useState<NotificacaoCriada[]>([]);
   const agoraLocal = () => {
@@ -103,12 +145,19 @@ export function ExamsPanel({ encounter, onChanged, prefill }: { encounter: Encou
   }
 
   async function requestOne() {
+    setTentou(true);
+    const e = errosDoExame(name, sigtap);
+    if (e.nome || e.sigtap) {
+      document.getElementById(e.nome ? 'ex-name' : 'ex-sigtap')?.focus();
+      return;
+    }
     setBusy(true);
     try {
       await api.post(`/clinical/encounters/${encounter.id}/exams`, { items: [{ sigtapCode: sigtap.replace(/\D/g, ''), name: name.trim() }] });
       toast.success('Exame solicitado');
       setName('');
       setSigtap('');
+      setTentou(false);
       onChanged();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -153,7 +202,7 @@ export function ExamsPanel({ encounter, onChanged, prefill }: { encounter: Encou
                 </Badge>
               ))}
             </div>
-            {canRequest && encounter.status !== 'ENCERRADO' && (
+            {canRequest && (
               <Button onClick={requestProtocol} loading={busy} className="self-start">
                 <FlaskConical className="h-4 w-4" /> Solicitar exames do protocolo
               </Button>
@@ -162,21 +211,67 @@ export function ExamsPanel({ encounter, onChanged, prefill }: { encounter: Encou
         )}
       </section>
 
-      {canRequest && encounter.status !== 'ENCERRADO' && (
-        <section className="grid gap-3 sm:grid-cols-[1fr_12rem_auto] sm:items-end">
-          <Field label="Exame" htmlFor="ex-name">
-            <Input id="ex-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Hemograma completo" />
+      {canRequest && (
+        <section className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-start" aria-labelledby="ex-pedir">
+          <h3 id="ex-pedir" className="text-sm font-semibold text-slate-800 sm:col-span-3">
+            Solicitar exame
+          </h3>
+          <Field label="Exame" htmlFor="ex-name" required error={errosPedido.nome} hint={!buscaSigtap ? undefined : tabela === false ? 'Tabela SIGTAP não carregada: digite o nome e o código' : 'O nome (sem acento) ou o código: escolha na lista'}>
+            {buscaSigtap ? (
+              <ComboBusca
+                id="ex-name"
+                texto={name}
+                onTexto={setName}
+                opcoes={opcoes.map((x) => ({
+                  chave: x.codigo,
+                  conteudo: (
+                    <span>
+                      <span className="font-mono font-semibold text-slate-900">{formatarSigtap(x.codigo)}</span> <span className="text-slate-800">{x.nome}</span>
+                    </span>
+                  ),
+                }))}
+                valida={valida}
+                carregando={busca.carregando}
+                anuncio={anuncioDaBuscaDeCodigo({ qual: 'SIGTAP', texto: name, pode: !!caminho, carregando: busca.carregando, erro: busca.erro, total: opcoes.length, tabelaCarregada: tabela })}
+                instrucoes="Digite o nome do exame, sem acento, ou o código. Use as setas para escolher e Enter para confirmar."
+                vazio={tabela === false || !caminho ? null : 'Nenhum exame encontrado.'}
+                rotuloDaLista="Exames da SIGTAP"
+                placeholder="Ex.: Hemograma completo"
+                onEscolher={(i) => {
+                  const x = opcoes[i];
+                  if (!x) return;
+                  setName(x.nome);
+                  setSigtap(formatarSigtap(x.codigo));
+                }}
+              />
+            ) : (
+              <Input id="ex-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Hemograma completo" />
+            )}
           </Field>
-          <Field label="Código SIGTAP" htmlFor="ex-sigtap">
-            <Input id="ex-sigtap" value={sigtap} onChange={(e) => setSigtap(e.target.value)} placeholder="02.02.02.038-0" />
+          <Field label="Código SIGTAP" htmlFor="ex-sigtap" required error={errosPedido.sigtap}>
+            <Input id="ex-sigtap" inputMode="numeric" value={sigtap} onChange={(e) => setSigtap(e.target.value)} placeholder="02.02.02.038-0" />
           </Field>
-          <Button variant="secondary" onClick={requestOne} disabled={name.trim().length < 2 || sigtap.replace(/\D/g, '').length !== 10} loading={busy}>
+          <Button variant="secondary" onClick={requestOne} loading={busy} className="sm:mt-6">
             <Plus className="h-4 w-4" /> Solicitar
           </Button>
         </section>
       )}
 
       <AvisoNotificacoes itens={notificacoes} onDismiss={() => setNotificacoes([])} />
+      {canPrint && pedidos.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-slate-700">{pedidos.length === 1 ? '1 exame pedido neste atendimento.' : `${pedidos.length} exames pedidos neste atendimento.`}</p>
+          <Button
+            variant="secondary"
+            loading={impressao.imprimindo === 'PEDIDO_EXAME'}
+            onClick={() =>
+              void impressao.imprimir('PEDIDO_EXAME', { caminho: `/atendimento/encounters/${encodeURIComponent(encounter.id)}/documentos`, corpo: { tipo: 'PEDIDO_EXAME' } }, nomeDoPdf('PEDIDO_EXAME', encounter.code ?? 'sem-numero'))
+            }
+          >
+            <Printer className="h-4 w-4" aria-hidden /> Imprimir pedido de exames
+          </Button>
+        </div>
+      )}
       {encounter.examRequests.length === 0 ? (
         <Alert tone="info">Nenhum exame solicitado neste atendimento.</Alert>
       ) : (
@@ -197,7 +292,7 @@ export function ExamsPanel({ encounter, onChanged, prefill }: { encounter: Encou
                 <TD>{x.name}</TD>
                 <TD className="font-mono text-xs">{x.sigtapCode}</TD>
                 <TD>
-                  <Badge tone={STATUS_TONE[x.status]}>{x.status.toLowerCase()}</Badge>
+                  <Badge tone={STATUS_TONE[x.status]}>{STATUS_LABEL[x.status] ?? x.status.toLowerCase()}</Badge>
                 </TD>
                 <TD>
                   {x.qualitative ? <Badge tone={x.qualitative === 'DETECTAVEL' || x.qualitative === 'REAGENTE' ? 'red' : 'slate'}>{RESULTADO_LABEL[x.qualitative as ResultadoQualitativo] ?? x.qualitative}</Badge> : null}{' '}

@@ -22,8 +22,27 @@ export function rotuloDoCodigo(c: CodeRef): string {
  * sem acento; o sexo da pessoa tira os códigos do outro); sem a tabela carregada, aceita o código digitado. O CIAP-2,
  * digitado.
  */
-export function CodesInput({ value, onChange, disabled, sexo, rotulo = 'Adicionar código' }: { value: CodeRef[]; onChange: (v: CodeRef[]) => void; disabled?: boolean; sexo?: 'M' | 'F'; rotulo?: string }) {
-  const base = useId();
+export function CodesInput({
+  value,
+  onChange,
+  disabled,
+  sexo,
+  rotulo = 'Adicionar código',
+  id,
+  erro: erroDeFora,
+}: {
+  value: CodeRef[];
+  onChange: (v: CodeRef[]) => void;
+  disabled?: boolean;
+  sexo?: 'M' | 'F';
+  rotulo?: string;
+  /** Base dos ids (o campo do código é `${id}-codigo`), para a tela levar o foco a ele. */
+  id?: string;
+  /** O erro da lista (ex.: nenhum código para assinar), no campo do código. */
+  erro?: string | null;
+}) {
+  const gerado = useId();
+  const base = id ?? gerado;
   const [system, setSystem] = useState<CodeRef['system']>('CID10');
   const [code, setCode] = useState('');
   const [erro, setErro] = useState<string | null>(null);
@@ -72,6 +91,7 @@ export function CodesInput({ value, onChange, disabled, sexo, rotulo = 'Adiciona
         ))}
         {value.length === 0 && <li className="text-sm text-slate-600">Nenhum código informado</li>}
       </ul>
+      {disabled && erroDeFora && <p className="text-xs font-medium text-red-700">{erroDeFora}</p>}
       {!disabled && (
         <div className="flex flex-wrap items-start gap-2">
           <Field label="Sistema" htmlFor={`${base}-sistema`} className="w-32">
@@ -90,7 +110,7 @@ export function CodesInput({ value, onChange, disabled, sexo, rotulo = 'Adiciona
           <Field
             label={rotulo}
             htmlFor={campo}
-            error={erro}
+            error={erro ?? erroDeFora}
             hint={system === 'CID10' ? (busca.valida && busca.tabelaCarregada === false ? 'Tabela CID-10 não carregada: digite o código completo' : 'O código (J18.9) ou palavras da descrição') : 'Ex.: K86'}
             className="min-w-0 flex-1 basis-56"
           >

@@ -5,6 +5,7 @@
  * testes da web; as regras de negócio são as de @omnisaude/shared (atendimento.ts), a mesma conta da API.
  */
 import {
+  RISK_COLORS,
   DESFECHOS_ATENDIMENTO,
   DIAS_DATA_PASSADA,
   LIMITES_PROCEDIMENTOS,
@@ -42,6 +43,7 @@ import {
   type RegistrarDataPassada,
   type RegistroResumo,
   type ResultadoCancelamentoAtendimento,
+  type RiskColor,
   type Role,
   type SituacaoExibidaAtendimento,
   type TipoAtendimento,
@@ -129,6 +131,16 @@ export function anuncioDaLista(total: number, pagina: number, paginas: number): 
 }
 
 export const totalDePaginas = (total: number, porPagina: number) => Math.max(1, Math.ceil(total / Math.max(1, porPagina)));
+
+/** A cor da classificação de risco da linha (a da API é texto), ou null se não houve classificação. */
+export function corDaClassificacao(c: string | null | undefined): RiskColor | null {
+  return c && (RISK_COLORS as readonly string[]).includes(c) ? (c as RiskColor) : null;
+}
+
+/** A linha da lista: Assumir (o profissional, fora do que um acadêmico conduz) ou Abrir. */
+export function acaoDaLinha(i: { acoes: Pick<PainelAtendimento['acoes'], 'assumir'> }): 'ASSUMIR' | 'ABRIR' {
+  return i.acoes.assumir ? 'ASSUMIR' : 'ABRIR';
+}
 
 // ─── Rótulos ──────────────────────────────────────────────────────────────────
 
@@ -225,10 +237,11 @@ export function abasDoAtendimento(s: Pick<SessaoDoAtendimento, 'papel'>): AbaDoA
 
 /**
  * Os desfechos do diálogo Encerrar (desfechoPermitido): o médico e o multiprofissional, todos; a enfermagem, o acadêmico
- * e quem fecha o dia, alta e encaminhamento. A evasão é a ação própria (Evasão), fora do diálogo.
+ * e quem fecha o dia, alta, encaminhamento e evasão. A evasão entra só quando vale (acoes.evasao: sem rascunho); ela
+ * também tem o botão próprio, com o motivo quando não vale.
  */
-export function desfechosDoEncerramento(ator: { papel: Role; permissoes: readonly Permission[] }): DesfechoAtendimento[] {
-  return (Object.keys(DESFECHOS_ATENDIMENTO) as DesfechoAtendimento[]).filter((d) => d !== 'EVASAO' && desfechoPermitido(ator, d));
+export function desfechosDoEncerramento(ator: { papel: Role; permissoes: readonly Permission[] }, evasao = false): DesfechoAtendimento[] {
+  return (Object.keys(DESFECHOS_ATENDIMENTO) as DesfechoAtendimento[]).filter((d) => (d !== 'EVASAO' || evasao) && desfechoPermitido(ator, d));
 }
 
 /** O rótulo do desfecho no diálogo (a internação diz que aciona o NIR, como antes). */

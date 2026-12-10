@@ -386,8 +386,9 @@ export class RegulationService {
   }
 
   private async pacienteDaUnidade(ctx: RequestContext, patientId: string) {
-    // Quem acompanha o cidadão (recepção, equipe) vê a solicitação mesmo feita noutra unidade da rede.
-    return (await ctx.db.encounter.count({ where: { patientId, unitId: ctx.session.unitId } })) > 0;
+    // Quem acompanha o cidadão (recepção, equipe) vê a solicitação mesmo feita noutra unidade da rede. O atendimento
+    // cancelado (aberto por engano) não conta: a pessoa não passou pela unidade.
+    return (await ctx.db.encounter.count({ where: { patientId, unitId: ctx.session.unitId, status: { not: 'CANCELADO' } } })) > 0;
   }
 
   private protocoloDe(kind: TipoSolicitacao, specialty: string) {

@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import { CnesAdmin } from '@/components/admin/cnes-admin';
 import { IntegrationsAdmin } from '@/components/admin/integrations-admin';
+import { PreceptoriaAdmin } from '@/components/admin/preceptoria';
 import { SecurityAdmin } from '@/components/admin/security-admin';
+import { TabelaCidAdmin } from '@/components/admin/tabela-cid';
 import { UnitsAdmin } from '@/components/admin/units-admin';
 import { UsersAdmin } from '@/components/admin/users-admin';
 import { MigracaoLegado } from '@/components/migracao/assistente';
@@ -16,21 +18,26 @@ export default function AdminPage() {
   const tabs = [
     ...(session.can('cadastros.profissionais') ? [{ value: 'profissionais', label: 'Profissionais' }] : []),
     ...(session.can('cadastros.unidades') ? [{ value: 'unidades', label: 'Unidades' }] : []),
+    ...(session.can('cadastros.profissionais') ? [{ value: 'preceptoria', label: 'Preceptoria' }] : []),
     ...(session.can('cadastros.unidades', 'cadastros.profissionais') ? [{ value: 'cnes', label: 'Importar do CNES' }] : []),
     ...(session.can('seguranca.gerir') ? [{ value: 'seguranca', label: 'Segurança' }] : []),
     ...(session.can('parametros.gerir') ? [{ value: 'integracoes', label: 'Integrações' }] : []),
+    ...(session.can('parametros.gerir') ? [{ value: 'cid10', label: 'CID-10' }] : []),
     ...(session.can('migracao.importar') ? [{ value: 'migracao', label: 'Migração do legado' }] : []),
   ];
   const [tab, setTab] = useState(tabs[0]?.value ?? 'profissionais');
   return (
     <>
-      <PageHeader title="Administração" description="Unidades da rede, profissionais com suas lotações, regras de segurança, integrações e a migração do sistema anterior. Toda alteração fica na trilha de auditoria." />
+      <PageHeader title="Administração" description="Unidades da rede, profissionais com suas lotações, a preceptoria dos acadêmicos, regras de segurança, integrações, a tabela CID-10 e a migração do sistema anterior. Toda alteração fica na trilha de auditoria." />
       <Tabs value={tab} onValueChange={setTab} tabs={tabs}>
         <TabPanel value="profissionais">
           <UsersAdmin />
         </TabPanel>
         <TabPanel value="unidades">
           <UnitsAdmin />
+        </TabPanel>
+        <TabPanel value="preceptoria">
+          <PreceptoriaAdmin />
         </TabPanel>
         <TabPanel value="cnes">
           <CnesAdmin />
@@ -40,6 +47,9 @@ export default function AdminPage() {
         </TabPanel>
         <TabPanel value="integracoes">
           <IntegrationsAdmin />
+        </TabPanel>
+        <TabPanel value="cid10">
+          <TabelaCidAdmin />
         </TabPanel>
         <TabPanel value="migracao">
           <MigracaoLegado />

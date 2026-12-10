@@ -215,6 +215,25 @@ export class VagasService {
     }
   }
 
+  /**
+   * A trava da pessoa de quem abre, liga ou cancela atendimento (a chegada, a chegada tardia, o acolhimento, o registro
+   * com data passada, cancelar e desfazer a chegada): FOR NO KEY UPDATE, para que dois pedidos da mesma pessoa não leiam
+   * os atendimentos abertos ao mesmo tempo (docs/ATENDIMENTO.md, seção 5.8). Com `dia` (quem abre ou liga), relê a
+   * unificação (409 PACIENTE_UNIFICADO) e o óbito: a pessoa falecida só tem atendimento antes do dia do óbito (422
+   * PACIENTE_FALECIDO). Sem `dia` (o cancelamento), só trava.
+   */
+  async travarPessoaDoAtendimento(tx: Db, pacienteId: string, dia: string | null): Promise<void> {
+    const [p] = await tx.$queryRaw<{ deceased_at: Date | null; merged_into_id: string | null }[]>`
+      SELECT deceased_at, merged_into_id::text AS merged_into_id FROM patients WHERE id = ${pacienteId}::uuid FOR NO KEY UPDATE`;
+    if (!p) throw notFound('Paciente');
+    if (dia === null) return;
+    if (p.merged_into_id) throw new DomainError('PACIENTE_UNIFICADO', ERROS_AGENDA.PACIENTE_UNIFICADO.mensagem, HttpStatus.CONFLICT, { mergedIntoId: p.merged_into_id });
+    if (p.deceased_at && dataTexto(p.deceased_at) <= dia) {
+      const data = dataTexto(p.deceased_at).split('-').reverse().join('/');
+      throw new DomainError('PACIENTE_FALECIDO', `${ERROS_AGENDA.PACIENTE_FALECIDO.mensagem} em ${data}: sem atendimento a partir desse dia`, HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+  }
+
   /** Trava a linha de um dia (FOR UPDATE); null se ela não existe (garantirDia antes). */
   async travarDia(tx: Db, agendaId: string, data: string): Promise<LinhaDoDia | null> {
     const [linha] = await this.travarDias(tx, [{ agendaId, data }]);
