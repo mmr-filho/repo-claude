@@ -21,6 +21,7 @@ export * from './modulos';
 export * from './numero';
 export * from './pessoa';
 export * from './regulacao';
+// Relatórios ficam fora do barril, em '@omnisaude/shared/relatorios': o validador (zod) pesaria em todas as telas.
 export * from './rnds-regulacao';
 export * from './roles';
 export * from './session';

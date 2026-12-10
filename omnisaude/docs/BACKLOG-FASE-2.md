@@ -59,6 +59,13 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Importar profissionais e unidades do legado como entidades próprias (hoje o profissional precisa estar cadastrado
   como usuário, achado pelo CPF, e a unidade realizadora, na Administração).
 
+## Relatórios (ideias da integração com a agenda, [`RELATORIOS.md`](RELATORIOS.md))
+
+- Guardar a categoria do fechamento do dia numa coluna própria de `schedule_days`: hoje a agenda e os relatórios a tiram
+  do começo do texto de `closed_reason`, e o feriado e o ponto facultativo saem juntos ("Feriado ou ponto facultativo").
+- Medir com o volume real um índice de `appointments (date)` para os relatórios da rede por mês (no volume sintético da
+  integração, o resumo dos agendamentos do mês na rede levou 0,14 s sem ele).
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e
