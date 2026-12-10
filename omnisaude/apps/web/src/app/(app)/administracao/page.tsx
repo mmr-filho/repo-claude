@@ -28,7 +28,10 @@ export default function AdminPage() {
   const [tab, setTab] = useState(tabs[0]?.value ?? 'profissionais');
   return (
     <>
-      <PageHeader title="Administração" description="Unidades da rede, profissionais com suas lotações, a preceptoria dos acadêmicos, regras de segurança, integrações, a tabela CID-10 e a migração do sistema anterior. Toda alteração fica na trilha de auditoria." />
+      <PageHeader
+        title="Administração"
+        description="Unidades da rede, profissionais com suas lotações, a preceptoria dos acadêmicos, regras de segurança, integrações, a tabela CID-10 e a migração do sistema anterior. Toda alteração fica na trilha de auditoria."
+      />
       <Tabs value={tab} onValueChange={setTab} tabs={tabs}>
         <TabPanel value="profissionais">
           <UsersAdmin />

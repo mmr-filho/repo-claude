@@ -3,7 +3,7 @@
 import type { ResultadoCargaCid, SituacaoTabelaCid } from '@omnisaude/shared';
 import { Upload } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
-import { validarArquivoCid } from '@/components/atendimento/regras';
+import { cabecalhosDaCargaCid, validarArquivoCid } from '@/components/atendimento/regras';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -40,7 +40,7 @@ export function TabelaCidAdmin() {
     if (validarArquivoCid(arquivo)) return campo.current?.focus();
     setEnviando(true);
     try {
-      const r = await api.post<ResultadoCargaCid>('/atendimento/cid/carga', arquivo!, { raw: true, headers: { 'Content-Type': 'application/zip' } });
+      const r = await api.post<ResultadoCargaCid>('/atendimento/cid/carga', arquivo!, { raw: true, headers: cabecalhosDaCargaCid(arquivo!.name) });
       setResultado(r);
       toast.success('Tabela CID-10 carregada');
       setArquivo(null);

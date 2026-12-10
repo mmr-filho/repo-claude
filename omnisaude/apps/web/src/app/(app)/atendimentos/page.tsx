@@ -7,7 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useDepoisDe, useTelaLarga } from '@/components/agenda/hooks';
 import { DataPassadaDialog } from '@/components/atendimento/data-passada';
 import { AbasDeAtendimentos, ChipsDaSituacao, linkDoAtendimento, TabelaDeAtendimentos } from '@/components/atendimento/lista';
-import { anuncioDaLista, consultaDaLista, erroDaData, FILTROS_RAPIDOS, filtroInicial, totalDePaginas, type FiltroDaLista } from '@/components/atendimento/regras';
+import { anuncioDaLista, consultaDaLista, erroDaData, FILTROS_RAPIDOS, filtroInicial, TAMANHO_MAXIMO_DA_BUSCA, totalDePaginas, type FiltroDaLista } from '@/components/atendimento/regras';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { Button } from '@/components/ui/button';
 import { EmptyState, PageHeader } from '@/components/ui/card';
@@ -106,7 +106,7 @@ export default function AtendimentosPage() {
           <Input id={`${base}-dia`} type="date" max={hoje} value={f.data} onChange={(e) => mudar({ data: e.target.value })} />
         </Field>
         <Field label="Buscar" htmlFor={`${base}-texto`} hint={academico ? 'Nome ou número do atendimento' : 'Nome, CNS, CPF ou número do atendimento'}>
-          <Input id={`${base}-texto`} type="search" value={f.texto} onChange={(e) => mudar({ texto: e.target.value })} autoComplete="off" />
+          <Input id={`${base}-texto`} type="search" value={f.texto} onChange={(e) => mudar({ texto: e.target.value })} maxLength={TAMANHO_MAXIMO_DA_BUSCA} autoComplete="off" />
         </Field>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:col-span-2 lg:col-span-1 lg:pb-2">
           <label className="flex min-h-11 items-center gap-2 text-sm text-slate-800">

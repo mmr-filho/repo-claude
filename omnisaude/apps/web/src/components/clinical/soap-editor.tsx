@@ -6,7 +6,18 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { errosDoPedido } from '@/components/agenda/agenda-regras';
 import { Procedimentos } from '@/components/atendimento/procedimentos';
-import { autoriaDoRegistro, errosDosProcedimentos, faltaParaAssinar, formatarSigtap, informados, itensDoRegistro, mostrarProcedimentos, registroDoPainel, registrosComPreceptor, type ItemProcedimento } from '@/components/atendimento/regras';
+import {
+  autoriaDoRegistro,
+  errosDosProcedimentos,
+  faltaParaAssinar,
+  formatarSigtap,
+  informados,
+  itensDoRegistro,
+  mostrarProcedimentos,
+  registroDoPainel,
+  registrosComPreceptor,
+  type ItemProcedimento,
+} from '@/components/atendimento/regras';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -105,7 +116,13 @@ function AssinadosComCertificado({ notas, painel, fuso, usuarioId }: { notas: Cl
           <TextoDoRegistro n={n} />
           <ProcedimentosLidos r={registroDoPainel(painel, n.id)} />
           <div className="mt-2">
-            <SignWithCertificate entityType="ClinicalNote" entityId={n.id} doc={signedDocs.byEntity.get(n.id)} canSign={!!myCertificate.certificate && n.authorId === usuarioId} onSigned={() => void signedDocs.reload()} />
+            <SignWithCertificate
+              entityType="ClinicalNote"
+              entityId={n.id}
+              doc={signedDocs.byEntity.get(n.id)}
+              canSign={!!myCertificate.certificate && n.authorId === usuarioId}
+              onSigned={() => void signedDocs.reload()}
+            />
           </div>
         </article>
       ))}
@@ -513,6 +530,7 @@ export function SoapEditor({
               cbo={me?.context.cbo ?? ''}
               tipo={painel.tipo}
               unidadeTipo={unidadeTipo}
+              academico={academico}
               mostrarErros={tentou}
               errosDoServidor={errosServidor.campos}
               onCritica={setCritica}
@@ -532,7 +550,9 @@ export function SoapEditor({
             </Button>
           </div>
           {academico ? (
-            <p className="text-sm text-slate-700">O acadêmico não assina: o preceptor{painel?.responsavel ? ` (${painel.responsavel.nome})` : ''} confere, pode corrigir e assina. O atendimento só conta como realizado depois disso.</p>
+            <p className="text-sm text-slate-700">
+              O acadêmico não assina: o preceptor{painel?.responsavel ? ` (${painel.responsavel.nome})` : ''} confere, pode corrigir e assina. O atendimento só conta como realizado depois disso.
+            </p>
           ) : (
             !me?.context.mfa && <Alert tone="info">A assinatura registra o hash SHA-256 do conteúdo, horário, IP e o status de 2FA da sessão (sem 2FA nesta sessão).</Alert>
           )}

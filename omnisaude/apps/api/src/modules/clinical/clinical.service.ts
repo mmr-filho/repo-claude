@@ -1,6 +1,19 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { analyzePrescription, parseVoiceCommand, structureSoap, suggestCarePathway, WhisperAsrProvider, type MedicationItem } from '@omnisaude/ai-engine';
-import { ageInYears, exameVigilancia, RESULTADOS_DA_TECNICA, roleHasPermission, type ResultadoQualitativo } from '@omnisaude/shared';
+import type { TenantPrisma } from '@omnisaude/database';
+import {
+  acoesDoAtendimento,
+  ageInYears,
+  conferirEncerramento,
+  desfechoPermitido,
+  exameVigilancia,
+  localDateString,
+  podeEmitirAtestado,
+  RESULTADOS_DA_TECNICA,
+  roleHasPermission,
+  type DesfechoAtendimento,
+  type ResultadoQualitativo,
+} from '@omnisaude/shared';
 import { AuditService } from '../../core/audit.service';
 import { SatisfactionService } from '../ombudsman/satisfaction.service';
 import { NotificacaoService } from '../vigilancia/notificacao.service';
@@ -8,7 +21,10 @@ import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { DomainError, forbidden, notFound } from '../../core/errors';
 import { OutboxService } from '../../core/outbox.service';
-import { recordProduction, SIGTAP } from '../../core/production';
+import { atorDaSessao, carregarParaAcoes } from '../atendimento/apresentacao';
+import { OPCOES_TX } from '../atendimento/atendimento.service';
+import { conferirRascunhoDoAutor, dataDoRegistro, ProcedimentosService } from '../atendimento/procedimentos.service';
+import { aberto, erroAtendimento, operacaoSimultanea, travarAtendimento, travarRegistro } from '../atendimento/travas';
 import { AiService } from '../integrations/ai.service';
 import { MessagingService } from '../integrations/messaging.service';
 
@@ -52,20 +68,28 @@ export class ClinicalService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly satisfaction: SatisfactionService,
     private readonly vigilancia: NotificacaoService,
+    private readonly procedimentos: ProcedimentosService,
   ) {}
 
+  /** O atendimento na unidade da sessão (o de outra unidade responde 404, como o que não existe). */
   private async encounter(ctx: RequestContext, id: string) {
     const e = await ctx.db.encounter.findUnique({ where: { id }, include: { unit: true } });
-    if (!e) throw notFound('Atendimento');
+    if (!e || e.unitId !== ctx.session.unitId) throw notFound('Atendimento');
     return e;
   }
 
+  /**
+   * O atendimento com os registros, na unidade da sessão. O acadêmico lê só o que conduz (o aguardando ele vê no painel
+   * de /atendimento, sem o conteúdo clínico). A pessoa vem só com os campos da tela; para o acadêmico, sem CPF e CNS.
+   */
   async get(ctx: RequestContext, id: string) {
     const e = await ctx.db.encounter.findUnique({
       where: { id },
       include: {
         unit: true,
-        patient: { include: { allergies: true, conditions: { where: { active: true } } } },
+        patient: {
+          select: { id: true, name: true, socialName: true, cpf: true, cns: true, birthDate: true, sex: true, allergies: true, conditions: { where: { active: true } } },
+        },
         triages: { orderBy: { classifiedAt: 'desc' } },
         notes: { orderBy: { createdAt: 'asc' } },
         prescriptions: { include: { items: true }, orderBy: { signedAt: 'desc' } },
@@ -73,80 +97,108 @@ export class ClinicalService {
         admission: true,
       },
     });
-    if (!e) throw notFound('Atendimento');
+    if (!e || e.unitId !== ctx.session.unitId) throw notFound('Atendimento');
+    const academico = ctx.session.role === 'ACADEMICO';
+    if (academico && e.academicId !== ctx.session.userId) throw erroAtendimento('ACADEMICO_FORA_DO_ATENDIMENTO');
     const users = new Map((await ctx.db.user.findMany({ where: { id: { in: [...new Set(e.notes.map((n) => n.authorId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
     await this.audit.recordStandalone(ctx, { action: 'prontuario.visualizar', entityType: 'Encounter', entityId: id, payload: { patientId: e.patientId } });
     return {
       ...e,
-      patient: { ...e.patient, age: ageInYears(e.patient.birthDate) },
+      patient: { ...e.patient, ...(academico ? { cpf: null, cns: null } : {}), age: ageInYears(e.patient.birthDate) },
       notes: e.notes.map((n) => ({ ...n, authorName: users.get(n.authorId) ?? null })),
     };
   }
 
+  /**
+   * Assume o atendimento (o profissional; o acadêmico assume por POST /atendimento/encounters/:id/academico). Trava o
+   * atendimento e relê: o que não está aberto (também a evasão) responde 422 ATENDIMENTO_ENCERRADO; o que um acadêmico
+   * conduz, 409 ATENDIMENTO_COM_ACADEMICO (o preceptor muda pela troca de preceptor).
+   */
   async start(ctx: RequestContext, id: string) {
-    const e = await this.encounter(ctx, id);
-    if (e.status === 'ENCERRADO' || e.status === 'CANCELADO') throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento encerrado');
     return ctx.db.$transaction(async (tx) => {
+      const e = await travarAtendimento(tx, id, ctx.session.unitId);
+      if (!aberto(e.status)) throw erroAtendimento('ATENDIMENTO_ENCERRADO');
+      if (e.academicId !== null) throw erroAtendimento('ATENDIMENTO_COM_ACADEMICO');
       const updated = await tx.encounter.update({ where: { id }, data: { status: 'EM_ATENDIMENTO', responsibleId: ctx.session.userId } });
       await this.audit.record(ctx, tx, { action: 'atendimento.iniciar', entityType: 'Encounter', entityId: id, payload: {} });
       return updated;
-    });
+    }, OPCOES_TX);
   }
 
+  /**
+   * Novo registro, só no atendimento aberto (trava e relê; 422 ATENDIMENTO_ENCERRADO também na evasão). O acadêmico
+   * registra só no que conduz, e o registro dele nasce com academic_id = o autor (vai ao preceptor, não se assina).
+   */
   async createNote(ctx: RequestContext, encounterId: string, input: NoteInput) {
     if (input.kind === 'ODONTOGRAMA' && !roleHasPermission(ctx.session.role, 'odontograma.registrar')) throw forbidden('Odontograma é registrado pela equipe de odontologia');
-    const e = await this.encounter(ctx, encounterId);
-    if (e.status === 'ENCERRADO' || e.status === 'CANCELADO') throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento encerrado: registre em um novo atendimento');
-    return ctx.db.clinicalNote.create({
-      data: {
-        encounterId,
-        authorId: ctx.session.userId,
-        role: ctx.session.role,
-        cbo: ctx.cbo,
-        kind: input.kind,
-        subjective: input.subjective,
-        objective: input.objective,
-        assessment: input.assessment,
-        plan: input.plan,
-        codes: (input.codes ?? []).map(encodeCode),
-        data: (input.data ?? {}) as object,
-      },
-    });
+    const data = dataDoRegistro(input.data ?? {});
+    const academico = ctx.session.role === 'ACADEMICO';
+    return ctx.db.$transaction(async (tx) => {
+      const e = await travarAtendimento(tx, encounterId, ctx.session.unitId);
+      if (academico && e.academicId !== ctx.session.userId) throw erroAtendimento('ACADEMICO_FORA_DO_ATENDIMENTO');
+      if (!aberto(e.status)) throw erroAtendimento('ATENDIMENTO_ENCERRADO');
+      return tx.clinicalNote.create({
+        data: {
+          encounterId,
+          authorId: ctx.session.userId,
+          role: ctx.session.role,
+          cbo: ctx.cbo,
+          kind: input.kind,
+          subjective: input.subjective,
+          objective: input.objective,
+          assessment: input.assessment,
+          plan: input.plan,
+          codes: (input.codes ?? []).map(encodeCode),
+          data: data as TenantPrisma.InputJsonObject,
+          academicId: academico ? ctx.session.userId : null,
+        },
+      });
+    }, OPCOES_TX);
   }
 
-  private async draft(ctx: RequestContext, id: string) {
-    const n = await ctx.db.clinicalNote.findUnique({ where: { id } });
-    if (!n) throw notFound('Registro clínico');
-    if (n.authorId !== ctx.session.userId) throw forbidden('Somente o autor altera ou assina o registro');
-    if (n.status === 'ASSINADO') throw new DomainError('REGISTRO_ASSINADO', 'Registro já assinado: registre uma nova evolução');
-    return n;
-  }
-
+  /**
+   * Altera o rascunho (o autor; o acadêmico no que conduz). O registro com o preceptor espera a devolução (409
+   * REGISTRO_COM_PRECEPTOR); o devolvido volta a ser editável, mesmo com o atendimento encerrado. O data sem
+   * procedimentos mantém os que o registro já tem (eles mudam por PATCH /atendimento/notes/:id/procedimentos).
+   */
   async updateNote(ctx: RequestContext, id: string, input: Partial<NoteInput>) {
-    await this.draft(ctx, id);
-    return ctx.db.clinicalNote.update({
-      where: { id },
-      data: {
-        subjective: input.subjective,
-        objective: input.objective,
-        assessment: input.assessment,
-        plan: input.plan,
-        ...(input.codes ? { codes: input.codes.map(encodeCode) } : {}),
-        ...(input.data ? { data: input.data as object } : {}),
-      },
-    });
+    const novo = input.data ? dataDoRegistro(input.data) : null;
+    return ctx.db.$transaction(async (tx) => {
+      const { atendimento, registro } = await travarRegistro(tx, id, ctx.session.unitId);
+      conferirRascunhoDoAutor(ctx, atendimento, registro);
+      const anteriores = ((registro.data ?? {}) as Record<string, unknown>).procedimentos;
+      const data = novo && !('procedimentos' in novo) && anteriores !== undefined ? { ...novo, procedimentos: anteriores } : novo;
+      return tx.clinicalNote.update({
+        where: { id },
+        data: {
+          subjective: input.subjective,
+          objective: input.objective,
+          assessment: input.assessment,
+          plan: input.plan,
+          ...(input.codes ? { codes: input.codes.map(encodeCode) } : {}),
+          ...(data ? { data: data as TenantPrisma.InputJsonObject } : {}),
+        },
+      });
+    }, OPCOES_TX);
   }
 
   /**
    * Assinatura: congela o registro (gatilho no banco impede alterações), grava o hash SHA-256 na trilha
-   * encadeada (conteúdo + instante UTC + IP + 2FA), lança a produção e envia o RAC à RNDS pelo outbox.
+   * encadeada (conteúdo + instante UTC + IP + 2FA), lança a produção e envia o RAC à RNDS pelo outbox. Trava o
+   * atendimento e o registro. O acadêmico não assina (o registro dele vai ao preceptor: 403 ACADEMICO_NAO_ASSINA); a
+   * crítica que bloqueia responde 422 PROCEDIMENTO_BLOQUEADO. Os efeitos (a consulta pelo CBO de quem assina e os
+   * procedimentos informados, com note_id e a origem REGISTRO; o RAC; a notificação compulsória) são os da validação do
+   * preceptor (ProcedimentosService).
    */
   async signNote(ctx: RequestContext, id: string) {
-    const n = await this.draft(ctx, id);
-    if (n.kind === 'SOAP' && !n.assessment?.trim()) throw new DomainError('AVALIACAO_OBRIGATORIA', 'Preencha a avaliação antes de assinar');
-    if (n.kind === 'SOAP' && n.codes.length === 0) throw new DomainError('CID_OBRIGATORIO', 'Informe ao menos um CID-10 ou CIAP-2');
-    const e = await this.encounter(ctx, n.encounterId);
+    if (ctx.session.role === 'ACADEMICO') throw erroAtendimento('ACADEMICO_NAO_ASSINA');
     const signed = await ctx.db.$transaction(async (tx) => {
+      const { atendimento: e, registro: n } = await travarRegistro(tx, id, ctx.session.unitId);
+      conferirRascunhoDoAutor(ctx, e, n);
+      if (n.academicId !== null) throw erroAtendimento('ACADEMICO_NAO_ASSINA');
+      const { type: tipoDaUnidade } = await tx.unit.findUniqueOrThrow({ where: { id: e.unitId }, select: { type: true } });
+      const assinante = await this.procedimentos.assinante(tx, ctx, e, false);
+      await this.procedimentos.conferirParaAssinar(tx, ctx, { atendimento: e, tipoDaUnidade, registro: n, assinante });
       const payload = {
         noteId: n.id,
         encounterId: n.encounterId,
@@ -162,36 +214,43 @@ export class ClinicalService {
         cbo: n.cbo,
       };
       const { hash } = await this.audit.record(ctx, tx, { action: 'prontuario.assinar', entityType: 'ClinicalNote', entityId: n.id, payload });
-      const signed = await tx.clinicalNote.update({ where: { id }, data: { status: 'ASSINADO', signedAt: new Date(), auditHash: hash } });
+      const assinado = await tx.clinicalNote.update({ where: { id }, data: { status: 'ASSINADO', signedAt: new Date(), auditHash: hash } });
       // Produção da atenção especializada/urgência vai para o BPA; a da atenção básica segue pelo e-SUS APS.
-      if (n.kind === 'SOAP' && e.unit.type !== 'UBS') {
-        const procedureCode = ctx.session.role === 'MEDICO' ? (e.kind === 'URGENCIA' ? SIGTAP.ATENDIMENTO_URGENCIA : SIGTAP.CONSULTA_ESPECIALIZADA) : SIGTAP.CONSULTA_NIVEL_SUPERIOR_ESPECIALIZADA;
-        const cid = n.codes.find((c) => !c.startsWith('CIAP2:'));
-        await recordProduction(tx, ctx, { procedureCode, instrument: 'BPA_I', encounterId: e.id, patientId: e.patientId, cid });
-      }
-      if (n.kind === 'SOAP' && ctx.tenant.settings.rndsEnabled) await this.outbox.enqueue(tx, 'RNDS_RAC', n.id);
-      return signed;
-    });
+      await this.procedimentos.efeitosDaAssinatura(tx, ctx, { atendimento: e, tipoDaUnidade, registro: assinado });
+      return assinado;
+    }, OPCOES_TX);
     // Notificação compulsória (VIG-1a): depois da assinatura, sem bloquear o atendimento se falhar.
-    const notificacoes = signed.codes.length ? await this.vigilancia.aoAssinarRegistro(ctx, signed) : [];
+    const notificacoes = await this.procedimentos.depoisDaAssinatura(ctx, signed);
     return { ...signed, notificacoes };
   }
 
-  async close(ctx: RequestContext, id: string, input: { outcome: 'ALTA' | 'INTERNACAO' | 'ENCAMINHAMENTO' | 'TRANSFERENCIA' | 'OBITO' | 'EVASAO'; mainCid?: string }) {
-    const e = await this.encounter(ctx, id);
-    if (e.status === 'ENCERRADO') throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento já encerrado');
-    const drafts = await ctx.db.clinicalNote.count({ where: { encounterId: id, status: 'RASCUNHO' } });
-    if (drafts > 0) throw new DomainError('RASCUNHOS_PENDENTES', 'Assine ou descarte os registros em rascunho antes de encerrar');
-    const signed = await ctx.db.clinicalNote.count({ where: { encounterId: id, status: 'ASSINADO' } });
-    if (signed === 0 && input.outcome !== 'EVASAO') throw new DomainError('SEM_REGISTRO', 'Não há registro clínico assinado neste atendimento');
+  /**
+   * Encerra (ou marca a evasão): trava e relê; só o aberto (422 ATENDIMENTO_ENCERRADO: o cancelado e a evasão também).
+   * Quem encerra é o de acoesDoAtendimento (prontuario.encerrar e quem fecha o dia, qualquer atendimento da unidade; a
+   * enfermagem, o de que é a responsável; o acadêmico, o que conduz), com o desfecho de desfechoPermitido (403
+   * DESFECHO_NAO_PERMITIDO) e conferirEncerramento (o registro enviado ao preceptor não impede: o atendimento fica
+   * aguardando o preceptor). Grava ended_by.
+   */
+  async close(ctx: RequestContext, id: string, input: { outcome: DesfechoAtendimento; mainCid?: string }) {
+    const ator = await atorDaSessao(ctx);
     const updated = await ctx.db.$transaction(async (tx) => {
+      const e = await travarAtendimento(tx, id, ctx.session.unitId);
+      if (ator.papel === 'ACADEMICO' && e.academicId !== ator.usuarioId) throw erroAtendimento('ACADEMICO_FORA_DO_ATENDIMENTO');
+      if (!aberto(e.status)) throw erroAtendimento('ATENDIMENTO_ENCERRADO');
+      const carregado = (await carregarParaAcoes(tx, [id])).get(id);
+      if (!carregado) throw notFound('Atendimento');
+      const acoes = acoesDoAtendimento(carregado.acoes, ator, localDateString(new Date(), ctx.tenant.timeZone));
+      if (!acoes.encerrar && !acoes.motivos.encerrar) throw forbidden('Você encerra só o atendimento de que é o responsável');
+      if (!desfechoPermitido(ator, input.outcome)) throw erroAtendimento('DESFECHO_NAO_PERMITIDO');
+      const conferido = conferirEncerramento({ registros: carregado.acoes.registros, desfecho: input.outcome });
+      if (!conferido.ok) throw erroAtendimento(conferido.recusa, conferido.mensagem);
       const row = await tx.encounter.update({
         where: { id },
-        data: { status: input.outcome === 'EVASAO' ? 'EVADIU' : 'ENCERRADO', outcome: input.outcome, endedAt: new Date(), mainCid: input.mainCid ?? e.mainCid },
+        data: { status: input.outcome === 'EVASAO' ? 'EVADIU' : 'ENCERRADO', outcome: input.outcome, endedAt: new Date(), endedBy: ctx.session.userId, mainCid: input.mainCid ?? e.mainCid },
       });
       await this.audit.record(ctx, tx, { action: 'atendimento.encerrar', entityType: 'Encounter', entityId: id, payload: input });
       return row;
-    });
+    }, OPCOES_TX);
     // Pesquisa de satisfação (CID-3): depois de alta ou encaminhamento; não em óbito, evasão ou internação.
     if (input.outcome === 'ALTA' || input.outcome === 'ENCAMINHAMENTO') await this.satisfaction.afterEncounterClosed({ tenant: ctx.tenant, db: ctx.db }, id);
     // CID principal do encerramento e, no óbito, a notificação do óbito dos agravos já notificados.
@@ -199,9 +258,16 @@ export class ClinicalService {
     return { ...updated, notificacoes };
   }
 
+  /** Descarta o rascunho (o autor; o acadêmico no que conduz). O que já foi ao preceptor não se apaga (409 REGISTRO_JA_ENVIADO). */
   async deleteDraft(ctx: RequestContext, id: string) {
-    await this.draft(ctx, id);
-    await ctx.db.clinicalNote.delete({ where: { id } });
+    await ctx.db.$transaction(async (tx) => {
+      const { atendimento, registro } = await travarRegistro(tx, id, ctx.session.unitId);
+      if (ctx.session.role === 'ACADEMICO' && atendimento.academicId !== ctx.session.userId) throw erroAtendimento('ACADEMICO_FORA_DO_ATENDIMENTO');
+      if (registro.authorId !== ctx.session.userId) throw forbidden('Somente o autor altera ou assina o registro');
+      if (registro.status === 'ASSINADO') throw new DomainError('REGISTRO_ASSINADO', 'Registro já assinado: registre uma nova evolução');
+      if (registro.submittedAt !== null) throw erroAtendimento('REGISTRO_JA_ENVIADO');
+      await tx.clinicalNote.delete({ where: { id } });
+    }, OPCOES_TX);
     return { deleted: true };
   }
 
@@ -255,10 +321,14 @@ export class ClinicalService {
     return analyzePrescription({ ...input, newItems: items.map((i) => this.toMedication(i)) });
   }
 
-  /** Prescrição eletrônica: alerta GRAVE exige justificativa formal do prescritor para prosseguir. */
+  /**
+   * Prescrição eletrônica: alerta GRAVE exige justificativa formal do prescritor para prosseguir. Só no atendimento
+   * aberto da unidade da sessão: a gravação trava o atendimento e relê (o cancelamento ao mesmo tempo não deixa
+   * prescrição num atendimento cancelado).
+   */
   async prescribe(ctx: RequestContext, encounterId: string, input: { kind?: 'AMBULATORIAL' | 'HOSPITALAR'; items: PrescriptionItemInput[]; justification?: string }) {
     const e = await this.encounter(ctx, encounterId);
-    if (e.status === 'ENCERRADO' || e.status === 'CANCELADO') throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento encerrado');
+    if (!aberto(e.status)) throw erroAtendimento('ATENDIMENTO_ENCERRADO');
     for (const i of input.items) {
       if (i.productId && !(await ctx.db.product.findUnique({ where: { id: i.productId } }))) throw notFound(`Produto ${i.productId}`);
     }
@@ -268,6 +338,9 @@ export class ClinicalService {
     }
     const kind = input.kind ?? (e.kind === 'INTERNACAO' ? 'HOSPITALAR' : 'AMBULATORIAL');
     const rx = await ctx.db.$transaction(async (tx) => {
+      const travado = await travarAtendimento(tx, encounterId, ctx.session.unitId);
+      if (!aberto(travado.status)) throw erroAtendimento('ATENDIMENTO_ENCERRADO');
+      if (travado.patientId !== e.patientId) throw operacaoSimultanea();
       const created = await tx.prescription.create({
         data: {
           encounterId,
@@ -300,7 +373,7 @@ export class ClinicalService {
         payload: { encounterId, items: input.items, alerts: analysis.alerts, justification: input.justification ?? null },
       });
       return tx.prescription.update({ where: { id: created.id }, data: { auditHash: hash }, include: { items: true } });
-    });
+    }, OPCOES_TX);
     let reminders = 0;
     if (kind === 'AMBULATORIAL') reminders = await this.messaging.scheduleAdherenceReminders({ tenant: ctx.tenant, db: ctx.db }, rx.id);
     return { prescription: rx, alerts: analysis.alerts, egfr: analysis.egfr ?? null, adherenceReminders: reminders };
@@ -329,15 +402,24 @@ export class ClinicalService {
 
   // ───────────── Exames e linhas de cuidado ─────────────
 
+  /**
+   * Pedido de exames (também os do protocolo), só no atendimento aberto da unidade da sessão: trava o atendimento e relê
+   * (o cancelamento cancela os pedidos pendentes; o que chega depois dele recebe 422 ATENDIMENTO_ENCERRADO).
+   */
   async requestExams(ctx: RequestContext, encounterId: string, items: { sigtapCode: string; name: string; analyte?: string }[]) {
-    const e = await this.encounter(ctx, encounterId);
-    return ctx.db.$transaction(
-      items.map((i) =>
-        ctx.db.examRequest.create({
-          data: { encounterId, patientId: e.patientId, requesterId: ctx.session.userId, sigtapCode: i.sigtapCode.replace(/\D/g, ''), name: i.name, analyte: i.analyte ?? null },
-        }),
-      ),
-    );
+    return ctx.db.$transaction(async (tx) => {
+      const e = await travarAtendimento(tx, encounterId, ctx.session.unitId);
+      if (!aberto(e.status)) throw erroAtendimento('ATENDIMENTO_ENCERRADO');
+      const criados = [];
+      for (const i of items) {
+        criados.push(
+          await tx.examRequest.create({
+            data: { encounterId, patientId: e.patientId, requesterId: ctx.session.userId, sigtapCode: i.sigtapCode.replace(/\D/g, ''), name: i.name, analyte: i.analyte ?? null },
+          }),
+        );
+      }
+      return criados;
+    }, OPCOES_TX);
   }
 
   /**
@@ -429,12 +511,20 @@ export class ClinicalService {
 
   // ───────────── Atestado e vacinação ─────────────
 
-  /** Atestado: o CID só é impresso com autorização expressa do paciente (Código de Ética Médica). */
+  /**
+   * Atestado: o CID só é impresso com autorização expressa do paciente (Código de Ética Médica). Do médico e da equipe
+   * multiprofissional (podeEmitirAtestado); trava o atendimento e recusa o cancelado. O PDF sai por POST
+   * /atendimento/encounters/:id/documentos.
+   */
   async certificate(ctx: RequestContext, encounterId: string, input: { days: number; cid?: string; includeCid: boolean; text?: string }) {
+    if (!podeEmitirAtestado(ctx.session.role)) throw forbidden('O atestado é do médico e da equipe multiprofissional');
     const e = await this.encounter(ctx, encounterId);
     const patient = await ctx.db.patient.findUniqueOrThrow({ where: { id: e.patientId } });
     const author = await ctx.db.user.findUniqueOrThrow({ where: { id: ctx.session.userId }, include: { assignments: { where: { unitId: ctx.session.unitId } } } });
     const signed = await ctx.db.$transaction(async (tx) => {
+      const travado = await travarAtendimento(tx, encounterId, ctx.session.unitId);
+      if (travado.status === 'CANCELADO') throw erroAtendimento('ATENDIMENTO_ENCERRADO');
+      if (travado.patientId !== e.patientId) throw operacaoSimultanea();
       const note = await tx.clinicalNote.create({
         data: {
           encounterId,
@@ -449,7 +539,7 @@ export class ClinicalService {
       });
       const { hash } = await this.audit.record(ctx, tx, { action: 'atestado.emitir', entityType: 'ClinicalNote', entityId: note.id, payload: { encounterId, ...input } });
       return tx.clinicalNote.update({ where: { id: note.id }, data: { status: 'ASSINADO', signedAt: new Date(), auditHash: hash } });
-    });
+    }, OPCOES_TX);
     return {
       noteId: signed.id,
       auditHash: signed.auditHash,

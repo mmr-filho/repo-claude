@@ -18,7 +18,17 @@ const FILTROS: [FiltroDaPreceptoria, string][] = [
   ['ACADEMICOS', 'Acadêmicos'],
 ];
 
-function Lotacao({ l, lista, ocupado, onMudar }: { l: LotacaoPreceptoria; lista: readonly LotacaoPreceptoria[]; ocupado: boolean; onMudar: (l: LotacaoPreceptoria, mudanca: { preceptor?: boolean; preceptorPadraoId?: string | null }) => void }) {
+function Lotacao({
+  l,
+  lista,
+  ocupado,
+  onMudar,
+}: {
+  l: LotacaoPreceptoria;
+  lista: readonly LotacaoPreceptoria[];
+  ocupado: boolean;
+  onMudar: (l: LotacaoPreceptoria, mudanca: { preceptor?: boolean; preceptorPadraoId?: string | null }) => void;
+}) {
   const base = useId();
   const academico = l.papel === 'ACADEMICO';
   const elegiveis = academico ? elegiveisParaAcademico(l, lista) : [];
@@ -37,6 +47,7 @@ function Lotacao({ l, lista, ocupado, onMudar }: { l: LotacaoPreceptoria; lista:
         <label className="flex min-h-11 items-center gap-2 text-sm text-slate-800">
           <input type="checkbox" className="h-5 w-5" checked={l.preceptor} disabled={ocupado || !l.ativa} onChange={(e) => onMudar(l, { preceptor: e.target.checked })} />
           Preceptor habilitado
+          <span className="sr-only">: {l.usuario.nome}</span>
         </label>
       ) : academico ? (
         <Field
@@ -45,7 +56,13 @@ function Lotacao({ l, lista, ocupado, onMudar }: { l: LotacaoPreceptoria; lista:
           hint={elegiveis.length ? 'Sugerido quando o acadêmico assume um atendimento' : 'Nenhum preceptor habilitado da mesma profissão nesta unidade'}
           className="sm:w-80"
         >
-          <Select id={`${base}-padrao`} value={l.preceptorPadrao?.id ?? ''} disabled={ocupado || !l.ativa} onChange={(e) => onMudar(l, { preceptorPadraoId: e.target.value || null })}>
+          <Select
+            id={`${base}-padrao`}
+            aria-label={`Preceptor padrão de ${l.usuario.nome}`}
+            value={l.preceptorPadrao?.id ?? ''}
+            disabled={ocupado || !l.ativa}
+            onChange={(e) => onMudar(l, { preceptorPadraoId: e.target.value || null })}
+          >
             <option value="">Nenhum</option>
             {/* O padrão de hoje continua na lista mesmo se deixou de ser elegível (para se ver e trocar). */}
             {l.preceptorPadrao && !elegiveis.some((x) => x.usuario.id === l.preceptorPadrao!.id) && <option value={l.preceptorPadrao.id}>{l.preceptorPadrao.nome} (não elegível)</option>}
@@ -101,8 +118,8 @@ export function PreceptoriaAdmin() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-slate-700">
-        O acadêmico registra o atendimento e o preceptor confere e assina. Habilite como preceptor os profissionais que supervisionam (médico, enfermagem ou equipe multiprofissional) e escolha o preceptor padrão
-        de cada acadêmico.
+        O acadêmico registra o atendimento e o preceptor confere e assina. Habilite como preceptor os profissionais que supervisionam (médico, enfermagem ou equipe multiprofissional) e escolha o preceptor padrão de cada
+        acadêmico.
       </p>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
         <div role="group" aria-label="Lotações" className="flex w-fit flex-wrap gap-1 rounded-lg bg-slate-100 p-1">

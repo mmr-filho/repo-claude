@@ -53,7 +53,9 @@ function toPayload(i: ItemDraft) {
 }
 
 /** Texto de orientação ao paciente (leitura em voz alta e tradução pelo VLibras). */
-export function patientInstructions(items: { description: string; dose?: string | number | null; doseUnit?: string | null; route?: string | null; frequencyHours?: number | null; durationDays?: number | null; instructions?: string | null }[]) {
+export function patientInstructions(
+  items: { description: string; dose?: string | number | null; doseUnit?: string | null; route?: string | null; frequencyHours?: number | null; durationDays?: number | null; instructions?: string | null }[],
+) {
   return items
     .map((i) => {
       const parts = [`Tome ${i.description}`];
@@ -73,10 +75,7 @@ export function AlertList({ alerts }: { alerts: ClinicalAlert[] }) {
       {alerts.map((a, idx) => (
         <li
           key={`${a.ruleId}-${idx}`}
-          className={cn(
-            'rounded-lg border px-3 py-2 text-sm',
-            a.severity === 'GRAVE' ? 'border-red-300 bg-red-50' : a.severity === 'MODERADO' ? 'border-amber-300 bg-amber-50' : 'border-brand-200 bg-brand-50',
-          )}
+          className={cn('rounded-lg border px-3 py-2 text-sm', a.severity === 'GRAVE' ? 'border-red-300 bg-red-50' : a.severity === 'MODERADO' ? 'border-amber-300 bg-amber-50' : 'border-brand-200 bg-brand-50')}
         >
           <p className="flex flex-wrap items-center gap-2 font-medium">
             {a.severity === 'GRAVE' ? <ShieldAlert className="h-4 w-4 text-red-700" /> : <AlertTriangle className="h-4 w-4 text-amber-700" />}
@@ -204,7 +203,10 @@ export function PrescriptionEditor({
 
   const readable = patientInstructions(valid.map((i) => ({ ...i, frequencyHours: Number(i.frequencyHours) || null, durationDays: Number(i.durationDays) || null })));
   const activeRx = encounter.prescriptions;
-  const signedDocs = useSignedDocuments('Prescription', activeRx.map((p) => p.id));
+  const signedDocs = useSignedDocuments(
+    'Prescription',
+    activeRx.map((p) => p.id),
+  );
   const myCertificate = useMyCertificate();
 
   return (
@@ -343,7 +345,8 @@ export function PrescriptionEditor({
               <ul className="mt-1 list-inside list-disc">
                 {p.items.map((i) => (
                   <li key={i.id} className={i.suspendedAt ? 'line-through opacity-60' : undefined}>
-                    {i.description} {i.dose ? `${String(i.dose)} ${i.doseUnit ?? ''}` : ''} {i.route ? `(${ROUTE_LABEL[i.route] ?? i.route})` : ''} {i.frequencyHours ? `a cada ${i.frequencyHours}h` : ''} {i.durationDays ? `por ${i.durationDays} dias` : ''}
+                    {i.description} {i.dose ? `${String(i.dose)} ${i.doseUnit ?? ''}` : ''} {i.route ? `(${ROUTE_LABEL[i.route] ?? i.route})` : ''} {i.frequencyHours ? `a cada ${i.frequencyHours}h` : ''}{' '}
+                    {i.durationDays ? `por ${i.durationDays} dias` : ''}
                   </li>
                 ))}
               </ul>
@@ -355,13 +358,23 @@ export function PrescriptionEditor({
                     variant="secondary"
                     loading={impressao.imprimindo === `RECEITA:${p.id}`}
                     onClick={() =>
-                      void impressao.imprimir(`RECEITA:${p.id}`, { caminho: `/atendimento/encounters/${encodeURIComponent(encounter.id)}/documentos`, corpo: { tipo: 'RECEITA', prescricaoId: p.id } }, nomeDoPdf('RECEITA', encounter.code ?? 'sem-numero'))
+                      void impressao.imprimir(
+                        `RECEITA:${p.id}`,
+                        { caminho: `/atendimento/encounters/${encodeURIComponent(encounter.id)}/documentos`, corpo: { tipo: 'RECEITA', prescricaoId: p.id } },
+                        nomeDoPdf('RECEITA', encounter.code ?? 'sem-numero'),
+                      )
                     }
                   >
                     <Printer className="h-4 w-4" aria-hidden /> Imprimir receita
                   </Button>
                 )}
-                <SignWithCertificate entityType="Prescription" entityId={p.id} doc={signedDocs.byEntity.get(p.id)} canSign={!!myCertificate.certificate && p.prescriberId === session.me?.user.id} onSigned={() => void signedDocs.reload()} />
+                <SignWithCertificate
+                  entityType="Prescription"
+                  entityId={p.id}
+                  doc={signedDocs.byEntity.get(p.id)}
+                  canSign={!!myCertificate.certificate && p.prescriberId === session.me?.user.id}
+                  onSigned={() => void signedDocs.reload()}
+                />
               </div>
             </article>
           ))}

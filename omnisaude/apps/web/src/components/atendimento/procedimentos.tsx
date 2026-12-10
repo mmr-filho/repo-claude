@@ -97,6 +97,7 @@ export function Procedimentos({
   cbo,
   tipo,
   unidadeTipo,
+  academico,
   desabilitado,
   mostrarErros,
   errosDoServidor,
@@ -113,6 +114,8 @@ export function Procedimentos({
   cbo: string;
   tipo: TipoAtendimento;
   unidadeTipo: string;
+  /** Quem registra é o acadêmico: a consulta entra na validação do preceptor, não na assinatura. */
+  academico?: boolean;
   desabilitado?: boolean;
   /** Os erros de todos os campos (depois de tentar salvar), não só dos tocados. */
   mostrarErros?: boolean;
@@ -132,7 +135,7 @@ export function Procedimentos({
   const locais = errosDosProcedimentos(itens);
   const erroDe = (campo: string) => errosDoServidor?.[campo] ?? (mostrarErros || tocados.has(campo) ? locais[campo] : undefined);
   const cheio = itens.length >= LIMITES_PROCEDIMENTOS.itensMax;
-  const consulta = linhaDaConsultaAutomatica(cbo, tipo, unidadeTipo);
+  const consulta = linhaDaConsultaAutomatica(cbo, tipo, unidadeTipo, academico);
 
   useEffect(() => {
     onCritica?.({ bloqueado: critica.bloqueado, atual: critica.atual });

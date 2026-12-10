@@ -333,12 +333,7 @@ function Workspace({ id }: { id: string }) {
           <Card>
             <CardBody>
               <div ref={areaDasAbas}>
-                <Tabs
-                  value={tab}
-                  onValueChange={(v) => setTab(v as AbaDoAtendimento)}
-                  aria-label="Seções do atendimento (Alt+1 a Alt+4)"
-                  tabs={abas.map((a) => ({ value: a, label: rotuloDaAba(a) }))}
-                >
+                <Tabs value={tab} onValueChange={(v) => setTab(v as AbaDoAtendimento)} aria-label="Seções do atendimento (Alt+1 a Alt+4)" tabs={abas.map((a) => ({ value: a, label: rotuloDaAba(a) }))}>
                   {/* A Evolução fica montada ao trocar de aba: o texto que se escreve não se perde. */}
                   <TabPanel value="evolucao" forceMount className="data-[state=inactive]:hidden">
                     <SoapEditor encounter={e} painel={p} onChanged={recarregar} acaoPrincipal={acaoPrincipal} />
@@ -355,7 +350,13 @@ function Workspace({ id }: { id: string }) {
                   )}
                   {abas.includes('encaminhamentos') && (
                     <TabPanel value="encaminhamentos">
-                      <EncaminhamentosDoAtendimento encounter={e} cid={lastCid ?? null} resumo={[ultimo?.assessment, ultimo?.plan].filter(Boolean).join('\n') || null} podeEncaminhar={acoes.encaminhar} onChanged={recarregar} />
+                      <EncaminhamentosDoAtendimento
+                        encounter={e}
+                        cid={lastCid ?? null}
+                        resumo={[ultimo?.assessment, ultimo?.plan].filter(Boolean).join('\n') || null}
+                        podeEncaminhar={acoes.encaminhar}
+                        onChanged={recarregar}
+                      />
                     </TabPanel>
                   )}
                 </Tabs>

@@ -268,7 +268,13 @@ export function rascunhosMeus(p: Pick<PainelAtendimento, 'registros'>, usuarioId
 export function motivoDoCancelamento(p: Pick<PainelAtendimento, 'registros' | 'acoes'>, usuarioId: string): string | null {
   const motivo = p.acoes.motivos.cancelar ?? null;
   if (!motivo) return null;
-  const outros = [...new Set(rascunhos(p).filter((r) => r.autor.id !== usuarioId).map((r) => r.autor.nome))];
+  const outros = [
+    ...new Set(
+      rascunhos(p)
+        .filter((r) => r.autor.id !== usuarioId)
+        .map((r) => r.autor.nome),
+    ),
+  ];
   return outros.length && /rascunho de outro/i.test(motivo) ? `${motivo} (rascunho de ${outros.join(', ')})` : motivo;
 }
 
@@ -298,15 +304,8 @@ export function consequenciasDoCancelamento(args: {
 
 /** A mensagem depois de cancelar ou desfazer a chegada. */
 export function mensagemDoCancelamento(r: Pick<ResultadoCancelamentoAtendimento, 'atendimentoMantido' | 'rascunhosDescartados' | 'examesCancelados'>, modo: ModoDoCancelamento): string {
-  const base = r.atendimentoMantido
-    ? 'Chegada desfeita. O atendimento já existia antes da chegada e continua aberto.'
-    : modo === 'desfazer'
-      ? 'Chegada desfeita e atendimento cancelado.'
-      : 'Atendimento cancelado.';
-  const extras = [
-    r.rascunhosDescartados ? `${r.rascunhosDescartados} rascunho(s) descartado(s)` : null,
-    r.examesCancelados ? `${r.examesCancelados} pedido(s) de exame cancelado(s)` : null,
-  ].filter(Boolean);
+  const base = r.atendimentoMantido ? 'Chegada desfeita. O atendimento já existia antes da chegada e continua aberto.' : modo === 'desfazer' ? 'Chegada desfeita e atendimento cancelado.' : 'Atendimento cancelado.';
+  const extras = [r.rascunhosDescartados ? `${r.rascunhosDescartados} rascunho(s) descartado(s)` : null, r.examesCancelados ? `${r.examesCancelados} pedido(s) de exame cancelado(s)` : null].filter(Boolean);
   return extras.length ? `${base} ${extras.join('; ')}.` : base;
 }
 
@@ -427,11 +426,14 @@ export function resumoDaCritica(mapa: ReadonlyMap<string, readonly CriticaDoProc
 /** Os procedimentos ficam fora da UBS: lá a produção vai pelo e-SUS APS, não pelo BPA. */
 export const mostrarProcedimentos = (unidadeTipo: string | null | undefined) => unidadeTipo !== 'UBS';
 
-/** "A consulta 03.01.01.007-2 entra sozinha na assinatura" (consultaAutomatica pelo CBO de quem assina), ou null. */
-export function linhaDaConsultaAutomatica(cbo: string, tipo: TipoAtendimento | null | undefined, unidadeTipo: string | null | undefined): string | null {
+/**
+ * "A consulta 03.01.01.007-2 entra sozinha na assinatura" (consultaAutomatica pelo CBO de quem assina), ou null. O
+ * acadêmico não assina: a consulta entra na validação, pelo CBO do preceptor (da mesma profissão: a mesma consulta).
+ */
+export function linhaDaConsultaAutomatica(cbo: string, tipo: TipoAtendimento | null | undefined, unidadeTipo: string | null | undefined, academico = false): string | null {
   if (!mostrarProcedimentos(unidadeTipo)) return null;
   const c = consultaAutomatica(cbo, tipo === 'URGENCIA');
-  return c ? `A consulta ${formatarSigtap(c)} entra sozinha na assinatura` : null;
+  return c ? `A consulta ${formatarSigtap(c)} entra sozinha ${academico ? 'quando o preceptor validar' : 'na assinatura'}` : null;
 }
 
 // ─── Documentos ───────────────────────────────────────────────────────────────
@@ -570,11 +572,7 @@ export function corpoDaPreceptoria(mudanca: { preceptor?: boolean; preceptorPadr
 }
 
 function semAcentoMin(t: string): string {
-  return t
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .trim();
+  return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
 // ─── Administração: tabela CID-10 ─────────────────────────────────────────────
@@ -588,6 +586,14 @@ export function validarArquivoCid(arquivo: { name: string; size: number } | null
   if (arquivo.size > TAMANHO_MAXIMO_CID) return 'O arquivo passa de 10 MB';
   if (arquivo.size === 0) return 'O arquivo está vazio';
   return null;
+}
+
+/**
+ * Os cabeçalhos da carga da CID-10 (zip cru): o nome vai no Content-Disposition (filename* em UTF-8, RFC 5987, porque o
+ * cabeçalho só leva ASCII), para a situação da tabela mostrar o arquivo carregado.
+ */
+export function cabecalhosDaCargaCid(nome: string): Record<string, string> {
+  return { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(nome)}` };
 }
 
 // ─── Validação do preceptor ───────────────────────────────────────────────────
@@ -690,6 +696,9 @@ export function atalhoDaFila(e: Tecla, opcoes: { dialogoAberto?: boolean } = {})
 
 // ─── Buscas da CID-10 e da SIGTAP ─────────────────────────────────────────────
 
+/** O texto das buscas (a lista, a CID-10 e a SIGTAP) vai até 100 caracteres na API: o campo não deixa passar disso. */
+export const TAMANHO_MAXIMO_DA_BUSCA = 100;
+
 /** GET /atendimento/cid (FiltroCid), ou null enquanto o texto não basta (consultaDoCid: o código ou 2 letras). */
 export function caminhoDaBuscaCid(texto: string, sexo?: 'M' | 'F' | null, limite = 20): string | null {
   if (consultaDoCid(texto).tipo === 'VAZIA') return null;
@@ -705,15 +714,7 @@ export function caminhoDaBuscaSigtap(texto: string, limite = 20): string | null 
 }
 
 /** O texto anunciado (aria-live) das buscas da CID-10 e da SIGTAP. */
-export function anuncioDaBuscaDeCodigo(e: {
-  qual: 'CID' | 'SIGTAP';
-  texto: string;
-  pode: boolean;
-  carregando: boolean;
-  erro: string | null;
-  total: number;
-  tabelaCarregada: boolean | null;
-}): string {
+export function anuncioDaBuscaDeCodigo(e: { qual: 'CID' | 'SIGTAP'; texto: string; pode: boolean; carregando: boolean; erro: string | null; total: number; tabelaCarregada: boolean | null }): string {
   if (!e.texto.trim()) return '';
   if (!e.pode) return e.qual === 'CID' ? 'Digite o código (como J18) ou ao menos 2 letras da descrição.' : 'Digite o código (2 dígitos ou mais) ou ao menos 3 letras do nome.';
   if (e.carregando) return 'Buscando…';

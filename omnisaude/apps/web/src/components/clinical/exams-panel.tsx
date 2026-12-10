@@ -45,19 +45,7 @@ export function errosDoExame(nome: string, sigtap: string): { nome?: string; sig
  * (acoesDoAtendimento: o atendimento aberto, quem tem exame.solicitar; a enfermagem também) mostra os pedidos; com
  * pedidos feitos, o pedido de exames sai em PDF para assinar à mão.
  */
-export function ExamsPanel({
-  encounter,
-  onChanged,
-  prefill,
-  podeSolicitar,
-  podeImprimir,
-}: {
-  encounter: EncounterDetail;
-  onChanged: () => void;
-  prefill?: string[];
-  podeSolicitar?: boolean;
-  podeImprimir?: boolean;
-}) {
+export function ExamsPanel({ encounter, onChanged, prefill, podeSolicitar, podeImprimir }: { encounter: EncounterDetail; onChanged: () => void; prefill?: string[]; podeSolicitar?: boolean; podeImprimir?: boolean }) {
   const session = useSession();
   const toast = useToast();
   const impressao = useImpressao();
@@ -216,7 +204,13 @@ export function ExamsPanel({
           <h3 id="ex-pedir" className="text-sm font-semibold text-slate-800 sm:col-span-3">
             Solicitar exame
           </h3>
-          <Field label="Exame" htmlFor="ex-name" required error={errosPedido.nome} hint={!buscaSigtap ? undefined : tabela === false ? 'Tabela SIGTAP não carregada: digite o nome e o código' : 'O nome (sem acento) ou o código: escolha na lista'}>
+          <Field
+            label="Exame"
+            htmlFor="ex-name"
+            required
+            error={errosPedido.nome}
+            hint={!buscaSigtap ? undefined : tabela === false ? 'Tabela SIGTAP não carregada: digite o nome e o código' : 'O nome (sem acento) ou o código: escolha na lista'}
+          >
             {buscaSigtap ? (
               <ComboBusca
                 id="ex-name"
@@ -265,7 +259,11 @@ export function ExamsPanel({
             variant="secondary"
             loading={impressao.imprimindo === 'PEDIDO_EXAME'}
             onClick={() =>
-              void impressao.imprimir('PEDIDO_EXAME', { caminho: `/atendimento/encounters/${encodeURIComponent(encounter.id)}/documentos`, corpo: { tipo: 'PEDIDO_EXAME' } }, nomeDoPdf('PEDIDO_EXAME', encounter.code ?? 'sem-numero'))
+              void impressao.imprimir(
+                'PEDIDO_EXAME',
+                { caminho: `/atendimento/encounters/${encodeURIComponent(encounter.id)}/documentos`, corpo: { tipo: 'PEDIDO_EXAME' } },
+                nomeDoPdf('PEDIDO_EXAME', encounter.code ?? 'sem-numero'),
+              )
             }
           >
             <Printer className="h-4 w-4" aria-hidden /> Imprimir pedido de exames

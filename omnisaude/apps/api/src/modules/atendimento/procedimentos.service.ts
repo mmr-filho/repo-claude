@@ -12,6 +12,7 @@ import {
   validarProcedimentos,
   type AlterarProcedimentos,
   type CriticaDoProcedimento,
+  type ErroDeCampo,
   type ItemSigtap,
   type PedidoCritica,
   type ProcedimentoDoRegistro,
@@ -217,6 +218,36 @@ export class ProcedimentosService {
     return { usuarioId: ctx.session.userId, cbo: ctx.cbo, cns: eu?.cns ?? null };
   }
 
+  /**
+   * Quem assina cada registro (a crítica do painel e da fila do preceptor): no registro do acadêmico ainda não validado,
+   * o preceptor responsável (o CBO da lotação de preceptor na unidade); nos outros, o autor com o CBO do registro.
+   */
+  async assinantesDosRegistros(
+    db: Db,
+    atendimento: { unitId: string; responsibleId: string | null },
+    registros: readonly { id: string; authorId: string; cbo: string; academicId: string | null; status: string }[],
+  ): Promise<Map<string, Assinante>> {
+    const out = new Map<string, Assinante>();
+    if (!registros.length) return out;
+    const doPreceptor = (r: (typeof registros)[number]) => r.academicId !== null && r.status !== 'ASSINADO' && atendimento.responsibleId !== null;
+    const ids = new Set(registros.map((r) => (doPreceptor(r) ? atendimento.responsibleId! : r.authorId)));
+    const usuarios = await db.user.findMany({
+      where: { id: { in: [...ids] } },
+      select: { id: true, cns: true, assignments: { where: { unitId: atendimento.unitId, active: true }, select: { cbo: true, role: true, preceptor: true } } },
+    });
+    const porId = new Map(usuarios.map((u) => [u.id, u]));
+    for (const r of registros) {
+      if (doPreceptor(r)) {
+        const u = porId.get(atendimento.responsibleId!);
+        const lotacao = u?.assignments.find((l) => l.preceptor) ?? u?.assignments.find((l) => l.role !== 'ACADEMICO');
+        out.set(r.id, { usuarioId: atendimento.responsibleId!, cbo: lotacao?.cbo ?? r.cbo, cns: u?.cns ?? null });
+      } else {
+        out.set(r.id, { usuarioId: r.authorId, cbo: r.cbo, cns: porId.get(r.authorId)?.cns ?? null });
+      }
+    }
+    return out;
+  }
+
   /** POST /atendimento/procedimentos/critica: a crítica enquanto digita, sem gravar. */
   async critica(ctx: RequestContext, p: PedidoCritica): Promise<RespostaCritica> {
     const erros = validarProcedimentos(p.procedimentos);
@@ -334,4 +365,28 @@ export function conferirRascunhoDoAutor(
   if (registro.authorId !== ctx.session.userId) throw forbidden('Somente o autor altera ou assina o registro');
   if (registro.status === 'ASSINADO') throw new DomainError('REGISTRO_ASSINADO', 'Registro já assinado: registre uma nova evolução');
   if (registro.submittedAt !== null && (registro.returnedAt === null || registro.submittedAt > registro.returnedAt)) throw erroAtendimento('REGISTRO_COM_PRECEPTOR');
+}
+
+/**
+ * O data do registro que o clínico grava (POST /clinical/encounters/:id/notes e PATCH /clinical/notes/:id): os
+ * procedimentos (data.procedimentos), quando vêm, conferidos como em PATCH /atendimento/notes/:id/procedimentos
+ * (validarProcedimentos; 400 com os campos em data.procedimentos.N) e gravados como lá (o CID sem ponto).
+ */
+export function dataDoRegistro(data: Record<string, unknown>): Record<string, unknown> {
+  if (!('procedimentos' in data)) return data;
+  const lista = data.procedimentos;
+  if (!Array.isArray(lista)) throw dadosInvalidos([{ campo: 'procedimentos', mensagem: 'Informe os procedimentos' }], 'data');
+  const erros: ErroDeCampo[] = [];
+  const itens = lista.map((p: unknown, i): ProcedimentoInformado => {
+    const o = p !== null && typeof p === 'object' ? (p as Record<string, unknown>) : {};
+    if (o.cid !== undefined && o.cid !== null && typeof o.cid !== 'string') erros.push({ campo: `procedimentos.${i}.cid`, mensagem: 'CID inválido (letra e 2 ou 3 números, como J18 ou J189)' });
+    return {
+      codigo: typeof o.codigo === 'string' ? o.codigo.trim() : '',
+      quantidade: typeof o.quantidade === 'number' ? o.quantidade : Number.NaN,
+      cid: typeof o.cid === 'string' ? o.cid.trim() || null : null,
+    };
+  });
+  erros.push(...validarProcedimentos(itens));
+  if (erros.length) throw dadosInvalidos(erros, 'data');
+  return { ...data, procedimentos: itens.map((p) => ({ codigo: p.codigo, quantidade: p.quantidade, cid: normalizarCid(p.cid) })) };
 }

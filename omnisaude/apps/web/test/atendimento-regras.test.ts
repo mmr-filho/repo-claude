@@ -1,4 +1,14 @@
-import { RECUSAS_CANCELAMENTO, ROLE_PERMISSIONS, type AcoesDoAtendimento, type CriticaDoProcedimento, type ItemSigtap, type LotacaoPreceptoria, type PainelAtendimento, type PreceptorOpcao, type RegistroResumo } from '@omnisaude/shared';
+import {
+  RECUSAS_CANCELAMENTO,
+  ROLE_PERMISSIONS,
+  type AcoesDoAtendimento,
+  type CriticaDoProcedimento,
+  type ItemSigtap,
+  type LotacaoPreceptoria,
+  type PainelAtendimento,
+  type PreceptorOpcao,
+  type RegistroResumo,
+} from '@omnisaude/shared';
 import { describe, expect, it } from 'vitest';
 import * as r from '../src/components/atendimento/regras';
 
@@ -271,7 +281,9 @@ describe('cancelar o atendimento e desfazer a chegada', () => {
   it('a mensagem depois: cancelado, chegada desfeita, ou só a ligação desfeita', () => {
     const base = { atendimentoMantido: false, rascunhosDescartados: 0, examesCancelados: 0 };
     expect(r.mensagemDoCancelamento(base, 'cancelar')).toBe('Atendimento cancelado.');
-    expect(r.mensagemDoCancelamento({ ...base, rascunhosDescartados: 2, examesCancelados: 1 }, 'desfazer')).toBe('Chegada desfeita e atendimento cancelado. 2 rascunho(s) descartado(s); 1 pedido(s) de exame cancelado(s).');
+    expect(r.mensagemDoCancelamento({ ...base, rascunhosDescartados: 2, examesCancelados: 1 }, 'desfazer')).toBe(
+      'Chegada desfeita e atendimento cancelado. 2 rascunho(s) descartado(s); 1 pedido(s) de exame cancelado(s).',
+    );
     expect(r.mensagemDoCancelamento({ ...base, atendimentoMantido: true }, 'desfazer')).toBe('Chegada desfeita. O atendimento já existia antes da chegada e continua aberto.');
   });
 });
@@ -297,7 +309,16 @@ describe('registros do acadêmico', () => {
   });
 
   it('a validação manda só o que o preceptor mudou (a ordem dos códigos não conta)', () => {
-    const original = { subjective: 'Tosse', objective: '', assessment: 'Pneumonia', plan: 'Antibiótico', codes: [{ system: 'CID10' as const, code: 'J189' }, { system: 'CIAP2' as const, code: 'R81' }] };
+    const original = {
+      subjective: 'Tosse',
+      objective: '',
+      assessment: 'Pneumonia',
+      plan: 'Antibiótico',
+      codes: [
+        { system: 'CID10' as const, code: 'J189' },
+        { system: 'CIAP2' as const, code: 'R81' },
+      ],
+    };
     const proc = [{ codigo: '0301010072', quantidade: 1 }];
     expect(r.corpoDaValidacao(original, { ...original, codes: [...original.codes].reverse() }, { original: proc, editado: proc })).toEqual({});
     expect(r.corpoDaValidacao(original, { ...original, assessment: ' Pneumonia lobar ', plan: 'Antibiótico ' }, { original: proc, editado: proc })).toEqual({ assessment: 'Pneumonia lobar' });
@@ -307,7 +328,16 @@ describe('registros do acadêmico', () => {
 });
 
 describe('procedimentos (SIGTAP) e a crítica pré-glosa', () => {
-  const sigtap: ItemSigtap = { codigo: '0301010072', nome: 'Consulta médica em atenção especializada', instrumentos: ['01'], instrumento: 'BPA_I', compativelComCbo: false, exigeCid: true, sexo: null, quantidadeMaxima: null };
+  const sigtap: ItemSigtap = {
+    codigo: '0301010072',
+    nome: 'Consulta médica em atenção especializada',
+    instrumentos: ['01'],
+    instrumento: 'BPA_I',
+    compativelComCbo: false,
+    exigeCid: true,
+    sexo: null,
+    quantidadeMaxima: null,
+  };
 
   it('o código com a máscara, o instrumento e o item escolhido na busca', () => {
     expect(r.formatarSigtap('0301010072')).toBe('03.01.01.007-2');
@@ -363,6 +393,8 @@ describe('procedimentos (SIGTAP) e a crítica pré-glosa', () => {
     expect(r.linhaDaConsultaAutomatica('225125', 'URGENCIA', 'UPA')).toBe('A consulta 03.01.06.006-1 entra sozinha na assinatura');
     expect(r.linhaDaConsultaAutomatica('225125', 'AMBULATORIAL', 'UBS')).toBeNull();
     expect(r.linhaDaConsultaAutomatica('', 'AMBULATORIAL', 'POLICLINICA')).toBeNull();
+    // O acadêmico não assina: a consulta entra quando o preceptor (da mesma profissão) valida.
+    expect(r.linhaDaConsultaAutomatica('223505', 'AMBULATORIAL', 'POLICLINICA', true)).toBe('A consulta 03.01.01.004-8 entra sozinha quando o preceptor validar');
   });
 
   it('as buscas: a CID-10 (o código ou 2 letras, com o sexo) e a SIGTAP (2 dígitos ou 3 letras)', () => {
@@ -422,7 +454,10 @@ describe('registro com data passada', () => {
     expect(r.validarFormDataPassada({ ...vazio, pacienteId: 'pac-1', motivo: 'Sistema fora do ar' }, HOJE, true)).toEqual({ agendamento: 'Escolha o agendamento ou "Sem agendamento"' });
     expect(r.validarFormDataPassada({ ...vazio, pacienteId: 'pac-1', agendamento: 'ag-1', motivo: 'Sistema fora do ar' }, HOJE, true)).toEqual({});
     expect(r.validarFormDataPassada({ ...vazio, pacienteId: 'pac-1', agendamento: r.SEM_AGENDAMENTO, motivo: 'Sistema fora do ar' }, HOJE, true)).toEqual({ horario: 'Informe o horário do atendimento (HH:MM)' });
-    expect(r.validarFormDataPassada({ ...vazio, pacienteId: 'pac-1', data: HOJE, horario: '08:00', motivo: 'ab' }, HOJE, false)).toEqual({ data: 'Para hoje, registre o atendimento normalmente', motivo: 'Escreva ao menos 3 caracteres' });
+    expect(r.validarFormDataPassada({ ...vazio, pacienteId: 'pac-1', data: HOJE, horario: '08:00', motivo: 'ab' }, HOJE, false)).toEqual({
+      data: 'Para hoje, registre o atendimento normalmente',
+      motivo: 'Escreva ao menos 3 caracteres',
+    });
     expect(r.validarFormDataPassada({ ...vazio, pacienteId: 'pac-1', data: '2026-12-01', horario: '08:00', motivo: 'Sistema fora do ar' }, HOJE, false)).toEqual({ data: 'Só até 7 dias atrás' });
   });
 
@@ -488,6 +523,15 @@ describe('preceptor e preceptoria', () => {
     expect(r.validarArquivoCid({ name: 'CID10CSV.ZIP', size: r.TAMANHO_MAXIMO_CID + 1 })).toBe('O arquivo passa de 10 MB');
     expect(r.validarArquivoCid({ name: 'cid10csv.zip', size: 0 })).toBe('O arquivo está vazio');
     expect(r.validarArquivoCid({ name: 'CID10CSV.ZIP', size: 2_000_000 })).toBeNull();
+  });
+
+  it('a carga manda o zip cru com o nome no Content-Disposition, em ASCII (RFC 5987)', () => {
+    expect(r.cabecalhosDaCargaCid('CID10CSV.ZIP')).toEqual({ 'Content-Type': 'application/zip', 'Content-Disposition': "attachment; filename*=UTF-8''CID10CSV.ZIP" });
+    const h = r.cabecalhosDaCargaCid('cid 10; versão.zip')['Content-Disposition']!;
+    expect(h).toBe("attachment; filename*=UTF-8''cid%2010%3B%20vers%C3%A3o.zip");
+    expect(/^[\x20-\x7e]+$/.test(h)).toBe(true);
+    // A API lê assim (o filename* primeiro, até o ";"): o nome volta inteiro.
+    expect(decodeURIComponent(/filename\*\s*=\s*UTF-8''([^;]+)/i.exec(h)![1]!)).toBe('cid 10; versão.zip');
   });
 });
 

@@ -84,12 +84,14 @@ export function DataPassadaDialog({ hoje, cbo, onFechar, onCriado }: { hoje: str
       <div className="flex flex-col gap-4">
         <RequiredLegend />
         {form.servidor.geral && <Alert tone="error">{form.servidor.geral}</Alert>}
-        <div className="flex flex-col gap-1.5">
+        {/* A busca de pessoas tem o nome próprio; o grupo dá o rótulo, o "obrigatório" e o erro a quem entra nele. */}
+        <div role="group" aria-labelledby="dp-pessoa-rotulo" aria-describedby={erros.pacienteId ? 'dp-pessoa-erro' : undefined} className="flex flex-col gap-1.5">
           <p className="text-sm font-medium text-slate-700" id="dp-pessoa-rotulo">
             Pessoa{' '}
             <span className="text-red-700" aria-hidden>
               *
             </span>
+            <span className="sr-only"> (obrigatório)</span>
           </p>
           {pessoa ? (
             <div id="dp-pessoa" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
@@ -123,7 +125,11 @@ export function DataPassadaDialog({ hoje, cbo, onFechar, onCriado }: { hoje: str
               />
             </div>
           )}
-          {erros.pacienteId && <p className="text-xs font-medium text-red-700">{erros.pacienteId}</p>}
+          {erros.pacienteId && (
+            <p id="dp-pessoa-erro" className="text-xs font-medium text-red-700">
+              {erros.pacienteId}
+            </p>
+          )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Data do atendimento" htmlFor="dp-data" required error={erros.data} hint={`De ${fmtData(min)} a ${fmtData(max)}`}>
@@ -162,8 +168,19 @@ export function DataPassadaDialog({ hoje, cbo, onFechar, onCriado }: { hoje: str
               <>
                 {lista.length === 0 && <p className="text-sm text-slate-700">A pessoa não tinha agendamento nesta unidade naquele dia: registre sem agendamento, com o horário.</p>}
                 {lista.map((a) => (
-                  <label key={a.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50 has-[:disabled]:cursor-not-allowed">
-                    <input type="radio" name="dp-agendamento" className="mt-1 h-4 w-4" value={a.id} disabled={!a.elegivel} checked={f.agendamento === a.id} onChange={() => form.mudar({ agendamento: a.id }, 'agendamento')} />
+                  <label
+                    key={a.id}
+                    className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50 has-[:disabled]:cursor-not-allowed"
+                  >
+                    <input
+                      type="radio"
+                      name="dp-agendamento"
+                      className="mt-1 h-4 w-4"
+                      value={a.id}
+                      disabled={!a.elegivel}
+                      checked={f.agendamento === a.id}
+                      onChange={() => form.mudar({ agendamento: a.id }, 'agendamento')}
+                    />
                     <span>
                       <span className="font-medium text-slate-900">
                         Nº {a.codigo} · {rotuloDoAgendamento(a)}
@@ -174,7 +191,14 @@ export function DataPassadaDialog({ hoje, cbo, onFechar, onCriado }: { hoje: str
                 ))}
                 {(temAgendamentos || lista.length > 0) && (
                   <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50">
-                    <input type="radio" name="dp-agendamento" className="h-4 w-4" value={SEM_AGENDAMENTO} checked={f.agendamento === SEM_AGENDAMENTO} onChange={() => form.mudar({ agendamento: SEM_AGENDAMENTO }, 'agendamento')} />
+                    <input
+                      type="radio"
+                      name="dp-agendamento"
+                      className="h-4 w-4"
+                      value={SEM_AGENDAMENTO}
+                      checked={f.agendamento === SEM_AGENDAMENTO}
+                      onChange={() => form.mudar({ agendamento: SEM_AGENDAMENTO }, 'agendamento')}
+                    />
                     <span className="font-medium text-slate-900">Sem agendamento</span>
                   </label>
                 )}
@@ -192,7 +216,15 @@ export function DataPassadaDialog({ hoje, cbo, onFechar, onCriado }: { hoje: str
             <Input id="dp-horario" type="time" value={f.horario} onChange={(e) => form.mudar({ horario: e.target.value }, 'horario')} onBlur={() => form.tocar('horario')} className="sm:w-40" />
           </Field>
         )}
-        <CampoMotivo id="dp-motivo" value={f.motivo} onChange={(motivo) => form.mudar({ motivo })} onBlur={() => form.tocar('motivo')} error={erros.motivo} label="Motivo do registro depois" hint="Ex.: sistema fora do ar no dia, atendimento domiciliar sem acesso" />
+        <CampoMotivo
+          id="dp-motivo"
+          value={f.motivo}
+          onChange={(motivo) => form.mudar({ motivo })}
+          onBlur={() => form.tocar('motivo')}
+          error={erros.motivo}
+          label="Motivo do registro depois"
+          hint="Ex.: sistema fora do ar no dia, atendimento domiciliar sem acesso"
+        />
       </div>
     </Dialog>
   );

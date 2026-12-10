@@ -40,8 +40,7 @@ import {
 import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { forbidden, notFound } from '../../core/errors';
-import { situacaoNaoPermite } from '../agenda/agendamentos.service';
-import { AgendamentosService } from '../agenda/agendamentos.service';
+import { AgendamentosService, situacaoNaoPermite } from '../agenda/agendamentos.service';
 import { carregarUsuarios, foraDasSolicitacoes, unidadeRef } from '../agenda/apresentacao';
 import { autorDaSessao, registrarEvento } from '../agenda/eventos';
 import { VagasService } from '../agenda/vagas.service';
@@ -61,6 +60,7 @@ import { cidPrincipalDe, ProcedimentosService } from './procedimentos.service';
 import { aberto, dadosInvalidos, erroAtendimento, operacaoSimultanea, travarAtendimento } from './travas';
 
 type Db = TenantPrisma.TransactionClient;
+type EntradaDaTrilha = { action: string; entityType: string; entityId?: string; payload: unknown };
 type Encounter = Awaited<ReturnType<typeof travarAtendimento>>;
 type Appointment = Awaited<ReturnType<AgendamentosService['travarAgendamento']>>;
 
@@ -416,7 +416,7 @@ export class AtendimentoService {
       });
     }
     const volta = a && a.status === 'ATENDIDO' ? await this.agendamentos.anularChegadaNaTransacao(tx, ctx, a, { motivo, atendimentoId: e.id, atendimentoMantido: o.manter }) : null;
-    const entradas = [];
+    const entradas: EntradaDaTrilha[] = [];
     if (!o.manter) entradas.push({ action: 'atendimento.cancelar', entityType: 'Encounter', entityId: e.id, payload: { agendamentoId: a?.id ?? null, rascunhosDescartados, examesCancelados } });
     if (a) entradas.push({ action: 'agenda.chegada_desfeita', entityType: 'Appointment', entityId: a.id, payload: { atendimentoId: e.id, situacao: volta, atendimentoMantido: o.manter } });
     await this.audit.recordMany(ctx, tx, entradas);
@@ -536,7 +536,7 @@ export class AtendimentoService {
         await tx.appointment.update({ where: { id: a.id }, data: { status: 'ATENDIDO', arrivedAt: inicio, arrivedBy: eu, noShowAt: null, noShowBy: null } });
         await registrarEvento(tx, autor, { agendamentoId: a.id, tipo: 'CHEGADA', canal: 'RECEPCAO', dados: { atendimentoId: criado.id, dataPassada: true } });
       }
-      const entradas = [
+      const entradas: EntradaDaTrilha[] = [
         {
           action: 'atendimento.data_passada',
           entityType: 'Encounter',
@@ -544,7 +544,7 @@ export class AtendimentoService {
           payload: { pacienteId: e.pacienteId, data: e.data, inicio: inicio.toISOString(), tipo, agendamentoId: a?.id ?? null },
         },
       ];
-      if (a?.status === 'FALTOU') entradas.push({ action: 'agenda.falta_desfeita', entityType: 'Appointment', entityId: a.id, payload: { situacao: 'ATENDIDO', dataPassada: true, atendimentoId: criado.id } as never });
+      if (a?.status === 'FALTOU') entradas.push({ action: 'agenda.falta_desfeita', entityType: 'Appointment', entityId: a.id, payload: { situacao: 'ATENDIDO', dataPassada: true, atendimentoId: criado.id } });
       await this.audit.recordMany(ctx, tx, entradas);
       return { id: criado.id, a };
     }, OPCOES_TX);

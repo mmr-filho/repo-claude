@@ -2,6 +2,7 @@
 
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { TAMANHO_MAXIMO_DA_BUSCA } from '@/components/atendimento/regras';
 import { teclaNaLista } from '@/components/patients/combobox';
 import { Input } from '@/components/ui/input';
 import { api, errorMessage } from '@/lib/api';
@@ -177,6 +178,7 @@ export function ComboBusca({
         onKeyDown={onKeyDown}
         placeholder={placeholder}
         className="pl-9"
+        maxLength={TAMANHO_MAXIMO_DA_BUSCA}
         autoComplete="off"
         spellCheck={false}
         role="combobox"
@@ -209,9 +211,7 @@ export function ComboBusca({
             </li>
           ))}
       </ul>
-      {aberta && valida && !carregando && opcoes.length === 0 && vazio && (
-        <div className="absolute z-30 mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-lg">{vazio}</div>
-      )}
+      {aberta && valida && !carregando && opcoes.length === 0 && vazio && <div className="absolute z-30 mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-lg">{vazio}</div>}
     </div>
   );
 }

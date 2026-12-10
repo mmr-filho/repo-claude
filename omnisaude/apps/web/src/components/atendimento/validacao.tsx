@@ -80,15 +80,7 @@ function DevolverDialog({ registroId, academico, onFechar, onFeito, onJaConferid
  * Devolver (com o comentário) e Validar e assinar (só o que mudou vai no corpo). O que outro preceptor conferiu no meio
  * sai da fila com o aviso. `acoes` recebe as ações para os atalhos da fila (D e Ctrl+Enter).
  */
-export function ConferenciaDoRegistro({
-  item,
-  onSaiu,
-  acoes,
-}: {
-  item: ItemFilaPreceptoria;
-  onSaiu: (s: SaidaDaFila) => void;
-  acoes: { current: { validar: () => void; devolver: () => void } | null };
-}) {
+export function ConferenciaDoRegistro({ item, onSaiu, acoes }: { item: ItemFilaPreceptoria; onSaiu: (s: SaidaDaFila) => void; acoes: { current: { validar: () => void; devolver: () => void } | null } }) {
   const session = useSession();
   const me = session.me;
   const enc = useApi<EncounterDetail>(`/clinical/encounters/${encodeURIComponent(item.atendimento.id)}`);

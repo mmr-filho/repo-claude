@@ -40,7 +40,23 @@ export function useFormulario<F extends object>(inicial: F) {
 
 const errosDoMotivo = (motivo: string, campo = 'motivo') => Object.fromEntries(validarMotivo(motivo, campo).map((e) => [e.campo, e.mensagem])) as Record<string, string>;
 
-export function CampoMotivo({ id, value, onChange, onBlur, error, label = 'Motivo', hint }: { id: string; value: string; onChange: (v: string) => void; onBlur: () => void; error?: string; label?: string; hint?: string }) {
+export function CampoMotivo({
+  id,
+  value,
+  onChange,
+  onBlur,
+  error,
+  label = 'Motivo',
+  hint,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  onBlur: () => void;
+  error?: string;
+  label?: string;
+  hint?: string;
+}) {
   return (
     <Field label={label} htmlFor={id} required error={error} hint={hint}>
       <Textarea id={id} rows={3} maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
@@ -96,9 +112,7 @@ export function CancelarAtendimentoDialog({
     form.setSalvando(true);
     try {
       const caminho =
-        modo === 'desfazer' && painel.agendamento
-          ? `/atendimento/agendamentos/${encodeURIComponent(painel.agendamento.id)}/desfazer-chegada`
-          : `/atendimento/encounters/${encodeURIComponent(painel.id)}/cancelar`;
+        modo === 'desfazer' && painel.agendamento ? `/atendimento/agendamentos/${encodeURIComponent(painel.agendamento.id)}/desfazer-chegada` : `/atendimento/encounters/${encodeURIComponent(painel.id)}/cancelar`;
       const r = await api.post<ResultadoCancelamentoAtendimento>(caminho, { motivo: form.f.motivo.trim() });
       toast.success(mensagemDoCancelamento(r, modo));
       onFeito(r);
@@ -143,7 +157,14 @@ export function CancelarAtendimentoDialog({
             ))}
           </ul>
         </section>
-        <CampoMotivo id="canc-at-motivo" value={form.f.motivo} onChange={(motivo) => form.mudar({ motivo })} onBlur={() => form.tocar('motivo')} error={erros.motivo} label={modo === 'desfazer' ? 'Motivo de desfazer a chegada' : 'Motivo do cancelamento'} />
+        <CampoMotivo
+          id="canc-at-motivo"
+          value={form.f.motivo}
+          onChange={(motivo) => form.mudar({ motivo })}
+          onBlur={() => form.tocar('motivo')}
+          error={erros.motivo}
+          label={modo === 'desfazer' ? 'Motivo de desfazer a chegada' : 'Motivo do cancelamento'}
+        />
       </div>
     </Dialog>
   );
@@ -273,6 +294,7 @@ export function AssumirComoAcademicoDialog({
       }
     >
       <div className="flex flex-col gap-4">
+        {!semOpcao && <RequiredLegend />}
         <PessoaDoAtendimento p={painel} />
         {form.servidor.geral && <Alert tone="error">{form.servidor.geral}</Alert>}
         {opcoes.error ? (

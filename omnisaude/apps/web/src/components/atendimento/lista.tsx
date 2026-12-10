@@ -37,9 +37,10 @@ export function AbasDeAtendimentos({ ativa, aguardando }: { ativa: 'lista' | 'va
       </Link>
       <Link href="/atendimentos/validacao" aria-current={ativa === 'validacao' ? 'page' : undefined} className={aba(ativa === 'validacao')}>
         Validação
+        {/* O espaço antes do número separa as palavras para o leitor de tela (o flex já afasta na tela). */}
         {n !== null && (
           <span className="tabular-nums">
-            ({n}
+            {` (${n}`}
             <span className="sr-only"> aguardando</span>)
           </span>
         )}
@@ -67,7 +68,7 @@ export function ChipsDaSituacao({ valor, onChange, porSituacao }: { valor: Filtr
             }
           >
             {FILTROS_RAPIDOS[f].rotulo}
-            {n !== null && <span className="ml-1 tabular-nums">({n})</span>}
+            {n !== null && <span className="tabular-nums">{` (${n})`}</span>}
           </button>
         );
       })}
@@ -149,7 +150,12 @@ export function TabelaDeAtendimentos({
                   </p>
                 </div>
                 <span className="flex flex-wrap items-center gap-1">
-                  {cor && <RiskBadge color={cor} compact />}
+                  {cor && (
+                    <span>
+                      <span className="sr-only">Classificação de risco: </span>
+                      <RiskBadge color={cor} compact />
+                    </span>
+                  )}
                   <SeloDoAtendimento exibida={i.exibida} />
                 </span>
               </div>

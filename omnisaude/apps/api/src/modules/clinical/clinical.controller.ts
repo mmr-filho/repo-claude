@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ROUTES_OF_ADMINISTRATION } from '@omnisaude/shared';
 import { z } from 'zod';
+import { PermiteAcademico } from '../../core/academico';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { zv } from '../../core/zod';
 import { ClinicalService } from './clinical.service';
@@ -67,8 +68,10 @@ const vaccineSchema = z.object({
 export class ClinicalController {
   constructor(private readonly clinical: ClinicalService) {}
 
+  /** O acadêmico lê só o atendimento que conduz (o serviço confere). */
   @Get('encounters/:id')
-  @RequirePermission('prontuario.ler')
+  @RequirePermission('prontuario.ler', 'prontuario.evoluir')
+  @PermiteAcademico()
   get(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.clinical.get(ctx, id);
   }
@@ -82,18 +85,21 @@ export class ClinicalController {
 
   @Post('encounters/:id/notes')
   @RequirePermission('prontuario.evoluir')
+  @PermiteAcademico()
   createNote(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(noteSchema)) body: z.infer<typeof noteSchema>) {
     return this.clinical.createNote(ctx, id, body);
   }
 
   @Patch('notes/:id')
   @RequirePermission('prontuario.evoluir')
+  @PermiteAcademico()
   updateNote(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(noteSchema.partial())) body: Partial<z.infer<typeof noteSchema>>) {
     return this.clinical.updateNote(ctx, id, body);
   }
 
   @Delete('notes/:id')
   @RequirePermission('prontuario.evoluir')
+  @PermiteAcademico()
   deleteNote(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.clinical.deleteDraft(ctx, id);
   }
@@ -105,9 +111,11 @@ export class ClinicalController {
     return this.clinical.signNote(ctx, id);
   }
 
+  /** Encerra: quem tem prontuario.encerrar, a enfermagem no que é a responsável, quem fecha o dia e o acadêmico no que conduz. */
   @Post('encounters/:id/close')
   @HttpCode(200)
-  @RequirePermission('prontuario.encerrar')
+  @RequirePermission('prontuario.encerrar', 'prontuario.encerrar_proprio', 'atendimento.gerar')
+  @PermiteAcademico()
   close(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(zv(closeSchema)) body: z.infer<typeof closeSchema>) {
     return this.clinical.close(ctx, id, body);
   }

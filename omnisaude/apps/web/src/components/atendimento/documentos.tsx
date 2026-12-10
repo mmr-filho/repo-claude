@@ -69,7 +69,19 @@ async function baixarAssinado(id: string, arquivo: string) {
   saveBlob(blob, fileName ?? arquivo);
 }
 
-function Documento({ d, atendimentoId, codigo, imprimindo, onImprimir }: { d: DocumentoDisponivel; atendimentoId: string; codigo: number; imprimindo: string | null; onImprimir: (chave: string, rota: NonNullable<ReturnType<typeof rotaDoDocumento>>, arquivo: string) => void }) {
+function Documento({
+  d,
+  atendimentoId,
+  codigo,
+  imprimindo,
+  onImprimir,
+}: {
+  d: DocumentoDisponivel;
+  atendimentoId: string;
+  codigo: number;
+  imprimindo: string | null;
+  onImprimir: (chave: string, rota: NonNullable<ReturnType<typeof rotaDoDocumento>>, arquivo: string) => void;
+}) {
   const toast = useToast();
   const [acompanhante, setAcompanhante] = useState('');
   const [baixando, setBaixando] = useState(false);
@@ -93,6 +105,7 @@ function Documento({ d, atendimentoId, codigo, imprimindo, onImprimir }: { d: Do
               size="sm"
               variant="secondary"
               loading={baixando}
+              aria-label={`PDF assinado: ${d.rotulo || rotuloDoTipoDeDocumento(d.tipo)}`}
               onClick={async () => {
                 setBaixando(true);
                 try {

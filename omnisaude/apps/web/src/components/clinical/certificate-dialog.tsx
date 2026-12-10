@@ -104,7 +104,12 @@ export function CertificateDialog({
         setSignNoteId(r.noteId);
       } else {
         toast.success('Atestado emitido e assinado');
-        await impressao.imprimir(`ATESTADO:${r.noteId}`, { caminho: `/atendimento/encounters/${encodeURIComponent(encounterId)}/documentos`, corpo: { tipo: 'ATESTADO', registroId: r.noteId } }, nomeDoPdf('ATESTADO', encounterCode ?? 'sem-numero'), janela);
+        await impressao.imprimir(
+          `ATESTADO:${r.noteId}`,
+          { caminho: `/atendimento/encounters/${encodeURIComponent(encounterId)}/documentos`, corpo: { tipo: 'ATESTADO', registroId: r.noteId } },
+          nomeDoPdf('ATESTADO', encounterCode ?? 'sem-numero'),
+          janela,
+        );
       }
     } catch (err) {
       janela?.close();
@@ -164,8 +169,7 @@ export function CertificateDialog({
               erro={erros.campos.cid || null}
             />
             <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-2">
-              <input type="checkbox" className="h-5 w-5" checked={includeCid && !!cid} disabled={!cid} onChange={(e) => setIncludeCid(e.target.checked)} />
-              O paciente autoriza expressamente a inclusão do CID no atestado
+              <input type="checkbox" className="h-5 w-5" checked={includeCid && !!cid} disabled={!cid} onChange={(e) => setIncludeCid(e.target.checked)} />O paciente autoriza expressamente a inclusão do CID no atestado
             </label>
             <Field label="Texto (opcional)" htmlFor="cert-text" className="sm:col-span-2" hint="Em branco, usa o texto padrão." error={erros.campos.text}>
               <Textarea id="cert-text" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} rows={3} />
