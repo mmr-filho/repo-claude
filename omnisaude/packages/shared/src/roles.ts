@@ -185,6 +185,16 @@ export const PERMISSIONS = [
   'encaminhamento.acompanhar',
   /** Manter o catálogo de destinos de encaminhamento da instituição. */
   'encaminhamento.destinos',
+  /** Relatórios (Fase 1): abrir os relatórios prontos e os modelos compartilhados (fonte, campos e escopo seguem as outras permissões). */
+  'relatorios.ler',
+  /** Baixar os relatórios em PDF, Excel (XLSX) e CSV. */
+  'relatorios.exportar',
+  /** Montar relatórios no construtor (fonte, colunas, filtros, grupos e totais) e salvar os próprios modelos. */
+  'relatorios.personalizar',
+  /** Compartilhar um modelo com a instituição (e tirar do compartilhamento ou excluir o compartilhado de outra pessoa). */
+  'relatorios.compartilhar',
+  /** Ver a rede inteira nos relatórios; sem ela, a unidade da sessão, como nas telas da agenda e da regulação. */
+  'relatorios.rede',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -215,6 +225,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'atendimento.cancelar',
     'encaminhamento.ler',
     'encaminhamento.acompanhar',
+    'relatorios.ler',
+    'relatorios.exportar',
   ],
   ENFERMAGEM: [
     'notificacao.registrar',
@@ -417,6 +429,11 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'encaminhamento.ler',
     'encaminhamento.acompanhar',
     'encaminhamento.destinos',
+    'relatorios.ler',
+    'relatorios.exportar',
+    'relatorios.personalizar',
+    'relatorios.compartilhar',
+    'relatorios.rede',
   ],
   ACS: ['acs.campo', 'acs.territorio', 'territorio.ler', 'vacinas.ler', 'aps.programas', ...COMMON, 'paciente.cadastrar', 'cadsus.consultar'],
   VIGILANCIA_EPIDEMIOLOGICA: [

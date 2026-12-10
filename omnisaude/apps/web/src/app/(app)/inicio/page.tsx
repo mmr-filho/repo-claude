@@ -64,7 +64,7 @@ export default function HomePage() {
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {items.map((item) => (
-          <Link key={item.href} href={item.href}>
+          <Link key={item.href} href={item.href} prefetch={item.prefetch}>
             <Card className="flex h-full gap-4 p-5 transition-shadow hover:shadow-md">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
                 <item.icon className="h-5 w-5" />

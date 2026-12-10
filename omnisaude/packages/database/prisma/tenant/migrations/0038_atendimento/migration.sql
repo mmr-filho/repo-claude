@@ -93,8 +93,8 @@ ALTER TABLE encounters
   ADD CONSTRAINT encounters_legado_com_origem CHECK ((legacy_code IS NULL) = (legacy_source IS NULL));
 CREATE UNIQUE INDEX encounters_code_key ON encounters (code);
 CREATE UNIQUE INDEX encounters_legacy_source_legacy_code_key ON encounters (legacy_source, legacy_code);
--- Atendimentos do dia da unidade (Gerar Atendimentos, fechamento do dia, AG09 "Sem Agenda").
-CREATE INDEX encounters_unit_id_started_at_idx ON encounters (unit_id, started_at);
+-- Atendimentos do dia da unidade (Gerar Atendimentos, fechamento do dia, AG09 "Sem Agenda"): o índice
+-- encounters_unit_id_started_at_idx (unit_id, started_at) já vem da 0037_relatorios, publicada antes.
 -- Os atendimentos de cada profissional (a fila do preceptor junta pelos dele) e os do acadêmico.
 CREATE INDEX encounters_responsible_id_status_idx ON encounters (responsible_id, status);
 CREATE INDEX encounters_academic_id_idx ON encounters (academic_id);

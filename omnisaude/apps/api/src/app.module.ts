@@ -22,6 +22,7 @@ import { PlatformModule } from './modules/platform/platform.module';
 import { PopsModule } from './modules/pops/pops.module';
 import { ReceptionModule } from './modules/reception/reception.module';
 import { RegulationModule } from './modules/regulation/regulation.module';
+import { RelatoriosModule } from './modules/relatorios/relatorios.module';
 import { SignaturesModule } from './modules/signatures/signatures.module';
 import { BedRegulationModule } from './modules/bed-regulation/bed-regulation.module';
 import { AssistantModule } from './modules/assistant/assistant.module';
@@ -75,6 +76,7 @@ import { EncaminhamentosModule } from './modules/encaminhamentos/encaminhamentos
     AccessibilityModule,
     PlatformModule,
     MigracaoModule,
+    RelatoriosModule,
     // Fase 1, entrega 3 (docs/ATENDIMENTO.md, seção 9): os módulos são das etapas; esta lista não muda nelas.
     AtendimentoModule,
     GerarAtendimentosModule,

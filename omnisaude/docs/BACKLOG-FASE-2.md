@@ -59,6 +59,15 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Importar profissionais e unidades do legado como entidades próprias (hoje o profissional precisa estar cadastrado
   como usuário, achado pelo CPF, e a unidade realizadora, na Administração).
 
+## Relatórios (ideias da integração com a agenda, [`RELATORIOS.md`](RELATORIOS.md))
+
+- Guardar a categoria do fechamento do dia numa coluna própria de `schedule_days`: hoje a agenda e os relatórios a tiram
+  do começo do texto de `closed_reason`, e o feriado e o ponto facultativo saem juntos ("Feriado ou ponto facultativo").
+- Medir com o volume real um índice de `appointments (date)` para os relatórios da rede por mês (no volume sintético da
+  integração, o resumo dos agendamentos do mês na rede levou 0,14 s sem ele).
+- Carregar o validador das especificações (zod) só quando o construtor ou o formulário abre (import dinâmico): a lista
+  dos relatórios, os modelos e o histórico abririam sem o pedaço de 670 KB (hoje ele vem com a rota `/relatorios`).
+
 ## Atendimento e encaminhamentos (ideias do desenho da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md))
 
 - Atendimento odontológico no fluxo novo (odontograma, procedimentos por dente e face, a produção da odontologia); na
