@@ -24,6 +24,8 @@ export default {
   plugins: [swc.vite({ module: { type: 'es6' } })],
   resolve: {
     alias: {
+      // O subcaminho vem antes do pacote (como no vitest.config.ts): o atalho do pacote também casaria com ele.
+      '@omnisaude/shared/relatorios': '${RAIZ}/packages/shared/src/relatorios.ts',
       '@omnisaude/shared': pkg('shared'),
       '@omnisaude/database': pkg('database'),
       '@omnisaude/ai-engine': pkg('ai-engine'),
