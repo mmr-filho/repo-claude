@@ -46,9 +46,7 @@ function montar(
     descricao: a.descricao,
     rotuloLinha: a.rotuloLinha,
     colunas: a.colunas.map(({ chave, rotulo, dica }) => ({ chave, rotulo, ...(dica ? { dica } : {}) })),
-    linhas: [...linhas.entries()]
-      .sort(([, x], [, y]) => x.mes.localeCompare(y.mes) || x.nome.localeCompare(y.nome, 'pt-BR'))
-      .map(([chave, l]) => ({ chave, rotulo: l.rotulo, valores: valores(l.rows) })),
+    linhas: [...linhas.entries()].sort(([, x], [, y]) => x.mes.localeCompare(y.mes) || x.nome.localeCompare(y.nome, 'pt-BR')).map(([chave, l]) => ({ chave, rotulo: l.rotulo, valores: valores(l.rows) })),
     total: valores(rows),
   };
 }

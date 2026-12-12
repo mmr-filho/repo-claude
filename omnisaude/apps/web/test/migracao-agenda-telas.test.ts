@@ -142,7 +142,7 @@ describe('telas do envio', () => {
   it('entidade: a ordem da migração e de que cada uma depende', () => {
     const entidades = (['PESSOAS', 'AGENDAS', 'COTAS_DIA', 'AGENDAMENTOS'] as const).map((e) => ({ entidade: e, ...ENTIDADES_MIGRACAO[e], colunas: [] }) as EntidadeMigracaoInfo);
     const html = renderToStaticMarkup(createElement(EtapaEntidade, { entidades, valor: 'AGENDAMENTOS', onEscolher: () => {}, onContinuar: () => {} }));
-    expect(html).toContain('A ordem é pessoas, agendas (e as cotas do dia, se houver) e agendamentos');
+    expect(html).toContain('A ordem é pessoas, agendas (e as cotas do dia, se houver), agendamentos, atendimentos e encaminhamentos');
     expect(html).toContain('Depois de: Pessoas');
     expect(html.match(/Depois de: Agendas/g)).toHaveLength(2);
   });

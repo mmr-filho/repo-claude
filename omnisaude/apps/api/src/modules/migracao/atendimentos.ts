@@ -815,8 +815,7 @@ const LISTA_ALTERADOS: Omit<ListaDaPrevia, 'itens' | 'total'> = {
 const LISTA_AGENDAMENTOS: Omit<ListaDaPrevia, 'itens' | 'total'> = {
   chave: 'agendamentosAtendidos',
   rotulo: 'Agendamentos que mudam de situação',
-  descricao:
-    'Agendados ou confirmados até hoje que a ligação com o atendimento marca como atendidos e, na ligação desfeita, os que voltam à situação de antes (com o evento "Importado" no histórico do agendamento).',
+  descricao: 'Agendados ou confirmados até hoje que a ligação com o atendimento marca como atendidos e, na ligação desfeita, os que voltam à situação de antes (com o evento "Importado" no histórico do agendamento).',
   colunas: ['Código do agendamento no OmniSaúde', 'Situação no OmniSaúde', 'Passa a', 'Atendimento no sistema anterior'],
 };
 

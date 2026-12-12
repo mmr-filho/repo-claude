@@ -125,7 +125,7 @@ const SITUACAO_POR_NOME: Record<string, SituacaoDoArquivo> = {
   'CONTRA REFERENCIA': 'CONTRARREFERENCIA',
   'CONTRA-REFERENCIA': 'CONTRARREFERENCIA',
   'CONTRARREFERENCIA RECEBIDA': 'CONTRARREFERENCIA',
-  'CONTRARREFERENCIADO': 'CONTRARREFERENCIA',
+  CONTRARREFERENCIADO: 'CONTRARREFERENCIA',
   CANCELADO: 'CANCELADO',
   CANCELADA: 'CANCELADO',
 };
@@ -329,7 +329,8 @@ class ClassificadorDeEncaminhamentos {
 
     // O destino, a via, a prioridade e a situação (de-para).
     if (!destinoTexto) erro('CAMPO_OBRIGATORIO', 'destino');
-    else if (!doCatalogo) erro('VALOR_SEM_DE_PARA', 'destino', destinoTexto, comDetalhe('VALOR_SEM_DE_PARA', `"${valorCurto(destinoTexto)}" (cadastre o destino no catálogo dos encaminhamentos ou escolha um no de-para)`));
+    else if (!doCatalogo)
+      erro('VALOR_SEM_DE_PARA', 'destino', destinoTexto, comDetalhe('VALOR_SEM_DE_PARA', `"${valorCurto(destinoTexto)}" (cadastre o destino no catálogo dos encaminhamentos ou escolha um no de-para)`));
     if (!via) erro('VALOR_INVALIDO', 'via', t('via'));
     if (prioridade === null) erro('VALOR_SEM_DE_PARA', 'prioridade', t('prioridade'));
     if (situacaoTexto && !situacaoDoArquivo) erro('VALOR_SEM_DE_PARA', 'situacao', situacaoTexto);

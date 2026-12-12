@@ -4,9 +4,11 @@ Importação dos dados do sistema anterior (o módulo "Gestão da Saúde" do Ass
 modelo para baixar, leitura de CSV e XLSX, mapeamento de colunas, prévia sem gravar nada, aplicação em lotes idempotente
 e retomável, vínculo origem → destino e conferência de totais. Começa pelas **pessoas** (entrega 1 da
 [Fase 1](FASE-1.md)) e segue com as **agendas**, as **cotas do dia** e os **agendamentos** (entrega 2, seção
-[Agendas, cotas do dia e agendamentos](#agendas-cotas-do-dia-e-agendamentos-entrega-2)); atendimentos e encaminhamentos
-(entrega 3) já estão registrados e chegam com a entrega deles. O cadastro de destino é o do módulo
-[Pessoas](PESSOA.md); a agenda, a de [`AGENDA.md`](AGENDA.md).
+[Agendas, cotas do dia e agendamentos](#agendas-cotas-do-dia-e-agendamentos-entrega-2)) e com o histórico dos
+**atendimentos** e dos **encaminhamentos** (entrega 3, seção
+[Atendimentos e encaminhamentos](#atendimentos-e-encaminhamentos-entrega-3)). O cadastro de destino é o do módulo
+[Pessoas](PESSOA.md); a agenda, a de [`AGENDA.md`](AGENDA.md); o atendimento e o encaminhamento, os de
+[`ATENDIMENTO.md`](ATENDIMENTO.md).
 
 > **Dados reais só depois de definido o encarregado de dados (LGPD)**, como diz
 > [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md). Até lá, só arquivos sintéticos. A fonte do legado (cópia do banco,
@@ -15,9 +17,9 @@ e retomável, vínculo origem → destino e conferência de totais. Começa pela
 
 | Parte | Onde |
 |---|---|
-| Entidades, colunas do modelo, motivos, contratos da API | `packages/shared/src/migracao.ts` (`ENTIDADES_MIGRACAO`, `COLUNAS_PESSOAS`, `COLUNAS_AGENDAS`, `COLUNAS_COTAS_DIA`, `COLUNAS_AGENDAMENTOS`, `MOTIVOS_RECUSA`, `MOTIVOS_AVISO`, `EXTRAS_MIGRACAO`) |
+| Entidades, colunas do modelo, motivos, contratos da API | `packages/shared/src/migracao.ts` (`ENTIDADES_MIGRACAO`, `COLUNAS_PESSOAS`, `COLUNAS_AGENDAS`, `COLUNAS_COTAS_DIA`, `COLUNAS_AGENDAMENTOS`, `COLUNAS_ATENDIMENTOS`, `COLUNAS_ENCAMINHAMENTOS`, `MOTIVOS_RECUSA`, `MOTIVOS_AVISO`, `EXTRAS_MIGRACAO`) |
 | Banco | migração `0033_migracao_legado` (só tabelas e um tipo novos): `legacy_imports`, `legacy_links` e `legacy_import_mappings` |
-| API | `apps/api/src/modules/migracao`: `leitura/` (CSV e XLSX, interface `TabelaLida`), `modelo.ts`, `pessoas.ts` (normalização), `processamento.ts` (passada pelo arquivo), `pessoas-banco.ts` (identidade e gravação), `conferencia.ts`, `entidades.ts` (registro das entidades) e `migracao.service.ts`; da agenda, `agenda-legado.ts` (leitura comum, de-para, unidades e vínculos), `agendas.ts`, `cotas-dia.ts`, `agendamentos.ts` e `conferencia-agenda.ts` |
+| API | `apps/api/src/modules/migracao`: `leitura/` (CSV e XLSX, interface `TabelaLida`), `modelo.ts`, `pessoas.ts` (normalização), `processamento.ts` (passada pelo arquivo), `pessoas-banco.ts` (identidade e gravação), `conferencia.ts`, `entidades.ts` (registro das entidades) e `migracao.service.ts`; da agenda, `agenda-legado.ts` (leitura comum, de-para, unidades e vínculos), `agendas.ts`, `cotas-dia.ts`, `agendamentos.ts` e `conferencia-agenda.ts`; do atendimento, `atendimentos.ts`, `encaminhamentos.ts` e `conferencia-atendimento.ts` |
 | Tela | Administração > aba **Migração do legado** (`components/migracao`) |
 
 ## Permissão e tela
@@ -33,14 +35,14 @@ e retomável, vínculo origem → destino e conferência de totais. Começa pela
      próprio campo, com resumo e atalho; colunas que não serão lidas; guardar o mapeamento.
   5. **Prévia**: números, motivos e abas de recusados, duplicados, já cadastrados, alterados, novos, possíveis
      duplicidades e avisos (mais 100 a cada clique); pendências em CSV; mudar o mapeamento; descartar; aplicar, com
-     confirmação. Nas entidades da agenda, os números próprios (do passado, de hoje em diante, com conflito...), as
-     listas delas no lugar das de pessoas e o **de-para dos valores** (um seletor por valor do arquivo; mudar gera a
-     prévia de novo).
+     confirmação. Nas entidades da agenda e do atendimento, os números próprios (do passado, de hoje em diante, com
+     conflito, sem a ligação com o agendamento...), as listas delas no lugar das de pessoas e o **de-para dos valores**
+     (um seletor por valor do arquivo; mudar gera a prévia de novo).
   6. **Aplicação**: barra de progresso; retomar a interrompida ou encerrá-la sem terminar (com confirmação: o que já
      foi gravado fica).
-  7. **Conferência**: confere ou não confere, totais, quebras em abas, CSV e refazer. Nas entidades da agenda, as
-     tabelas por mês para comparar com os relatórios do legado (o número do relatório digitado ao lado, com a
-     diferença na hora) e os avisos da aplicação.
+  7. **Conferência**: confere ou não confere, totais, quebras em abas, CSV e refazer. Nas entidades da agenda e do
+     atendimento, as tabelas por mês para comparar com os relatórios do legado (o número do relatório digitado ao
+     lado, com a diferença na hora) e os avisos da aplicação, com o que conferir em cada entidade.
 - O foco vai ao título de cada etapa e uma região viva anuncia as mudanças. A tela pode ser fechada no meio: o trabalho
   continua no servidor e aparece no histórico. Testada no celular (390 px) e no tablet (820 px) sem rolagem lateral.
 
@@ -66,7 +68,7 @@ lugar no modelo: mais de um CNS, certidão, título, CTPS, passaporte, escolarid
 
 ## Leitura do arquivo
 
-`POST /api/migracao/importacoes?entidade=PESSOAS|AGENDAS|COTAS_DIA|AGENDAMENTOS&nome=&sistema=ASSESSOR_PUBLICO|OUTRO&codificacao=UTF8|LATIN1|UTF16`,
+`POST /api/migracao/importacoes?entidade=PESSOAS|AGENDAS|COTAS_DIA|AGENDAMENTOS|ATENDIMENTOS|ENCAMINHAMENTOS&nome=&sistema=ASSESSOR_PUBLICO|OUTRO&codificacao=UTF8|LATIN1|UTF16`,
 com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 
 - O formato é reconhecido pelo conteúdo: zip é XLSX; o resto é texto com separador. `.xls` antigo e PDF são recusados
@@ -107,7 +109,7 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 ## Prévia (sem gravar nada)
 
 `POST /api/migracao/importacoes/:id/previa` com `{mapeamento: campo → índice da coluna ou null, salvarMapeamento?,
-dePara?}` (o `dePara` é das entidades da agenda: abaixo).
+dePara?}` (o `dePara` é das entidades da agenda e do atendimento: abaixo).
 
 - Lê o arquivo inteiro **em segundo plano**. O pedido espera até 15 s: terminou, responde 200 com a prévia; senão, 202
   `{id, status: 'PROCESSANDO', emSegundoPlano: true}` e a tela acompanha com `GET /importacoes/:id?acompanhar=1`.
@@ -336,6 +338,124 @@ a tela avisa antes do envio. Os testes estão em `apps/api/test/migracao-agenda.
   do legado e a diferença na hora (o digitado não é guardado). Os números reais da conferência não vão para o
   repositório.
 
+## Atendimentos e encaminhamentos (entrega 3)
+
+O mesmo motor, com duas entidades, no desenho de [`ATENDIMENTO.md`](ATENDIMENTO.md) (seção 10). A ordem segue:
+**AGENDAMENTOS → ATENDIMENTOS → ENCAMINHAMENTOS**. Os atendimentos exigem os agendamentos aplicados no mesmo sistema, e
+os encaminhamentos, os atendimentos; sem eles, o envio e a aplicação voltam 422 `DEPENDENCIA_PENDENTE` ("Aplique antes a
+importação de agendamentos (Assessor Público). A ordem da migração é pessoas, agendas (e as cotas do dia, se houver),
+agendamentos, atendimentos e encaminhamentos: ..."), e a tela avisa antes do envio. O histórico importado **não gera
+produção, mensagem para a pessoa nem pesquisa de satisfação** (saem só do encerramento feito no OmniSaúde) e não entra
+nas fichas do e-SUS (as fontes leem o registro clínico e a triagem, que a importação não cria). Os testes estão em
+`apps/api/test/migracao-atendimento.test.ts` e `apps/web/test/migracao-atendimento-telas.test.ts`.
+
+### Modelos
+
+`GET /api/migracao/entidades/ATENDIMENTOS|ENCAMINHAMENTOS/modelo?formato=xlsx|csv`, no formato dos outros (explicação,
+linha de exemplo sintética `EXEMPLO-...`, sinônimos dos cabeçalhos). São modelos genéricos: sem os prints das telas de
+atendimento do Assessor Público, as colunas são as que o OmniSaúde guarda (e o que o AG09 mostra). Um campo do legado
+que faltar entra em `COLUNAS_ATENDIMENTOS` ou `COLUNAS_ENCAMINHAMENTOS` e na leitura da linha (`classificar`); o que não
+tiver lugar no registro fica em `legacy_data`.
+
+- **Atendimentos** (14 colunas; um por linha). Obrigatórias: `codigo_atendimento` (a chave), `codigo_paciente`,
+  `inicio` (data e hora), `situacao`, `unidade` (código do legado ou CNES) e `cpf_profissional`. As outras: a hora do
+  início em outra coluna, o fim (data e hora, ou só a hora no dia do início), o tipo, o CID-10, o código do agendamento
+  importado, o CNES da unidade, o nome do profissional (só para as pendências) e o CBO.
+- **Encaminhamentos** (19 colunas). Obrigatórias: `codigo_encaminhamento` (a chave), `data`, `codigo_paciente`,
+  `destino` e `unidade`. As outras: o código do atendimento importado, a via (interno ou externo, também I ou E), a
+  prioridade, o motivo (vazio: "Não informado no sistema anterior"), o CID-10, o CNES da unidade, o CPF e o nome de quem
+  encaminhou, a situação e o acompanhamento (as datas da marcação, da realização, da contrarreferência e do
+  cancelamento, e o motivo do cancelamento).
+
+### De-para
+
+- **Cadastros**, como na agenda: a pessoa pelo vínculo de PESSOAS, seguindo a unificação (`PESSOA_NAO_IMPORTADA`); a
+  unidade pelo código do legado gravado nela ou pelo CNES (a que não existe, ou é externa, recusa a linha,
+  `UNIDADE_NAO_ENCONTRADA`; achada pelo CNES, ganha o código do legado); o profissional do atendimento pelo CPF entre os
+  usuários (`PROFISSIONAL_NAO_ENCONTRADO`: cadastre-o, inativo se já saiu, e importe de novo); o agendamento pelo vínculo
+  de AGENDAMENTOS (`AGENDAMENTO_NAO_IMPORTADO` ou, de outra pessoa, `AGENDAMENTO_DE_OUTRA_PESSOA`); o atendimento de
+  origem do encaminhamento pelo vínculo de ATENDIMENTOS (`ATENDIMENTO_NAO_IMPORTADO` ou `ATENDIMENTO_DE_OUTRA_PESSOA`).
+  Quem encaminhou vem pelo CPF; sem o CPF, é o profissional do atendimento de origem; com um CPF que não é de nenhum
+  usuário, o encaminhamento entra sem ele, com o nome e o CPF em `legacy_data` (aviso `SOLICITANTE_NAO_ENCONTRADO`).
+- **Valores** (`previa.dePara`, guardado com o mapeamento, como na agenda; o valor sem correspondência recusa a linha,
+  `VALOR_SEM_DE_PARA`):
+  - **situação do atendimento**: Atendido, Realizado ou Executado é encerrado e realizado; Cancelado, cancelado;
+    Faltou, Ausente ou "Não compareceu", não compareceu; Evadiu ou Evasão, evasão; **qualquer outro nome entra encerrado
+    sem registro** (não conta como realizado), já escolhido na tela e trocável;
+  - **tipo**: os nomes do OmniSaúde e os sinônimos (Consulta, Pronto atendimento, Visita domiciliar, Saúde bucal...);
+    vazio ou sem a coluna, ambulatorial; outro nome, escolhido na tela;
+  - **destino**: as opções são os destinos do catálogo dos encaminhamentos (também os inativos, para o histórico); o
+    código ou o nome igual é reconhecido sozinho; o que falta se cadastra antes no catálogo;
+  - **prioridade**: a cor ou o nome (emergência, urgência, prioridade, eletivo); vazia, eletivo (azul);
+  - **situação do encaminhamento**: pendente, agendado, realizado, contrarreferência recebida ou cancelado; vazia ou sem
+    a coluna, a da data mais adiantada do acompanhamento (contrarreferência, realização, cancelamento, marcação) ou
+    pendente.
+
+### Atendimentos
+
+- Entram encerrados (realizados ou sem registro), em evasão (desfecho `EVASAO`) ou cancelados, com o código e o sistema
+  do legado (`legacy_code`, `legacy_source`), a situação original, o CBO e o código do agendamento em `legacy_data`,
+  `created_at` = o início e o número do legado em `code` quando é número e está livre (a sequência é acertada antes e
+  depois de cada lote). O realizado tem o realizado no fim (sem o fim, no início); o cancelado, o motivo "Cancelado no
+  sistema anterior", e o de quem não compareceu, "Não compareceu (sistema anterior)". Sem registro clínico.
+- Recusas da linha, além das de cadastro: início ausente, inválido ou depois de hoje; fim inválido, depois de hoje ou
+  antes do início; CPF do profissional inválido; texto maior que 40 caracteres nos códigos. Avisos: sem a hora do
+  início (entra às 00:00 do dia, `HORA_DESCONHECIDA`); CID fora da CID-10 e CBO fora do formato (entram vazios).
+- **A ligação com o agendamento importado** respeita "um atendimento por agendamento" (`encounters.appointment_id`
+  único): o atendimento não cancelado liga o agendamento já atendido, ou o agendado ou confirmado até hoje, que passa a
+  **atendido** (chegada = o início do atendimento, evento `IMPORTADO` no histórico do agendamento, com a importação, a
+  linha e o atendimento). O agendamento que já tem outro atendimento (o do OmniSaúde ou o de outra linha) ou que está
+  com falta, cancelado, remarcado ou numa data futura fica como está, e o atendimento entra **sem a ligação**, contado
+  como "Sem Agenda" (avisos `AGENDAMENTO_COM_OUTRO_ATENDIMENTO` e `AGENDAMENTO_EM_OUTRA_SITUACAO`, com o agendamento e
+  a situação dele). O cancelado e o de quem não compareceu só guardam o agendamento (`former_appointment_id`): o
+  agendamento fica como o legado o deixou (a falta é da importação de agendamentos).
+- Travas da aplicação, na ordem do atendimento ([`ATENDIMENTO.md`](ATENDIMENTO.md), seção 5.8): as pessoas
+  (`FOR SHARE`: a unificação espera), os agendamentos ligados e os que se soltam (`FOR NO KEY UPDATE`) e os atendimentos
+  que já existem, relidos depois das travas.
+- Reimportar: a mesma linha não muda nada (hash), menos a que ficou sem a ligação, que tenta de novo (e liga o
+  agendamento que ficou livre). O que mudou no legado é recalculado e gravado (situação, início, fim, unidade,
+  profissional, tipo, CID, agendamento): a ligação desfeita devolve o agendamento que a importação marcou como atendido
+  à situação de antes (evento `IMPORTADO`), e a nova pode passar outro a atendido. **O que o OmniSaúde gravou depois da
+  última importação vale**: o atendimento com registro clínico, prescrição, exame, triagem, internação, produção ou
+  encaminhamento feito no OmniSaúde, ou com outra situação que a importada, não muda (aviso `MUDOU_NO_OMNISAUDE`, com a
+  situação de lá); o vínculo guarda o arquivo de agora, e a próxima importação igual não avisa de novo. Nada se apaga.
+
+### Encaminhamentos
+
+- Cada um ganha o **protocolo do OmniSaúde** `ENC-AAAA-NNNNNN` (o ano da data do encaminhamento e o próximo número da
+  sequência), com o código do legado em `legacy_code` e o evento `IMPORTADO` (a importação, a linha e o código), sem
+  mensagem para a pessoa. `created_at` = a data; o destino, o nome e o CBO dele ficam como eram na importação; a via é
+  a do arquivo (vazia, a do destino no catálogo). O pendente é "guia emitida" no externo e "aguardando vaga" no
+  interno; o interno não tem contrarreferência (fica realizado, com a data em `legacy_data`), e o interno agendado não
+  liga agendamento (o legado não diz qual: a data marcada fica em `legacy_data`). O externo marcado guarda a data
+  marcada; o cancelado, a data (vazia: a do encaminhamento) e o motivo ("Cancelado no sistema anterior" sem ele).
+- Recusas da linha, além das de cadastro e do de-para: data ausente, inválida ou depois de hoje; data do acompanhamento
+  inválida, antes da data do encaminhamento ou, fora a marcação, depois de hoje; via que não é interno nem externo; CPF
+  de quem encaminhou inválido. Avisos: CID fora da CID-10 (entra vazio) e texto maior que o campo (entra cortado).
+- Travas da aplicação: as pessoas e os atendimentos de origem (`FOR SHARE`) e os encaminhamentos que já existem
+  (`FOR NO KEY UPDATE`), em ordem de id.
+- Reimportar: a mesma linha não muda nada (hash); o que mudou no legado é gravado, com o evento `IMPORTADO` e
+  `data.mudou` (o protocolo não muda). **O que o OmniSaúde acompanhou depois da última importação vale**: o
+  encaminhamento com um evento que não é da importação nem a guia impressa, ou com o agendamento ligado no OmniSaúde,
+  não muda (aviso `MUDOU_NO_OMNISAUDE`, com a situação e o protocolo). Nada se apaga.
+
+### Prévia, aplicação e conferência
+
+- Números próprios: realizados, encerrados sem registro (e as evasões), cancelados, ligados ao agendamento,
+  agendamentos que passam a atendidos e **sem a ligação com o agendamento** (em destaque), nos atendimentos; cancelados,
+  ligados ao atendimento e para acompanhar (pendentes ou agendados), nos encaminhamentos. Listas próprias: os
+  atendimentos novos (código, início, profissional, situação e o agendamento ligado, "Sem agenda", o código com "(sem
+  a ligação)" ou, no cancelado, "(só guardado)"), os que mudam (com o que muda), os agendamentos que mudam de situação,
+  e os encaminhamentos novos e os que mudam (com o protocolo). As recusas e os avisos decididos contra o banco são
+  refeitos na aplicação, como na agenda.
+- A conferência liga os itens do arquivo aos registros pelos vínculos desta importação, com quebras por mês,
+  profissional (ou destino), situação e unidade. **Tabelas para os relatórios do legado** (`conferencia.tabelas`,
+  também no CSV), pela data local do início (ou do encaminhamento): **atendimentos por mês** e **por mês e
+  profissional** (realizados, encerrados sem registro, evasão, cancelados, o total sem os cancelados, os "Executados
+  (AG07)", que são os realizados ligados a um agendamento, e os "Sem Agenda (AG09)", sem agendamento e sem os
+  cancelados); **encaminhamentos por mês** e **por mês e destino** (pendentes, agendados, realizados, com
+  contrarreferência, cancelados e o total). Na tela, a comparação começa pelo total.
+
 ## Auditoria
 
 Na trilha encadeada da instituição, sem o conteúdo das linhas:
@@ -349,7 +469,11 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   `migracao.pessoa.vincular` (importação, código, campos e o hash do conteúdo);
 - da agenda, também na transação do lote: `migracao.agenda.criar` e `migracao.agenda.atualizar`,
   `migracao.dia.criar` e `migracao.dia.atualizar`, `migracao.agendamento.criar`, `migracao.agendamento.atualizar` e
-  `migracao.agendamento.vincular`, e `migracao.agendamento.ligar_remarcacoes` (no fim da aplicação).
+  `migracao.agendamento.vincular`, e `migracao.agendamento.ligar_remarcacoes` (no fim da aplicação);
+- do atendimento, também na transação do lote: `migracao.atendimento.criar`, `migracao.atendimento.atualizar` e
+  `migracao.atendimento.vincular` (com a situação, o agendamento ligado, o que mudou e os agendamentos que mudaram de
+  situação) e `migracao.encaminhamento.criar`, `migracao.encaminhamento.atualizar` e
+  `migracao.encaminhamento.vincular` (com o protocolo, a situação e o que mudou).
 
 ## Estados, prazos e trabalho em segundo plano
 
@@ -378,10 +502,15 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
 - Volume: a passada guarda na memória só as chaves da duplicidade (algumas centenas de bytes por linha). Não houve
   teste de carga; para mais de cerca de 200 mil linhas no container de 1 GiB, convém a instância `standard-1` ou um
   comando de linha.
-- Atendimentos e encaminhamentos estão registrados (`ENTIDADES_MIGRACAO`) sem implementação (422
-  `ENTIDADE_INDISPONIVEL`); o molde é `ImplementacaoDaEntidade` em `entidades.ts` (classificar a linha, ou guardar as
+- Uma entidade nova segue o molde `ImplementacaoDaEntidade` em `entidades.ts` (classificar a linha, ou guardar as
   linhas e devolver o item no fim, como as agendas; resolver o lote; contar; gravar; finalizar; conferir).
   Profissionais e unidades do legado não viram entidades (acima, "De-para").
+- Do atendimento, a confirmar com o legado (sem os prints das telas de atendimento): os nomes reais das situações (o
+  que não for "atendido", "cancelado", "faltou" ou "evadiu" entra encerrado sem registro até o de-para dizer outra
+  coisa); se os códigos do atendimento e do agendamento são números (viram o código no OmniSaúde quando livres);
+  se o legado guarda a via do encaminhamento (sem a coluna, vale a via do destino no catálogo); e os campos que a
+  exportação traz além destes (hora em coluna própria, CBO, CID, quem encaminhou). O registro clínico (as anotações e
+  os CIDs secundários) não é importado.
 - Da agenda, a confirmar com o legado (os campos exatos virão com os prints e os PDFs dos AG): o que o "Qtde
   Agendamentos" do AG07 conta (aqui, o total sem os cancelados e os remarcados); se o agendamento de hoje em diante com
   conflito deve entrar com pendência (como está, pelo desenho) ou ser recusado; os valores das tabelas do legado
