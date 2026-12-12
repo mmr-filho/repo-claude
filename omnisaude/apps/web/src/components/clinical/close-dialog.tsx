@@ -53,7 +53,7 @@ export function CloseEncounterDialog({
   const [geral, setGeral] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Ao abrir de novo: o CID do último registro e o primeiro desfecho que vale.
+  // Ao abrir de novo: o CID sugerido (o principal ou o do registro do motivo, cidParaEncaminhar) e o primeiro desfecho que vale.
   useEffect(() => {
     if (!open) return;
     setCid(normalizarCid(defaultCid) ?? null);

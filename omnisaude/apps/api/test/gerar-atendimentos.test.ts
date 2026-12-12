@@ -14,6 +14,7 @@ import {
   type DetalheAgendamento,
   type DiaDeAtendimentos,
   type LinhaDoDia,
+  type ListaAtendimentos,
   type PreviaFechamento,
   type ResultadoChegadaEmLote,
   type ResultadoFechamento,
@@ -561,5 +562,65 @@ describe.runIf(enabled)('gerar atendimentos: o dia, a chegada em lote e o fecham
     expect(rl.registradas + rf.faltasLancadas).toBe(p.faltasALancar);
     expect(rl.registradas).toBe(rl.itens.filter((i) => i.resultado === 'REGISTRADA').length);
     expect(rf.fechamento.resumo.faltas).toBe(faltasAntes + rf.faltasLancadas);
+  });
+
+  // Reverificação 1 (atr1): a gestão marcava a evasão da internação pelo Fechar o dia; o leito ficava ocupado, a
+  // internação ativa e a evolução da médica era recusada (ATENDIMENTO_ENCERRADO).
+  const MOTIVO_INTERNACAO = 'O paciente está internado: o atendimento se encerra pela alta do leito, em Leitos';
+
+  it('quem só fecha o dia não encerra nem marca a evasão da internação (leito ocupado): 422 e nada muda; a médica continua evoluindo', async () => {
+    // A internação da demonstração (leito CM-03 do hospital, de dois dias atrás).
+    const cm03 = await db.bed.findFirstOrThrow({ where: { code: 'CM-03', ward: { unitId: id.hosp } } });
+    const adm = await db.admission.findFirstOrThrow({ where: { bedId: cm03.id, dischargedAt: null } });
+    expect(await db.encounter.findUniqueOrThrow({ where: { id: adm.encounterId } })).toMatchObject({ kind: 'INTERNACAO', status: 'EM_ATENDIMENTO' });
+    for (const outcome of ['EVASAO', 'ALTA', 'ENCAMINHAMENTO']) expect(erro(await post(`/api/clinical/encounters/${adm.encounterId}/close`, tk.gestoraHosp, { outcome })), outcome).toEqual([422, 'INTERNACAO_ATIVA']);
+    expect(await db.encounter.findUniqueOrThrow({ where: { id: adm.encounterId } })).toMatchObject({ status: 'EM_ATENDIMENTO', outcome: null, endedAt: null, endedBy: null });
+    expect((await db.admission.findUniqueOrThrow({ where: { id: adm.id } })).dischargedAt).toBeNull();
+    expect((await db.bed.findUniqueOrThrow({ where: { id: adm.bedId! } })).status).toBe('OCUPADO');
+    expect(await auditou('atendimento.encerrar', { entityId: adm.encounterId })).toBe(0);
+    // Nos abertos da unidade (sem o filtro do Fechar o dia), sem encerrar nem evasão para a gestão, com o motivo.
+    const geral = await get('/api/atendimento/lista', tk.gestoraHosp, { data: hoje, abertos: 'true', porPagina: '200' });
+    expect(geral.status, JSON.stringify(geral.body)).toBe(200);
+    expect((geral.body as ListaAtendimentos).itens.find((i) => i.id === adm.encounterId)?.acoes).toMatchObject({
+      encerrar: false,
+      evasao: false,
+      cancelar: false,
+      motivos: { encerrar: MOTIVO_INTERNACAO, evasao: MOTIVO_INTERNACAO },
+    });
+    // Com a pessoa no leito, a médica evolui; a alta é pelo leito (Leitos), que encerra o atendimento.
+    const medicaHosp = await t.login('medica', HOSPITAL, 'MEDICO');
+    const evolucao = await post(`/api/clinical/encounters/${adm.encounterId}/notes`, medicaHosp, { kind: 'EVOLUCAO', subjective: 'Evolução do dia: afebril, aceitando a dieta.' });
+    expect(evolucao.status, JSON.stringify(evolucao.body)).toBe(201);
+  });
+
+  it('a internação fica fora do Fechar o dia: nem nos abertos (semInternacao), nem na prévia, nem no resumo', async () => {
+    const antes = await previa(tk.gestoraHosp);
+    // Duas internações pelo NIR em leitos vagos: uma de dois dias atrás (pendente de antes) e uma de hoje.
+    const nir = await t.login('nir', HOSPITAL, 'NIR');
+    const internacoes: string[] = [];
+    for (const nome of ['Yolanda Internada Antes Teste', 'Zenaide Internada Hoje Teste']) {
+      const vago = await db.bed.findFirstOrThrow({ where: { status: 'VAGO', ward: { unitId: id.hosp, kind: 'CLINICA_MEDICA' } }, orderBy: { code: 'asc' } });
+      const internou = await post('/api/admissions', nir, { patientId: await pessoa(nome), bedId: vago.id, mainCid: 'J189' });
+      expect(internou.status, JSON.stringify(internou.body)).toBe(201);
+      internacoes.push(internou.body.encounterId as string);
+    }
+    await db.encounter.update({ where: { id: internacoes[0] }, data: { startedAt: new Date(Date.now() - 2 * 24 * 3600 * 1000) } });
+    expect(await db.encounter.count({ where: { id: { in: internacoes }, kind: 'INTERNACAO', status: 'EM_ATENDIMENTO' } })).toBe(2);
+
+    // A lista do Fechar o dia não traz nenhuma das duas e bate com a prévia, que não as conta.
+    const r = await get('/api/atendimento/lista', tk.gestoraHosp, { data: hoje, abertos: 'true', semInternacao: 'true', situacao: 'ABERTO,TRIADO,EM_ATENDIMENTO', porPagina: '200' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const doFechamento = r.body as ListaAtendimentos;
+    expect(doFechamento.itens.filter((i) => internacoes.includes(i.id) || i.tipo === 'INTERNACAO')).toEqual([]);
+    const p = await previa(tk.gestoraHosp);
+    expect([p.abertosDoDia, p.pendentesAnteriores]).toEqual([antes.abertosDoDia, antes.pendentesAnteriores]);
+    expect(doFechamento.total).toBe(p.abertosDoDia + p.pendentesAnteriores);
+    // Sem o filtro, a lista continua com elas (a médica chega à internação pelos abertos de dias anteriores).
+    const geral = (await get('/api/atendimento/lista', tk.gestoraHosp, { data: hoje, abertos: 'true', porPagina: '200' })).body as ListaAtendimentos;
+    expect(geral.itens.filter((i) => internacoes.includes(i.id)).map((i) => i.tipo)).toEqual(['INTERNACAO', 'INTERNACAO']);
+    // O resumo gravado no fechamento também não as conta (os abertos do dia e os de antes são os da prévia).
+    const f = await fechado(tk.gestoraHosp);
+    expect([f.fechamento.resumo.deixadosAbertos, f.fechamento.resumo.pendentesAnteriores]).toEqual([p.abertosDoDia, p.pendentesAnteriores]);
+    expect(await db.encounter.count({ where: { id: { in: internacoes }, status: 'EM_ATENDIMENTO' } })).toBe(2);
   });
 });

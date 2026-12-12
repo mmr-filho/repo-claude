@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useTelaLarga } from '@/components/agenda/hooks';
 import { AbasDeAtendimentos } from '@/components/atendimento/lista';
-import { andarNaFila, atalhoDaFila, proximoDepoisDeSair } from '@/components/atendimento/regras';
+import { andarNaFila, atalhoDaFila, focoDaFila, proximoDepoisDeSair, type FocoDaFila } from '@/components/atendimento/regras';
 import { ConferenciaDoRegistro, type SaidaDaFila } from '@/components/atendimento/validacao';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { Badge } from '@/components/ui/badge';
@@ -63,6 +63,7 @@ function Validacao() {
   const [saidos, setSaidos] = useState<Set<string>>(new Set());
   const [atual, setAtual] = useState<string | null>(pedido);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [foco, setFoco] = useState<FocoDaFila | null>(null);
   const larga = useTelaLarga(1024);
   const acoes = useRef<{ validar: () => void; devolver: () => void } | null>(null);
   const conferencia = useRef<HTMLDivElement>(null);
@@ -82,27 +83,34 @@ function Validacao() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fila.data, larga]);
 
-  function abrir(id: string | null) {
-    const anterior = atual;
+  // O foco vai depois da renderização, com a fila já sem o registro que saiu (antes ia para ele, ainda na tela, que sumia
+  // em seguida e deixava o foco no começo da página).
+  useEffect(() => {
+    if (!foco) return;
+    setFoco(null);
+    (foco.alvo === 'conferencia' ? conferencia.current : document.getElementById(foco.alvo === 'item' ? `fila-${foco.id}` : 'fila-aguardando'))?.focus();
+  }, [foco]);
+
+  /**
+   * Abre o registro (ou fecha a conferência: a fila acabou depois de validar ou devolver, ou "Voltar à fila" no celular).
+   * `restantes` é a fila de depois da saída (focoDaFila).
+   */
+  function abrir(id: string | null, restantes: readonly string[] = ids) {
+    setFoco(focoDaFila(id, atual, restantes));
     setAtual(id);
     setAviso(null);
-    // Sem registro (a fila acabou depois de validar ou devolver, ou "Voltar à fila" no celular), a conferência some e o foco
-    // ia para o começo da página: vai para o item que estava aberto, se ainda está na fila, ou para o título "Aguardando".
-    setTimeout(() => {
-      if (id) conferencia.current?.focus();
-      else (document.getElementById(`fila-${anterior}`) ?? document.getElementById('fila-aguardando'))?.focus();
-    }, 0);
   }
 
   function saiu(s: SaidaDaFila) {
     const proximo = proximoDepoisDeSair(ids, s.registroId);
+    const restantes = ids.filter((x) => x !== s.registroId);
     setSaidos((x) => new Set(x).add(s.registroId));
     if (s.como === 'JA_CONFERIDO') setAviso(s.mensagem);
     else {
       setAviso(null);
       toast.success(s.mensagem);
     }
-    abrir(proximo);
+    abrir(proximo, restantes);
     void fila.reload();
   }
 

@@ -68,6 +68,7 @@ import {
   atalhoDaLista,
   autoriaDoEvento,
   avisoDoDetalhe,
+  cidParaEncaminhar,
   caminhoDaGuia,
   camposDoAcompanhamento,
   consequenciasDeDesativar,
@@ -321,7 +322,7 @@ describe('Gerar atendimentos: fechar o dia', () => {
     ]);
     expect(avisosDoFechamento({ faltasALancar: 0, aindaNoHorario: 0, abertosDoDia: 0, pendentesAnteriores: 0 })[0]).toBe('Nenhuma falta a lançar agora.');
     expect(consultaDaPrevia(HOJE)).toBe('/atendimento/dia/fechamento?data=2026-12-10');
-    expect(consultaDosAbertos(HOJE, '')).toBe('/atendimento/lista?data=2026-12-10&abertos=true&situacao=ABERTO%2CTRIADO%2CEM_ATENDIMENTO&porPagina=100');
+    expect(consultaDosAbertos(HOJE, '')).toBe('/atendimento/lista?data=2026-12-10&abertos=true&semInternacao=true&situacao=ABERTO%2CTRIADO%2CEM_ATENDIMENTO&porPagina=100');
     expect(consultaDosAbertos(HOJE, ' 4321 ', 2)).toContain('&texto=4321&pagina=2');
   });
 
@@ -570,6 +571,32 @@ describe('Encaminhar: o destino, o protocolo, o horário e o pedido', () => {
     expect(resumoParaEncaminhar([], 'u-med')).toBeNull();
     expect(resumoParaEncaminhar(undefined, 'u-med')).toBeNull();
     expect(resumoParaEncaminhar([registro('SOAP', 'ASSINADO', 'u-med', null, null)], 'u-med')).toBeNull();
+  });
+
+  it('o CID sugerido vem do mesmo registro que dá o motivo: nunca do SOAP substituído, do atestado, de outro autor nem do rascunho do acadêmico', () => {
+    // Reverificação 1 (atr1): o CID era o primeiro CID-10 de qualquer registro do atendimento.
+    const registro = (kind: string, status: string, authorId: string, codes: string[], assessment = 'Avaliação.') => ({ kind, status, authorId, assessment, plan: null, codes });
+    // O SOAP das 9h (resfriado, J06.9), o das 11h (pneumonia, J18.9) e o atestado: o motivo e o CID são os da pneumonia.
+    const carla = [
+      registro('SOAP', 'ASSINADO', 'u-med', ['CID10:J069'], 'Resfriado comum.'),
+      registro('SOAP', 'ASSINADO', 'u-med', ['CIAP2:R81', 'CID10:J189', 'CID10:J069'], 'Pneumonia adquirida na comunidade.'),
+      registro('ATESTADO', 'ASSINADO', 'u-med', ['CID10:J069'], ''),
+    ];
+    expect(resumoParaEncaminhar(carla, 'u-med')).toBe('Pneumonia adquirida na comunidade.');
+    expect(cidParaEncaminhar(carla, 'u-med')).toBe('J189');
+    // O SOAP do acadêmico enviado ao preceptor e ainda não validado (E11.9) não dá o motivo nem o CID à médica.
+    const diego = [registro('SOAP', 'RASCUNHO', 'u-acad', ['CID10:E119'], 'Diabetes descompensado.')];
+    expect(resumoParaEncaminhar(diego, 'u-med')).toBeNull();
+    expect(cidParaEncaminhar(diego, 'u-med')).toBeNull();
+    expect(cidParaEncaminhar(diego, 'u-acad')).toBe('E119');
+    // O rascunho de quem encaminha vale, com o CID dele; o registro do motivo sem CID-10 deixa o campo vazio (não busca o de antes).
+    expect(cidParaEncaminhar([...carla, registro('EVOLUCAO', 'RASCUNHO', 'u-med', ['CID10:J18.9'])], 'u-med')).toBe('J189');
+    expect(cidParaEncaminhar([...carla, registro('EVOLUCAO', 'ASSINADO', 'u-enf', ['CIAP2:R81'])], 'u-med')).toBeNull();
+    // O código sem sistema (os registros antigos) é CID-10; sem registro clínico, nada.
+    expect(cidParaEncaminhar([registro('SOAP', 'ASSINADO', 'u-med', ['I10'])], 'u-med')).toBe('I10');
+    expect(cidParaEncaminhar([registro('ATESTADO', 'ASSINADO', 'u-med', ['CID10:J069'])], 'u-med')).toBeNull();
+    expect(cidParaEncaminhar([], 'u-med')).toBeNull();
+    expect(cidParaEncaminhar(undefined, 'u-med')).toBeNull();
   });
 
   it('o modo que vale e o texto do botão: o externo gera a guia; o interno sem agenda só aguarda a vaga', () => {

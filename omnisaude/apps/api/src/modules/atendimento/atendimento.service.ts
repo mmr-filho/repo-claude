@@ -140,8 +140,8 @@ export class AtendimentoService {
 
   /**
    * GET /atendimento/lista: os do dia (ou do período) da unidade da sessão; com `abertos`, os abertos até o fim do período,
-   * também os de antes (abertoDesde). O acadêmico vê só os dele e os aguardando da profissão dele, e busca só por nome
-   * ou código.
+   * também os de antes (abertoDesde); com `semInternacao` (o fechamento do dia), sem os que viraram internação. O
+   * acadêmico vê só os dele e os aguardando da profissão dele, e busca só por nome ou código.
    */
   async lista(ctx: RequestContext, f: FiltroAtendimentosEntrada): Promise<ListaAtendimentos> {
     const fuso = ctx.tenant.timeZone;
@@ -153,6 +153,7 @@ export class AtendimentoService {
     const academico = ctx.session.role === 'ACADEMICO';
     const and: TenantPrisma.EncounterWhereInput[] = [{ unitId: ctx.session.unitId }];
     and.push(f.abertos ? { status: { in: [...SITUACOES_ABERTAS] }, startedAt: { lt: fim } } : { startedAt: { gte: instanteLocal(de, '00:00', fuso), lt: fim } });
+    if (f.semInternacao) and.push({ kind: { not: 'INTERNACAO' } });
     if (f.responsavelId) and.push({ responsibleId: f.responsavelId });
     if (f.academicoId) and.push({ academicId: f.academicoId });
     if (f.agendaId) and.push({ appointment: { scheduleId: f.agendaId } });

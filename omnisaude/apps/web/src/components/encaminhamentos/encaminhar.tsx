@@ -44,10 +44,11 @@ import {
 
 /*
  * Encaminhar, a partir do atendimento (docs/ATENDIMENTO.md, 8.4): o destino do catálogo (agrupado em Interno e Externo,
- * com os critérios e os exames do protocolo), a prioridade, o motivo (a avaliação e o plano do último registro), o CID
- * (CidBusca, pré-preenchido) e, no interno, o horário (o próximo livre, um da lista ou aguardando vaga). O externo sai
- * com a guia de referência: o diálogo passa a "Imprimir a guia" (a aba do PDF abre no clique). O horário que outro pedido
- * levou no meio avisa, recarrega os horários e deixa o resto do formulário como estava.
+ * com os critérios e os exames do protocolo), a prioridade, o motivo (a avaliação e o plano do último SOAP ou evolução
+ * assinado, ou do rascunho de quem encaminha), o CID (CidBusca, pré-preenchido com o do mesmo registro) e, no interno,
+ * o horário (o próximo livre, um da lista ou aguardando vaga). O externo sai com a guia de referência: o diálogo passa a
+ * "Imprimir a guia" (a aba do PDF abre no clique). O horário que outro pedido levou no meio avisa, recarrega os horários
+ * e deixa o resto do formulário como estava.
  */
 
 /** O id de cada campo na tela (o foco vai ao primeiro com erro). */
@@ -327,7 +328,13 @@ export function EncaminharDialog({ atendimentoId, paciente, codigo, cid, resumo,
               )}
             </fieldset>
 
-            <Field label="Motivo do encaminhamento" htmlFor={ID_DO_CAMPO.motivo} required error={erros.motivo} hint="A justificativa clínica (vai na guia): pré-preenchida com a avaliação e o plano do último registro.">
+            <Field
+              label="Motivo do encaminhamento"
+              htmlFor={ID_DO_CAMPO.motivo}
+              required
+              error={erros.motivo}
+              hint="A justificativa clínica (vai na guia): pré-preenchida com a avaliação e o plano do último SOAP ou evolução assinado (ou do seu rascunho); o CID vem do mesmo registro."
+            >
               <Textarea id={ID_DO_CAMPO.motivo} rows={5} maxLength={2000} value={f.motivo} onChange={(e) => form.mudar({ motivo: e.target.value })} onBlur={() => form.tocar('motivo')} />
             </Field>
 

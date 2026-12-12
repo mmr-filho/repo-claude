@@ -394,6 +394,12 @@ Das etapas (desenho, revisão, API, telas, importação, verificação e correç
   preceptor).
 - Os 13 destinos com protocolo entram como externos, com o CBO certo; a chave `regulacaoEnabled` tira a regulação
   própria da UNIRG (desligada na publicação).
-- O motivo do encaminhamento vem do último SOAP ou evolução, nunca do atestado.
+- O motivo do encaminhamento vem do último SOAP ou evolução, nunca do atestado; o CID sugerido ao encaminhar é o do
+  mesmo registro (sem ele, o CID principal da internação), e ao encerrar e no atestado, o CID principal já gravado ou o
+  desse registro: nunca o de um SOAP substituído ou do acadêmico ainda não validado (reverificação).
+- A internação se encerra pela alta do leito: quem só fecha o dia, a enfermagem e o acadêmico não a encerram nem marcam
+  a evasão pelo atendimento (422 `INTERNACAO_ATIVA`), e o Fechar o dia não a mostra nem a conta. O médico e a equipe
+  multiprofissional continuam encerrando por ali, como antes da entrega (o óbito aciona a vigilância por esse caminho;
+  a alta do leito não): pergunta 13 do `ATENDIMENTO.md` e pendência em `PENDENCIAS.md` (reverificação).
 - A contrarreferência do especialista interno fica no backlog (pergunta em `PENDENCIAS.md`); o motivo da troca de
   preceptor, que ainda não fica gravado, é pendência.

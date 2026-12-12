@@ -25,9 +25,9 @@ import { arquivoDaGuia, caminhoDaGuia, consultaDoAtendimento, linhaDaMarcacao, m
  */
 export interface EncaminhamentosDoAtendimentoProps {
   encounter: EncounterDetail;
-  /** O CID do último registro (ou o principal), para pré-preencher. */
+  /** O CID do registro que dá o motivo (cidParaEncaminhar) ou o principal, para pré-preencher. */
   cid: string | null;
-  /** Avaliação e plano do último registro, para o motivo. */
+  /** Avaliação e plano do último SOAP ou evolução assinado ou do rascunho de quem encaminha (resumoParaEncaminhar), para o motivo. */
   resumo: string | null;
   /** acoesDoAtendimento(...).encaminhar: falso esconde Encaminhar (o acadêmico, o atendimento fechado). */
   podeEncaminhar: boolean;

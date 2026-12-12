@@ -309,9 +309,12 @@ export function consequenciasDoCancelamentoDoAberto(i: Pick<ItemAtendimento, 'co
 
 // ─── Fechar o dia ─────────────────────────────────────────────────────────────
 
-/** GET /atendimento/lista: os atendimentos abertos do dia e os de dias anteriores que continuam abertos. */
+/**
+ * GET /atendimento/lista: os atendimentos abertos do dia e os de dias anteriores que continuam abertos, sem a internação
+ * (ela se encerra pela alta do leito, em Leitos; a prévia também não a conta).
+ */
 export function consultaDosAbertos(data: string, texto: string, pagina = 1): string {
-  const q = new URLSearchParams({ data, abertos: 'true', situacao: 'ABERTO,TRIADO,EM_ATENDIMENTO', porPagina: '100' });
+  const q = new URLSearchParams({ data, abertos: 'true', semInternacao: 'true', situacao: 'ABERTO,TRIADO,EM_ATENDIMENTO', porPagina: '100' });
   const t = texto.trim();
   if (t) q.set('texto', t);
   if (pagina > 1) q.set('pagina', String(pagina));

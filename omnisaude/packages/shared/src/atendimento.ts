@@ -133,6 +133,8 @@ export function situacaoExibidaDoAtendimento(a: { situacao: SituacaoAtendimento;
 export const RECUSAS_ENCERRAMENTO = {
   RASCUNHOS_PENDENTES: 'Assine ou descarte os registros em rascunho antes de encerrar (o do acadêmico vai ao preceptor)',
   SEM_REGISTRO: 'Não há registro clínico assinado nem enviado ao preceptor neste atendimento',
+  /** De quem não encerra a internação (encerraInternacao): a recepção, a gestão, a enfermagem e o acadêmico. */
+  INTERNACAO_ATIVA: 'O paciente está internado: o atendimento se encerra pela alta do leito, em Leitos',
 } as const;
 export type RecusaEncerramento = keyof typeof RECUSAS_ENCERRAMENTO;
 
@@ -285,6 +287,21 @@ export interface AcoesDoAtendimento {
 
 const tem = (ator: AtorDoAtendimento, ...p: Permission[]) => p.some((x) => ator.permissoes.includes(x));
 
+/** O atendimento virou internação: o tipo INTERNACAO (a internação muda o tipo, beds.admit) ou a internação ligada. */
+export function virouInternacao(a: Pick<AtendimentoParaAcoes, 'tipo' | 'temInternacao'>): boolean {
+  return a.tipo === 'INTERNACAO' || a.temInternacao;
+}
+
+/**
+ * Quem encerra (ou marca a evasão de) um atendimento que virou internação: só quem tem prontuario.encerrar (o médico e a
+ * equipe multiprofissional; o óbito aciona a vigilância). A internação se encerra pela alta do leito (Leitos), que
+ * libera o leito, encerra a internação e as prescrições e manda o sumário de alta: quem só fecha o dia (a recepção e a
+ * gestão), a enfermagem e o acadêmico não a encerram pelo atendimento (RECUSAS_ENCERRAMENTO.INTERNACAO_ATIVA).
+ */
+export function encerraInternacao(ator: Pick<AtorDoAtendimento, 'papel' | 'permissoes'>): boolean {
+  return ator.papel !== 'ACADEMICO' && ator.permissoes.includes('prontuario.encerrar');
+}
+
 /**
  * O que o ator pode fazer com o atendimento agora. A API confere a mesma conta (403 PROIBIDO ou 409/422 com o código da
  * recusa) e a tela mostra só os botões que valem. Regras:
@@ -292,7 +309,8 @@ const tem = (ator: AtorDoAtendimento, ...p: Permission[]) => p.some((x) => ator.
  *   enviado fica aguardando o preceptor), não prescreve, não pede exame, não encaminha e não emite documento;
  * - prontuario.encerrar encerra qualquer atendimento da unidade; prontuario.encerrar_proprio (a enfermagem), só aquele
  *   de que é o responsável; atendimento.gerar (quem fecha o dia) encerra; os dois últimos e o acadêmico, só com
- *   DESFECHOS_ADMINISTRATIVOS (desfechoPermitido);
+ *   DESFECHOS_ADMINISTRATIVOS (desfechoPermitido), e nunca o que virou internação (encerraInternacao: ela se encerra
+ *   pela alta do leito);
  * - assumir (o profissional) não vale no atendimento que um acadêmico conduz: o preceptor muda pela troca;
  * - o cancelamento e a chegada desfeita (atendimento.cancelar): a recepção e a gestão em qualquer atendimento da
  *   unidade; o profissional só no que abriu ou de que é o responsável; ninguém apaga o rascunho de outro
@@ -309,6 +327,8 @@ export function acoesDoAtendimento(a: AtendimentoParaAcoes, ator: AtorDoAtendime
   const quemEncerra = academico
     ? meu && tem(ator, 'prontuario.encerrar', 'prontuario.encerrar_proprio')
     : tem(ator, 'prontuario.encerrar', 'atendimento.gerar') || (tem(ator, 'prontuario.encerrar_proprio') && a.responsavelId === ator.usuarioId);
+  // A internação de quem não a encerra: sem encerrar nem evasão, com o motivo nos dois (a alta é pelo leito).
+  const internacaoDeOutro = aberto && quemEncerra && virouInternacao(a) && !encerraInternacao(ator);
   const encerramento = conferirEncerramento({ registros: a.registros, desfecho: 'ALTA' });
   const recusa = recusaDoCancelamento(a, hoje, ator.usuarioId);
   const quemCancela = tem(ator, 'atendimento.cancelar') && (papelClinico(ator.papel) ? a.criadoPor === ator.usuarioId || a.responsavelId === ator.usuarioId : true);
@@ -319,8 +339,8 @@ export function acoesDoAtendimento(a: AtendimentoParaAcoes, ator: AtorDoAtendime
     assumirComoAcademico: academico && tem(ator, 'prontuario.evoluir') && (a.situacao === 'ABERTO' || a.situacao === 'TRIADO') && (a.academicoId === null || meu),
     registrar,
     enviarAoPreceptor: academico && meu && proprios.some((r) => situacaoDoRegistro(r) === 'RASCUNHO' || situacaoDoRegistro(r) === 'DEVOLVIDO'),
-    encerrar: aberto && quemEncerra && encerramento.ok,
-    evasao: aberto && quemEncerra && !rascunho,
+    encerrar: aberto && quemEncerra && !internacaoDeOutro && encerramento.ok,
+    evasao: aberto && quemEncerra && !internacaoDeOutro && !rascunho,
     cancelar: quemCancela && recusa === null,
     desfazerChegada: quemCancela && recusa === null && a.agendamento !== null,
     prescrever: aberto && !academico && tem(ator, 'prescricao.emitir'),
@@ -330,8 +350,12 @@ export function acoesDoAtendimento(a: AtendimentoParaAcoes, ator: AtorDoAtendime
     comprovante: naoCancelado && !academico && tem(ator, 'fila.emitir', 'prontuario.evoluir'),
     trocarPreceptor: a.academicoId !== null && naoCancelado && a.registros.some((r) => r.status === 'RASCUNHO') && ((academico && meu) || tem(ator, 'cadastros.profissionais')),
     motivos: {
-      ...(aberto && quemEncerra && !encerramento.ok ? { encerrar: encerramento.mensagem } : {}),
-      ...(aberto && quemEncerra && rascunho ? { evasao: RECUSAS_ENCERRAMENTO.RASCUNHOS_PENDENTES } : {}),
+      ...(internacaoDeOutro
+        ? { encerrar: RECUSAS_ENCERRAMENTO.INTERNACAO_ATIVA, evasao: RECUSAS_ENCERRAMENTO.INTERNACAO_ATIVA }
+        : {
+            ...(aberto && quemEncerra && !encerramento.ok ? { encerrar: encerramento.mensagem } : {}),
+            ...(aberto && quemEncerra && rascunho ? { evasao: RECUSAS_ENCERRAMENTO.RASCUNHOS_PENDENTES } : {}),
+          }),
       ...(quemCancela && recusa ? { cancelar: RECUSAS_CANCELAMENTO[recusa] } : {}),
     },
   };

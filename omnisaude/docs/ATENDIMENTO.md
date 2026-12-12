@@ -26,7 +26,8 @@ entram onde a seção 8 indica, e o que depende do legado ou de uma decisão da 
 | Importação do histórico | entidades `ATENDIMENTOS` e `ENCAMINHAMENTOS` da [migração](MIGRACAO.md) (seção 10): `apps/api/src/modules/migracao/atendimentos.ts`, `encaminhamentos.ts` e `conferencia-atendimento.ts` (testes em `apps/api/test/migracao-atendimento.test.ts` e `apps/web/test/migracao-atendimento-telas.test.ts`) | feito |
 
 > **Situação**: feita em 12/12/2026; falta publicar. Desenho revisado em 10/12/2026; as quatro etapas, a importação, a
-> verificação (dados, telas e legado) e a correção dos achados estão nas decisões da seção 12. A `0038` não entra em
+> verificação (dados, telas e legado), a correção dos achados, a reverificação e a segunda correção estão nas decisões
+> da seção 12. A `0038` não entra em
 > `migracoes-publicadas.json` até a publicação. A `0037_relatorios` já está nesta cópia e publicada (a `0035` fica sem
 > uso); as duas não mexem nos mesmos objetos (a `0038` só acrescenta colunas e troca CHECK; as visões da `0037` não
 > travam isso). As visões dos relatórios (`bi.rel_*`) não mudam nesta entrega: o que muda na semântica está na seção 11,
@@ -69,7 +70,7 @@ entram onde a seção 8 indica, e o que depende do legado ou de uma decisão da 
 | (g) CID-10 por nome | Tabela `cid10` (código sem ponto, descrição, descrição abreviada, categoria ou subcategoria, restrição de sexo), **vazia na migração**: entra pela carga do arquivo oficial do DATASUS (CID10CSV.ZIP, com `CID-10-CATEGORIAS.CSV` e `CID-10-SUBCATEGORIAS.CSV`, ISO-8859-1, separado por `;`) em `POST /atendimento/cid/carga` (`parametros.gerir`), que troca a tabela inteira numa transação (repetir o arquivo não muda nada; auditoria `cid10.carregar` com as contagens e o sha256). A busca (`GET /atendimento/cid`, `consultaDoCid`) é por começo de código ("J18", "j18.9") ou por todas as palavras, sem acento, pela coluna gerada `search_key` (`omni_chave_busca`, a mesma regra de `chaveDeBusca`), sem os códigos do outro sexo. Sem a tabela, o campo aceita o código digitado (`normalizarCid`) e avisa | Fonte oficial e sem dado pessoal, como pede a regra. Carga e não migração: a tabela tem versões do DATASUS e não pesa na migração; é a mesma contingência da SIGTAP, que a gestão já carrega |
 | (h) Documentos impressos sem certificado | `POST /atendimento/encounters/:id/documentos` gera no servidor o PDF da **receita** (a comum e a de controle especial, cada uma em duas vias: `VIAS_DA_RECEITA`; os itens das listas A, B, C2, C3 e C4 ficam fora e a tela avisa: `receitaDoItem`), do **pedido de exames**, do **atestado** (o registro `ATESTADO` emitido como hoje) e do **comprovante de comparecimento** (do início ao fim, com o acompanhante, sem CPF, CNS nem motivo); a **guia de referência** sai de `POST /encaminhamentos/:id/guia`. Todos com `renderDocument` de `signatures/pdf.ts` (sem mudança nos documentos que já existiam; a guia usa a opção `compacto`, com o texto das seções um pouco menor, para caber numa folha com a assinatura e o rodapé): cabeçalho da unidade, a pessoa, o profissional (com acadêmico, o preceptor), o conteúdo, `linhasDaAssinatura` (linha, nome, conselho, CBO, "Assinatura e carimbo") e o rodapé "sem assinatura digital" com quem imprimiu e quando; cada via é um documento, juntado num PDF só pelo pdf-lib. Quem imprime: `podeImprimir` (a receita, quem prescreve; o pedido, quem pede exame; o atestado, o médico e a equipe multiprofissional; o comprovante, a recepção e quem atende, e a recepção o imprime pela linha de Gerar atendimentos e pela aba Comprovantes da Recepção, sem abrir o atendimento; quem não lê o prontuário recebe na lista dos documentos só os tipos que imprime, sem o nome dos exames e dos remédios; a guia, quem lê os encaminhamentos; o acadêmico nunca). Auditoria `documento.imprimir` (tipo, atendimento, referência, vias, sha256) e `encaminhamento.guia` (com o evento `GUIA_IMPRESSA`). A assinatura com certificado ICP-Brasil continua como está: a tela oferece o PDF assinado (`assinaturaDigitalId`) ao lado da impressão; o registro validado do acadêmico é assinado com o certificado pelo preceptor (`validated_by`), não pelo autor | A unidade precisa do papel para a farmácia, o laboratório, o empregador e a regulação do município; a assinatura à mão é o que eles aceitam sem certificado. Reaproveitar o `renderDocument` mantém um modelo de documento só |
 | (i) A chegada | Na chegada do agendamento (`AgendamentosService.chegada`, usada pela tela de Agendamentos, pela chegada em lote e pelo acolhimento), `decidirChegada`: o atendimento aberto ligado a outro agendamento do mesmo dia não conta; o avulso de hoje, sem agendamento, do tipo da agenda, fora da urgência, sem responsável ou com o profissional da agenda, é **ligado** ao agendamento (a mesma ida da pessoa); qualquer outro aberto **recusa** a chegada (409 `ATENDIMENTO_ABERTO`); sem aberto, abre. O tipo do atendimento vem da agenda (`tipoDoAtendimentoDaAgenda`: odontológico na de saúde bucal, CBO 2232 ou 3224; ambulatorial nas outras); pelo acolhimento, vale o tipo escolhido, como hoje. **Toda abertura ou ligação** (a chegada, o lote, a chegada tardia, o acolhimento com ou sem agendamento, a data passada) **trava a pessoa** (`FOR NO KEY UPDATE`, antes do agendamento: seção 5.8) e só então lê os abertos; o acolhimento com agendamento não recusa mais antes da chegada: a decisão é a dela. A pessoa unificada (409 `PACIENTE_UNIFICADO`) e a falecida (422 `PACIENTE_FALECIDO`, os da agenda) não abrem atendimento de hoje | Resolve a pendência da entrega 2 (dois atendimentos para a mesma ida; o ambulatorial na agenda de saúde bucal). A urgência não liga sozinha, como já decidido; a pergunta dela continua. Sem a trava da pessoa, o acolhimento sem agendamento e a chegada em lote simultâneos abriam dois atendimentos, e duas chegadas da mesma pessoa (duas agendas no dia) podiam ligar o mesmo avulso, deixando um agendamento atendido sem atendimento |
-| (j) Gerar Atendimentos | **Chegada em lote** (`POST /atendimento/dia/chegadas`, até 200): cada agendamento na sua transação, pela chegada da agenda (a mesma trava e a mesma regra, inclusive a (i)); o resultado de cada um (registrada, já registrada, não registrada com o código e a mensagem; na recusa `ATENDIMENTO_ABERTO`, o atendimento que impede, para a tela levar a ele), sem desfazer os outros. **Fechamento do dia** (`POST /atendimento/dia/fechamento`, de hoje até 7 dias atrás): lança a falta dos agendados e confirmados sem chegada cujo horário passou (a baixa de faltas da entrega 2, `baixaDeFaltas`) e grava o resumo em `day_closings` (uma linha por unidade e dia, com o primeiro e o último a fechar e quantas vezes, por `INSERT ... ON CONFLICT`); repetir só lança o que falta (idempotente). O resumo é a fotografia do dia depois das faltas (`faltas` do dia; `faltasLancadas` só desta execução): dois fechamentos simultâneos não lançam duas vezes (a baixa trava os agendamentos) e somam `runs`. Os atendimentos abertos (do dia e os pendentes de antes) aparecem para encerrar, cancelar ou marcar a evasão, cada um pela rota dele (`acoesDoFechamento`); quem fecha o dia sem `prontuario.encerrar` encerra só com desfecho administrativo e registro assinado. Quem: `atendimento.gerar` (a recepção e a gestão). **Chegada tardia** (`POST /atendimento/agendamentos/:id/chegada-tardia`): no próprio dia, a falta lançada se desfaz e a chegada abre o atendimento, numa transação, com as conferências de desfazer a falta da agenda (sem remarcação ativa; o agendamento da regulação que a falta devolveu à solicitação fica com a regulação: `chegadaTardiaPermitida`). Datas no fuso da instituição | A decisão do usuário: "a chegada em lote dos agendados do dia e o fechamento do dia (quem não veio vira falta)". O fechamento é uma ação de alguém, não uma tarefa automática: a decisão "sem baixa automática de faltas" da entrega 2 continua valendo |
+| (j) Gerar Atendimentos | **Chegada em lote** (`POST /atendimento/dia/chegadas`, até 200): cada agendamento na sua transação, pela chegada da agenda (a mesma trava e a mesma regra, inclusive a (i)); o resultado de cada um (registrada, já registrada, não registrada com o código e a mensagem; na recusa `ATENDIMENTO_ABERTO`, o atendimento que impede, para a tela levar a ele), sem desfazer os outros. **Fechamento do dia** (`POST /atendimento/dia/fechamento`, de hoje até 7 dias atrás): lança a falta dos agendados e confirmados sem chegada cujo horário passou (a baixa de faltas da entrega 2, `baixaDeFaltas`) e grava o resumo em `day_closings` (uma linha por unidade e dia, com o primeiro e o último a fechar e quantas vezes, por `INSERT ... ON CONFLICT`); repetir só lança o que falta (idempotente). O resumo é a fotografia do dia depois das faltas (`faltas` do dia; `faltasLancadas` só desta execução): dois fechamentos simultâneos não lançam duas vezes (a baixa trava os agendamentos) e somam `runs`. Os atendimentos abertos (do dia e os pendentes de antes) aparecem para encerrar, cancelar ou marcar a evasão, cada um pela rota dele (`acoesDoFechamento`); quem fecha o dia sem `prontuario.encerrar` encerra só com desfecho administrativo e registro assinado, e nunca o atendimento que virou internação (`encerraInternacao`: 422 `INTERNACAO_ATIVA`), que fica fora da lista, da prévia e do resumo (a internação se encerra pela alta do leito, em Leitos). Quem: `atendimento.gerar` (a recepção e a gestão). **Chegada tardia** (`POST /atendimento/agendamentos/:id/chegada-tardia`): no próprio dia, a falta lançada se desfaz e a chegada abre o atendimento, numa transação, com as conferências de desfazer a falta da agenda (sem remarcação ativa; o agendamento da regulação que a falta devolveu à solicitação fica com a regulação: `chegadaTardiaPermitida`). Datas no fuso da instituição | A decisão do usuário: "a chegada em lote dos agendados do dia e o fechamento do dia (quem não veio vira falta)". O fechamento é uma ação de alguém, não uma tarefa automática: a decisão "sem baixa automática de faltas" da entrega 2 continua valendo |
 | (k) Encaminhamentos | **Catálogo** `referral_destinations` por instituição: especialidade (com CBO) ou serviço (psicologia, fisioterapia, nutrição), **interno** (marca na agenda da instituição: as agendas ativas com o CBO do destino, na unidade dele ou, sem unidade, na de quem encaminha, no tipo de vaga do destino) ou **externo** (guia de referência), com protocolo opcional e orientações. A `0038` já cria as 13 especialidades que hoje têm protocolo, como externas (a gestão liga como interna a que a instituição atende). **Interno**: `POST /encaminhamentos` marca no horário escolhido ou no próximo livre do destino (a marcação da entrega 2, com a trava, o canal `ENCAMINHADO` e a unidade solicitante = a de quem encaminha; o evento `MARCADO` leva o protocolo); sem horário, fica **aguardando vaga** e se marca depois (`POST .../agendar`). A situação exibida segue o agendamento (realizado, não compareceu, agendamento cancelado). **Externo**: sai **emitido**, com a guia; o acompanhamento registra **marcado fora** (data, local e código na regulação do município), **desmarcado**, **realizado** e **contrarreferência recebida** (`situacaoDepoisDoAcompanhamento`). Cancelar o que não foi realizado (o interno agendado desmarca o agendamento junto, canal `ENCAMINHADO`). **Concorrência**: o interno marca na mesma transação do encaminhamento; o horário escolhido que outro pedido levou no meio (a recepção marcando a última vaga) desfaz tudo (409 `VAGA_OCUPADA` ou 422 `SEM_VAGA` da agenda) e a tela recarrega os horários sem perder o formulário; no "próximo livre", passa ao seguinte (até 3 tentativas) antes de ficar aguardando vaga. A pessoa falecida não é agendada (o óbito cancela os agendamentos dela; `acoesDoEncaminhamento` não oferece Agendar) e a unificação de pessoas leva os encaminhamentos para o cadastro que fica. **Busca** por pessoa, protocolo (`ENC-2026-000123` ou só o número), período (até 366 dias; sem período, os últimos 30), destino, via, situação e prioridade, paginada (50, até 200), sem o corte de 500 linhas. A regulação própria continua; a chave `regulacaoEnabled` a tira do atendimento e do menu da UNIRG | A decisão do usuário: o interno é a agenda da UNIRG e o externo é o papel para a regulação do município, que fica registrado para acompanhar. O destino e a via ficam gravados no encaminhamento como eram na emissão (o catálogo muda) |
 | (l) Importação do histórico | Entidades `ATENDIMENTOS` e `ENCAMINHAMENTOS` no importador, depois de `AGENDAMENTOS` (seção 10): campos mínimos, de-para (pessoa pelo código do legado, profissional pelo CPF, unidade pelo CNES ou código, agendamento importado pelo código), a ligação com o agendamento (o AG09 do passado), idempotência por `legacy_source` e `legacy_code` (únicos) e conferência de totais (atendimentos por mês e profissional; encaminhamentos por mês e destino) | O motor da entrega 1 e o molde das entidades da entrega 2 |
 | (m) Dados atuais e índices | Convertidos pela própria `0038`, sem perda (seção 3.10); os índices das consultas novas na seção 3.11 | |
@@ -336,7 +337,7 @@ Nenhuma rota da API-FLUXOS aceita o acadêmico.
 | `PATCH /clinical/notes/:id` | `prontuario.evoluir` | sim | Recusa o registro aguardando o preceptor (409 `REGISTRO_COM_PRECEPTOR`); o devolvido volta a ser editável, mesmo com o atendimento encerrado |
 | `DELETE /clinical/notes/:id` | `prontuario.evoluir` | sim | Recusa o registro que já foi ao preceptor (409 `REGISTRO_JA_ENVIADO`) |
 | `POST /clinical/notes/:id/sign` | `prontuario.evoluir` | | Recusa o acadêmico (403 `ACADEMICO_NAO_ASSINA`); crítica que bloqueia (422 `PROCEDIMENTO_BLOQUEADO`); produção dos procedimentos (`note_id`, `REGISTRO`) e `consultaAutomatica` pelo CBO |
-| `POST /clinical/encounters/:id/close` | `prontuario.encerrar`, `prontuario.encerrar_proprio`, `atendimento.gerar` | sim | `conferirEncerramento` (o registro enviado ao preceptor não impede), quem encerra (`acoesDoAtendimento`), `desfechoPermitido`, `ended_by`; recusa o cancelado e a evasão. O CID principal (`mainCid`) só de quem tem `prontuario.encerrar` e não é acadêmico (`podeInformarCidPrincipal`: o médico e a equipe multiprofissional); dos outros (a recepção e a gestão que fecham o dia, a enfermagem, o acadêmico), 403 `PROIBIDO`, antes de qualquer gravação (a vigilância não abre rascunho). O código é conferido e gravado sem ponto (`normalizarCid`: ' j18.9 ' vira `J189`); o inválido é 400 `VALIDACAO` no campo `mainCid` |
+| `POST /clinical/encounters/:id/close` | `prontuario.encerrar`, `prontuario.encerrar_proprio`, `atendimento.gerar` | sim | `conferirEncerramento` (o registro enviado ao preceptor não impede), quem encerra (`acoesDoAtendimento`), `desfechoPermitido`, `ended_by`; recusa o cancelado e a evasão. O CID principal (`mainCid`) só de quem tem `prontuario.encerrar` e não é acadêmico (`podeInformarCidPrincipal`: o médico e a equipe multiprofissional); dos outros (a recepção e a gestão que fecham o dia, a enfermagem, o acadêmico), 403 `PROIBIDO`, antes de qualquer gravação (a vigilância não abre rascunho). O código é conferido e gravado sem ponto (`normalizarCid`: ' j18.9 ' vira `J189`); o inválido é 400 `VALIDACAO` no campo `mainCid`. O que virou internação (`virouInternacao`: o tipo `INTERNACAO` ou a internação ligada) só quem tem `prontuario.encerrar` encerra ou marca a evasão (`encerraInternacao`); dos outros (quem fecha o dia, a enfermagem, o acadêmico), 422 `INTERNACAO_ATIVA`, antes de gravar: a internação se encerra pela alta do leito (Leitos), que libera o leito, encerra a internação e as prescrições e manda o sumário de alta |
 | `POST /clinical/encounters/:id/certificate` | `prontuario.encerrar` | | Só `podeEmitirAtestado` (médico e multiprofissional); o PDF sai por `POST /atendimento/encounters/:id/documentos` |
 | `POST /clinical/encounters/:id/prescriptions` | `prescricao.emitir` | | Na unidade da sessão; trava o atendimento (`FOR NO KEY UPDATE`) e relê: só no aberto (422 `ATENDIMENTO_ENCERRADO`; hoje a evasão aceita), para a prescrição não entrar no atendimento que o cancelamento está cancelando |
 | `POST /clinical/encounters/:id/exams` | `exame.solicitar` | | Na unidade da sessão; trava o atendimento e relê: só no aberto (422 `ATENDIMENTO_ENCERRADO`; hoje o pedido entra até no encerrado e no cancelado) |
@@ -352,8 +353,9 @@ validado e assinado por <preceptor>" (`academic_id`).
 ### 5.4 Regras das rotas
 
 - **Lista** (`GET /atendimento/lista`): sem data nem período, hoje; período de até 31 dias; `abertos=true` traz os
-  abertos do dia e os de antes que continuam abertos (`abertoDesde`); `texto` acha por nome, CNS, CPF (só acha, não
-  volta) ou código; paginada (50, até 200); `porSituacao` dá a contagem de cada situação exibida (os filtros rápidos).
+  abertos do dia e os de antes que continuam abertos (`abertoDesde`); `semInternacao=true` tira os que viraram
+  internação (o tipo `INTERNACAO`: o Fechar o dia usa; sem ele, a lista continua com a internação, que o médico abre
+  pelos abertos de dias anteriores); `texto` acha por nome, CNS, CPF (só acha, não volta) ou código; paginada (50, até 200); `porSituacao` dá a contagem de cada situação exibida (os filtros rápidos).
   Para o acadêmico: só o que `visivelAoAcademico` deixa (os dele e os aguardando da profissão dele), a busca só por
   nome ou código e a pessoa sem CNS, prontuário nem código do legado.
 - **Painel** (`GET /atendimento/encounters/:id`): o que a entrega acrescenta ao atendimento, com `acoes` calculadas
@@ -413,7 +415,9 @@ validado e assinado por <preceptor>" (`academic_id`).
   `LOTE_GRANDE`) e chama `AgendamentosService.chegada` um a um, guardando o resultado (a recusa leva o código:
   `CHEGADA_FORA_DO_DIA`, `SITUACAO_NAO_PERMITE`, `ATENDIMENTO_ABERTO`); audita `atendimento.chegada_lote` com as
   contagens. O fechamento confere `validarFechamento` (`DIA_FUTURO`, `FECHAMENTO_FORA_DO_PRAZO`), chama
-  `AgendamentosService.baixaDeFaltas(ctx, { data, agendaId: null })`, lê o resumo do dia depois dela e grava
+  `AgendamentosService.baixaDeFaltas(ctx, { data, agendaId: null })`, lê o resumo do dia depois dela (sem a internação,
+  como a prévia: os abertos do dia, os pendentes de antes e os atendimentos que começaram no dia não contam o tipo
+  `INTERNACAO`) e grava
   `day_closings` (`INSERT ... ON CONFLICT (unit_id, date) DO UPDATE`, `runs + 1`, `closed_by`, o resumo e `closed_at =
   GREATEST(day_closings.closed_at, EXCLUDED.closed_at)`: o fechamento que começou antes e gravou depois, esperando o
   outro, não volta o relógio nem esbarra no CHECK `day_closings_ordem`);
@@ -455,7 +459,8 @@ validado e assinado por <preceptor>" (`academic_id`).
 
 Além de `VALIDACAO` (400), `NAO_ENCONTRADO` (404), `PROIBIDO` (403) e `OPERACAO_SIMULTANEA` (409), os de
 `ERROS_ATENDIMENTO` (o status e a mensagem estão lá): `ATENDIMENTO_ABERTO` (409), `ATENDIMENTO_ENCERRADO`,
-`RASCUNHOS_PENDENTES`, `SEM_REGISTRO`, `CANCELAMENTO_<RECUSA>` (um por recusa de `RECUSAS_CANCELAMENTO`, inclusive
+`RASCUNHOS_PENDENTES`, `SEM_REGISTRO`, `INTERNACAO_ATIVA` (quem não encerra a internação: "O paciente está internado:
+o atendimento se encerra pela alta do leito, em Leitos"), `CANCELAMENTO_<RECUSA>` (um por recusa de `RECUSAS_CANCELAMENTO`, inclusive
 `CANCELAMENTO_RASCUNHO_DE_OUTRO` e `CANCELAMENTO_REGULACAO_REALIZADA`),
 `DESFECHO_NAO_PERMITIDO` (403), `ACADEMICO_NAO_ASSINA` (403), `ACADEMICO_FORA_DO_ATENDIMENTO` (403),
 `ATENDIMENTO_COM_ACADEMICO` (409), `PRECEPTOR_INELEGIVEL`, `REGISTRO_COM_PRECEPTOR` (409), `REGISTRO_NAO_ENVIADO`
@@ -492,7 +497,7 @@ registro). O `data` de `referral_events` segue a mesma regra.
 | Assinatura com certificado | Só o autor assina | O preceptor é o autor do registro validado; o PDF diz quem escreveu (`signatures.service.ts`, API-ATENDIMENTO) |
 | Vigilância (notificação compulsória) | Ao assinar o registro e ao encerrar com CID ou com óbito | Também na validação; a enfermagem, o acadêmico e quem fecha o dia não encerram com óbito |
 | Pesquisa de satisfação | Ao encerrar com alta ou encaminhamento, para o autor do último registro | Sem mudança (o autor do registro validado é o preceptor) |
-| Internação e alta (leitos) | Muda o atendimento de origem para internação ou o encerra | Sem mudança; o gatilho calcula o realizado também aí; o cancelamento recusa o que virou internação |
+| Internação e alta (leitos) | Muda o atendimento de origem para internação ou o encerra | Sem mudança; o gatilho calcula o realizado também aí; o cancelamento recusa o que virou internação; o encerramento e a evasão pelo atendimento ficam com quem tem `prontuario.encerrar` (quem fecha o dia, a enfermagem e o acadêmico recebem 422 `INTERNACAO_ATIVA`), e o Fechar o dia não mostra nem conta a internação |
 | Óbito (`registrarObito`) | Cancela os agendamentos a partir da data, suspende as mensagens e a lista de espera | Sem mudança; os abertos da pessoa ficam no fechamento do dia e na lista até o profissional encerrar; o encaminhamento interno não oferece Agendar; a data passada só antes do dia do óbito |
 | Unificação de pessoas | Move os atendimentos, a produção, a regulação e o resto para o cadastro que fica | Move também os encaminhamentos (`patients.service.ts`, API-FLUXOS); se os dois cadastros tinham atendimento aberto, ficam os dois, e a lista e o fechamento do dia mostram |
 | Gestão, produtividade e indicadores | Pelos atendimentos encerrados, pelo responsável e pelo autor dos registros; os abertos há mais de 12 horas | Sem mudança (o cancelado não é encerrado; o autor do validado é o preceptor) |
@@ -553,7 +558,9 @@ responsável (`podeValidarRegistro`). `prontuario.encerrar_proprio` (a enfermage
 de que é o responsável (o acadêmico, o que conduz), com os desfechos administrativos (alta, encaminhamento e evasão:
 `desfechoPermitido`); internação, transferência e óbito ficam com `prontuario.encerrar` (o médico e a equipe
 multiprofissional; pergunta 11). Quem só fecha o dia (`atendimento.gerar`) encerra com os mesmos desfechos e só o
-atendimento com registro assinado ou enviado ao preceptor (`conferirEncerramento`). A rota de agendar o interno que
+atendimento com registro assinado ou enviado ao preceptor (`conferirEncerramento`). O atendimento que virou internação
+só quem tem `prontuario.encerrar` encerra ou marca a evasão (`encerraInternacao`); a enfermagem, o acadêmico e quem
+fecha o dia, não (a alta é pelo leito, em Leitos, com `leitos.gerir` ou `prontuario.encerrar`). A rota de agendar o interno que
 aguarda vaga e a dos horários do destino aceitam `agenda.marcar`: a recepção, que lê os encaminhamentos, agenda por ali;
 o serviço social marca na agenda, mas não lê os encaminhamentos e não chega a eles. O acadêmico passa só nas rotas com
 `@PermiteAcademico` e nas da sessão (`ROTAS_DA_SESSAO_DO_ACADEMICO`: os dados da sessão, a senha, o segundo fator, o
@@ -595,7 +602,10 @@ filtros a mais nestas mesmas telas, sem mudar as rotas.
 - **Ações** (das `acoes`): Assumir (não aparece no atendimento que um acadêmico conduz: o preceptor muda pela troca);
   Assumir como acadêmico (diálogo com os elegíveis e o sugerido marcado); Encerrar (os desfechos de `desfechoPermitido`:
   a enfermagem, o acadêmico e quem fecha o dia veem só alta, encaminhamento e evasão; o motivo de `motivos.encerrar`
-  quando não vale; o campo do CID principal só para quem o informa, `podeInformarCidPrincipal`); Evasão; Imprimir (diálogo Documentos: cada um com Imprimir, o motivo do que não vale, os itens fora
+  quando não vale; o campo do CID principal só para quem o informa, `podeInformarCidPrincipal`, pré-preenchido com o
+  CID principal já gravado, o da internação, ou com o do registro que daria o motivo do encaminhamento,
+  `cidParaEncaminhar`: nunca o de um SOAP substituído, de outro autor em rascunho ou do acadêmico ainda não validado;
+  o Atestado usa o mesmo); Evasão; Imprimir (diálogo Documentos: cada um com Imprimir, o motivo do que não vale, os itens fora
   da receita, o PDF assinado quando houver e as impressões já feitas); Mais: Cancelar atendimento e Desfazer chegada
   (diálogo com o motivo e o que vai acontecer: "N rascunhos seus descartados, N pedidos de exame cancelados, a
   classificação de risco fica, o agendamento volta para Agendado"; desabilitado com o motivo quando há rascunho de outro
@@ -637,7 +647,8 @@ filtros a mais nestas mesmas telas, sem mudar as rotas.
   registro já foi conferido" e a tela passa ao próximo. Sem a lotação habilitada (`preceptorHabilitado: false`): "Você não está habilitado como preceptor nesta
   unidade. A gestão habilita em Administração > Preceptoria". Atalhos: `J` e `K` (próximo e anterior), `Ctrl+Enter`
   (validar e assinar), `D` (devolver). Sem próximo (a fila acabou) ou em "Voltar à fila" no celular, o foco vai para o
-  item que estava aberto, se ainda está na fila, ou para o título "Aguardando".
+  item que estava aberto, se ainda está na fila (o voltar à fila), ou para o título "Aguardando" (`focoDaFila`, pela fila
+  de depois da saída, aplicado depois de a tela mostrar a lista nova: o registro validado ou devolvido não recebe o foco).
 - **Administração**: aba **Preceptoria** (`cadastros.profissionais`): as lotações da unidade, com o filtro
   Preceptores e Acadêmicos, "Preceptor habilitado" (só de papel clínico) e, na do acadêmico, o preceptor padrão (os
   elegíveis); aba **CID-10** (`parametros.gerir`): a tabela carregada (contagens, quando, quem, arquivo e sha256) e o
@@ -661,8 +672,9 @@ filtros a mais nestas mesmas telas, sem mudar as rotas.
   resultado; depois de uma ação da linha (a chegada, a chegada tardia, desfazer a chegada), no primeiro botão que a linha
   ainda tem ou, se ela saiu do filtro, no título da lista.
 - **Fechar o dia**: a prévia (faltas a lançar, ainda no horário, abertos do dia e pendentes de antes) e a lista dos
-  abertos (`GET /atendimento/lista?abertos=true&data=`), cada um com as ações de `acoesDoFechamento` (Encerrar, com o
-  desfecho; Cancelar, com o motivo; Evasão; Deixar aberto), feitas ali mesmo pelas rotas de cada uma; depois, "Lançar as
+  abertos (`GET /atendimento/lista?abertos=true&semInternacao=true&data=`: a internação fica fora, como na prévia e no
+  resumo), cada um com as ações de `acoesDoFechamento` (Encerrar, com o desfecho; Cancelar, com o motivo; Evasão;
+  Deixar aberto), feitas ali mesmo pelas rotas de cada uma; depois, "Lançar as
   faltas e fechar o dia" e o resumo (`ResumoFechamento`: as faltas do dia e quantas foram lançadas agora). O dia
   fechado mostra "Fechado às 18:02 por <nome>" (e quantas vezes); fechar de novo só lança o que faltar.
 - Atalhos: `/` vai à busca; `Espaço` marca a linha em foco; `Alt+A` seleciona os a chegar; `Ctrl+Enter` registra a
@@ -679,7 +691,9 @@ filtros a mais nestas mesmas telas, sem mudar as rotas.
   (`GET /encaminhamentos?atendimentoId=`) e Encaminhar (com `podeEncaminhar`): o destino (agrupado em Interno e
   Externo, com os critérios e os exames do protocolo), o motivo (pré-preenchido com a avaliação e o plano do último
   SOAP ou evolução assinado ou do rascunho de quem encaminha, `resumoParaEncaminhar`; o atestado não entra), a
-  prioridade, o CID (`CidBusca`, pré-preenchido), e, no interno, os próximos horários do destino (escolher um, "o
+  prioridade, o CID (`CidBusca`, pré-preenchido com o primeiro CID-10 do mesmo registro, `cidParaEncaminhar`, ou, sem
+  ele, com o CID principal da internação; o de outro registro não acompanha o motivo, e a guia leva o que ficar), e, no
+  interno, os próximos horários do destino (escolher um, "o
   próximo livre" ou "deixar aguardando vaga"); no externo, Imprimir a guia logo depois. O horário que outro pedido
   levou no meio (409 `VAGA_OCUPADA` ou 422 `SEM_VAGA`) mostra "Esse horário acabou de ser ocupado", recarrega os
   horários e deixa o formulário como estava. Com a chave `regulacaoEnabled`
@@ -978,6 +992,21 @@ Da verificação e da correção (12/12/2026; os achados e as provas ficam nos t
   risco até lá. A contrarreferência do especialista interno fica no backlog (pergunta em [`PENDENCIAS.md`](PENDENCIAS.md)),
   e o motivo da troca de preceptor, que ainda não fica gravado, é pendência da publicação.
 
+Da reverificação e da segunda correção (12/12/2026; os cenários ficam nos testes regulares de cada área):
+
+- O CID sugerido acompanha o motivo: ao encaminhar (e na guia), o primeiro CID-10 do mesmo registro que dá o motivo
+  (`cidParaEncaminhar`, ao lado de `resumoParaEncaminhar`), ou, sem ele, o CID principal da internação; ao encerrar e no
+  atestado, o CID principal já gravado ou o desse registro. Antes era o primeiro CID-10 de qualquer registro: o SOAP
+  substituído (a pneumonia saía na guia como resfriado) ou o rascunho do acadêmico ainda não validado.
+- A internação não se encerra pelo Fechar o dia: quem só fecha o dia (a recepção e a gestão), a enfermagem e o
+  acadêmico não encerram nem marcam a evasão do atendimento que virou internação (`encerraInternacao`; 422
+  `INTERNACAO_ATIVA`, sem gravar), e ela fica fora da lista dos abertos (`semInternacao`), da prévia e do resumo do dia.
+  Antes, a gestão marcava a evasão do paciente no leito: o leito ficava ocupado, a internação ativa e a evolução da
+  médica era recusada. O médico e a equipe multiprofissional continuam encerrando pelo atendimento, como antes desta
+  entrega (o óbito aciona a vigilância por aí; a alta do leito, não): pergunta 13.
+- Na Validação, validado ou devolvido o último da fila, o foco vai para o título "Aguardando" depois de a lista nova
+  aparecer (`focoDaFila`); antes ia para o item que acabava de sair e caía no começo da página.
+
 ## 13. Perguntas em aberto
 
 Cada uma com o padrão que vale enquanto não há resposta.
@@ -1006,3 +1035,7 @@ Cada uma com o padrão que vale enquanto não há resposta.
 12. **O rascunho esquecido de quem não volta** (o profissional que saiu da instituição) impede cancelar e encerrar o
     atendimento? Padrão: sim; o atendimento fica nos pendentes do fechamento e em "Abertos de dias anteriores" até
     quem escreveu assinar ou descartar. A resposta pode dar à gestão o descarte com motivo, auditado.
+13. **O médico encerra a internação pelo atendimento** (Encerrar ou Evasão, sem a alta do leito)? Padrão: sim, como
+    antes desta entrega: o óbito por esse caminho aciona a vigilância (a alta do leito não aciona) e a alta do leito não
+    tem evasão; o leito e a internação continuam até a alta em Leitos, que ainda os libera. A resposta "não" pede
+    antes a vigilância no óbito da alta do leito e a evasão na alta (backlog).

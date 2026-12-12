@@ -48,6 +48,12 @@ type Db = TenantPrisma.TransactionClient;
 const dataDb = (d: string) => new Date(`${d}T00:00:00.000Z`);
 const dataTexto = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * O fechamento do dia não trata a internação (o atendimento de tipo INTERNACAO, que se encerra pela alta do leito, em
+ * Leitos): ela fica fora da prévia, do resumo e da lista dos abertos (GET /atendimento/lista?semInternacao=true).
+ */
+const SEM_INTERNACAO = { kind: { not: 'INTERNACAO' } } satisfies TenantPrisma.EncounterWhereInput;
+
 /** O registro como a situação exibida o vê (exibidaDe). */
 const SELECT_REGISTRO = { kind: true, status: true, authorId: true, academicId: true, submittedAt: true, returnedAt: true, validatedBy: true } as const;
 
@@ -258,7 +264,8 @@ export class DiaService {
   /**
    * GET /atendimento/dia/fechamento: a prévia (sem gravar). As faltas a lançar são os agendados e confirmados com o
    * horário passado (faltaPodeSerLancada, com o fim do turno da ficha), as que a baixa vai lançar; os abertos do dia e
-   * os de antes vêm com as ações pela lista dos atendimentos (GET /atendimento/lista?abertos=true).
+   * os de antes, sem a internação, vêm com as ações pela lista dos atendimentos (GET /atendimento/lista?abertos=true e
+   * semInternacao=true).
    */
   async previa(ctx: RequestContext, dataPedida?: string): Promise<PreviaFechamento> {
     const fuso = ctx.tenant.timeZone;
@@ -274,8 +281,8 @@ export class DiaService {
         where: { unitId: unidadeId, date: dataDb(data), status: { in: [...SITUACOES_ATIVAS] } },
         select: { id: true, scheduleId: true, date: true, startsAt: true, ticket: true, extra: true },
       }),
-      ctx.db.encounter.count({ where: { unitId: unidadeId, startedAt: { gte: inicio, lt: fim }, status: { in: [...SITUACOES_ABERTAS] } } }),
-      ctx.db.encounter.count({ where: { unitId: unidadeId, startedAt: { lt: inicio }, status: { in: [...SITUACOES_ABERTAS] } } }),
+      ctx.db.encounter.count({ where: { unitId: unidadeId, startedAt: { gte: inicio, lt: fim }, status: { in: [...SITUACOES_ABERTAS] }, ...SEM_INTERNACAO } }),
+      ctx.db.encounter.count({ where: { unitId: unidadeId, startedAt: { lt: inicio }, status: { in: [...SITUACOES_ABERTAS] }, ...SEM_INTERNACAO } }),
       this.fechamentoDoDia(ctx.db, unidadeId, data),
     ]);
     const fimDoTurno = await this.agendamentos.fimDosTurnos(ctx.db, ativos, fuso);
@@ -314,7 +321,7 @@ export class DiaService {
   /**
    * O resumo do dia (ResumoFechamento), lido depois das faltas: os agendamentos do dia (sem os cancelados e os
    * remarcados), as chegadas e as faltas; os atendimentos que começaram no dia (o intervalo das 00:00 às 24:00 do fuso)
-   * pela situação exibida; os abertos de dias anteriores que continuam abertos.
+   * pela situação exibida; os abertos de dias anteriores que continuam abertos. A internação não entra (SEM_INTERNACAO).
    */
   private async resumo(ctx: RequestContext, data: string, faltasLancadas: number): Promise<ResumoFechamento> {
     const fuso = ctx.tenant.timeZone;
@@ -323,8 +330,8 @@ export class DiaService {
     const fim = instanteLocal(somarDias(data, 1), '00:00', fuso);
     const [grupos, atendimentos, pendentesAnteriores] = await Promise.all([
       ctx.db.appointment.groupBy({ by: ['status'], where: { unitId: unidadeId, date: dataDb(data) }, _count: { _all: true } }),
-      ctx.db.encounter.findMany({ where: { unitId: unidadeId, startedAt: { gte: inicio, lt: fim } }, select: { status: true, realizedAt: true, notes: { select: SELECT_REGISTRO } } }),
-      ctx.db.encounter.count({ where: { unitId: unidadeId, startedAt: { lt: inicio }, status: { in: [...SITUACOES_ABERTAS] } } }),
+      ctx.db.encounter.findMany({ where: { unitId: unidadeId, startedAt: { gte: inicio, lt: fim }, ...SEM_INTERNACAO }, select: { status: true, realizedAt: true, notes: { select: SELECT_REGISTRO } } }),
+      ctx.db.encounter.count({ where: { unitId: unidadeId, startedAt: { lt: inicio }, status: { in: [...SITUACOES_ABERTAS] }, ...SEM_INTERNACAO } }),
     ]);
     const n = (s: SituacaoAgendamento) => grupos.find((g) => g.status === s)?._count._all ?? 0;
     const exibidas = atendimentos.map((e) => exibidaDe(e, e.notes.map(registroDaRegra)));

@@ -87,6 +87,9 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   encaminhou o que achou e a conduta, ligado ao encaminhamento (hoje o interno acompanha só pelo agendamento, e o
   registro do especialista fica no atendimento dele; a contrarreferência do acompanhamento é só do externo). Pergunta em
   [`PENDENCIAS.md`](PENDENCIAS.md) (Entrega 3).
+- Alta do leito com óbito acionando a vigilância, como o encerramento do atendimento, e evasão como desfecho da alta
+  (hoje a alta tem só alta, óbito e transferência, sem a vigilância): a condição para encerrar a internação só pela alta
+  do leito, tirando o Encerrar e a Evasão do médico na internação (pergunta 13).
 
 ## Fora do escopo da Fase 1, apontado no inventário
 

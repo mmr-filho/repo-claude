@@ -45,6 +45,8 @@ const simulado = vi.hoisted(() => ({
   tempoReal: [] as string[],
   busca: '',
   sessao: { papel: 'MEDICO' as string, usuarioId: 'u-med', permissoes: [] as string[], unidadeTipo: 'UPA', cbo: '225125' },
+  /** O CID que a tela do atendimento passou ao diálogo Encerrar na última renderização. */
+  cidDoEncerrar: undefined as string | undefined,
 }));
 
 // A resposta pelo caminho exato (com ou sem a query); os pedidos ficam anotados, para conferir as rotas chamadas.
@@ -90,6 +92,18 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(simulado.busca),
   usePathname: () => '/atendimento',
 }));
+
+// O diálogo Encerrar é o de verdade; o CID que a tela do atendimento sugere fica anotado.
+vi.mock('@/components/clinical/close-dialog', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/components/clinical/close-dialog')>();
+  return {
+    ...real,
+    CloseEncounterDialog: (p: Parameters<typeof real.CloseEncounterDialog>[0]) => {
+      simulado.cidDoEncerrar = p.defaultCid;
+      return createElement(real.CloseEncounterDialog, p);
+    },
+  };
+});
 
 // A aba Encaminhamentos é da etapa TELAS-FLUXOS; as outras abas da Administração não são desta etapa.
 vi.mock('@/components/encaminhamentos/do-atendimento', () => ({ EncaminhamentosDoAtendimento: () => null }));
@@ -560,6 +574,38 @@ describe('o atendimento (/atendimento?id=)', () => {
     // Quem não pode registrar (o acadêmico conduz) não vê o formulário do SOAP.
     expect(h).not.toContain('id="soap-subjective"');
   });
+
+  it('o CID sugerido ao Encerrar, no Atestado e ao Encaminhar: o principal ou o do registro que dá o motivo, nunca o do SOAP substituído nem o do acadêmico não validado', () => {
+    // Reverificação 1 (atr1): era o primeiro CID-10 de qualquer registro do atendimento.
+    simulado.busca = 'id=enc-1';
+    simulado.respostas.set('/atendimento/encounters/enc-1', painel({ acoes: acoes({ registrar: true, encerrar: true, evasao: true, encaminhar: true, atestado: true }) }));
+    const assinada = (extra: Partial<ClinicalNote>) => nota({ status: 'ASSINADO', signedAt: '2026-12-10T11:00:00.000Z', auditHash: 'a'.repeat(64), ...extra });
+    // O SOAP das 9h (resfriado, J06.9), o das 11h (pneumonia, J18.9) e o atestado.
+    const notas = [
+      assinada({ id: 'n-1', assessment: 'Resfriado comum', codes: ['CID10:J069'] }),
+      assinada({ id: 'n-2', assessment: 'Pneumonia adquirida na comunidade', plan: 'Amoxicilina por 7 dias', codes: ['CID10:J189'] }),
+      assinada({ id: 'n-3', kind: 'ATESTADO', plan: 'Atestado de 3 dia(s) de afastamento.', codes: ['CID10:J069'] }),
+    ];
+    simulado.respostas.set('/clinical/encounters/enc-1', conteudo({ notes: notas }));
+    html(createElement(EncounterPage));
+    expect(simulado.cidDoEncerrar).toBe('J189');
+    // O SOAP do acadêmico enviado ao preceptor (E11.9), ainda não validado: a médica encerra sem CID sugerido.
+    const doAcademico = nota({ id: 'n-4', authorId: ACAD.id, authorName: ACAD.nome, role: 'ACADEMICO', academicId: ACAD.id, assessment: 'Diabetes descompensado', codes: ['CID10:E119'] });
+    simulado.respostas.set('/clinical/encounters/enc-1', conteudo({ academicId: ACAD.id, notes: [doAcademico] }));
+    html(createElement(EncounterPage));
+    expect(simulado.cidDoEncerrar).toBeUndefined();
+    // O CID principal já gravado (o da internação) vem antes do registro.
+    simulado.respostas.set('/clinical/encounters/enc-1', conteudo({ kind: 'INTERNACAO', mainCid: 'J18', notes: notas }));
+    html(createElement(EncounterPage));
+    expect(simulado.cidDoEncerrar).toBe('J18');
+    // O Atestado e a aba Encaminhamentos (montados só ao abrir) recebem os mesmos; no Encaminhar, o do registro do motivo primeiro.
+    const pagina = fonte('../src/app/(app)/atendimento/page.tsx');
+    expect(pagina).toContain('const cidDoRegistro = cidParaEncaminhar(e?.notes, usuarioId);');
+    expect(pagina).toContain('const cidDoEncerramento = e?.mainCid ?? cidDoRegistro;');
+    expect(pagina).toContain('cid={cidDoRegistro ?? e.mainCid ?? null} resumo={resumoParaEncaminhar(e.notes, usuarioId)}');
+    expect(pagina.match(/defaultCid=\{cidDoEncerramento \?\? undefined\}/g)).toHaveLength(2);
+    expect(pagina).not.toContain('lastCid');
+  });
 });
 
 describe('Validação (a fila do preceptor)', () => {
@@ -584,7 +630,12 @@ describe('Validação (a fila do preceptor)', () => {
     // Depois de validar ou devolver o último (ou de "Voltar à fila" no celular), a conferência some: o foco vai para o item
     // que estava aberto ou para o título "Aguardando", que recebe o foco (antes ia para o começo da página).
     expect(abertura(h, 'id="fila-aguardando"')).toContain('tabindex="-1"');
-    expect(fonte('../src/app/(app)/atendimentos/validacao/page.tsx')).toContain("(document.getElementById(`fila-${anterior}`) ?? document.getElementById('fila-aguardando'))?.focus()");
+    // O foco vai depois da renderização, pela fila de depois da saída (focoDaFila): o item que saiu não o recebe.
+    const pagina = fonte('../src/app/(app)/atendimentos/validacao/page.tsx');
+    expect(pagina).toContain('const restantes = ids.filter((x) => x !== s.registroId);');
+    expect(pagina).toContain('abrir(proximo, restantes);');
+    expect(pagina).toContain('setFoco(focoDaFila(id, atual, restantes));');
+    expect(pagina).not.toContain('`fila-${anterior}`');
   });
 
   it('a conferência pelo link (?registro=): o texto do acadêmico para editar, os procedimentos, Devolver (D) e Validar e assinar (Ctrl+Enter)', () => {

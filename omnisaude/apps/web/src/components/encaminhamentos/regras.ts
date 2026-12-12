@@ -22,6 +22,7 @@ import {
   diasEntre,
   instanteLocal,
   minutosDoHorario,
+  normalizarCid,
   prioridadeSugerida,
   somarDias,
   validarAcompanhamento,
@@ -300,16 +301,39 @@ export interface EncaminharForm {
 const REGISTROS_DO_MOTIVO = new Set(['SOAP', 'EVOLUCAO']);
 
 /**
- * O motivo sugerido ao encaminhar: a avaliação e o plano do último registro clínico (SOAP ou evolução) assinado ou do
- * rascunho de quem encaminha (os registros vêm na ordem em que foram criados). O atestado emitido depois não entra (o
- * plano dele não é a justificativa clínica); sem registro clínico, o campo começa vazio.
+ * O registro que dá o motivo (e o CID) ao encaminhar: o último registro clínico (SOAP ou evolução) assinado ou o
+ * rascunho de quem encaminha (os registros vêm na ordem em que foram criados). O de outro profissional em rascunho e o
+ * do acadêmico ainda não validado não contam; o atestado emitido depois também não.
+ */
+function registroDoMotivo<R extends { kind: string; status: string; authorId: string }>(registros: readonly R[] | undefined, usuarioId: string): R | undefined {
+  return [...(registros ?? [])].reverse().find((n) => REGISTROS_DO_MOTIVO.has(n.kind) && (n.status === 'ASSINADO' || n.authorId === usuarioId));
+}
+
+/**
+ * O motivo sugerido ao encaminhar: a avaliação e o plano do registro do motivo (registroDoMotivo). O plano do atestado
+ * não é a justificativa clínica; sem registro clínico, o campo começa vazio.
  */
 export function resumoParaEncaminhar(registros: readonly { kind: string; status: string; authorId: string; assessment: string | null; plan: string | null }[] | undefined, usuarioId: string): string | null {
-  const r = [...(registros ?? [])].reverse().find((n) => REGISTROS_DO_MOTIVO.has(n.kind) && (n.status === 'ASSINADO' || n.authorId === usuarioId));
+  const r = registroDoMotivo(registros, usuarioId);
   return (r && [r.assessment, r.plan].filter(Boolean).join('\n')) || null;
 }
 
-/** O formulário novo: o motivo com a avaliação e o plano do último registro clínico (resumoParaEncaminhar) e o CID dele. */
+/**
+ * O CID sugerido ao encaminhar (e, sem o CID principal, ao encerrar e no atestado): o primeiro CID-10 do mesmo registro
+ * que dá o motivo (registroDoMotivo), sem ponto; o código sem sistema (os registros antigos) é CID-10. Sem CID-10 nesse
+ * registro, nenhum: o de um SOAP anterior (substituído), de outro autor ou do rascunho do acadêmico não acompanha o motivo.
+ */
+export function cidParaEncaminhar(registros: readonly { kind: string; status: string; authorId: string; codes: readonly string[] }[] | undefined, usuarioId: string): string | null {
+  const r = registroDoMotivo(registros, usuarioId);
+  for (const c of r?.codes ?? []) {
+    const [sistema, codigo] = c.includes(':') ? c.split(':', 2) : ['CID10', c];
+    const cid = sistema === 'CID10' ? normalizarCid(codigo) : null;
+    if (cid) return cid;
+  }
+  return null;
+}
+
+/** O formulário novo: o motivo com a avaliação e o plano do registro do motivo (resumoParaEncaminhar) e o CID dele (cidParaEncaminhar). */
 export function encaminhamentoVazio(resumo: string | null, cid: string | null): EncaminharForm {
   return { destinoId: '', motivo: (resumo ?? '').slice(0, 2000), prioridade: '', cid: cid || null, criterios: [], modo: 'PROXIMA', vaga: null, observacao: '' };
 }

@@ -170,6 +170,11 @@ export interface FiltroAtendimentos {
   situacao?: SituacaoExibidaAtendimento[];
   /** Os abertos do dia e os de dias anteriores que continuam abertos (o fechamento do dia usa). */
   abertos?: boolean;
+  /**
+   * Sem os que viraram internação (o fechamento do dia usa: a internação se encerra pela alta do leito, em Leitos, e não
+   * entra na prévia nem no resumo do dia).
+   */
+  semInternacao?: boolean;
   responsavelId?: string;
   academicoId?: string;
   agendaId?: string;

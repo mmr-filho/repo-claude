@@ -471,7 +471,7 @@ describe('Fechar o dia', () => {
     );
     const h = html(createElement(FecharODia, { data: HOJE, fuso: FUSO, sessao, busca: '', onBusca: nada, onMudou: nada }));
     expect(simulado.pedidos).toContain(`/atendimento/dia/fechamento?data=${HOJE}`);
-    expect(simulado.pedidos).toContain(`/atendimento/lista?data=${HOJE}&abertos=true&situacao=ABERTO%2CTRIADO%2CEM_ATENDIMENTO&porPagina=100`);
+    expect(simulado.pedidos).toContain(`/atendimento/lista?data=${HOJE}&abertos=true&semInternacao=true&situacao=ABERTO%2CTRIADO%2CEM_ATENDIMENTO&porPagina=100`);
     expect(h).toContain('Prévia de ');
     for (const rotulo of ['Faltas a lançar', 'Ainda no horário', 'Abertos do dia', 'Pendentes de antes']) expect(h).toContain(rotulo);
     expect(h).toContain('id="fechar-abertos"');

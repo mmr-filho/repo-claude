@@ -15,11 +15,11 @@ import { CloseEncounterDialog } from '@/components/clinical/close-dialog';
 import { ExamsPanel } from '@/components/clinical/exams-panel';
 import { emptyItem, PrescriptionEditor } from '@/components/clinical/prescription-editor';
 import { SoapEditor } from '@/components/clinical/soap-editor';
-import { parseStoredCode, type EncounterDetail, type ItemDraft, type Triage, type VoiceCommand } from '@/components/clinical/types';
+import type { EncounterDetail, ItemDraft, Triage, VoiceCommand } from '@/components/clinical/types';
 import { VoiceCommandButton } from '@/components/clinical/voice-command';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { EncaminhamentosDoAtendimento } from '@/components/encaminhamentos/do-atendimento';
-import { resumoParaEncaminhar } from '@/components/encaminhamentos/regras';
+import { cidParaEncaminhar, resumoParaEncaminhar } from '@/components/encaminhamentos/regras';
 import { Timeline } from '@/components/patients/timeline';
 import type { TimelineEvent } from '@/components/patients/types';
 import { Button } from '@/components/ui/button';
@@ -138,12 +138,11 @@ function Workspace({ id }: { id: string }) {
   const fechado = p.situacao === 'ENCERRADO' || p.situacao === 'CANCELADO' || p.situacao === 'EVADIU';
   const triage = e?.triages[0];
   const sexo = p.paciente.sexo === 'F' || p.paciente.sexo === 'M' ? p.paciente.sexo : undefined;
-  const lastCid =
-    e?.mainCid ??
-    e?.notes
-      .flatMap((n) => n.codes)
-      .map(parseStoredCode)
-      .find((c) => c.system === 'CID10')?.code;
+  // O CID sugerido é o do registro que dá o motivo (cidParaEncaminhar: o último SOAP ou evolução assinado, ou o rascunho
+  // de quem está na tela), nunca o de um SOAP substituído, de outro autor em rascunho ou do acadêmico não validado; ao
+  // encerrar e no atestado, o CID principal já gravado (o da internação) vem antes.
+  const cidDoRegistro = cidParaEncaminhar(e?.notes, usuarioId);
+  const cidDoEncerramento = e?.mainCid ?? cidDoRegistro;
   const voltar = session.can('prontuario.evoluir', 'prontuario.ler', 'prontuario.validar') ? '/atendimentos' : '/inicio';
   const podeImprimir = !academico && session.can('prontuario.ler', 'prontuario.evoluir', 'fila.emitir');
   const motivoCancelar = motivoDoCancelamento(p, usuarioId);
@@ -350,7 +349,7 @@ function Workspace({ id }: { id: string }) {
                   )}
                   {abas.includes('encaminhamentos') && (
                     <TabPanel value="encaminhamentos">
-                      <EncaminhamentosDoAtendimento encounter={e} cid={lastCid ?? null} resumo={resumoParaEncaminhar(e.notes, usuarioId)} podeEncaminhar={acoes.encaminhar} onChanged={recarregar} />
+                      <EncaminhamentosDoAtendimento encounter={e} cid={cidDoRegistro ?? e.mainCid ?? null} resumo={resumoParaEncaminhar(e.notes, usuarioId)} podeEncaminhar={acoes.encaminhar} onChanged={recarregar} />
                     </TabPanel>
                   )}
                 </Tabs>
@@ -364,7 +363,7 @@ function Workspace({ id }: { id: string }) {
         encounterId={p.id}
         open={dialogo === 'encerrar'}
         onOpenChange={(o) => setDialogo(o ? 'encerrar' : null)}
-        defaultCid={lastCid ?? undefined}
+        defaultCid={cidDoEncerramento ?? undefined}
         desfechos={desfechosDoEncerramento(sessao, acoes.evasao)}
         sexo={sexo}
         academico={academico}
@@ -385,7 +384,7 @@ function Workspace({ id }: { id: string }) {
           open={dialogo === 'atestado'}
           onOpenChange={(o) => setDialogo(o ? 'atestado' : null)}
           defaultDays={diasDoAtestado}
-          defaultCid={lastCid ?? undefined}
+          defaultCid={cidDoEncerramento ?? undefined}
           sexo={sexo}
           onIssued={recarregar}
         />

@@ -6,6 +6,7 @@ import {
   ageInYears,
   conferirEncerramento,
   desfechoPermitido,
+  encerraInternacao,
   exameVigilancia,
   localDateString,
   MSG_CID_PRINCIPAL_DO_PROFISSIONAL,
@@ -13,6 +14,7 @@ import {
   podeInformarCidPrincipal,
   RESULTADOS_DA_TECNICA,
   roleHasPermission,
+  virouInternacao,
   type DesfechoAtendimento,
   type ResultadoQualitativo,
 } from '@omnisaude/shared';
@@ -232,7 +234,9 @@ export class ClinicalService {
    * enfermagem, o de que é a responsável; o acadêmico, o que conduz), com o desfecho de desfechoPermitido (403
    * DESFECHO_NAO_PERMITIDO) e conferirEncerramento (o registro enviado ao preceptor não impede: o atendimento fica
    * aguardando o preceptor). Grava ended_by. O CID principal (diagnóstico, que abre a notificação compulsória em nome de
-   * quem encerra) é só de quem tem prontuario.encerrar (podeInformarCidPrincipal; 403 PROIBIDO para os outros).
+   * quem encerra) é só de quem tem prontuario.encerrar (podeInformarCidPrincipal; 403 PROIBIDO para os outros). O que
+   * virou internação só quem tem prontuario.encerrar encerra (encerraInternacao; 422 INTERNACAO_ATIVA para quem fecha
+   * o dia, a enfermagem e o acadêmico): a alta é pelo leito, que o libera e encerra a internação.
    */
   async close(ctx: RequestContext, id: string, input: { outcome: DesfechoAtendimento; mainCid?: string }) {
     const ator = await atorDaSessao(ctx);
@@ -245,6 +249,7 @@ export class ClinicalService {
       if (!carregado) throw notFound('Atendimento');
       const acoes = acoesDoAtendimento(carregado.acoes, ator, localDateString(new Date(), ctx.tenant.timeZone));
       if (!acoes.encerrar && !acoes.motivos.encerrar) throw forbidden('Você encerra só o atendimento de que é o responsável');
+      if (virouInternacao(carregado.acoes) && !encerraInternacao(ator)) throw erroAtendimento('INTERNACAO_ATIVA');
       if (!desfechoPermitido(ator, input.outcome)) throw erroAtendimento('DESFECHO_NAO_PERMITIDO');
       const conferido = conferirEncerramento({ registros: carregado.acoes.registros, desfecho: input.outcome });
       if (!conferido.ok) throw erroAtendimento(conferido.recusa, conferido.mensagem);

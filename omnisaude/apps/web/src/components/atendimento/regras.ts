@@ -652,6 +652,20 @@ export function proximoDepoisDeSair(ids: readonly string[], saiu: string): strin
   return resto[Math.min(i, resto.length - 1)]!;
 }
 
+/** Para onde vai o foco da Validação depois de abrir um registro, validar, devolver ou voltar à fila. */
+export type FocoDaFila = { alvo: 'conferencia' } | { alvo: 'item'; id: string } | { alvo: 'titulo' };
+
+/**
+ * O foco da fila do preceptor (aplicado depois da renderização): com um registro aberto, a conferência; sem ele, o item
+ * que estava aberto, se continua na fila ("Voltar à fila" no celular), senão o título "Aguardando". `fila` é a de depois
+ * da saída: o registro validado ou devolvido não recebe o foco (ele some da lista e o foco cairia no começo da página).
+ */
+export function focoDaFila(aberto: string | null, anterior: string | null, fila: readonly string[]): FocoDaFila {
+  if (aberto) return { alvo: 'conferencia' };
+  if (anterior && fila.includes(anterior)) return { alvo: 'item', id: anterior };
+  return { alvo: 'titulo' };
+}
+
 /** Andar na fila com J e K: o seguinte e o anterior (sem dar a volta). */
 export function andarNaFila(ids: readonly string[], atual: string | null, passo: 1 | -1): string | null {
   if (!ids.length) return null;

@@ -263,6 +263,38 @@ describe('quem faz o quê no atendimento', () => {
     expect(desfechoPermitido(ator('u-farmacia', 'FARMACIA'), 'ALTA')).toBe(false);
   });
 
+  it('não dá a internação (o leito ocupado) a quem só fecha o dia, à enfermagem nem ao acadêmico: ela se encerra pela alta do leito', () => {
+    const motivo = 'O paciente está internado: o atendimento se encerra pela alta do leito, em Leitos';
+    const internacao = (a: Partial<AtendimentoParaAcoes> = {}) =>
+      atendimento({ tipo: 'INTERNACAO', temInternacao: true, agendamento: null, criadoPor: 'u-nir', registros: [soap({ tipo: 'EVOLUCAO', status: 'ASSINADO' })], ...a });
+    const fechada = { encerrar: false, evasao: false, motivos: { encerrar: motivo, evasao: motivo } };
+    // A recepção e a gestão (atendimento.gerar) e a enfermagem responsável (prontuario.encerrar_proprio), com e sem registro.
+    for (const quem of [ator(RECEPCAO, 'RECEPCAO'), ator('u-gestor', 'GESTOR'), ator(ENFERMEIRA, 'ENFERMAGEM')]) {
+      expect(acoesDoAtendimento(internacao({ responsavelId: quem.usuarioId }), quem, HOJE), quem.papel).toMatchObject(fechada);
+      expect(acoesDoAtendimento(internacao({ responsavelId: quem.usuarioId, registros: [] }), quem, HOJE), quem.papel).toMatchObject(fechada);
+    }
+    // O que virou internação conta pelo tipo ou pela internação ligada; o acadêmico que conduzia também não encerra.
+    expect(acoesDoAtendimento(internacao({ tipo: 'URGENCIA' }), ator('u-gestor', 'GESTOR'), HOJE)).toMatchObject(fechada);
+    expect(acoesDoAtendimento(internacao({ temInternacao: false }), ator('u-gestor', 'GESTOR'), HOJE)).toMatchObject(fechada);
+    const conduzida = internacao({ academicoId: ACADEMICO, registros: [soap({ tipo: 'EVOLUCAO', autorId: ACADEMICO, enviadoEm: '2026-12-10T12:00:00Z' })] });
+    expect(acoesDoAtendimento(conduzida, ator(ACADEMICO, 'ACADEMICO'), HOJE)).toMatchObject(fechada);
+    // Na lista do fechamento do dia, as três ações ficam com o motivo (o cancelamento já recusava a internação).
+    expect(acoesDoFechamento(acoesDoAtendimento(internacao({ registros: [] }), ator(RECEPCAO, 'RECEPCAO'), HOJE))).toEqual({
+      permitidas: ['MANTER'],
+      sugerida: 'MANTER',
+      motivos: { ENCERRAR: motivo, CANCELAR: 'O atendimento virou internação', EVASAO: motivo },
+    });
+    // O médico e a equipe multiprofissional (prontuario.encerrar) continuam encerrando: o óbito aciona a vigilância.
+    const doMedico = acoesDoAtendimento(internacao(), ator(MEDICO, 'MEDICO'), HOJE);
+    expect([doMedico.encerrar, doMedico.evasao, doMedico.motivos.encerrar, doMedico.motivos.evasao]).toEqual([true, true, undefined, undefined]);
+    expect(acoesDoAtendimento(internacao(), ator('u-multi', 'MULTIPROFISSIONAL'), HOJE)).toMatchObject({ encerrar: true, evasao: true });
+    // Encerrada pela alta, não há o que dizer; o atendimento que não virou internação segue como antes.
+    const encerrada = acoesDoAtendimento(internacao({ situacao: 'ENCERRADO' }), ator('u-gestor', 'GESTOR'), HOJE);
+    expect([encerrada.encerrar, encerrada.evasao, encerrada.motivos.encerrar, encerrada.motivos.evasao]).toEqual([false, false, undefined, undefined]);
+    expect(acoesDoAtendimento(atendimento({ registros: [soap({ status: 'ASSINADO' })] }), ator('u-gestor', 'GESTOR'), HOJE)).toMatchObject({ encerrar: true, evasao: true });
+    expect(ERROS_ATENDIMENTO.INTERNACAO_ATIVA).toEqual({ status: 422, mensagem: motivo });
+  });
+
   it('deixa o CID principal do encerramento só com o médico e a equipe multiprofissional (o acadêmico, a enfermagem e quem fecha o dia encerram sem ele)', () => {
     const papeis = ['MEDICO', 'MULTIPROFISSIONAL', 'ENFERMAGEM', 'ACADEMICO', 'RECEPCAO', 'GESTOR', 'FATURAMENTO'] as const;
     expect(papeis.map((p) => [p, podeInformarCidPrincipal(ator(`u-${p}`, p))])).toEqual([

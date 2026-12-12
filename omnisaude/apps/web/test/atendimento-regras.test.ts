@@ -548,6 +548,17 @@ describe('a fila do preceptor e os atalhos', () => {
     expect(r.andarNaFila([], 'a', 1)).toBeNull();
   });
 
+  it('o foco depois de abrir, validar, devolver ou voltar à fila: a conferência; sem ela, o item que ficou na fila ou o título', () => {
+    // Reverificação 1 (atr1): validado o último, o foco ia para o item que acabava de sair (ainda na tela) e caía no começo da página.
+    expect(r.focoDaFila('b', 'a', ['b', 'c'])).toEqual({ alvo: 'conferencia' });
+    // A fila é a de depois da saída: o que saiu não recebe o foco.
+    expect(r.focoDaFila(null, 'a', [])).toEqual({ alvo: 'titulo' });
+    expect(r.focoDaFila(null, 'c', ['a', 'b'])).toEqual({ alvo: 'titulo' });
+    // "Voltar à fila" no celular: o registro continua na fila e recebe o foco.
+    expect(r.focoDaFila(null, 'a', ['a', 'b'])).toEqual({ alvo: 'item', id: 'a' });
+    expect(r.focoDaFila(null, null, ['a'])).toEqual({ alvo: 'titulo' });
+  });
+
   const tecla = (extra: Partial<Parameters<typeof r.atalhoDoAtendimento>[0]> = {}) => ({ key: '', code: '', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...extra });
 
   it('no atendimento: Ctrl+Enter (ou Cmd+Enter) assina, Alt+1 a Alt+4 trocam de aba; com diálogo aberto, nada', () => {

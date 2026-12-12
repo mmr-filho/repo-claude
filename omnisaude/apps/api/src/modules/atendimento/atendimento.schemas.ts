@@ -60,6 +60,7 @@ export const filtroAtendimentosSchema = z
       .refine((v) => !v || v.every((s) => situacoesExibidas.includes(s as SituacaoExibidaAtendimento)), `Situação: ${situacoesExibidas.join(', ')}`)
       .transform((v) => v as SituacaoExibidaAtendimento[] | undefined),
     abertos: booleano('Abertos'),
+    semInternacao: booleano('Sem internação'),
     responsavelId: uuid().optional(),
     academicoId: uuid().optional(),
     agendaId: uuid().optional(),
