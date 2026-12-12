@@ -18,8 +18,9 @@ const TODOS = (Object.keys(DESFECHOS_ATENDIMENTO) as DesfechoAtendimento[]).filt
 
 /**
  * Encerrar o atendimento: o desfecho (só os que valem para quem encerra: a enfermagem, o acadêmico e quem fecha o dia
- * dão alta, encaminhamento ou evasão) e o CID principal pela busca da tabela. As recusas da API (rascunho pendente, sem
- * registro) aparecem no alto do diálogo.
+ * dão alta, encaminhamento ou evasão) e o CID principal pela busca da tabela, só para quem o informa
+ * (podeInformarCidPrincipal: o médico e a equipe multiprofissional). As recusas da API (rascunho pendente, sem registro)
+ * aparecem no alto do diálogo.
  */
 export function CloseEncounterDialog({
   encounterId,
@@ -30,6 +31,7 @@ export function CloseEncounterDialog({
   desfechos = TODOS,
   sexo,
   academico,
+  cidPrincipal = true,
 }: {
   encounterId: string;
   open: boolean;
@@ -41,6 +43,8 @@ export function CloseEncounterDialog({
   sexo?: 'M' | 'F';
   /** O acadêmico encerra com o registro enviado: o atendimento fica aguardando o preceptor. */
   academico?: boolean;
+  /** podeInformarCidPrincipal(...) de quem encerra: sem ele, o diálogo não mostra nem envia o CID principal. */
+  cidPrincipal?: boolean;
 }) {
   const toast = useToast();
   const [outcome, setOutcome] = useState<DesfechoAtendimento>(desfechos[0] ?? 'ALTA');
@@ -61,7 +65,7 @@ export function CloseEncounterDialog({
 
   async function encerrar() {
     // O texto digitado que não virou CID não some calado: escolha da lista ou apague.
-    const digitado = (document.getElementById('close-cid') as HTMLInputElement | null)?.value.trim();
+    const digitado = cidPrincipal ? (document.getElementById('close-cid') as HTMLInputElement | null)?.value.trim() : '';
     if (digitado && !cid) {
       setErroCid('Escolha um CID da lista ou apague o campo');
       document.getElementById('close-cid')?.focus();
@@ -70,12 +74,12 @@ export function CloseEncounterDialog({
     setBusy(true);
     setGeral(null);
     try {
-      const r = await api.post<{ notificacoes?: NotificacaoCriada[] }>(`/clinical/encounters/${encounterId}/close`, { outcome, ...(cid ? { mainCid: cid } : {}) });
+      const r = await api.post<{ notificacoes?: NotificacaoCriada[] }>(`/clinical/encounters/${encounterId}/close`, { outcome, ...(cidPrincipal && cid ? { mainCid: cid } : {}) });
       toast.success(academico ? 'Atendimento encerrado: aguarda o preceptor validar o registro' : 'Atendimento encerrado');
       onOpenChange(false);
       onClosed(r.notificacoes ?? []);
     } catch (err) {
-      const e = errosDoPedido(err, { CID_INVALIDO: 'mainCid' });
+      const e = errosDoPedido(err);
       if (e.campos.mainCid) setErroCid(e.campos.mainCid);
       setGeral(e.geral ?? (e.campos.outcome || null));
     } finally {
@@ -104,7 +108,7 @@ export function CloseEncounterDialog({
     >
       <div className="flex flex-col gap-4">
         {geral && <Alert tone="error">{geral}</Alert>}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className={cidPrincipal ? 'grid gap-4 sm:grid-cols-2' : 'grid gap-4'}>
           <Field label="Desfecho" htmlFor="close-outcome" required hint={!desfechos.includes('INTERNACAO') ? 'Internação, transferência e óbito são do médico ou da equipe multiprofissional' : undefined}>
             <Select id="close-outcome" value={outcome} onChange={(e) => setOutcome(e.target.value as DesfechoAtendimento)}>
               {desfechos.map((d) => (
@@ -114,17 +118,19 @@ export function CloseEncounterDialog({
               ))}
             </Select>
           </Field>
-          <CidBusca
-            id="close-cid"
-            rotulo="CID principal (opcional)"
-            value={cid}
-            onChange={(c) => {
-              setCid(c);
-              setErroCid(null);
-            }}
-            sexo={sexo}
-            erro={erroCid}
-          />
+          {cidPrincipal && (
+            <CidBusca
+              id="close-cid"
+              rotulo="CID principal (opcional)"
+              value={cid}
+              onChange={(c) => {
+                setCid(c);
+                setErroCid(null);
+              }}
+              sexo={sexo}
+              erro={erroCid}
+            />
+          )}
         </div>
       </div>
     </Dialog>

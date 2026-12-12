@@ -83,6 +83,10 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   quando tiver antimicrobiano (hoje toda receita comum sai em duas vias).
 - Guia de referência no modelo do município e envio integrado ao SISREG (hoje a guia é impressa e o retorno da regulação
   é digitado no acompanhamento; pergunta 6).
+- Contrarreferência estruturada do encaminhamento interno: o especialista da UNIRG devolve ao profissional que
+  encaminhou o que achou e a conduta, ligado ao encaminhamento (hoje o interno acompanha só pelo agendamento, e o
+  registro do especialista fica no atendimento dele; a contrarreferência do acompanhamento é só do externo). Pergunta em
+  [`PENDENCIAS.md`](PENDENCIAS.md) (Entrega 3).
 
 ## Fora do escopo da Fase 1, apontado no inventário
 

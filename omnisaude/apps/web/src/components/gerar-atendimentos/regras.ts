@@ -268,6 +268,22 @@ export function mensagemDaChegada(i: Pick<ItemChegadaEmLote, 'resultado' | 'aten
   return { tom: 'error', texto: `Chegada de ${nome} não registrada: ${motivo}.${extra}` };
 }
 
+/** O pedido de foco depois de uma ação da tela: o título do resultado (o lote) ou a linha alterada (as ações da linha). */
+export type PedidoDeFoco = { alvo: 'resultado' } | { alvo: 'linha'; agendamentoId: string };
+
+/**
+ * Para onde vai o foco depois de uma ação, quando a tela já mostra o resultado e a lista nova (docs/ATENDIMENTO.md, 8.3).
+ * O botão que disparou a ação fica desabilitado ou some com a linha nova, e o foco ia para o começo da página. Depois do
+ * lote, vai para o título do resultado. Depois de uma ação da linha, vai para o primeiro botão que a linha ainda tem (a
+ * chegada vira Comprovante e Desfazer chegada) ou, se a linha saiu do filtro, para o título da lista. Quem já pôs o foco
+ * em outro lugar fica onde está.
+ */
+export function alvoDoFoco(pedido: PedidoDeFoco, tela: { focoPerdido: boolean; botaoNaLinha: boolean }): 'resultado' | 'linha' | 'lista' | null {
+  if (pedido.alvo === 'resultado') return 'resultado';
+  if (!tela.focoPerdido) return null;
+  return tela.botaoNaLinha ? 'linha' : 'lista';
+}
+
 // ─── Chegada tardia e desfazer a chegada ──────────────────────────────────────
 
 export const EXPLICACAO_CHEGADA_TARDIA = 'A pessoa chegou depois que a falta foi lançada (no fechamento do dia). A falta se desfaz, com o motivo, e a chegada abre o atendimento. Vale só no próprio dia.';

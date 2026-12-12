@@ -32,6 +32,11 @@ export interface DocumentModel {
   /** Linhas pequenas no fim (hash da trilha de auditoria, instruções de verificação). */
   footer: string[];
   signer: { name: string; cpf: string };
+  /**
+   * O texto das seções um pouco menor e mais junto, para caber numa folha com a assinatura e o rodapé (a guia de
+   * referência do encaminhamento). Sem ele, o documento sai como sempre saiu.
+   */
+  compacto?: boolean;
 }
 
 const PAGE = { width: 595.28, height: 841.89, margin: 50 } as const;
@@ -192,9 +197,9 @@ export async function renderDocument(model: DocumentModel, placeholder?: { reaso
   w.text(`${model.professional.roleLabel} · CBO ${model.professional.cbo} · emitido em ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9.5, color: [0.3, 0.3, 0.3] });
   w.rule();
   for (const section of model.sections) {
-    if (section.heading) w.text(section.heading, { bold: true, size: 11, gap: 2 });
-    for (const p of section.paragraphs) w.text(p, { gap: 4 });
-    w.space(6);
+    if (section.heading) w.text(section.heading, { bold: true, size: model.compacto ? 10.5 : 11, gap: 2 });
+    for (const p of section.paragraphs) w.text(p, model.compacto ? { size: 9.5, gap: 2 } : { gap: 4 });
+    w.space(model.compacto ? 4 : 6);
   }
   w.space(10);
   w.rule(6);

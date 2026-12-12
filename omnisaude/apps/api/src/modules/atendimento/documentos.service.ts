@@ -108,9 +108,15 @@ export class DocumentosService {
     return { name: u.socialName ?? u.name, council: lotacao?.council ?? null, cbo: cbo ?? lotacao?.cbo ?? '', roleLabel: ROLE_LABELS[role] ?? role };
   }
 
+  /** A marca do registro com data passada no rodapé dos PDFs (decisão (f)): quando e por quem, sem o motivo (fica no atendimento). */
+  private async registradoDepois(db: Db, e: { createdBy: string; createdAt: Date }, fuso: string): Promise<string> {
+    const u = await db.user.findUnique({ where: { id: e.createdBy }, select: { name: true, socialName: true } });
+    return `Registrado depois (em ${formatDateTime(e.createdAt, fuso)}${u ? `, por ${u.socialName ?? u.name}` : ''})`;
+  }
+
   // ─── O que o atendimento imprime ────────────────────────────────────────────
 
-  /** GET /atendimento/encounters/:id/documentos. */
+  /** GET /atendimento/encounters/:id/documentos (quem não lê o prontuário recebe só os tipos que imprime). */
   async listar(ctx: RequestContext, id: string): Promise<DocumentosDoAtendimento> {
     const e = await this.atendimento(ctx, id);
     const ator = await atorDaSessao(ctx);
@@ -194,7 +200,12 @@ export class DocumentosService {
       disponivel: motivo('COMPROVANTE') === null,
       motivo: motivo('COMPROVANTE'),
     });
-    return { disponiveis: out, impressos: await this.impressos(ctx, id) };
+    // Quem não lê o prontuário (a recepção, que imprime o comprovante) vê só o que imprime, nas duas listas: o nome do
+    // exame pedido e o remédio controlado da receita são dado clínico (LGPD, art. 11; necessidade, art. 6º, III).
+    const leProntuario = ator.permissoes.includes('prontuario.ler') || ator.permissoes.includes('prontuario.evoluir');
+    const visivel = (tipo: TipoDocumento) => leProntuario || pode(tipo);
+    const impressos = await this.impressos(ctx, id);
+    return { disponiveis: out.filter((d) => visivel(d.tipo)), impressos: impressos.filter((d) => visivel(d.tipo)) };
   }
 
   /** As impressões já feitas do atendimento (as mais novas primeiro), da trilha documento.imprimir. */
@@ -258,7 +269,8 @@ export class DocumentosService {
   ): Promise<{ partes: Buffer[]; referenciaId: string | null }> {
     const fuso = ctx.tenant.timeZone;
     const pessoa = pessoaDoDocumento(e.patient);
-    const rodape = (texto: string) => [`Atendimento nº ${e.code} · ${texto}`];
+    const marca = e.lateEntryReason ? [await this.registradoDepois(ctx.db, e, fuso)] : [];
+    const rodape = (texto: string) => [`Atendimento nº ${e.code} · ${texto}`, ...marca];
     switch (pedido.tipo) {
       case 'RECEITA': {
         const r = await ctx.db.prescription.findUnique({ where: { id: pedido.prescricaoId }, include: { items: true } });

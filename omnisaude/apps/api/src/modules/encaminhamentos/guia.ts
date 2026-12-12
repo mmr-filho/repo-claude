@@ -7,7 +7,8 @@ import type { DocumentModel } from '../signatures/pdf';
  * do município. renderDocument com a unidade de quem encaminha; a pessoa (nome, CNS, nascimento, sexo, nome da mãe,
  * telefone e município: o que a regulação pede para marcar; o CPF só sem o CNS); o destino, a prioridade, o motivo, o
  * CID, os critérios e os exames do protocolo, as pendências da emissão, as orientações do destino, o profissional que
- * pediu e linhasDaAssinatura. Sem certificado: o rodapé de renderDocument diz que não tem assinatura digital.
+ * pediu e linhasDaAssinatura, com o texto compacto (cabe numa folha com o rodapé). Sem certificado: o rodapé de
+ * renderDocument diz que não tem assinatura digital.
  */
 
 type Db = TenantPrisma.TransactionClient;
@@ -94,14 +95,17 @@ export async function modeloDaGuia(
     },
     {
       heading: 'Dados da pessoa',
-      paragraphs: [`Sexo: ${SEXOS[p.sex] ?? p.sex}`, `Nome da mãe: ${p.motherName?.trim() || 'não informado'}`, `Telefone: ${telefone(p.phone) ?? 'não informado'}`, `Município: ${municipio || 'não informado'}`],
+      paragraphs: [`Sexo: ${SEXOS[p.sex] ?? p.sex} · Nome da mãe: ${p.motherName?.trim() || 'não informado'}`, `Telefone: ${telefone(p.phone) ?? 'não informado'} · Município: ${municipio || 'não informado'}`],
     },
-    { heading: 'Motivo do encaminhamento', paragraphs: [r.reason] },
+    { heading: 'Motivo do encaminhamento', paragraphs: [r.reason, ...(r.cid ? [`CID-10 ${formatarCid(r.cid)}${cid?.description ? ` · ${cid.description}` : ''}`] : [])] },
   ];
-  if (r.cid) sections.push({ heading: 'CID-10', paragraphs: [`${formatarCid(r.cid)}${cid?.description ? ` · ${cid.description}` : ''}`] });
+  // Os critérios em lista; os exames e as pendências, cada um num parágrafo corrido sob um título só. Com o texto
+  // compacto, a guia com o protocolo cabe numa folha, com a assinatura e o rodapé (o número da guia e a orientação de
+  // apresentá-la na regulação).
   if (r.criteria.length) sections.push({ heading: 'Critérios do protocolo', paragraphs: r.criteria.map((c) => `• ${criterio(c)}`) });
-  if (protocolo?.examesMinimos.length) sections.push({ heading: 'Exames do protocolo', paragraphs: protocolo.examesMinimos.map((e) => `• ${e.nome} (${e.obrigatorio ? 'obrigatório' : 'recomendado'})`) });
-  if (r.protocolIssues.length) sections.push({ heading: 'Pendências na emissão', paragraphs: r.protocolIssues.map((x) => `• ${x}`) });
+  const exames = protocolo?.examesMinimos.length ? `Exames: ${protocolo.examesMinimos.map((e) => `${e.nome} (${e.obrigatorio ? 'obrigatório' : 'recomendado'})`).join('; ')}.` : null;
+  const pendencias = r.protocolIssues.length ? `Pendências na emissão: ${r.protocolIssues.join('; ')}.` : null;
+  if (exames || pendencias) sections.push({ heading: 'Exames e pendências do protocolo', paragraphs: [exames, pendencias].filter((x): x is string => !!x) });
   if (r.destination.instructions?.trim()) sections.push({ heading: 'Orientações do destino', paragraphs: [r.destination.instructions.trim()] });
   sections.push({ paragraphs: linhasDaAssinatura({ nome: professional.name, conselho: professional.council, cbo: professional.cbo }) });
 
@@ -115,5 +119,6 @@ export async function modeloDaGuia(
     sections,
     footer: [`Guia de referência ${r.protocol} · encaminhamento nº ${r.code} · apresente esta guia na regulação do município`],
     signer: o.quemImprime,
+    compacto: true,
   };
 }

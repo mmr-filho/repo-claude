@@ -33,6 +33,7 @@ import {
   PAPEIS_CLINICOS,
   podeEmitirAtestado,
   podeImprimir,
+  podeInformarCidPrincipal,
   podeValidarRegistro,
   preceptorElegivel,
   preceptorSugerido,
@@ -260,6 +261,21 @@ describe('quem faz o quê no atendimento', () => {
     expect([desfechoPermitido(ator(ACADEMICO, 'ACADEMICO'), 'ENCAMINHAMENTO'), desfechoPermitido(ator(ACADEMICO, 'ACADEMICO'), 'INTERNACAO')]).toEqual([true, false]);
     expect(desfechoPermitido(ator(MEDICO, 'MEDICO'), 'OBITO')).toBe(true);
     expect(desfechoPermitido(ator('u-farmacia', 'FARMACIA'), 'ALTA')).toBe(false);
+  });
+
+  it('deixa o CID principal do encerramento só com o médico e a equipe multiprofissional (o acadêmico, a enfermagem e quem fecha o dia encerram sem ele)', () => {
+    const papeis = ['MEDICO', 'MULTIPROFISSIONAL', 'ENFERMAGEM', 'ACADEMICO', 'RECEPCAO', 'GESTOR', 'FATURAMENTO'] as const;
+    expect(papeis.map((p) => [p, podeInformarCidPrincipal(ator(`u-${p}`, p))])).toEqual([
+      ['MEDICO', true],
+      ['MULTIPROFISSIONAL', true],
+      ['ENFERMAGEM', false],
+      ['ACADEMICO', false],
+      ['RECEPCAO', false],
+      ['GESTOR', false],
+      ['FATURAMENTO', false],
+    ]);
+    // Mesmo com prontuario.encerrar na lista, o acadêmico não informa: o diagnóstico dele vale com a validação do preceptor.
+    expect(podeInformarCidPrincipal({ papel: 'ACADEMICO', permissoes: ['prontuario.encerrar'] })).toBe(false);
   });
 
   it('deixa o preceptor validar o registro enviado do atendimento de que é o responsável, nunca o próprio', () => {

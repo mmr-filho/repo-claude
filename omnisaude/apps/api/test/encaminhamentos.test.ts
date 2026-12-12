@@ -809,7 +809,7 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     const pdf = resposta.body as Buffer;
     const sha256 = createHash('sha256').update(pdf).digest('hex');
     expect(resposta.headers['x-documento-sha256']).toBe(sha256);
-    expect((await PDFDocument.load(pdf)).getPageCount()).toBeGreaterThanOrEqual(1);
+    expect((await PDFDocument.load(pdf)).getPageCount()).toBe(1);
     const txt = texto(pdf);
     for (const trecho of [
       'GUIA DE REFERÊNCIA',

@@ -19,6 +19,7 @@ import {
   CONFIRMAR_A_PARTIR_DE,
   acoesDoAberto,
   agendasDoFiltro,
+  alvoDoFoco,
   alternarSelecao,
   anuncioDoDia,
   atalhoDoDia,
@@ -110,6 +111,7 @@ import {
   prioridadeDosCriterios,
   protocoloDoDestino,
   recusaDaVaga,
+  resumoParaEncaminhar,
   textoDoEncaminhar,
   textoDoVazio,
   tituloDoDetalhe,
@@ -275,6 +277,19 @@ describe('Gerar atendimentos: a seleção e o lote', () => {
     expect(mensagemDaChegada(r.itens[0]!, 'Joana Fictícia')).toEqual({ tom: 'success', texto: 'Chegada de Joana Fictícia registrada (atendimento nº 101).' });
     expect(mensagemDaChegada(r.itens[1]!, 'Joana Fictícia')).toEqual({ tom: 'error', texto: 'Chegada de Joana Fictícia não registrada: A pessoa já tem um atendimento aberto. Atendimento aberto nº 99.' });
     expect(mensagemDaChegada(r.itens[2]!, 'Ana Teste').tom).toBe('info');
+  });
+
+  it('o foco depois das ações: o título do resultado depois do lote; a linha alterada (ou a lista) depois das ações da linha', () => {
+    // O botão que disparou fica desabilitado ou some com a linha nova: sem isso, o foco ia para o começo da página.
+    expect(alvoDoFoco({ alvo: 'resultado' }, { focoPerdido: false, botaoNaLinha: false })).toBe('resultado');
+    expect(alvoDoFoco({ alvo: 'resultado' }, { focoPerdido: true, botaoNaLinha: true })).toBe('resultado');
+    const linha = { alvo: 'linha' as const, agendamentoId: 'a1' };
+    // A chegada vira Comprovante e Desfazer chegada: o foco vai para o primeiro botão que a linha ainda tem.
+    expect(alvoDoFoco(linha, { focoPerdido: true, botaoNaLinha: true })).toBe('linha');
+    // A linha saiu do filtro (A chegar): o título da lista.
+    expect(alvoDoFoco(linha, { focoPerdido: true, botaoNaLinha: false })).toBe('lista');
+    // Quem já pôs o foco em outro lugar (a busca, outro botão) fica onde está.
+    expect(alvoDoFoco(linha, { focoPerdido: false, botaoNaLinha: true })).toBeNull();
   });
 
   it('desfazer a chegada diz o que acontece, sem o painel do atendimento', () => {
@@ -539,6 +554,22 @@ describe('Encaminhar: o destino, o protocolo, o horário e o pedido', () => {
     expect(encaminhamentoVazio('x'.repeat(2100), null).motivo).toHaveLength(2000);
     const outro = trocarDestino({ ...f, destinoId: 'd-cardio', criterios: ['ANGINA_INSTAVEL'], modo: 'ESCOLHIDA', vaga: vagaDoPedido(VAGA) }, 'd-ext');
     expect(outro).toMatchObject({ destinoId: 'd-ext', criterios: [], modo: 'PROXIMA', vaga: null });
+  });
+
+  it('o motivo sugerido vem do último registro clínico (SOAP ou evolução) assinado ou do rascunho de quem encaminha, nunca do atestado', () => {
+    const registro = (kind: string, status: string, authorId: string, assessment: string | null, plan: string | null) => ({ kind, status, authorId, assessment, plan });
+    const soap = registro('SOAP', 'ASSINADO', 'u-med', 'Pneumonia adquirida na comunidade, sem sinais de gravidade.', 'Amoxicilina por 7 dias.');
+    const atestado = registro('ATESTADO', 'ASSINADO', 'u-med', null, 'Atestado de 3 dia(s) de afastamento.');
+    // O atestado emitido depois do SOAP não vira o motivo.
+    expect(resumoParaEncaminhar([soap, atestado], 'u-med')).toBe('Pneumonia adquirida na comunidade, sem sinais de gravidade.\nAmoxicilina por 7 dias.');
+    // O rascunho de quem encaminha vale; o de outro profissional (ou o do acadêmico ainda não validado), não.
+    expect(resumoParaEncaminhar([soap, registro('EVOLUCAO', 'RASCUNHO', 'u-med', 'Melhora parcial.', null), atestado], 'u-med')).toBe('Melhora parcial.');
+    expect(resumoParaEncaminhar([soap, registro('SOAP', 'RASCUNHO', 'u-academico', 'Hipótese do acadêmico.', 'Plano do acadêmico.')], 'u-med')).toBe(soap.assessment + '\n' + soap.plan);
+    // Sem registro clínico (só o atestado, ou nenhum), o campo começa vazio.
+    expect(resumoParaEncaminhar([atestado, registro('SUMARIO_ALTA', 'ASSINADO', 'u-med', 'Alta.', 'Retorno.')], 'u-med')).toBeNull();
+    expect(resumoParaEncaminhar([], 'u-med')).toBeNull();
+    expect(resumoParaEncaminhar(undefined, 'u-med')).toBeNull();
+    expect(resumoParaEncaminhar([registro('SOAP', 'ASSINADO', 'u-med', null, null)], 'u-med')).toBeNull();
   });
 
   it('o modo que vale e o texto do botão: o externo gera a guia; o interno sem agenda só aguarda a vaga', () => {

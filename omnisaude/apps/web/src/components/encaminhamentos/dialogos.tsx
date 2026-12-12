@@ -126,6 +126,7 @@ export function AgendarEncaminhamentoDialog({
 
 // ─── Acompanhamento do externo ────────────────────────────────────────────────
 
+/** O campo que recebe o foco no erro de cada parte (o da data e hora é o campo da data; o grupo delas é acomp-em). */
 const ID_DO_ACOMPANHAMENTO: Record<string, string> = {
   acao: 'acomp-acao',
   em: 'acomp-data',
@@ -230,7 +231,7 @@ export function AcompanhamentoDialog({
         </fieldset>
 
         {campos.em && (
-          <fieldset id={ID_DO_ACOMPANHAMENTO.em} aria-describedby={erros.em ? 'acomp-em-erro' : undefined} className="grid gap-3 sm:grid-cols-2">
+          <fieldset id="acomp-em" aria-describedby={erros.em ? 'acomp-em-erro' : undefined} className="grid gap-3 sm:grid-cols-2">
             <legend className="mb-1 text-sm font-medium text-slate-700">
               {campos.rotuloEm}
               {campos.em === 'obrigatorio' ? (

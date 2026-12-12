@@ -8,7 +8,9 @@ import {
   desfechoPermitido,
   exameVigilancia,
   localDateString,
+  MSG_CID_PRINCIPAL_DO_PROFISSIONAL,
   podeEmitirAtestado,
+  podeInformarCidPrincipal,
   RESULTADOS_DA_TECNICA,
   roleHasPermission,
   type DesfechoAtendimento,
@@ -229,10 +231,12 @@ export class ClinicalService {
    * Quem encerra é o de acoesDoAtendimento (prontuario.encerrar e quem fecha o dia, qualquer atendimento da unidade; a
    * enfermagem, o de que é a responsável; o acadêmico, o que conduz), com o desfecho de desfechoPermitido (403
    * DESFECHO_NAO_PERMITIDO) e conferirEncerramento (o registro enviado ao preceptor não impede: o atendimento fica
-   * aguardando o preceptor). Grava ended_by.
+   * aguardando o preceptor). Grava ended_by. O CID principal (diagnóstico, que abre a notificação compulsória em nome de
+   * quem encerra) é só de quem tem prontuario.encerrar (podeInformarCidPrincipal; 403 PROIBIDO para os outros).
    */
   async close(ctx: RequestContext, id: string, input: { outcome: DesfechoAtendimento; mainCid?: string }) {
     const ator = await atorDaSessao(ctx);
+    if (input.mainCid && !podeInformarCidPrincipal(ator)) throw forbidden(MSG_CID_PRINCIPAL_DO_PROFISSIONAL);
     const updated = await ctx.db.$transaction(async (tx) => {
       const e = await travarAtendimento(tx, id, ctx.session.unitId);
       if (ator.papel === 'ACADEMICO' && e.academicId !== ator.usuarioId) throw erroAtendimento('ACADEMICO_FORA_DO_ATENDIMENTO');

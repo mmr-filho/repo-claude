@@ -17,6 +17,7 @@ import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
 import { AgendasService } from '../src/modules/agenda/agendas.service';
+import { formatDate, formatDateTime } from '../src/modules/signatures/pdf';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 import { textoDoPdf } from './helpers/relatorios';
 
@@ -297,6 +298,33 @@ describe.runIf(enabled)('atendimento: bordas (API-ATENDIMENTO)', () => {
     expect(tComprovante).toContain(`Declaramos, para os devidos fins, que ${p.nome} esteve nesta unidade de saúde`);
     expect(tComprovante).toContain('Acompanhante: Acompanhante Inventada Teste');
     for (const dado of [p.cns, p.cpf, mascara(p.cpf), outra.nome]) expect(tComprovante).not.toContain(dado);
+    expect(tComprovante).not.toContain('Registrado depois');
+  });
+
+  it('o registro com data passada: o comprovante e o pedido de exames trazem "Registrado depois", com quando e por quem, sem o motivo', async () => {
+    const p = await pessoa('Mauro Data Passada Documentos Teste');
+    const motivo = 'Queda de energia na unidade: atendimento anotado no papel';
+    const r = await post('/api/atendimento/data-passada', tk.medica, { pacienteId: p.id, data: somarDias(hoje, -1), horario: '10:00', motivo });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const e = (r.body as PainelAtendimento).id;
+    const exame = await post(`/api/clinical/encounters/${e}/exams`, tk.medica, { items: [{ sigtapCode: '0202020380', name: 'Hemograma completo' }] });
+    expect(exame.status, JSON.stringify(exame.body)).toBe(201);
+    const imprimir = (corpo: object, token: string) => t.http().post(`/api/atendimento/encounters/${e}/documentos`).set(auth(token)).send(corpo).buffer(true).parse(binario);
+    const enc = await db.encounter.findUniqueOrThrow({ where: { id: e } });
+    const medica = await db.user.findUniqueOrThrow({ where: { id: id.medica } });
+    const marca = `Registrado depois (em ${formatDateTime(enc.createdAt, fuso)}, por ${medica.socialName ?? medica.name})`;
+    for (const [corpo, token] of [
+      [{ tipo: 'COMPROVANTE' }, tk.recepcao],
+      [{ tipo: 'PEDIDO_EXAME' }, tk.medica],
+    ] as const) {
+      const pdf = await imprimir(corpo, token);
+      expect(pdf.status).toBe(200);
+      const tPdf = texto(pdf.body as Buffer);
+      expect(tPdf).toContain(marca);
+      expect(tPdf).not.toContain(motivo);
+    }
+    // O comprovante diz o dia e a hora verdadeiros (o início informado), sem o fim.
+    expect(texto((await imprimir({ tipo: 'COMPROVANTE' }, tk.recepcao)).body as Buffer)).toContain(`esteve nesta unidade de saúde em ${formatDate(enc.startedAt, fuso)}, às 10:00.`);
   });
 
   it('data passada na UPA: a produção no dia verdadeiro, na competência do dia (virada do mês) ou na seguinte quando a do dia já foi exportada', async () => {

@@ -4,6 +4,7 @@ import {
   localDateString,
   moduloDoMenu,
   MODULOS_FASE_1,
+  podeInformarCidPrincipal,
   ROLE_PERMISSIONS,
   ROTAS_ALTERADAS,
   ROTAS_ATENDIMENTO,
@@ -580,6 +581,10 @@ describe('Validação (a fila do preceptor)', () => {
     expect(h).toContain('Validação<span class="tabular-nums"> (2<span class="sr-only"> aguardando</span>)</span>');
     expect(abertura(h, 'href="/atendimentos/validacao"')).toContain('aria-current="page"');
     expect(simulado.pedidos.filter((p) => p === '/atendimento/preceptoria/fila')).toHaveLength(1);
+    // Depois de validar ou devolver o último (ou de "Voltar à fila" no celular), a conferência some: o foco vai para o item
+    // que estava aberto ou para o título "Aguardando", que recebe o foco (antes ia para o começo da página).
+    expect(abertura(h, 'id="fila-aguardando"')).toContain('tabindex="-1"');
+    expect(fonte('../src/app/(app)/atendimentos/validacao/page.tsx')).toContain("(document.getElementById(`fila-${anterior}`) ?? document.getElementById('fila-aguardando'))?.focus()");
   });
 
   it('a conferência pelo link (?registro=): o texto do acadêmico para editar, os procedimentos, Devolver (D) e Validar e assinar (Ctrl+Enter)', () => {
@@ -781,6 +786,26 @@ describe('diálogos do atendimento', () => {
     expect(opcoes(med)).not.toContain('Evasão');
     expect(med).not.toContain('Internação, transferência e óbito são');
     expect(med).toContain('CID principal (opcional)');
+    // O CID principal é do médico e da equipe multiprofissional: a enfermagem, o acadêmico e quem fecha o dia não o veem.
+    const semCid = (papel: Role) =>
+      html(
+        createElement(CloseEncounterDialog, {
+          encounterId: 'enc-1',
+          open: true,
+          onOpenChange: () => {},
+          onClosed: () => {},
+          desfechos: desfechosDoEncerramento({ papel, permissoes: ROLE_PERMISSIONS[papel] }),
+          defaultCid: 'J18.9',
+          cidPrincipal: podeInformarCidPrincipal({ papel, permissoes: ROLE_PERMISSIONS[papel] }),
+        }),
+      );
+    for (const papel of ['ENFERMAGEM', 'ACADEMICO', 'RECEPCAO', 'GESTOR'] as const) {
+      const h = semCid(papel);
+      expect(h, papel).not.toContain('CID principal');
+      expect(h, papel).not.toContain('id="close-cid"');
+    }
+    expect(semCid('MULTIPROFISSIONAL')).toContain('id="close-cid"');
+    expect(fonte('../src/app/(app)/atendimento/page.tsx')).toContain('cidPrincipal={podeInformarCidPrincipal(sessao)}');
   });
 
   it('atestado e pedido de exame: os dias de 1 a 365 e o código SIGTAP de 10 dígitos, com a mensagem no campo', () => {
@@ -802,12 +827,19 @@ describe('menu por módulo', () => {
     expect(caminhos('ACADEMICO')).toEqual(['/inicio', '/atendimentos', '/validar', '/configuracoes']);
   });
 
-  it('nenhum item novo: a Validação é aba de Atendimentos, no mesmo módulo; quem evolui vê Atendimentos; a recepção e a gestão, não', () => {
-    expect(NAV.filter((n) => n.href.startsWith('/atendimento')).map((n) => n.href)).toEqual(['/atendimentos']);
+  it('a Validação é aba de Atendimentos, no mesmo módulo; quem evolui vê Atendimentos; a recepção e a gestão, Gerar atendimentos', () => {
+    expect(NAV.filter((n) => n.href.startsWith('/atendimento')).map((n) => n.href)).toEqual(['/atendimentos', '/atendimentos/gerar']);
     expect(moduloDoMenu('/atendimentos')).toBe('atendimento');
     expect(moduloDoMenu('/atendimentos/validacao')).toBe('atendimento');
-    for (const papel of ['MEDICO', 'ENFERMAGEM', 'MULTIPROFISSIONAL'] as const) expect(caminhos(papel)).toContain('/atendimentos');
-    for (const papel of ['RECEPCAO', 'GESTOR'] as const) expect(caminhos(papel)).not.toContain('/atendimentos');
+    expect(moduloDoMenu('/atendimentos/gerar')).toBe('atendimento');
+    for (const papel of ['MEDICO', 'ENFERMAGEM', 'MULTIPROFISSIONAL'] as const) {
+      expect(caminhos(papel)).toContain('/atendimentos');
+      expect(caminhos(papel)).not.toContain('/atendimentos/gerar');
+    }
+    for (const papel of ['RECEPCAO', 'GESTOR'] as const) {
+      expect(caminhos(papel)).not.toContain('/atendimentos');
+      expect(caminhos(papel)).toContain('/atendimentos/gerar');
+    }
     // Com o módulo desligado na instituição, sai do menu (e a Validação, que é aba dele, junto).
     expect(
       caminhos(

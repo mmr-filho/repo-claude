@@ -946,7 +946,8 @@ export const ROTAS_ALTERADAS: readonly (Omit<RotaAtendimento, 'entrada' | 'respo
     permissoes: ['prontuario.encerrar', 'prontuario.encerrar_proprio', 'atendimento.gerar'],
     academico: true,
     descricao: 'Encerra o atendimento',
-    mudanca: 'conferirEncerramento (o registro enviado ao preceptor não impede), quem encerra (acoesDoAtendimento), desfechoPermitido, ended_by; recusa o cancelado e a evasão',
+    mudanca:
+      'conferirEncerramento (o registro enviado ao preceptor não impede), quem encerra (acoesDoAtendimento), desfechoPermitido, ended_by; recusa o cancelado e a evasão; o CID principal só de quem o informa (podeInformarCidPrincipal; os outros, 403 PROIBIDO antes de gravar), conferido e sem ponto',
   },
   {
     etapa: A,

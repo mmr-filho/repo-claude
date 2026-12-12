@@ -270,8 +270,14 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
     expect((await t.http().patch(`/api/clinical/notes/${notaId}`).set(auth(tk.academica)).send({ objective: 'Estertores em base direita; FR 22 irpm' })).status).toBe(200);
     expect((await enviar(notaId)).body).toMatchObject({ situacao: 'AGUARDANDO_PRECEPTOR' });
 
-    // O acadêmico encerra (desfecho administrativo): o atendimento fica aguardando o preceptor, sem o realizado.
+    // O acadêmico encerra (desfecho administrativo): o atendimento fica aguardando o preceptor, sem o realizado. O CID
+    // principal não é dele (o diagnóstico vale com a validação): 403, sem gravar nem notificar em nome dele.
     expect(erro(await post(`/api/clinical/encounters/${enc.avulso}/close`, tk.academica, { outcome: 'OBITO' }))).toEqual([403, 'DESFECHO_NAO_PERMITIDO']);
+    const comCid = await post(`/api/clinical/encounters/${enc.avulso}/close`, tk.academica, { outcome: 'ALTA', mainCid: 'A90' });
+    expect(erro(comCid)).toEqual([403, 'PROIBIDO']);
+    expect(comCid.body.message).toContain('CID principal');
+    expect(await db.encounter.findUniqueOrThrow({ where: { id: enc.avulso }, select: { status: true, mainCid: true } })).toEqual({ status: 'EM_ATENDIMENTO', mainCid: null });
+    expect(await db.notification.count({ where: { encounterId: enc.avulso } })).toBe(0);
     const fim = await post(`/api/clinical/encounters/${enc.avulso}/close`, tk.academica, { outcome: 'ALTA' });
     expect(fim.status, JSON.stringify(fim.body)).toBe(200);
     expect(await db.encounter.findUniqueOrThrow({ where: { id: enc.avulso } })).toMatchObject({ status: 'ENCERRADO', endedBy: id.academica, realizedAt: null });
@@ -403,5 +409,20 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
       { procedureCode: '0214010015', instrument: 'BPA_C', professionalId: id.medica, cbo: '225125', cid: 'J189', origin: 'REGISTRO', encounterId: e },
       { procedureCode: '0301060061', instrument: 'BPA_I', professionalId: id.medica, cbo: '225125', cid: 'J189', origin: 'REGISTRO', encounterId: e },
     ]);
+  });
+
+  it('o CID notificável do registro do acadêmico não notifica no envio nem no encerramento: a notificação sai na validação, em nome do preceptor', async () => {
+    const p = await pessoa('Fabiana Dengue Preceptoria Teste');
+    const e = await acolher(p.id);
+    expect((await assumir(e, id.medica)).status).toBe(200);
+    const n = await nota(e, { ...SOAP, assessment: 'Dengue sem sinais de alarme', codes: [{ system: 'CID10', code: 'A90' }] });
+    expect(n.status, JSON.stringify(n.body)).toBe(201);
+    expect((await enviar(n.body.id)).status).toBe(200);
+    const notificacoes = () => db.notification.findMany({ where: { encounterId: e }, select: { notifierId: true, conditionKey: true } });
+    expect((await post(`/api/clinical/encounters/${e}/close`, tk.academica, { outcome: 'ALTA' })).status).toBe(200);
+    expect(await notificacoes()).toEqual([]);
+    const v = await validar(n.body.id);
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+    expect(await notificacoes()).toEqual([{ notifierId: id.medica, conditionKey: 'dengue' }]);
   });
 });

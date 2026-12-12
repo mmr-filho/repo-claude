@@ -455,6 +455,10 @@ tiver lugar no registro fica em `legacy_data`.
   (AG07)", que são os realizados ligados a um agendamento, e os "Sem Agenda (AG09)", sem agendamento e sem os
   cancelados); **encaminhamentos por mês** e **por mês e destino** (pendentes, agendados, realizados, com
   contrarreferência, cancelados e o total). Na tela, a comparação começa pelo total.
+- **Antes de importar os atendimentos**, as visões dos relatórios devem estar refeitas (entrega 4): as publicadas
+  (`0037`) contam como executado o atendimento encerrado, e o "Não Atendido" do legado (que entra encerrado sem
+  registro) sairia como executado no construtor ([`ATENDIMENTO.md`](ATENDIMENTO.md), seção 11). A conferência desta
+  importação já separa os realizados dos encerrados sem registro.
 
 ## Auditoria
 

@@ -1,6 +1,6 @@
 'use client';
 
-import type { PainelAtendimento } from '@omnisaude/shared';
+import { podeInformarCidPrincipal, type PainelAtendimento } from '@omnisaude/shared';
 import { ArrowLeft, DoorClosed, FileText, GraduationCap, History, LogOut, PlayCircle, Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -19,6 +19,7 @@ import { parseStoredCode, type EncounterDetail, type ItemDraft, type Triage, typ
 import { VoiceCommandButton } from '@/components/clinical/voice-command';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { EncaminhamentosDoAtendimento } from '@/components/encaminhamentos/do-atendimento';
+import { resumoParaEncaminhar } from '@/components/encaminhamentos/regras';
 import { Timeline } from '@/components/patients/timeline';
 import type { TimelineEvent } from '@/components/patients/types';
 import { Button } from '@/components/ui/button';
@@ -143,7 +144,6 @@ function Workspace({ id }: { id: string }) {
       .flatMap((n) => n.codes)
       .map(parseStoredCode)
       .find((c) => c.system === 'CID10')?.code;
-  const ultimo = e?.notes.at(-1);
   const voltar = session.can('prontuario.evoluir', 'prontuario.ler', 'prontuario.validar') ? '/atendimentos' : '/inicio';
   const podeImprimir = !academico && session.can('prontuario.ler', 'prontuario.evoluir', 'fila.emitir');
   const motivoCancelar = motivoDoCancelamento(p, usuarioId);
@@ -350,13 +350,7 @@ function Workspace({ id }: { id: string }) {
                   )}
                   {abas.includes('encaminhamentos') && (
                     <TabPanel value="encaminhamentos">
-                      <EncaminhamentosDoAtendimento
-                        encounter={e}
-                        cid={lastCid ?? null}
-                        resumo={[ultimo?.assessment, ultimo?.plan].filter(Boolean).join('\n') || null}
-                        podeEncaminhar={acoes.encaminhar}
-                        onChanged={recarregar}
-                      />
+                      <EncaminhamentosDoAtendimento encounter={e} cid={lastCid ?? null} resumo={resumoParaEncaminhar(e.notes, usuarioId)} podeEncaminhar={acoes.encaminhar} onChanged={recarregar} />
                     </TabPanel>
                   )}
                 </Tabs>
@@ -374,6 +368,7 @@ function Workspace({ id }: { id: string }) {
         desfechos={desfechosDoEncerramento(sessao, acoes.evasao)}
         sexo={sexo}
         academico={academico}
+        cidPrincipal={podeInformarCidPrincipal(sessao)}
         onClosed={(notificacoes) => {
           recarregar();
           // Óbito ou CID principal notificável: leva à ficha para completar a notificação compulsória.

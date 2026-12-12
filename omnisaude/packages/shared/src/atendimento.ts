@@ -348,6 +348,19 @@ export function desfechoPermitido(ator: Pick<AtorDoAtendimento, 'papel' | 'permi
 }
 
 /**
+ * O CID principal do encerramento é diagnóstico (e, quando notificável, abre a notificação compulsória em nome de quem
+ * encerra): só quem tem prontuario.encerrar (o médico e a equipe multiprofissional) o informa. A enfermagem, o acadêmico
+ * (o diagnóstico dele vale com a validação do preceptor, que notifica) e quem só fecha o dia (a recepção e a gestão)
+ * encerram sem ele: o CID fica nos registros assinados.
+ */
+export function podeInformarCidPrincipal(ator: Pick<AtorDoAtendimento, 'papel' | 'permissoes'>): boolean {
+  return ator.papel !== 'ACADEMICO' && ator.permissoes.includes('prontuario.encerrar');
+}
+
+/** A recusa do CID principal de quem não o informa (POST /clinical/encounters/:id/close, 403 PROIBIDO). */
+export const MSG_CID_PRINCIPAL_DO_PROFISSIONAL = 'O CID principal é do médico ou da equipe multiprofissional: encerre sem ele (o diagnóstico fica no registro clínico).';
+
+/**
  * O preceptor confere, edita, devolve e valida (assina) o registro enviado: só o responsável pelo atendimento (o
  * preceptor que o acadêmico escolheu, ou o da troca), habilitado na unidade e com prontuario.validar; nunca o próprio
  * autor.
@@ -368,10 +381,7 @@ export function podeValidarRegistro(ator: AtorDoAtendimento, atendimento: Pick<A
  * TRIADO) sem acadêmico da profissão dele, pelo CBO da agenda do agendamento (o avulso, sem agenda, também). Nada mais
  * da unidade: os outros atendimentos, de outras profissões e os já assumidos ficam fora (LGPD, art. 6º, III).
  */
-export function visivelAoAcademico(
-  a: Pick<AtendimentoParaAcoes, 'situacao' | 'academicoId'> & { cboDaAgenda: string | null },
-  academico: { usuarioId: string; cbo: string },
-): boolean {
+export function visivelAoAcademico(a: Pick<AtendimentoParaAcoes, 'situacao' | 'academicoId'> & { cboDaAgenda: string | null }, academico: { usuarioId: string; cbo: string }): boolean {
   if (a.academicoId === academico.usuarioId) return true;
   if (a.academicoId !== null || (a.situacao !== 'ABERTO' && a.situacao !== 'TRIADO')) return false;
   const profissao = profissaoDoCbo(academico.cbo);
@@ -627,10 +637,7 @@ export function chegadaPermitida(a: { situacao: SituacaoAgendamento; data: strin
  * desfazer a falta na agenda: sem atendimento, sem remarcação ativa e fora do agendamento da regulação que a
  * solicitação não acompanha mais (foraDaSolicitacao: a falta já devolveu a solicitação à regulação, que agenda de novo).
  */
-export function chegadaTardiaPermitida(
-  a: { situacao: SituacaoAgendamento; data: string; temAtendimento: boolean; remarcacaoAtiva: boolean; foraDaSolicitacao: boolean },
-  hoje: string,
-): boolean {
+export function chegadaTardiaPermitida(a: { situacao: SituacaoAgendamento; data: string; temAtendimento: boolean; remarcacaoAtiva: boolean; foraDaSolicitacao: boolean }, hoje: string): boolean {
   return a.situacao === 'FALTOU' && a.data === hoje && !a.temAtendimento && !a.remarcacaoAtiva && !a.foraDaSolicitacao;
 }
 
@@ -1161,11 +1168,7 @@ export function acoesDoEncaminhamento(
   const p = (...x: Permission[]) => x.some((y) => permissoes.includes(y));
   const aberto = !['REALIZADO', 'CONTRARREFERENCIA', 'CANCELADO'].includes(e.situacao) && exibida !== 'REALIZADO';
   return {
-    agendar:
-      e.via === 'INTERNO' &&
-      !pessoa.falecida &&
-      p('encaminhamento.registrar', 'agenda.marcar') &&
-      (e.situacao === 'AGUARDANDO_VAGA' || exibida === 'NAO_COMPARECEU' || exibida === 'AGENDAMENTO_CANCELADO'),
+    agendar: e.via === 'INTERNO' && !pessoa.falecida && p('encaminhamento.registrar', 'agenda.marcar') && (e.situacao === 'AGUARDANDO_VAGA' || exibida === 'NAO_COMPARECEU' || exibida === 'AGENDAMENTO_CANCELADO'),
     imprimirGuia: e.via === 'EXTERNO' && e.situacao !== 'CANCELADO' && p('encaminhamento.ler'),
     acompanhar:
       e.via === 'EXTERNO' && p('encaminhamento.acompanhar')

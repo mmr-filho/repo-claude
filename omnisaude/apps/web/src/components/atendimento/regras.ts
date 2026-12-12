@@ -124,6 +124,19 @@ export function consultaDaLista(f: FiltroDaLista, sessao: { usuarioId: string; a
   return `/atendimento/lista?${q.toString()}`;
 }
 
+/**
+ * Os atendimentos de hoje para o comprovante de comparecimento (a aba Comprovantes da Recepção): a busca pelo nome, CNS,
+ * CPF ou número do atendimento e a página. Todas as situações: o comprovante vale do aberto ao encerrado (e a evasão); o
+ * cancelado vem sem o Comprovante (acoes.comprovante).
+ */
+export function consultaDosComprovantes(hoje: string, texto: string, pagina = 1): string {
+  const q = new URLSearchParams({ data: hoje });
+  const t = texto.trim();
+  if (t) q.set('texto', t);
+  if (pagina > 1) q.set('pagina', String(pagina));
+  return `/atendimento/lista?${q.toString()}`;
+}
+
 /** O texto anunciado (aria-live) depois de cada busca da lista. */
 export function anuncioDaLista(total: number, pagina: number, paginas: number): string {
   const n = total === 0 ? 'Nenhum atendimento' : total === 1 ? '1 atendimento' : `${total} atendimentos`;

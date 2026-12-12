@@ -83,9 +83,15 @@ function Validacao() {
   }, [fila.data, larga]);
 
   function abrir(id: string | null) {
+    const anterior = atual;
     setAtual(id);
     setAviso(null);
-    if (id) setTimeout(() => conferencia.current?.focus(), 0);
+    // Sem registro (a fila acabou depois de validar ou devolver, ou "Voltar à fila" no celular), a conferência some e o foco
+    // ia para o começo da página: vai para o item que estava aberto, se ainda está na fila, ou para o título "Aguardando".
+    setTimeout(() => {
+      if (id) conferencia.current?.focus();
+      else (document.getElementById(`fila-${anterior}`) ?? document.getElementById('fila-aguardando'))?.focus();
+    }, 0);
   }
 
   function saiu(s: SaidaDaFila) {
@@ -157,7 +163,7 @@ function Validacao() {
           {(larga || !item) && (
             <div className="flex flex-col gap-4">
               <section aria-labelledby="fila-aguardando">
-                <h2 id="fila-aguardando" className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <h2 id="fila-aguardando" tabIndex={-1} className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-brand-600">
                   Aguardando <Badge tone="violet">{aguardando.length}</Badge>
                 </h2>
                 {aguardando.length === 0 ? (

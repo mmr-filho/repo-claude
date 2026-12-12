@@ -1,7 +1,7 @@
 'use client';
 
 import type { LinhaDoDia } from '@omnisaude/shared';
-import { DoorOpen, RotateCcw, UserCheck } from 'lucide-react';
+import { DoorOpen, Printer, RotateCcw, UserCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef } from 'react';
 import { linkDoAtendimento } from '@/components/atendimento/lista';
@@ -14,6 +14,8 @@ export interface AcoesDaLinha {
   chegada: (l: LinhaDoDia) => void;
   tardia: (l: LinhaDoDia) => void;
   desfazer: (l: LinhaDoDia) => void;
+  /** O comprovante de comparecimento de quem chegou (só para quem o imprime: fila.emitir). */
+  comprovante?: (l: LinhaDoDia) => void;
 }
 
 interface PropsDaLista {
@@ -62,8 +64,9 @@ function CodigoDoAtendimento({ l, abre }: { l: LinhaDoDia; abre: boolean }) {
 
 function BotoesDaLinha({ l, acoes, chegando }: { l: LinhaDoDia; acoes: AcoesDaLinha; chegando: string | null }) {
   const nome = l.agendamento.paciente.nome;
+  // data-acoes-de: depois de uma ação da linha, o foco vai para o primeiro botão que ela ainda tem (a tela recarrega).
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-2" data-acoes-de={l.agendamento.id}>
       {l.acoes.chegada && (
         <Button size="sm" variant="secondary" onClick={() => acoes.chegada(l)} loading={chegando === l.agendamento.id} aria-label={`Registrar a chegada de ${nome}`}>
           <UserCheck className="h-4 w-4" aria-hidden /> Chegada
@@ -72,6 +75,11 @@ function BotoesDaLinha({ l, acoes, chegando }: { l: LinhaDoDia; acoes: AcoesDaLi
       {l.acoes.chegadaTardia && (
         <Button size="sm" variant="secondary" onClick={() => acoes.tardia(l)} aria-label={`Chegada tardia de ${nome}`}>
           <DoorOpen className="h-4 w-4" aria-hidden /> Chegada tardia
+        </Button>
+      )}
+      {acoes.comprovante && l.atendimento && l.atendimento.situacao !== 'CANCELADO' && (
+        <Button size="sm" variant="secondary" onClick={() => acoes.comprovante?.(l)} aria-label={`Imprimir o comprovante de comparecimento de ${nome}`}>
+          <Printer className="h-4 w-4" aria-hidden /> Comprovante
         </Button>
       )}
       {l.acoes.desfazerChegada && (

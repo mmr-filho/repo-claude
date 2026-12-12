@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   FILTROS_DO_DIA,
@@ -106,7 +106,10 @@ const { TabelaDeEncaminhamentos } = await import('../src/components/encaminhamen
 const { ConteudoDoDetalhe, AcoesDoDetalhe } = await import('../src/components/encaminhamentos/detalhe');
 const { AgendarEncaminhamentoDialog, AcompanhamentoDialog, CancelarEncaminhamentoDialog, DesativarDestinoDialog } = await import('../src/components/encaminhamentos/dialogos');
 const { CatalogoDeDestinos, DestinoDialog, ListaDeDestinos } = await import('../src/components/encaminhamentos/destinos');
+const { resumoParaEncaminhar } = await import('../src/components/encaminhamentos/regras');
 const { desfechosDoEncerramento } = await import('../src/components/atendimento/regras');
+const { ComprovantesDeHoje } = await import('../src/components/atendimento/comprovantes');
+const { DocumentosDialog } = await import('../src/components/atendimento/documentos');
 const { linkDoAtendimento } = await import('../src/components/atendimento/lista');
 const { NAV } = await import('../src/lib/nav');
 
@@ -300,6 +303,15 @@ describe('Gerar atendimentos (/atendimentos/gerar)', () => {
     expect(h).toContain('(abrir o atendimento de Maria Exemplo)');
     expect(h).toContain('12 · Clínica médica · Dra. Clara Inventada');
     expect(h).toContain('<th scope="row"');
+    // Depois de uma ação da linha, a tela recarrega e o foco vai para o primeiro botão que a linha ainda tem (alvoDoFoco);
+    // depois do lote, para o título do resultado, depois do render (antes, um setTimeout corria antes do render).
+    expect(h).toContain('data-acoes-de="ag-1"');
+    const pagina = readFileSync(fileURLToPath(new URL('../src/app/(app)/atendimentos/gerar/page.tsx', import.meta.url)), 'utf8');
+    expect(pagina).toContain('document.querySelector<HTMLElement>(`[data-acoes-de="${foco.agendamentoId}"] button:not(:disabled)`)');
+    expect(pagina.match(/setFoco\(\{ alvo: 'resultado' \}\)/g)).toHaveLength(2);
+    expect(pagina.match(/onFeito=\{\(\) => void recarregarEFocar\(dialogo\.linha\)\}/g)).toHaveLength(2);
+    expect(pagina).toContain("void r.reload().then(() => setFoco({ alvo: 'linha', agendamentoId: l.agendamento.id }))");
+    expect(pagina).not.toContain('setTimeout(() => tituloDoResultado');
   });
 
   it('o resultado do lote: um por pessoa, a recusa primeiro, com o aberto que impede e o "Resolver"', () => {
@@ -401,6 +413,49 @@ function listaDeAbertos(itens: ItemAtendimento[]): ListaAtendimentos {
   const zero = { ABERTO: 0, TRIADO: 0, EM_ATENDIMENTO: 0, REALIZADO: 0, AGUARDANDO_PRECEPTOR: 0, ENCERRADO_SEM_REGISTRO: 0, CANCELADO: 0, EVADIU: 0 };
   return { itens, total: itens.length, pagina: 1, porPagina: 100, porSituacao: { ...zero, ABERTO: itens.length } };
 }
+
+describe('o comprovante de comparecimento pela recepção (sem o prontuário)', () => {
+  it('Gerar atendimentos: a recepção tem o Comprovante na linha de quem chegou (com atendimento); a gestão, sem fila.emitir, não', () => {
+    simulado.respostas.set('/atendimento/dia', dia());
+    const h = html(createElement(GerarAtendimentosPage));
+    expect(h).toContain('aria-label="Imprimir o comprovante de comparecimento de Maria Exemplo"');
+    expect(h.match(/Imprimir o comprovante de comparecimento de/g)).toHaveLength(1);
+    expect(texto(trecho(h, 'aria-label="Imprimir o comprovante de comparecimento de Maria Exemplo"', '</button>'))).toContain('Comprovante');
+    entrar('GESTOR');
+    expect(html(createElement(GerarAtendimentosPage))).not.toContain('comprovante de comparecimento');
+  });
+
+  it('Recepção: a aba Comprovantes busca os atendimentos de hoje e dá o Comprovante a quem ele vale; o diálogo imprime com o acompanhante', () => {
+    simulado.respostas.set(
+      '/atendimento/lista',
+      listaDeAbertos([
+        aberto({ situacao: 'ENCERRADO', exibida: 'REALIZADO', acoes: acoesDoAtendimento({ comprovante: true }) }),
+        aberto({ id: 'enc-502', codigo: 502, situacao: 'CANCELADO', exibida: 'CANCELADO', paciente: { ...PACIENTE, id: 'pac-2', nome: 'Lia Teste' } }),
+      ]),
+    );
+    const h = html(createElement(ComprovantesDeHoje));
+    expect(simulado.pedidos).toContain(`/atendimento/lista?data=${HOJE}`);
+    expect(h).toContain('Buscar o atendimento de hoje');
+    expect(h).toContain('Nome, CNS, CPF ou número do atendimento');
+    expect(h).toContain('2 atendimentos.');
+    expect(h).toContain('aria-label="Imprimir o comprovante de comparecimento de Joana Fictícia"');
+    // O cancelado não tem comprovante (a API recusa).
+    expect(h).not.toContain('comprovante de comparecimento de Lia Teste');
+    expect(h).toContain('nº 502');
+    // O diálogo: para a recepção, a API lista só o comprovante (e as impressões dele).
+    simulado.respostas.set('/atendimento/encounters/enc-501/documentos', {
+      disponiveis: [{ tipo: 'COMPROVANTE', rotulo: 'Comprovante de comparecimento', referenciaId: null, descricao: 'Da chegada ao encerramento do atendimento', disponivel: true, motivo: null }],
+      impressos: [],
+    });
+    const d = html(createElement(DocumentosDialog, { atendimentoId: 'enc-501', codigo: 501, onFechar: nada }));
+    expect(d).toContain('aria-label="Imprimir Comprovante de comparecimento"');
+    expect(d).toContain('Acompanhante (opcional)');
+    // A tela da Recepção tem a aba, para quem emite a senha e gera os atendimentos.
+    const recepcao = readFileSync(fileURLToPath(new URL('../src/app/(app)/recepcao/page.tsx', import.meta.url)), 'utf8');
+    expect(recepcao).toContain("{ value: 'comprovantes', label: 'Comprovantes' }");
+    expect(recepcao).toContain('<ComprovantesDeHoje />');
+  });
+});
 
 describe('Fechar o dia', () => {
   const sessao = { papel: 'RECEPCAO' as Role, permissoes: ROLE_PERMISSIONS.RECEPCAO };
@@ -707,6 +762,40 @@ describe('Encaminhar', () => {
     expect(botao).not.toContain('disabled=""');
   });
 
+  it('atendimento com SOAP e atestado depois: o motivo vem da avaliação e do plano do SOAP, não do texto do atestado', () => {
+    simulado.respostas.set('/encaminhamentos/destinos', [destino(), OFTALMO]);
+    const nota = (extra: Partial<EncounterDetail['notes'][number]>): EncounterDetail['notes'][number] => ({
+      id: 'n-1',
+      kind: 'SOAP',
+      status: 'ASSINADO',
+      subjective: null,
+      objective: null,
+      assessment: null,
+      plan: null,
+      codes: [],
+      data: {},
+      authorId: MED.id,
+      authorName: MED.nome,
+      role: 'MEDICO',
+      cbo: '225125',
+      signedAt: `${HOJE}T12:30:00.000Z`,
+      auditHash: null,
+      createdAt: `${HOJE}T12:10:00.000Z`,
+      ...extra,
+    });
+    const notas = [
+      nota({ assessment: 'Pneumonia adquirida na comunidade, sem sinais de gravidade.', plan: 'Amoxicilina por 7 dias.', codes: ['CID10:J189'] }),
+      nota({ id: 'n-2', kind: 'ATESTADO', plan: 'Atestado de 3 dia(s) de afastamento.', createdAt: `${HOJE}T12:40:00.000Z` }),
+    ];
+    const h = html(createElement(EncaminharDialog, { ...props, cid: 'J189', resumo: resumoParaEncaminhar(notas, MED.id) }));
+    expect(h).toContain('Pneumonia adquirida na comunidade, sem sinais de gravidade.\nAmoxicilina por 7 dias.</textarea>');
+    expect(h).not.toContain('Atestado de 3 dia(s) de afastamento.');
+    // A aba do atendimento recebe o motivo por essa regra (antes era o último registro, que podia ser o atestado).
+    const pagina = readFileSync(fileURLToPath(new URL('../src/app/(app)/atendimento/page.tsx', import.meta.url)), 'utf8');
+    expect(pagina).toContain('resumo={resumoParaEncaminhar(e.notes, usuarioId)}');
+    expect(pagina).not.toContain('notes.at(-1)');
+  });
+
   it('sem destino no catálogo, avisa onde a gestão cadastra', () => {
     simulado.respostas.set('/encaminhamentos/destinos', []);
     const h = html(createElement(EncaminharDialog, props));
@@ -911,6 +1000,11 @@ describe('o detalhe do encaminhamento', () => {
     expect(radios.map((r) => r.includes('checked=""'))).toEqual([true, false, false]);
     expect(h).toContain('Marcado na regulação do município');
     for (const id of ['acomp-data', 'acomp-hora', 'acomp-local', 'acomp-codigo']) expect(h).toContain(`id="${id}"`);
+    // O rótulo "Data" aponta para o campo da data (o id é só dele; o grupo da data e hora é acomp-em).
+    expect(h.match(/id="acomp-data"/g)).toHaveLength(1);
+    expect(abertura(h, 'id="acomp-data"')).toMatch(/^<input/);
+    expect(h).toContain('for="acomp-data"');
+    expect(abertura(h, 'id="acomp-em"')).toMatch(/^<fieldset/);
     expect(h).not.toContain('id="acomp-texto"');
     expect(abertura(h, 'id="acomp-codigo"')).toContain('maxLength="40"');
 

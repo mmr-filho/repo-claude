@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fmtDiaLongo } from '@/components/agenda/agenda-regras';
 import { useFolgaDoRodape, useTelaLarga } from '@/components/agenda/hooks';
+import { DocumentosDialog } from '@/components/atendimento/documentos';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { ChegadaTardiaDialog, ConfirmarLoteDialog, DesfazerChegadaDialog } from '@/components/gerar-atendimentos/dialogos';
 import { FecharODia } from '@/components/gerar-atendimentos/fechar-dia';
@@ -37,8 +38,10 @@ import {
   selecionarAChegar,
   textoDoFechado,
   alternarSelecao,
+  alvoDoFoco,
   consultaDoDia,
   type FiltroDaTela,
+  type PedidoDeFoco,
 } from '@/components/gerar-atendimentos/regras';
 import { ResultadoDoLote } from '@/components/gerar-atendimentos/resultado';
 import { CaixaGeral, CartoesDoDia, TabelaDoDia } from '@/components/gerar-atendimentos/tabela';
@@ -54,13 +57,14 @@ import { useRealtime } from '@/lib/realtime';
 import { useSession } from '@/lib/session';
 
 type Aba = 'chegadas' | 'fechar';
-type Dialogo = { tipo: 'lote' } | { tipo: 'tardia' | 'desfazer'; linha: LinhaDoDia } | null;
+type Dialogo = { tipo: 'lote' } | { tipo: 'tardia' | 'desfazer' | 'comprovante'; linha: LinhaDoDia } | null;
 
 /**
  * Gerar atendimentos (atendimento.gerar; docs/ATENDIMENTO.md, 8.3): os agendados do dia com a situação de cada um, os
  * filtros (o dia, a agenda, o profissional, a situação e o nome), a seleção (os a chegar, pelo teclado), a chegada em
- * lote com o resultado de cada um, a chegada tardia e desfazer a chegada por linha; e, na aba Fechar o dia, a prévia,
- * os atendimentos abertos para encerrar, cancelar ou marcar a evasão e o fechamento com o resumo.
+ * lote com o resultado de cada um, a chegada tardia, desfazer a chegada e o comprovante de comparecimento (quem emite a
+ * senha: fila.emitir) por linha; e, na aba Fechar o dia, a prévia, os atendimentos abertos para encerrar, cancelar ou
+ * marcar a evasão e o fechamento com o resumo.
  */
 export default function GerarAtendimentosPage() {
   const session = useSession();
@@ -81,6 +85,7 @@ export default function GerarAtendimentosPage() {
   const busca = useRef<HTMLInputElement>(null);
   const tituloDoResultado = useRef<HTMLHeadingElement>(null);
   const tituloDaLista = useRef<HTMLHeadingElement>(null);
+  const [foco, setFoco] = useState<PedidoDeFoco | null>(null);
   const folgaDoRodape = useFolgaDoRodape();
 
   const erroDaData = erroDoDia(f.data, hoje);
@@ -111,10 +116,23 @@ export default function GerarAtendimentosPage() {
     return () => document.removeEventListener('visibilitychange', aoVoltar);
   }, [r.reload]);
 
-  /** Depois de uma ação da linha: recarrega e, se o botão que abriu o diálogo sumiu com a linha nova, o foco vai à lista. */
-  async function recarregarEFocar() {
+  // O foco depois de uma ação (alvoDoFoco), aplicado depois do render que mostra o resultado e a lista nova. Antes desse
+  // render, a tela ainda tem o botão que vai sumir, e o foco ainda está nele.
+  useEffect(() => {
+    if (!foco) return;
+    setFoco(null);
+    const ativo = document.activeElement;
+    const botao = foco.alvo === 'linha' ? document.querySelector<HTMLElement>(`[data-acoes-de="${foco.agendamentoId}"] button:not(:disabled)`) : null;
+    const alvo = alvoDoFoco(foco, { focoPerdido: !ativo || ativo === document.body || ativo.matches(':disabled'), botaoNaLinha: !!botao });
+    if (alvo === 'resultado') (tituloDoResultado.current ?? tituloDaLista.current)?.focus();
+    else if (alvo === 'linha') botao?.focus();
+    else if (alvo === 'lista') tituloDaLista.current?.focus();
+  }, [foco]);
+
+  /** Depois de uma ação da linha (pelo diálogo): recarrega e leva o foco à linha alterada (ou à lista, se ela saiu do filtro). */
+  async function recarregarEFocar(l: LinhaDoDia) {
     await r.reload();
-    if (!document.activeElement || document.activeElement === document.body) tituloDaLista.current?.focus();
+    setFoco({ alvo: 'linha', agendamentoId: l.agendamento.id });
   }
 
   const mudar = (patch: Partial<FiltroDaTela>) => setF((x) => ({ ...x, ...patch }));
@@ -139,10 +157,10 @@ export default function GerarAtendimentosPage() {
     try {
       const res = await api.post<ResultadoChegadaEmLote>('/atendimento/dia/chegadas', { agendamentoIds: corpo.agendamentoIds });
       setResultado({ r: res, linhas });
+      setFoco({ alvo: 'resultado' });
       setSel(idsRecusados(res));
       seODiaVirou(res);
       void r.reload();
-      setTimeout(() => tituloDoResultado.current?.focus(), 0);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -165,8 +183,11 @@ export default function GerarAtendimentosPage() {
       if (item) {
         const m = mensagemDaChegada(item, l.agendamento.paciente.nome);
         toast[m.tom](m.texto);
-        // A recusa com o atendimento que impede mostra o resultado, com o "Resolver".
-        if (item.resultado === 'RECUSADA') setResultado({ r: res, linhas });
+        // A recusa com o atendimento que impede mostra o resultado, com o "Resolver" (o foco vai para ele).
+        if (item.resultado === 'RECUSADA') {
+          setResultado({ r: res, linhas });
+          setFoco({ alvo: 'resultado' });
+        }
       }
       setSel((s) => {
         const novo = new Set(s);
@@ -174,7 +195,7 @@ export default function GerarAtendimentosPage() {
         return novo;
       });
       seODiaVirou(res);
-      void r.reload();
+      void r.reload().then(() => setFoco({ alvo: 'linha', agendamentoId: l.agendamento.id }));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -233,6 +254,7 @@ export default function GerarAtendimentosPage() {
     chegada: (l: LinhaDoDia) => void chegadaDaLinha(l),
     tardia: (l: LinhaDoDia) => setDialogo({ tipo: 'tardia', linha: l }),
     desfazer: (l: LinhaDoDia) => setDialogo({ tipo: 'desfazer', linha: l }),
+    ...(session.can('fila.emitir') ? { comprovante: (l: LinhaDoDia) => setDialogo({ tipo: 'comprovante', linha: l }) } : {}),
   };
   const voltarParaALista = () => tituloDaLista.current;
 
@@ -440,10 +462,11 @@ export default function GerarAtendimentosPage() {
         />
       )}
       {dialogo?.tipo === 'tardia' && (
-        <ChegadaTardiaDialog linha={dialogo.linha} horario={horarioDaLinha(dialogo.linha, fuso)} voltarFoco={voltarParaALista} onFechar={() => setDialogo(null)} onFeito={() => void recarregarEFocar()} />
+        <ChegadaTardiaDialog linha={dialogo.linha} horario={horarioDaLinha(dialogo.linha, fuso)} voltarFoco={voltarParaALista} onFechar={() => setDialogo(null)} onFeito={() => void recarregarEFocar(dialogo.linha)} />
       )}
+      {dialogo?.tipo === 'comprovante' && dialogo.linha.atendimento && <DocumentosDialog atendimentoId={dialogo.linha.atendimento.id} codigo={dialogo.linha.atendimento.codigo} onFechar={() => setDialogo(null)} />}
       {dialogo?.tipo === 'desfazer' && (
-        <DesfazerChegadaDialog linha={dialogo.linha} horario={horarioDaLinha(dialogo.linha, fuso)} voltarFoco={voltarParaALista} onFechar={() => setDialogo(null)} onFeito={() => void recarregarEFocar()} />
+        <DesfazerChegadaDialog linha={dialogo.linha} horario={horarioDaLinha(dialogo.linha, fuso)} voltarFoco={voltarParaALista} onFechar={() => setDialogo(null)} onFeito={() => void recarregarEFocar(dialogo.linha)} />
       )}
     </div>
   );

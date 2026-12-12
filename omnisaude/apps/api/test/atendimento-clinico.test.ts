@@ -225,6 +225,48 @@ describe.runIf(enabled)('atendimento no clínico: encerramento, procedimentos, d
     expect(erro(await encerrar(e.id, tk.faturamento, 'ALTA'))).toEqual([403, 'PROIBIDO']);
   });
 
+  it('o CID principal do encerramento é do profissional: a recepção, a gestão e a enfermagem encerram sem ele; o código vai conferido e sem ponto', async () => {
+    const notificacoesDe = (encounterId: string) => db.notification.findMany({ where: { encounterId }, select: { notifierId: true, conditionKey: true } });
+    const comCid = (e: string, token: string, mainCid: string) => post(`/api/clinical/encounters/${e}/close`, token, { outcome: 'ALTA', mainCid });
+    // A médica atende e assina com um CID não notificável; no fechamento do dia, a recepção e a gestão mandam um notificável (dengue).
+    const e = await atendimento('Iolanda Cid Principal Clinico Teste');
+    expect((await iniciar(e.id, tk.medica)).status).toBe(200);
+    const n = await nota(e.id, tk.medica, SOAP);
+    expect((await assinar(n.body.id, tk.medica)).status).toBe(200);
+    for (const token of [tk.recepcao, tk.gestora]) {
+      const r = await comCid(e.id, token, 'A90');
+      expect(erro(r)).toEqual([403, 'PROIBIDO']);
+      expect(r.body.message).toContain('CID principal');
+    }
+    expect(await db.encounter.findUniqueOrThrow({ where: { id: e.id }, select: { status: true, mainCid: true } })).toEqual({ status: 'EM_ATENDIMENTO', mainCid: null });
+    // Sem o CID, quem fecha o dia encerra: nem diagnóstico nem notificação compulsória em nome da recepção.
+    expect((await encerrar(e.id, tk.recepcao, 'ALTA')).status).toBe(200);
+    expect(await db.encounter.findUniqueOrThrow({ where: { id: e.id }, select: { status: true, mainCid: true, endedBy: true } })).toEqual({ status: 'ENCERRADO', mainCid: null, endedBy: id.recepcao });
+    expect(await notificacoesDe(e.id)).toEqual([]);
+
+    // A enfermagem encerra o dela sem o CID principal (o CID fica nos registros que ela assina).
+    const e2 = await atendimento('Joana Cid Enfermagem Clinico Teste');
+    expect((await iniciar(e2.id, tk.enfermeiro)).status).toBe(200);
+    const n2 = await nota(e2.id, tk.enfermeiro, SOAP);
+    expect((await assinar(n2.body.id, tk.enfermeiro)).status).toBe(200);
+    expect(erro(await comCid(e2.id, tk.enfermeiro, 'I10'))).toEqual([403, 'PROIBIDO']);
+    expect((await encerrar(e2.id, tk.enfermeiro, 'ALTA')).status).toBe(200);
+
+    // O médico informa: o texto que não é código da CID-10 responde 400 no campo; o válido grava sem ponto e em maiúsculas.
+    const e3 = await atendimento('Kelly Cid Medica Clinico Teste');
+    expect((await iniciar(e3.id, tk.medica)).status).toBe(200);
+    const n3 = await nota(e3.id, tk.medica, SOAP);
+    expect((await assinar(n3.body.id, tk.medica)).status).toBe(200);
+    for (const ruim of ['XYZ', 'dengue', 'A9']) {
+      const r = await comCid(e3.id, tk.medica, ruim);
+      expect(erro(r), ruim).toEqual([400, 'VALIDACAO']);
+      expect(caminhos(r), ruim).toEqual(['mainCid']);
+    }
+    const fim = await comCid(e3.id, tk.medica, ' j18.9 ');
+    expect(fim.status, JSON.stringify(fim.body)).toBe(200);
+    expect(await db.encounter.findUniqueOrThrow({ where: { id: e3.id }, select: { mainCid: true, endedBy: true } })).toEqual({ mainCid: 'J189', endedBy: id.medica });
+  });
+
   it('procedimentos: data.procedimentos conferido, a crítica, a assinatura bloqueada e a produção do registro (consulta automática pelo CBO)', async () => {
     const e = await atendimento('Quiteria Procedimentos Clinico Teste');
     expect((await iniciar(e.id, tk.medica)).status).toBe(200);
@@ -350,6 +392,45 @@ describe.runIf(enabled)('atendimento no clínico: encerramento, procedimentos, d
     const c = await atendimento('Tereza Cancelada Clinico Teste');
     expect((await post(`/api/atendimento/encounters/${c.id}/cancelar`, tk.recepcao, { motivo: 'Aberto por engano' })).status).toBe(200);
     expect(erro(await post(`/api/atendimento/encounters/${c.id}/documentos`, tk.recepcao, { tipo: 'COMPROVANTE' }))).toEqual([422, 'DOCUMENTO_INDISPONIVEL']);
+  });
+
+  it('documentos: quem não lê o prontuário (a recepção) vê só o que imprime; o nome do exame e o controlado da receita ficam com quem atende', async () => {
+    const e = await atendimento('Lauro Documentos Recepcao Clinico Teste', 'URGENCIA');
+    expect((await iniciar(e.id, tk.medica)).status).toBe(200);
+    const exame = await post(`/api/clinical/encounters/${e.id}/exams`, tk.medica, { items: [{ sigtapCode: '0202030300', name: 'Pesquisa de anticorpos anti-HIV-1 + HIV-2 (Elisa)' }] });
+    expect(exame.status, JSON.stringify(exame.body)).toBe(201);
+    const diazepam = await db.product.findFirstOrThrow({ where: { description: { startsWith: 'Diazepam' } }, select: { id: true, description: true } });
+    const receita = await post(`/api/clinical/encounters/${e.id}/prescriptions`, tk.medica, {
+      items: [
+        { productId: diazepam.id, description: diazepam.description, dose: 1, doseUnit: 'CP', route: 'ORAL', frequencyHours: 24, durationDays: 10, quantity: 10 },
+        { description: 'Dipirona 500 mg comprimido', dose: 1, doseUnit: 'CP', route: 'ORAL', frequencyHours: 6, durationDays: 3, quantity: 12 },
+      ],
+    });
+    expect(receita.status, JSON.stringify(receita.body)).toBe(201);
+    const listar = async (token: string) => {
+      const r = await t.http().get(`/api/atendimento/encounters/${e.id}/documentos`).set(auth(token));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return r.body as DocumentosDoAtendimento;
+    };
+    const imprimir = (corpo: object, token: string) => t.http().post(`/api/atendimento/encounters/${e.id}/documentos`).set(auth(token)).send(corpo).buffer(true).parse(binario);
+    // A médica vê tudo: a receita (o controlado fora dela, com o nome), o pedido com o nome do exame e o comprovante.
+    const daMedica = await listar(tk.medica);
+    expect(daMedica.disponiveis.map((d) => d.tipo)).toEqual(['RECEITA', 'PEDIDO_EXAME', 'COMPROVANTE']);
+    expect(daMedica.disponiveis[0]!.itensFora).toEqual([expect.stringMatching(/^Diazepam.*\(lista B1\)$/)]);
+    expect(daMedica.disponiveis[1]!.descricao).toContain('anti-HIV');
+    expect((await imprimir({ tipo: 'PEDIDO_EXAME' }, tk.medica)).status).toBe(200);
+    expect((await imprimir({ tipo: 'COMPROVANTE' }, tk.recepcao)).status).toBe(200);
+    // A recepção (fila.emitir, sem o prontuário, 403 no painel) vê só o comprovante e, das impressões, só as do comprovante.
+    expect((await t.http().get(`/api/atendimento/encounters/${e.id}`).set(auth(tk.recepcao))).status).toBe(403);
+    const daRecepcao = await listar(tk.recepcao);
+    expect(daRecepcao.disponiveis.map((d) => [d.tipo, d.disponivel])).toEqual([['COMPROVANTE', true]]);
+    expect(daRecepcao.impressos.map((d) => d.tipo)).toEqual(['COMPROVANTE']);
+    const texto = JSON.stringify(daRecepcao);
+    expect(texto).not.toMatch(/anti-HIV/i);
+    expect(texto).not.toMatch(/Diazepam/i);
+    expect(texto).not.toMatch(/Dipirona|Prescrita em/i);
+    // Quem atende continua vendo as duas impressões.
+    expect((await listar(tk.medica)).impressos.map((d) => d.tipo).sort()).toEqual(['COMPROVANTE', 'PEDIDO_EXAME']);
   });
 
   it('SIGTAP: busca por código e por palavra, sem acento, com a compatibilidade do CBO da sessão', async () => {

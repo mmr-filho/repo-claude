@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { ROUTES_OF_ADMINISTRATION } from '@omnisaude/shared';
+import { normalizarCid, ROUTES_OF_ADMINISTRATION } from '@omnisaude/shared';
 import { z } from 'zod';
 import { PermiteAcademico } from '../../core/academico';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
@@ -30,7 +30,18 @@ const itemSchema = z.object({
 });
 const prescribeSchema = z.object({ kind: z.enum(['AMBULATORIAL', 'HOSPITALAR']).optional(), items: z.array(itemSchema).min(1).max(30), justification: z.string().max(2000).optional() });
 const checkSchema = z.object({ patientId: z.string().uuid(), items: z.array(itemSchema).min(1).max(30) });
-const closeSchema = z.object({ outcome: z.enum(['ALTA', 'INTERNACAO', 'ENCAMINHAMENTO', 'TRANSFERENCIA', 'OBITO', 'EVASAO']), mainCid: z.string().max(5).optional() });
+const MSG_CID = 'CID inválido (letra e 2 ou 3 números, como J18 ou J189)';
+const closeSchema = z.object({
+  outcome: z.enum(['ALTA', 'INTERNACAO', 'ENCAMINHAMENTO', 'TRANSFERENCIA', 'OBITO', 'EVASAO']),
+  /** O CID principal (só de quem tem prontuario.encerrar: ClinicalService.close), conferido e gravado sem ponto (J189); vazio é sem CID. */
+  mainCid: z
+    .string({ message: MSG_CID })
+    .trim()
+    .max(10, MSG_CID)
+    .refine((c) => !c || normalizarCid(c) !== null, MSG_CID)
+    .transform((c) => normalizarCid(c) ?? undefined)
+    .optional(),
+});
 const examsSchema = z.object({
   items: z
     .array(z.object({ sigtapCode: z.string().min(10).max(14), name: z.string().min(2), analyte: z.string().max(30).optional() }))

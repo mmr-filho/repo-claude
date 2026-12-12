@@ -352,3 +352,48 @@ Correção da integração (10/12/2026, achados da verificação):
   unidades em operação e só aparece entre as solicitantes, marcada.
 - Na tela, o campo que saiu do catálogo aparece sempre pelo nome antigo, e a lista "Corrija N itens" diz onde fica cada
   item. O link de Relatórios no menu não busca a tela antes do clique: o validador (zod) só baixa para quem a abre.
+
+### Entrega 3, Atendimento e Encaminhamentos (12/12/2026)
+
+O desenho, com as decisões uma a uma, está em [`ATENDIMENTO.md`](ATENDIMENTO.md) (seção 12); aqui fica o essencial.
+
+Do usuário (rodadas 4 e 5, 09/12/2026; rodada 6, 10/12/2026):
+
+- Gerar Atendimentos é a chegada em lote dos agendados do dia e o fechamento do dia (quem não chegou vira falta).
+- Encaminhamento interno marca direto na agenda de outra especialidade da UNIRG; o externo imprime a guia de referência
+  para a regulação do município (SISREG) e fica registrado para o acompanhamento. A regulação própria (REG-1 a REG-4)
+  continua como está.
+- O acadêmico registra, e o atendimento só conta como realizado depois que o preceptor confere e assina.
+- A enfermagem encerra os próprios atendimentos e pede exames. A odontologia fica fora (backlog).
+- Para a entrega 4: o "Não Compareceram" do AG09 é o agendado que não virou atendimento, sem depender de lançar a falta;
+  os totais do AG05 e a "Qtde Agendamentos" do AG07 contam os cancelados, como o legado; o AG02 e o AG03 abrem com o
+  filtro de situação nos pendentes.
+
+Das etapas (desenho, revisão, API, telas, importação, verificação e correção):
+
+- Papel novo `ACADEMICO`, recusado por padrão na API (`@PermiteAcademico` nas rotas que ele usa), só no atendimento
+  que conduz; o preceptor é escolhido por atendimento entre os habilitados da unidade e da mesma profissão, e o
+  registro validado passa a ser dele (autor, papel e CBO), com o acadêmico guardado à parte.
+- O "realizado" é uma coluna mantida pelo banco (`realized_at`, por gatilhos), com uma regra só para todo caminho. As
+  visões dos relatórios publicadas (`0037`) continuam contando o encerrado até a entrega 4 refazê-las: risco conhecido,
+  com pergunta em [`PENDENCIAS.md`](PENDENCIAS.md) (pode ir para o ar antes?).
+- A seção 11 do `ATENDIMENTO.md` (impacto nos relatórios) segue o legado e as respostas acima: o "Não Compareceram" é o
+  agendado sem atendimento realizado (o "Não Atendido" mais o sem atendimento: 19 + 5 = 24 no PDF do legado), a
+  Situação do AG09 é "Atendido", "Não Atendido" ou em branco, e o "Sem Agenda" é de todo tipo, fora os cancelados (o
+  sem responsável num grupo "Sem profissional"). Isso substitui as duas leituras lado a lado da integração dos
+  relatórios; o resto do desenho dos AG fica para a entrega 4 registrar.
+- Uma migração só, a `0038_atendimento` (SQL à mão), que converte o que existe sem perda; a `0035` fica sem uso, e a
+  `0038` entra em `migracoes-publicadas.json` só na publicação.
+- A chegada com atendimento aberto liga o avulso de hoje do mesmo tipo e recusa o resto; o tipo vem da agenda. O
+  fechamento do dia é ação de quem fecha (sem tarefa automática) e não encerra nada sozinho.
+- Documentos sem certificado com o `renderDocument` de hoje (a guia com a opção `compacto`, para caber numa folha); a
+  recepção vê e imprime só o comprovante, na linha de Gerar atendimentos e na aba Comprovantes da Recepção; o registro
+  com data passada leva "Registrado depois" no rodapé.
+- O CID principal do encerramento é do médico e da equipe multiprofissional: a recepção e a gestão que fecham o dia, a
+  enfermagem e o acadêmico encerram sem ele (o diagnóstico do acadêmico notifica a vigilância na validação, em nome do
+  preceptor).
+- Os 13 destinos com protocolo entram como externos, com o CBO certo; a chave `regulacaoEnabled` tira a regulação
+  própria da UNIRG (desligada na publicação).
+- O motivo do encaminhamento vem do último SOAP ou evolução, nunca do atestado.
+- A contrarreferência do especialista interno fica no backlog (pergunta em `PENDENCIAS.md`); o motivo da troca de
+  preceptor, que ainda não fica gravado, é pendência.

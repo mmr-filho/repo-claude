@@ -296,7 +296,20 @@ export interface EncaminharForm {
   observacao: string;
 }
 
-/** O formulário novo: o motivo com a avaliação e o plano do último registro e o CID dele. */
+/** Os registros que dão o motivo do encaminhamento: os clínicos (SOAP e evolução); os de documento (o atestado, o sumário de alta) e os outros, não. */
+const REGISTROS_DO_MOTIVO = new Set(['SOAP', 'EVOLUCAO']);
+
+/**
+ * O motivo sugerido ao encaminhar: a avaliação e o plano do último registro clínico (SOAP ou evolução) assinado ou do
+ * rascunho de quem encaminha (os registros vêm na ordem em que foram criados). O atestado emitido depois não entra (o
+ * plano dele não é a justificativa clínica); sem registro clínico, o campo começa vazio.
+ */
+export function resumoParaEncaminhar(registros: readonly { kind: string; status: string; authorId: string; assessment: string | null; plan: string | null }[] | undefined, usuarioId: string): string | null {
+  const r = [...(registros ?? [])].reverse().find((n) => REGISTROS_DO_MOTIVO.has(n.kind) && (n.status === 'ASSINADO' || n.authorId === usuarioId));
+  return (r && [r.assessment, r.plan].filter(Boolean).join('\n')) || null;
+}
+
+/** O formulário novo: o motivo com a avaliação e o plano do último registro clínico (resumoParaEncaminhar) e o CID dele. */
 export function encaminhamentoVazio(resumo: string | null, cid: string | null): EncaminharForm {
   return { destinoId: '', motivo: (resumo ?? '').slice(0, 2000), prioridade: '', cid: cid || null, criterios: [], modo: 'PROXIMA', vaga: null, observacao: '' };
 }
