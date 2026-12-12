@@ -101,6 +101,9 @@ export function formatDate(d: Date, timeZone = 'UTC'): string {
   }).format(d);
 }
 export const maskCpf = (cpf: string) => (cpf.length === 11 ? `${cpf.slice(0, 3)}.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-${cpf.slice(9)}` : cpf);
+/** CPF com só os dígitos do meio (***.982.247-**), como na trilha da plataforma: o documento sem certificado sai das mãos
+ * da recepção para a pessoa, e quem emitiu continua identificado pelo nome e pela auditoria. */
+export const cpfParcial = (cpf: string) => (cpf.length === 11 ? `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**` : '***');
 
 class Writer {
   page!: PDFPage;
@@ -216,7 +219,7 @@ export async function renderDocument(model: DocumentModel, placeholder?: { reaso
     );
   } else {
     w.text('DOCUMENTO SEM ASSINATURA DIGITAL', { bold: true, size: 9, color: [0.45, 0.3, 0.05] });
-    w.text(`Emitido pelo sistema por ${model.signer.name} · CPF ${maskCpf(model.signer.cpf)} · ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9 });
+    w.text(`Emitido pelo sistema por ${model.signer.name} · CPF ${cpfParcial(model.signer.cpf)} · ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9 });
   }
   for (const line of model.footer) w.text(line, { size: 7.5, color: [0.4, 0.4, 0.4] });
 

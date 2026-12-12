@@ -26,8 +26,8 @@ entram onde a seção 8 indica, e o que depende do legado ou de uma decisão da 
 | Importação do histórico | entidades `ATENDIMENTOS` e `ENCAMINHAMENTOS` da [migração](MIGRACAO.md) (seção 10): `apps/api/src/modules/migracao/atendimentos.ts`, `encaminhamentos.ts` e `conferencia-atendimento.ts` (testes em `apps/api/test/migracao-atendimento.test.ts` e `apps/web/test/migracao-atendimento-telas.test.ts`) | feito |
 
 > **Situação**: feita em 12/12/2026; falta publicar. Desenho revisado em 10/12/2026; as quatro etapas, a importação, a
-> verificação (dados, telas e legado), a correção dos achados, a reverificação e a segunda correção estão nas decisões
-> da seção 12. A `0038` não entra em
+> verificação (dados, telas e legado), a correção dos achados, as duas reverificações e as duas correções seguintes
+> estão nas decisões da seção 12. A `0038` não entra em
 > `migracoes-publicadas.json` até a publicação. A `0037_relatorios` já está nesta cópia e publicada (a `0035` fica sem
 > uso); as duas não mexem nos mesmos objetos (a `0038` só acrescenta colunas e troca CHECK; as visões da `0037` não
 > travam isso). As visões dos relatórios (`bi.rel_*`) não mudam nesta entrega: o que muda na semântica está na seção 11,
@@ -96,7 +96,7 @@ de `former_appointment_id` e as colunas `search_key` ficam só no SQL). Depois d
 | `code integer NOT NULL` | Sequência `encounters_code_seq`, único (`encounters_code_key`) |
 | `created_at timestamp NOT NULL DEFAULT now()` | Quando foi registrado (`started_at` é quando aconteceu) |
 | `realized_at timestamp` | Realizado, mantido pelo banco (3.4); CHECK `encounters_realizado`: só no encerrado |
-| `ended_by uuid` | Quem encerrou (o profissional, o acadêmico ou quem fechou o dia) |
+| `ended_by uuid` | Quem encerrou: o profissional, o acadêmico ou quem fechou o dia (pelo atendimento); quem deu a alta do leito, no atendimento da internação ainda aberto; quem internou em outra unidade, no atendimento de origem (seção 5.7) |
 | `cancelled_at`, `cancelled_by`, `cancel_reason` | CHECK `encounters_cancelamento`: `CANCELADO` se e só se `cancelled_at`, e com o motivo |
 | `former_appointment_id uuid` | FK `appointments` (`SET NULL`); CHECK `encounters_chegada_desfeita`: nunca junto com `appointment_id` |
 | `academic_id uuid` | FK `users` (`RESTRICT`): o acadêmico que atendeu; o `responsible_id` é o preceptor |
@@ -350,6 +350,12 @@ E, sem rota nova: `POST /signatures/sign` com o registro validado do acadêmico 
 autor na validação (a regra de hoje, "só o autor assina", continua), e o PDF assinado diz "Registrado por <acadêmico>;
 validado e assinado por <preceptor>" (`academic_id`).
 
+Fora do contrato das etapas (`ROTAS_ALTERADAS`), a terceira correção mudou duas rotas de Leitos, com as mesmas
+permissões e sem o acadêmico: `POST /admissions` (o atendimento de origem de outra unidade se encerra em nome de quem
+internou; a origem encerrada no meio recusa com 422 `ATENDIMENTO_ENCERRADO`) e `POST /admissions/:id/discharge` (a alta
+encerra o atendimento ainda aberto em nome de quem a deu e não mexe no que o médico já encerrou ou de que marcou a
+evasão). O que muda está na seção 5.7, e a trava, na 5.8.
+
 ### 5.4 Regras das rotas
 
 - **Lista** (`GET /atendimento/lista`): sem data nem período, hoje; período de até 31 dias; `abertos=true` traz os
@@ -497,7 +503,7 @@ registro). O `data` de `referral_events` segue a mesma regra.
 | Assinatura com certificado | Só o autor assina | O preceptor é o autor do registro validado; o PDF diz quem escreveu (`signatures.service.ts`, API-ATENDIMENTO) |
 | Vigilância (notificação compulsória) | Ao assinar o registro e ao encerrar com CID ou com óbito | Também na validação; a enfermagem, o acadêmico e quem fecha o dia não encerram com óbito |
 | Pesquisa de satisfação | Ao encerrar com alta ou encaminhamento, para o autor do último registro | Sem mudança (o autor do registro validado é o preceptor) |
-| Internação e alta (leitos) | Muda o atendimento de origem para internação ou o encerra | Sem mudança; o gatilho calcula o realizado também aí; o cancelamento recusa o que virou internação; o encerramento e a evasão pelo atendimento ficam com quem tem `prontuario.encerrar` (quem fecha o dia, a enfermagem e o acadêmico recebem 422 `INTERNACAO_ATIVA`), e o Fechar o dia não mostra nem conta a internação |
+| Internação e alta (leitos) | Muda o atendimento de origem para internação ou o encerra; a alta encerra o atendimento da internação, qualquer que seja a situação dele | O gatilho calcula o realizado também aí; o cancelamento recusa o que virou internação; o encerramento e a evasão pelo atendimento ficam com quem tem `prontuario.encerrar` (quem fecha o dia, a enfermagem e o acadêmico recebem 422 `INTERNACAO_ATIVA`), e o Fechar o dia não mostra nem conta a internação. A internação em outra unidade encerra o atendimento de origem em nome de quem internou (`ended_by`); a alta encerra o atendimento ainda aberto em nome de quem a deu. O que o médico já encerrou ou de que marcou a evasão pelo atendimento (pergunta 13) não muda na alta: a situação, o desfecho, a hora, quem encerrou e o realizado ficam, e a alta só encerra a internação e as prescrições, libera o leito e manda o sumário (com o desfecho escolhido nela). Antes, a alta reescrevia esse atendimento: a evasão virava alta realizada, com a hora da alta e o médico como quem a deu. As duas travam o atendimento e releem (seção 5.8); `beds.service.ts`, terceira correção |
 | Óbito (`registrarObito`) | Cancela os agendamentos a partir da data, suspende as mensagens e a lista de espera | Sem mudança; os abertos da pessoa ficam no fechamento do dia e na lista até o profissional encerrar; o encaminhamento interno não oferece Agendar; a data passada só antes do dia do óbito |
 | Unificação de pessoas | Move os atendimentos, a produção, a regulação e o resto para o cadastro que fica | Move também os encaminhamentos (`patients.service.ts`, API-FLUXOS); se os dois cadastros tinham atendimento aberto, ficam os dois, e a lista e o fechamento do dia mostram |
 | Gestão, produtividade e indicadores | Pelos atendimentos encerrados, pelo responsável e pelo autor dos registros; os abertos há mais de 12 horas | Sem mudança (o cancelado não é encerrado; o autor do validado é o preceptor) |
@@ -514,8 +520,10 @@ registro). O `data` de `referral_events` segue a mesma regra.
   tempo; `FOR SHARE` em quem só marca (a agenda e o encaminhamento interno, que espera a abertura terminar). O
   agendamento: `FOR NO KEY UPDATE` em ordem de id (`travarAgendamentos`). A linha do dia da agenda só na marcação, depois
   da pessoa, como na agenda; ninguém trava o atendimento depois dela. O atendimento: `FOR NO KEY UPDATE` em toda escrita
-  nele e nos registros dele (também a prescrição e os pedidos de exame); `FOR SHARE` no encaminhamento. O registro: `FOR UPDATE`. Depois de cada trava, a situação é
-  lida de novo. O impasse (`40P01`) e a serialização (`40001`) respondem 409 `OPERACAO_SIMULTANEA`, como na agenda.
+  nele e nos registros dele (também a prescrição e os pedidos de exame, a internação, no atendimento de origem, e a
+  alta, no da internação, os dois antes do leito); `FOR SHARE` no encaminhamento. O registro: `FOR UPDATE`. Depois de
+  cada trava, a situação é lida de novo. O impasse (`40P01`) e a serialização (`40001`) respondem 409
+  `OPERACAO_SIMULTANEA`, como na agenda.
 - **Os casos**: o lote e a chegada pela recepção do mesmo agendamento (a trava do agendamento: o segundo vê "já tinha
   chegado"); o lote e o fechamento do dia (a baixa relê a situação depois da trava: quem chegou não vira falta; quem
   virou falta tem a chegada recusada, e a tela oferece a chegada tardia); o acolhimento sem agendamento e a chegada da
@@ -526,7 +534,10 @@ registro). O `data` de `referral_events` segue a mesma regra.
   outro recebe 409 `VAGA_OCUPADA` ou 422 `SEM_VAGA` sem gravar nada); o cancelamento e a prescrição ou o pedido de
   exame no mesmo atendimento (a trava do atendimento: o que chega depois do cancelamento recebe 422
   `ATENDIMENTO_ENCERRADO`; a prescrição que chegou antes faz o cancelamento recusar, e o pedido pendente é cancelado
-  junto).
+  junto); a alta do leito e o encerramento (ou a evasão) pelo médico (a alta relê o atendimento depois da trava: o que
+  o médico gravou fica, e a alta só libera o leito e encerra a internação; duas altas da mesma internação, a segunda
+  recebe 422 `INTERNACAO_ENCERRADA`); a internação a partir de um atendimento e o encerramento dele (a internação recusa
+  o encerrado com 422 `ATENDIMENTO_ENCERRADO`, sem ocupar o leito).
 - **Fuso**: as datas civis são do fuso da instituição (`America/Araguaina` na UNIRG, sem horário de verão) e "hoje" é o
   do relógio do servidor nesse fuso, a cada pedido (`VagasService.hoje`): o lote preparado antes da meia-noite e enviado
   depois recusa cada item com `CHEGADA_FORA_DO_DIA` (a tela recarrega o dia). O dia local vira, nas consultas, o
@@ -1007,6 +1018,17 @@ Da reverificação e da segunda correção (12/12/2026; os cenários ficam nos t
 - Na Validação, validado ou devolvido o último da fila, o foco vai para o título "Aguardando" depois de a lista nova
   aparecer (`focoDaFila`); antes ia para o item que acabava de sair e caía no começo da página.
 
+Da segunda reverificação e da terceira correção (12/12/2026; os cenários ficam em `apps/api/test/beds.test.ts`):
+
+- A alta do leito não reescreve o atendimento que o médico encerrou ou de que marcou a evasão pelo atendimento
+  (pergunta 13): a situação, o desfecho, a hora, quem encerrou e o realizado ficam, e a alta só encerra a internação e
+  as prescrições, libera o leito e manda o sumário. Antes, a evasão virava alta realizada, com a hora da alta e o médico
+  como quem a deu.
+- Quem encerrou (`ended_by`) também na alta do leito (o atendimento ainda aberto, em nome de quem deu a alta) e na
+  internação em outra unidade (o atendimento de origem, em nome de quem internou); antes, os dois ficavam sem autor.
+- A internação e a alta travam o atendimento e releem, como o encerramento: o encerramento gravado no meio fica (a
+  internação recusa a origem encerrada, sem ocupar o leito), e a segunda alta ao mesmo tempo recusa.
+
 ## 13. Perguntas em aberto
 
 Cada uma com o padrão que vale enquanto não há resposta.
@@ -1037,5 +1059,7 @@ Cada uma com o padrão que vale enquanto não há resposta.
     quem escreveu assinar ou descartar. A resposta pode dar à gestão o descarte com motivo, auditado.
 13. **O médico encerra a internação pelo atendimento** (Encerrar ou Evasão, sem a alta do leito)? Padrão: sim, como
     antes desta entrega: o óbito por esse caminho aciona a vigilância (a alta do leito não aciona) e a alta do leito não
-    tem evasão; o leito e a internação continuam até a alta em Leitos, que ainda os libera. A resposta "não" pede
-    antes a vigilância no óbito da alta do leito e a evasão na alta (backlog).
+    tem evasão; o leito e a internação continuam até a alta em Leitos, que ainda os libera. Essa alta não mexe no
+    atendimento que o médico encerrou ou de que marcou a evasão (a situação, o desfecho, a hora, quem encerrou e o
+    realizado ficam): só encerra a internação e as prescrições, libera o leito e manda o sumário, com o desfecho
+    escolhido nela. A resposta "não" pede antes a vigilância no óbito da alta do leito e a evasão na alta (backlog).

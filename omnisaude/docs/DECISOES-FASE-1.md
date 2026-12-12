@@ -401,5 +401,14 @@ Das etapas (desenho, revisão, API, telas, importação, verificação e correç
   a evasão pelo atendimento (422 `INTERNACAO_ATIVA`), e o Fechar o dia não a mostra nem a conta. O médico e a equipe
   multiprofissional continuam encerrando por ali, como antes da entrega (o óbito aciona a vigilância por esse caminho;
   a alta do leito não): pergunta 13 do `ATENDIMENTO.md` e pendência em `PENDENCIAS.md` (reverificação).
+- A alta do leito não reescreve o atendimento que o médico encerrou ou de que marcou a evasão: a situação, o desfecho,
+  a hora, quem encerrou e o realizado ficam, e a alta só encerra a internação e as prescrições, libera o leito e manda
+  o sumário. O atendimento ainda aberto ela encerra em nome de quem a deu, e a internação em outra unidade encerra o de
+  origem em nome de quem internou (`ended_by`); as duas travam o atendimento e releem (segunda reverificação).
 - A contrarreferência do especialista interno fica no backlog (pergunta em `PENDENCIAS.md`); o motivo da troca de
   preceptor, que ainda não fica gravado, é pendência.
+- Na publicação (orquestrador): a entrega 3 vai para o ar antes de a entrega 4 refazer as visões dos relatórios (a UNIRG
+  ainda não existe em produção, então a importação do histórico e o primeiro acadêmico vêm depois da `0039`); o rodapé
+  do documento sem certificado mostra só os dígitos do meio do CPF de quem o emitiu (`***.982.247-**`, como a trilha da
+  plataforma), pela minimização da LGPD: a guia e o comprovante vão para a mão da pessoa. O documento assinado com
+  certificado continua com o CPF de quem assina.

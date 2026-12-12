@@ -90,6 +90,9 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Alta do leito com óbito acionando a vigilância, como o encerramento do atendimento, e evasão como desfecho da alta
   (hoje a alta tem só alta, óbito e transferência, sem a vigilância): a condição para encerrar a internação só pela alta
   do leito, tirando o Encerrar e a Evasão do médico na internação (pergunta 13).
+- Na alta do leito, avisar que o atendimento da internação já foi encerrado pelo médico (ou teve a evasão marcada) e
+  sugerir o mesmo desfecho para o sumário de alta (hoje a alta só libera o leito e encerra a internação, sem mexer no
+  atendimento, e o sumário vai com o desfecho escolhido nela).
 
 ## Fora do escopo da Fase 1, apontado no inventário
 

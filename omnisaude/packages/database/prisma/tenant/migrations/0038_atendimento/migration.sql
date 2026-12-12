@@ -56,7 +56,8 @@ ALTER TABLE encounters
   ADD COLUMN created_at timestamp(3),
   -- Realizado: mantido pelo banco (gatilhos abaixo).
   ADD COLUMN realized_at timestamp(3),
-  -- Quem encerrou (o profissional ou quem fechou o dia).
+  -- Quem encerrou (o profissional, o acadêmico ou quem fechou o dia; na alta do leito, quem a deu; no atendimento de
+  -- origem da internação em outra unidade, quem internou).
   ADD COLUMN ended_by uuid,
   -- Cancelamento do atendimento aberto por engano: quando, quem e o motivo.
   ADD COLUMN cancelled_at timestamp(3),

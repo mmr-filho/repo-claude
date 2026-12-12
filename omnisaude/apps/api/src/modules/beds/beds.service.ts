@@ -7,6 +7,7 @@ import type { RequestContext } from '../../core/context';
 import { conflict, DomainError, notFound } from '../../core/errors';
 import { OutboxService } from '../../core/outbox.service';
 import { RealtimeService } from '../../core/realtime.service';
+import { aberto, travarAtendimento } from '../atendimento/travas';
 import { NotificacaoService } from '../vigilancia/notificacao.service';
 import type { admissionSchema, bedUpdateSchema, dischargeSchema, transferBedSchema } from './beds.schemas';
 
@@ -164,7 +165,10 @@ export class BedsService {
 
   /**
    * Internação a partir de um atendimento (ou do paciente). Quando o atendimento é de outra unidade
-   * (ex.: UPA → hospital), abre-se um atendimento de internação na unidade do leito.
+   * (ex.: UPA → hospital), abre-se um atendimento de internação na unidade do leito, e o de origem se encerra com o
+   * desfecho internação, em nome de quem internou (ended_by). O atendimento de origem é travado e relido antes do
+   * leito (a trava do encerramento, docs/ATENDIMENTO.md, seção 5.8): o encerrado no meio recusa a internação (422
+   * ATENDIMENTO_ENCERRADO), sem ocupar o leito.
    * O código de regulação (SISREG) é apenas registrado: não há API pública do SISREG integrada aqui.
    */
   async admit(ctx: RequestContext, input: z.infer<typeof admissionSchema>) {
@@ -191,6 +195,7 @@ export class BedsService {
     if (!patient) throw notFound('Paciente');
 
     const result = await ctx.db.$transaction(async (tx) => {
+      if (origin && !aberto((await travarAtendimento(tx, origin.id, origin.unitId)).status)) throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento já encerrado');
       const { count } = await tx.bed.updateMany({ where: { id: bed.id, status: { in: request ? ['VAGO', 'RESERVADO'] : ['VAGO'] } }, data: { status: 'OCUPADO', isolation } });
       if (count !== 1) throw new DomainError('LEITO_INDISPONIVEL', 'O leito acabou de ser ocupado');
       let encounterId: string;
@@ -202,7 +207,7 @@ export class BedsService {
           data: { unitId: bed.ward.unitId, patientId, kind: 'INTERNACAO', status: 'EM_ATENDIMENTO', mainCid: input.mainCid, createdBy: ctx.session.userId },
         });
         encounterId = enc.id;
-        if (origin) await tx.encounter.update({ where: { id: origin.id }, data: { status: 'ENCERRADO', outcome: 'INTERNACAO', endedAt: new Date() } });
+        if (origin) await tx.encounter.update({ where: { id: origin.id }, data: { status: 'ENCERRADO', outcome: 'INTERNACAO', endedAt: new Date(), endedBy: ctx.session.userId } });
       }
       const admission = await tx.admission.create({
         data: { encounterId, patientId, bedId: bed.id, mainCid: input.mainCid.toUpperCase(), regulationCode: input.regulationCode ?? request?.protocol ?? null },
@@ -285,18 +290,26 @@ export class BedsService {
   }
 
   /**
-   * Alta: encerra o atendimento, manda o leito para higienização, gera o Sumário de Alta para a RNDS
-   * (outbox) e devolve as doses unitárias pendentes no posto para a logística reversa.
+   * Alta: encerra a internação e o atendimento, manda o leito para higienização, gera o Sumário de Alta para a RNDS
+   * (outbox) e devolve as doses unitárias pendentes no posto para a logística reversa. O atendimento ainda aberto se
+   * encerra com o desfecho da alta, em nome de quem a deu (ended_by); o que o médico já encerrou ou de que marcou a
+   * evasão pelo atendimento (pergunta 13 do docs/ATENDIMENTO.md) fica como está: situação, desfecho, hora, quem
+   * encerrou e o realizado. O atendimento é travado e relido antes de tudo (a trava do encerramento, seção 5.8): o
+   * encerramento gravado no meio fica, e a segunda alta ao mesmo tempo recusa (INTERNACAO_ENCERRADA).
    */
   async discharge(ctx: RequestContext, admissionId: string, input: z.infer<typeof dischargeSchema>) {
     const adm = await this.activeAdmission(ctx, admissionId);
     const now = new Date();
     await ctx.db.$transaction(async (tx) => {
-      await tx.admission.update({ where: { id: adm.id }, data: { dischargedAt: now } });
-      await tx.encounter.update({
-        where: { id: adm.encounterId },
-        data: { status: 'ENCERRADO', outcome: input.outcome, endedAt: now, mainCid: adm.encounter.mainCid ?? adm.mainCid },
-      });
+      const e = await travarAtendimento(tx, adm.encounterId, adm.encounter.unitId);
+      const { count } = await tx.admission.updateMany({ where: { id: adm.id, dischargedAt: null }, data: { dischargedAt: now } });
+      if (count !== 1) throw new DomainError('INTERNACAO_ENCERRADA', 'Internação já encerrada');
+      if (aberto(e.status)) {
+        await tx.encounter.update({
+          where: { id: adm.encounterId },
+          data: { status: 'ENCERRADO', outcome: input.outcome, endedAt: now, endedBy: ctx.session.userId, mainCid: e.mainCid ?? adm.mainCid },
+        });
+      }
       if (adm.bedId) {
         await tx.bed.update({ where: { id: adm.bedId }, data: { status: 'HIGIENIZACAO' } });
         await this.event(tx, ctx, adm.bedId, 'HIGIENIZACAO', (adm.bed?.isolation ?? 'NENHUM') as Isolation, `Alta (${input.outcome})`);

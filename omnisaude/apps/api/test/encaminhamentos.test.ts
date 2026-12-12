@@ -831,11 +831,13 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
       'Sem Eletrocardiograma nos últimos 12 meses',
       `Guia de referência ${e.protocolo} · encaminhamento nº ${e.codigo} · apresente esta guia na regulação do município`,
       'DOCUMENTO SEM ASSINATURA DIGITAL',
-      'Emitido pelo sistema por Ana Paula Recepção',
+      'Emitido pelo sistema por Ana Paula Recepção · CPF ***.000.001-**',
     ])
       expect(txt, trecho).toContain(trecho);
     // O CPF só sai sem o CNS.
     for (const cpf of [p.cpf, mascara(p.cpf)]) expect(txt).not.toContain(cpf);
+    // Quem emitiu o documento sem certificado sai só com os dígitos do meio do CPF (a guia vai para a mão da pessoa).
+    for (const cpf of ['10000000108', '100.000.001-08']) expect(txt).not.toContain(cpf);
     const comGuia = await detalhe(e.id);
     expect(comGuia.eventos.map((x) => x.tipo)).toEqual(['CRIADO', 'GUIA_IMPRESSA']);
     expect(comGuia.eventos[1]).toMatchObject({ usuario: { id: id.recepcao }, de: null, para: null, dados: { sha256 } });
