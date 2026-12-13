@@ -16,6 +16,7 @@ import { RACA_COR } from './clinical';
 import { FAIXAS_ETARIAS } from './migracao';
 import { mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
 import { ESPECIALIDADES, PRIORIDADES, PROCEDIMENTOS_REGULADOS, STATUS_SOLICITACAO } from './regulacao';
+import { RELATORIOS_AG } from './relatorios-ag';
 import { ROLE_LABELS, type Permission } from './roles';
 
 // ─── Versão, limites e tetos ──────────────────────────────────────────────────
@@ -471,9 +472,15 @@ const RESULTADOS_ATENDIMENTO = opcoesDe(ROTULOS_RESULTADO_ATENDIMENTO);
 function camposDoAtendimentoLigado(): CampoCatalogo[] {
   return [
     novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Código do atendimento (vazio quando não há atendimento).'),
-    novoCampo('resultado_atendimento', 'Resultado do atendimento', 'enumeracao', 'Atendido (atendimento realizado), Não Atendido (o atendimento existe e não foi realizado) ou vazio, sem atendimento: a "Situação" do AG09.', {
-      valores: RESULTADOS_ATENDIMENTO,
-    }),
+    novoCampo(
+      'resultado_atendimento',
+      'Resultado do atendimento',
+      'enumeracao',
+      'Atendido (atendimento realizado), Não Atendido (o atendimento existe e não foi realizado) ou vazio, sem atendimento: a "Situação" do AG09.',
+      {
+        valores: RESULTADOS_ATENDIMENTO,
+      },
+    ),
     novoCampo('executado', 'Executado', 'booleano', 'O atendimento foi realizado: encerrado com registro assinado (o atestado sozinho não conta) e nada com o preceptor; o importado traz o do sistema anterior.'),
     novoCampo('nao_compareceu', 'Falta lançada', 'booleano', 'Falta lançada no agendamento (situação "Faltou"): os "Não Executados" do AG07.'),
     novoCampo(
@@ -652,7 +659,7 @@ const VAGAS: FonteCatalogo = {
     novoCampo('vagas', 'Vagas da grade', 'numero', 'Vagas que a grade da agenda dá no dia, antes dos fechamentos.'),
     novoCampo('vagas_fechadas', 'Vagas fechadas', 'numero', 'Vagas fechadas no dia por feriado, ausência, bloqueio, agenda encerrada ou profissional desativado.'),
     novoCampo('cotas', 'Cotas', 'numero', 'Vagas oferecidas no dia (as da grade menos as fechadas).', { padrao: true }),
-    novoCampo('utilizadas', 'Utilizadas', 'numero', 'Agendamentos do dia que ocupam vaga (agendado, confirmado, chegou e faltou), sem os encaixes.', { padrao: true }),
+    novoCampo('utilizadas', 'Utilizadas', 'numero', 'Agendamentos do dia que ocupam vaga (agendado, confirmado, chegou, faltou), sem cancelado e remarcado; o encaixe não ocupa cota (sai em Encaixes).', { padrao: true }),
     novoCampo('encaixes', 'Encaixes', 'numero', 'Encaixes do dia (vagas extras, fora das cotas) nas mesmas situações.'),
     novoCampo('restante', 'Restante', 'numero', 'Cotas menos utilizadas (negativo quando um fechamento ou uma grade nova deixou agendados acima das cotas).', { padrao: true }),
     novoCampo('dia_fechado', 'Dia fechado', 'booleano', 'O dia inteiro está fechado na agenda.'),
@@ -670,8 +677,7 @@ const VAGAS: FonteCatalogo = {
 const ATENDIMENTOS: FonteCatalogo = {
   chave: 'atendimentos',
   rotulo: 'Atendimentos',
-  descricao:
-    'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos; os dados clínicos pedem acesso ao prontuário. O cancelado (aberto por engano) não entra.',
+  descricao: 'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos; os dados clínicos pedem acesso ao prontuário. O cancelado (aberto por engano) não entra.',
   permissoes: ['agenda.ler', 'prontuario.ler'],
   telaEquivalente: 'Agenda (chegada) e Atendimentos (/agenda, /atendimentos)',
   escopoUnidade: ['unidade'],
@@ -1954,10 +1960,11 @@ export interface DefinicaoRelatorioFixo {
 }
 
 /**
- * Relatórios fixos cadastrados. Os AG02 a AG09 entram na entrega 4, depois de confirmados com a UNIRG (os rascunhos
- * desta etapa, que mostram que o contrato expressa cada um, estão em packages/shared/test/relatorios.test.ts).
+ * Relatórios fixos cadastrados: os AG02 a AG09 do legado (entrega 4), em relatorios-ag.ts. A API começa o registro por
+ * eles (RegistroRelatoriosFixos); a tela mostra os que o papel vê (`situacaoDoFixo`).
  */
-export const RELATORIOS_FIXOS: readonly DefinicaoRelatorioFixo[] = [];
+export const RELATORIOS_FIXOS: readonly DefinicaoRelatorioFixo[] = RELATORIOS_AG;
+export { AG02, AG03, AG04, AG05, AG07, AG08, AG09, RELATORIOS_AG } from './relatorios-ag';
 
 export function relatorioFixo(id: string, registro: readonly DefinicaoRelatorioFixo[] = RELATORIOS_FIXOS): DefinicaoRelatorioFixo | undefined {
   return registro.find((r) => r.id === id);

@@ -275,7 +275,7 @@ describe.runIf(enabled)('relatórios sobre a agenda da entrega 2', () => {
     expect(lote.map((l) => l.agendamento_codigo)).toEqual([String(CODIGOS.semana.r2)]);
   });
 
-  it('conferência do dia 19: o agendado, o encaixe e o atendimento sem agendamento de todo tipo ("Sem Agenda", com o tipo); o cancelado fica fora', async () => {
+  it('conferência do dia 19: o agendado, o encaixe, o atendimento sem agendamento de todo tipo ("Sem Agenda", com o tipo) e o dia de agenda; o cancelado fica fora', async () => {
     // Uma visita domiciliar sem agendamento no mesmo dia (o tipo que não passa pela recepção também entra).
     await d.db.encounter.create({
       data: {
@@ -292,7 +292,22 @@ describe.runIf(enabled)('relatórios sobre a agenda da entrega 2', () => {
       v: 1,
       fonte: 'conferencia',
       periodo: { tipo: 'absoluto', de: '2031-03-19', ate: '2031-03-19' },
-      colunas: colunas('registro', 'hora', 'agendamento_codigo', 'encaixe', 'paciente_codigo', 'situacao_agendamento', 'atendimento_situacao', 'atendimento_tipo', 'nao_compareceu', 'nao_compareceu_sem_atendimento'),
+      colunas: colunas(
+        'registro',
+        'hora',
+        'agendamento_codigo',
+        'encaixe',
+        'paciente_codigo',
+        'situacao_agendamento',
+        'atendimento_situacao',
+        'atendimento_tipo',
+        'nao_compareceu',
+        'nao_compareceu_sem_atendimento',
+        'data',
+        'agenda_codigo',
+        'profissional_codigo',
+        'resultado_atendimento',
+      ),
       ordenacao: [{ campo: 'hora' }, { campo: 'agendamento_codigo' }],
     });
     expect(r.map((l) => [l.registro, l.hora, l.agendamento_codigo, l.encaixe, l.paciente_codigo, l.situacao_agendamento, l.atendimento_situacao, l.atendimento_tipo].join(' '))).toEqual([
@@ -301,9 +316,20 @@ describe.runIf(enabled)('relatórios sobre a agenda da entrega 2', () => {
       'SEM_AGENDAMENTO 10:30   T0001  ENCERRADO ODONTOLOGICO',
       'SEM_AGENDAMENTO 11:00   T0002  ENCERRADO URGENCIA',
       'SEM_AGENDAMENTO 14:00   T0004  ABERTO DOMICILIAR',
+      // O dia da agenda da manhã (a linha do dia com vaga oferecida): sem hora, sem paciente; a data é a do dia.
+      'DIA_AGENDA       ',
     ]);
-    // Sem atendimento ligado, os dois agendados contam na segunda leitura de "Não Compareceram"; falta lançada, nenhuma.
-    expect(r.map((l) => `${l.nao_compareceu}/${l.nao_compareceu_sem_atendimento}`)).toEqual(['false/true', 'false/true', 'false/false', 'false/false', 'false/false']);
+    expect(r[5]).toMatchObject({ data: '2031-03-19', agenda_codigo: String(CODIGOS.agendas.manha), profissional_codigo: CODIGOS.alice, resultado_atendimento: null });
+    // Sem atendimento realizado, os dois agendados "não compareceram" (a leitura do usuário); falta lançada, nenhuma. O
+    // resultado do atendimento sem agendamento: realizado (encerrado com registro assinado) ou não (o domiciliar aberto).
+    expect(r.map((l) => `${l.nao_compareceu}/${l.nao_compareceu_sem_atendimento}/${l.resultado_atendimento}`)).toEqual([
+      'false/true/null',
+      'false/true/null',
+      'false/false/ATENDIDO',
+      'false/false/ATENDIDO',
+      'false/false/NAO_ATENDIDO',
+      'null/null/null',
+    ]);
     // O tipo filtra (a definição do AG09 pode ficar só com o ambulatorial e o odontológico, se a entrega 4 pedir).
     const soAmbulatorio = await linhas(gestora, {
       v: 1,

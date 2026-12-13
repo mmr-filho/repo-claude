@@ -139,11 +139,13 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
     ]);
     const campos = (body: { fontes: { chave: string; campos: { chave: string }[] }[] }, fonte: string) => body.fontes.find((f) => f.chave === fonte)!.campos.map((c) => c.chave);
     expect(campos(g.body, 'agendamentos')).toContain('marcado_por_cpf');
-    // A gestão não tem prontuario.ler: sem os campos clínicos; e os pendentes (o código do atendimento, entrega 3) não
-    // aparecem para ninguém. O número do prontuário e os códigos vieram com a agenda (0036).
+    // A gestão não tem prontuario.ler: sem os campos clínicos. O número do prontuário e os códigos vieram com a agenda
+    // (0036); o código e o resultado do atendimento, com a 0039 (nenhum campo pendente desde a entrega 4).
     expect(campos(g.body, 'atendimentos')).not.toContain('cid_principal');
-    expect(campos(g.body, 'agendamentos')).not.toContain('atendimento_codigo');
-    expect(campos(g.body, 'agendamentos')).toEqual(expect.arrayContaining(['prontuario', 'unidade_solicitante', 'agendamento_codigo', 'profissional_codigo', 'agenda_codigo']));
+    expect(campos(g.body, 'atendimentos')).toEqual(expect.arrayContaining(['atendimento_codigo', 'realizado']));
+    expect(campos(g.body, 'agendamentos')).toEqual(
+      expect.arrayContaining(['prontuario', 'unidade_solicitante', 'agendamento_codigo', 'profissional_codigo', 'agenda_codigo', 'atendimento_codigo', 'resultado_atendimento']),
+    );
 
     const r = await t.http().get('/api/relatorios/catalogo').set(auth(recepcaoA)).expect(200);
     expect(r.body.pode).toEqual({ personalizar: false, compartilhar: false, exportar: true, rede: false });
@@ -268,7 +270,10 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
     expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'vagas', periodo: MARCO, colunas: [{ campo: 'agenda' }] })).total).toBe(5);
     expect((await linhas('RECEPCAO', d.unidades.a, { v: 1, fonte: 'atendimentos', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(4);
     expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'atendimentos', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(1);
-    expect((await linhas('RECEPCAO', d.unidades.a, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(8);
+    // Conferência: os 7 agendamentos e o atendimento sem agendamento da A, mais os 9 dias de agenda dela (a manhã sem o
+    // dia 13, fechado, e a tarde); na B, os 3 agendamentos e os 4 dias da pediatria (o dia 12 fechou por feriado).
+    expect((await linhas('RECEPCAO', d.unidades.a, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(17);
+    expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(7);
     // Remarcações: pela unidade do agendamento remarcado (a realizadora).
     const remarcacoes = { v: 1, fonte: 'remarcacoes', periodo: { tipo: 'absoluto', de: '2031-03-01', ate: '2031-03-31' }, colunas: [{ campo: 'paciente' }] };
     expect((await linhas('RECEPCAO', d.unidades.a, remarcacoes)).total).toBe(1);

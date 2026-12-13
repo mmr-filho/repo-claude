@@ -549,7 +549,9 @@ export function textoDoPdf(pdf: Buffer): string {
     const ini = m.index + m[0].length;
     const fim = bin.indexOf('endstream', ini);
     if (fim < 0) break;
-    const bruto = Buffer.from(bin.slice(ini, fim).replace(/\r?\n$/, ''), 'latin1');
+    // O tamanho vem do dicionário do fluxo: cortar só pelo "endstream" perdia o fluxo comprimido que termina em \r.
+    const tamanho = /\/Length (\d+)\s*(?:\/|>>)/.exec(bin.slice(bin.lastIndexOf(' obj', m.index), m.index))?.[1];
+    const bruto = Buffer.from(tamanho ? bin.slice(ini, ini + Number(tamanho)) : bin.slice(ini, fim).replace(/\r?\n$/, ''), 'latin1');
     let conteudo: string;
     try {
       conteudo = inflateSync(bruto).toString('latin1');

@@ -1,22 +1,31 @@
 import { DEFAULT_TIME_ZONE, localDateString, type Permission } from '@omnisaude/shared';
 import {
+  campoDaFonte,
+  chaveDeBusca,
   correspondeBusca,
   ERROS_RELATORIO,
+  fonteDoCatalogo,
   FORMATOS_EXPORTACAO,
   formatarNumero,
   mensagemDosErros,
   nomeArquivoRelatorio,
   PERIODOS_RAPIDOS,
+  relatorioFixo,
   resolverPeriodo,
+  ROTULOS_MODO_RELATORIO,
+  type CampoFormulario,
+  type DefinicaoRelatorioFixo,
   type ErroEspecificacao,
   type ExecucaoRelatorio,
   type FormatoExportacao,
+  type OrientacaoPagina,
   type OrigemExecucao,
   type RespostaCatalogo,
   type ResultadoRelatorio,
   type ResumoModeloRelatorio,
   type ResumoRelatorioFixo,
   type UnidadePeriodo,
+  type ValorFormulario,
 } from '@omnisaude/shared/relatorios';
 import { ApiError, errorMessage } from '@/lib/api';
 
@@ -146,11 +155,22 @@ export function filtrarModelos<T extends Pick<ResumoModeloRelatorio, 'nome' | 'd
 }
 
 /**
- * Relatórios prontos pela busca: título, código, descrição e categoria na própria tela; as palavras-chave, que o resumo
- * da lista não traz, pela busca da API (`daApi`: os ids que ela achou).
+ * Palavras de busca do relatório pronto pelo registro do contrato (o mesmo da API): a lista acha por elas sem esperar a
+ * busca da API, que continua valendo para o que este código da tela não conhece.
  */
-export function filtrarFixos<T extends Pick<ResumoRelatorioFixo, 'id' | 'titulo' | 'codigo' | 'descricao' | 'categoria'>>(itens: readonly T[], busca: string, daApi?: ReadonlySet<string> | null): T[] {
-  return itens.filter((r) => correspondeBusca([r.titulo, r.codigo, r.descricao, r.categoria], busca) || !!daApi?.has(r.id));
+export const palavrasDoRegistro = (id: string): readonly string[] | undefined => relatorioFixo(id)?.palavrasChave;
+
+/**
+ * Relatórios prontos pela busca: código, título, descrição, categoria e as palavras de busca do registro na própria
+ * tela; a busca da API (`daApi`: os ids que ela achou) soma o que a tela não conhece.
+ */
+export function filtrarFixos<T extends Pick<ResumoRelatorioFixo, 'id' | 'titulo' | 'codigo' | 'descricao' | 'categoria'>>(
+  itens: readonly T[],
+  busca: string,
+  daApi?: ReadonlySet<string> | null,
+  palavrasDe: (id: string) => readonly string[] | undefined = palavrasDoRegistro,
+): T[] {
+  return itens.filter((r) => correspondeBusca([r.titulo, r.codigo, r.descricao, r.categoria, ...(palavrasDe(r.id) ?? [])], busca) || !!daApi?.has(r.id));
 }
 
 /** Resposta da busca dos relatórios prontos na API: os ids achados ou, quando ela falhou, null. */
@@ -174,6 +194,94 @@ export function fixosPorCategoria<T extends Pick<ResumoRelatorioFixo, 'categoria
   for (const r of itens) grupos.set(r.categoria, [...(grupos.get(r.categoria) ?? []), r]);
   return [...grupos.entries()].sort(([a], [b]) => a.localeCompare(b, 'pt-BR')).map(([categoria, lista]) => ({ categoria, itens: [...lista].sort((a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true })) }));
 }
+
+export const ROTULOS_ORIENTACAO: Record<OrientacaoPagina, string> = { retrato: 'PDF em retrato', paisagem: 'PDF em paisagem' };
+
+/** O que o relatório pronto mostra, para a lista: o modo, os grupos na ordem ("Unidade Realizadora › Profissional") e a página do PDF. */
+export interface ResumoDoQueMostra {
+  modo: string | null;
+  grupos: string[];
+  pdf: string;
+}
+
+/**
+ * Nome de cada grupo pelo rótulo do cabeçalho do layout ("Unidade Realizadora: " → "Unidade Realizadora"), como o
+ * relatório imprime; sem cabeçalho (ou sem texto antes do valor), o rótulo do campo no catálogo.
+ */
+function nomeDoGrupo(def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'layout'>, i: number): string | null {
+  const primeira = def.layout.grupos[i]?.cabecalho?.[0];
+  const texto = primeira ? ('texto' in primeira ? primeira.texto : primeira.prefixo) : undefined;
+  const limpo = texto?.replace(/[\s:-]+$/, '').trim();
+  if (limpo) return limpo;
+  const campo = def.especificacao.agrupamentos?.[i]?.campo;
+  return campo ? (campoDaFonte(fonteDoCatalogo(def.especificacao.fonte), campo)?.rotulo ?? null) : null;
+}
+
+/**
+ * Resumo do relatório pronto na lista. A definição vem do registro do contrato (`relatorioFixo`); sem ela (a API
+ * conhece um relatório que este código da tela não tem), só a página do PDF, que vem no resumo da API.
+ */
+export function oQueMostra(resumo: Pick<ResumoRelatorioFixo, 'orientacao'>, def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'layout'> | undefined): ResumoDoQueMostra {
+  const pdf = ROTULOS_ORIENTACAO[resumo.orientacao] ?? '';
+  if (!def) return { modo: null, grupos: [], pdf };
+  const modo = def.especificacao.modo ?? 'analitico';
+  const grupos = (def.especificacao.agrupamentos ?? []).map((_, i) => nomeDoGrupo(def, i)).filter((g): g is string => !!g);
+  return { modo: ROTULOS_MODO_RELATORIO[modo], grupos: grupos.filter((g, i) => grupos.indexOf(g) === i), pdf };
+}
+
+/** "A, B e C". */
+export const juntarComE = (itens: readonly string[]): string => (itens.length <= 1 ? (itens[0] ?? '') : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`);
+
+/** A linha do que o relatório mostra, na lista ("Analítico (uma linha por registro) · Grupos: Unidade Realizadora e Profissional · PDF em paisagem"). */
+export function textoDoQueMostra(m: ResumoDoQueMostra): string {
+  return [m.modo, m.grupos.length ? `Grupos: ${juntarComE(m.grupos)}` : null, m.pdf].filter(Boolean).join(' · ');
+}
+
+/** Período escolhido no formulário do relatório pronto (o campo de período, com as duas datas); null sem ele. */
+export function periodoDoFormulario(formulario: readonly Pick<CampoFormulario, 'chave' | 'tipo'>[], valores: Readonly<Record<string, ValorFormulario>>): { de: string; ate: string } | null {
+  const campo = formulario.find((f) => f.tipo === 'periodo');
+  const v = campo ? valores[campo.chave] : undefined;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const { de, ate } = v as { de?: string | null; ate?: string | null };
+  return de && ate ? { de, ate } : null;
+}
+
+/**
+ * Nome do arquivo do relatório pronto: o código, o título (sem o "Relatório de" do começo) e o período escolhido, para
+ * achar o arquivo na pasta de downloads ("AG02_agendamentos-por-unidade-analitico_2026-12-01_a_2026-12-31.pdf"; um dia
+ * só, uma data; sem período, a data de hoje). A tela usa este nome no lugar do da API (título e data de hoje).
+ */
+export function nomeDoArquivoFixo(def: Pick<ResumoRelatorioFixo, 'codigo' | 'titulo'>, periodo: { de: string; ate: string } | null, formato: FormatoExportacao, hoje: string): string {
+  const codigo = def.codigo
+    .normalize('NFD')
+    .replace(/[^A-Za-z0-9]+/g, '')
+    .slice(0, 20);
+  const titulo =
+    chaveDeBusca(def.titulo)
+      .replace(/^relatorio( de| do| da| dos| das)? /, '')
+      .replace(/ /g, '-')
+      .slice(0, 60)
+      .replace(/-+$/, '') || 'relatorio';
+  const quando = periodo ? (periodo.de === periodo.ate ? periodo.de : `${periodo.de}_a_${periodo.ate}`) : hoje;
+  return `${codigo ? `${codigo}_` : ''}${titulo}_${quando}.${FORMATOS_EXPORTACAO[formato].extensao}`;
+}
+
+/** "A, B ou C". */
+export const juntarComOu = (itens: readonly string[]): string => (itens.length <= 1 ? (itens[0] ?? '') : `${itens.slice(0, -1).join(', ')} ou ${itens[itens.length - 1]}`);
+
+/**
+ * Atalhos da lista de vários valores que abre com um padrão (a situação "pendentes" do AG02 e do AG03): voltar ao padrão
+ * ("Agendado ou Confirmado") e qualquer valor (nenhum marcado: o filtro sai). Null quando a lista não tem padrão ou é
+ * obrigatória (aí "qualquer" não vale).
+ */
+export function atalhosDaLista(f: Pick<CampoFormulario, 'tipo' | 'multiplo' | 'obrigatorio' | 'padrao' | 'rotulo'>, rotuloDe: (valor: string) => string): { padrao: string[]; rotuloPadrao: string; rotuloQualquer: string } | null {
+  if (f.tipo !== 'lista' || !f.multiplo || f.obrigatorio || !Array.isArray(f.padrao) || f.padrao.length === 0) return null;
+  const padrao = [...(f.padrao as readonly string[])];
+  return { padrao, rotuloPadrao: `Padrão: ${juntarComOu(padrao.map(rotuloDe))}`, rotuloQualquer: `Qualquer ${f.rotulo.toLowerCase()}` };
+}
+
+/** Mesmos valores, em qualquer ordem (o atalho marcado na lista). */
+export const mesmosValores = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
 
 // ─── Erros da API ─────────────────────────────────────────────────────────────
 

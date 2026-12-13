@@ -423,3 +423,50 @@ Das etapas (desenho, revisão, API, telas, importação, verificação e correç
   antigas em Leitos e na central de leitos (iguais às do código já publicado, num módulo hospitalar que a UNIRG não
   usa). Pelo escopo congelado da fase, ficaram em [`PENDENCIAS.md`](PENDENCIAS.md) sem correção agora, e a entrega 3 não
   espera por elas.
+
+### Entrega 4, relatórios fixos: o modelo e o motor (13/12/2026)
+
+As respostas do usuário estão acima (entrega 3: "Para a entrega 4"). A especificação final de cada AG está em
+[`RELATORIOS.md`](RELATORIOS.md) ("Os AG do legado"), e a lista numerada (decisões 50 a 60), em "Decisões".
+
+Do orquestrador (desenho dos AG):
+
+- AG02 e AG03: a situação é uma lista de vários valores, que abre nos pendentes (Agendado e Confirmado sem chegada); o
+  valor escolhido sai no cabeçalho.
+- AG04: as "Utilizadas" ficam sem o cancelado, o remarcado e o encaixe (o encaixe não ocupa cota, e a descrição do campo
+  diz isso); o "Restante" é cotas menos utilizadas e pode ser negativo; as "Unidades Solicitantes" vão na linha da
+  agenda.
+- AG05: conta todos, com o cancelado; o remarcado só na data nova; as linhas pela agenda e depois pela hora inicial.
+- AG07: a "Qtde Agendamentos" conta o cancelado, e o remarcado só na data nova; "Não Executados" é a falta lançada;
+  "Executados" é o atendimento realizado.
+- AG08: a remarcação depois da falta entra.
+- AG09: o detalhe lista só os agendados (sem o cancelado e o remarcado); o atendimento sem agendamento não é linha e
+  conta só no "Total Sem Agenda" (de todo tipo, fora o cancelado); a "Situação" é "Atendido", "Não Atendido" ou vazia, e
+  o "Código do Atendimento" fica vazio sem atendimento; o "Total Não Compareceram" é o agendado sem atendimento
+  realizado; o rodapé, nesta ordem: "Total de Agendados", "Total Não Compareceram", "Total Sem Agenda"; o grupo do
+  profissional no dia aparece quando havia agenda dele no dia (mesmo com os totais 0), agendado ou atendimento sem
+  agenda; quebra de página por profissional e por data; as linhas pela hora.
+- Regras gerais: o atendimento cancelado não conta em nada; a chegada desfeita devolve o agendamento; o remarcado conta
+  só na data nova (sai a situação Remarcado).
+- Aceite: os filtros e rótulos, grupos, colunas, totais, quebras de página e ordem do legado; AG02, AG03 e AG08 em
+  paisagem e os outros em retrato; cabeçalho com a instituição, o título, o período, a data e a hora da emissão e
+  "Página X de Y", e rodapé com o usuário; os números iguais na tela, no PDF, no XLSX e no CSV; a recepção vê o AG02 sem
+  o CPF de quem marcou; desempenho no volume da UNIRG sem estourar a memória.
+
+Da etapa do modelo e do motor (execução):
+
+- As views passam ao atendimento da entrega 3 numa migração só de views, a `0039_relatorios_ag` (`CREATE OR REPLACE`, as
+  colunas novas no fim, o GRANT de novo, nenhum dado mudado); ela entra em `migracoes-publicadas.json` só na
+  publicação. Nenhum índice novo: medido com `EXPLAIN ANALYZE` num volume sintético da UNIRG (números em
+  `RELATORIOS.md`).
+- "Não compareceu" ficou com uma leitura só, a do usuário, sem trocar chave: `nao_compareceu_sem_atendimento` ("Não
+  compareceu") é o agendado sem atendimento realizado, e `nao_compareceu` continua a falta lançada, com o rótulo "Falta
+  lançada". Os modelos salvos continuam valendo e rodam sem ajuste, com a regra nova.
+- O dia de agenda entra na conferência (registro `DIA_AGENDA`) só com vaga oferecida: o dia fechado aparece no AG09 só
+  com agendado ou atendimento sem agenda. A situação Cancelado continua nas listas (sem linha), para o modelo salvo que
+  a usa não quebrar.
+- O motor ganhou o que os AG pediam, no padrão do que existe: os filtros do detalhe (a linha conta nos totais e não
+  aparece), o texto do grupo sem valor ("Profissional: Sem profissional"), o padrão de lista com vários valores e a data
+  da linha sem horário no período e no grupo.
+- A etapa das definições escreve os sete AG pelo desenho de `RELATORIOS.md`; a tela ainda não usa o texto do grupo sem
+  valor nem lê os filtros do detalhe no construtor (pendência da etapa da web, em `RELATORIOS.md`).

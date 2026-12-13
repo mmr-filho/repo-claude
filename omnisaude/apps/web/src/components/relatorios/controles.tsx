@@ -74,6 +74,22 @@ export function AtalhosDePeriodo({
   );
 }
 
+/**
+ * Atalhos de valores de um campo (botões de alternar, como os do período): na lista que abre com um padrão, voltar a
+ * ele ou aceitar qualquer valor, sem desmarcar um por um.
+ */
+export function AtalhosDeValores({ rotulo, itens }: { rotulo: string; itens: readonly { chave: string; rotulo: string; ativo: boolean; onEscolher: () => void }[] }) {
+  return (
+    <div role="group" aria-label={rotulo} className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+      {itens.map((i) => (
+        <button key={i.chave} type="button" aria-pressed={i.ativo} onClick={i.onEscolher} className={botaoAtalho(i.ativo)}>
+          {i.rotulo}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Data inicial e final (seletor de data do navegador), com o erro de cada uma. */
 export function IntervaloDeDatas({
   id,

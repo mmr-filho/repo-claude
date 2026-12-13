@@ -3,6 +3,7 @@
 import {
   campoDaFonte,
   fonteDoCatalogo,
+  relatorioFixo,
   validarFormulario,
   type CampoFormulario,
   type DetalheRelatorioFixo,
@@ -11,29 +12,45 @@ import {
   type ResultadoRelatorio,
   type ValorFormulario,
 } from '@omnisaude/shared/relatorios';
-import { ArrowLeft, FileClock, Lock, Play } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, FileLock2, Lock, Play, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConsulta } from '@/components/consolidacao/consulta';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, EmptyState } from '@/components/ui/card';
 import { Field, Input, RequiredLegend, Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { api } from '@/lib/api';
-import { AtalhosDePeriodo, IntervaloDeDatas, SeletorOpcoes, useAtrasado, useOpcoesDaLista } from './controles';
-import { atalhoDasDatas, erroDoRelatorio, filtrarFixos, fixosPorCategoria, idsDaBuscaNaApi, intervaloDoAtalho, mensagemDaLeitura, type BuscaNaApi } from './relatorios-regras';
+import { AtalhosDePeriodo, AtalhosDeValores, IntervaloDeDatas, SeletorOpcoes, useAtrasado, useOpcoesDaLista } from './controles';
+import {
+  atalhoDasDatas,
+  atalhosDaLista,
+  erroDoRelatorio,
+  filtrarFixos,
+  fixosPorCategoria,
+  idsDaBuscaNaApi,
+  intervaloDoAtalho,
+  mensagemDaLeitura,
+  mesmosValores,
+  nomeDoArquivoFixo,
+  oQueMostra,
+  periodoDoFormulario,
+  textoDoQueMostra,
+  type BuscaNaApi,
+} from './relatorios-regras';
 import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
 
 /**
- * Aba "Relatórios": os relatórios prontos (fixos), por categoria, com busca. O indisponível aparece travado, com os
- * motivos. Enquanto não há nenhum cadastrado, a tela explica que os do sistema anterior chegam com os modelos do legado.
+ * Aba "Relatórios": os relatórios prontos (fixos, como os AG02 a AG09 da agenda), por categoria, com busca pelo código,
+ * pelo título, pela descrição e pelas palavras de busca, e o que cada um mostra (o modo, os grupos e a página do PDF). O
+ * indisponível aparece travado, com os motivos; sem nenhum para o papel, a tela explica de que acesso eles dependem.
  */
 export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: boolean; onAbrir: (id: string) => void }) {
   const [busca, setBusca] = useState('');
   const atual = busca.trim().slice(0, 100);
   const termo = useAtrasado(atual, 300);
   const todos = useConsulta<ListaRelatoriosFixos>('/relatorios/fixos');
-  // As palavras-chave não vêm no resumo da lista: a busca da API acha por elas. A resposta vale só para o termo que a
-  // pediu: a do termo anterior (ou a que falhou) não entra na lista do termo de agora.
+  // As palavras-chave não vêm no resumo da lista: a tela as lê do registro do contrato e a busca da API soma o que ela não
+  // conhece. A resposta vale só para o termo que a pediu: a do termo anterior (ou a que falhou) não entra na lista de agora.
   const [daApi, setDaApi] = useState<BuscaNaApi | null>(null);
   useEffect(() => {
     if (!termo) return;
@@ -49,30 +66,30 @@ export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: 
   const { ids: idsDaApi, falhou: buscaFalhou } = idsDaBuscaNaApi(daApi, atual);
   const itens = filtrarFixos(todos.data?.itens ?? [], busca, idsDaApi);
   const categorias = fixosPorCategoria(itens);
-  const nenhumCadastrado = !!todos.data && todos.data.itens.length === 0;
+  const nenhumParaOPapel = !!todos.data && todos.data.itens.length === 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <Card>
         <CardBody>
-          <Field label="Buscar relatórios" htmlFor="fixos-busca" hint="Pelo título, código, assunto ou descrição">
-            <Input id="fixos-busca" type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Ex.: agendamentos por unidade, AG02, cotas" autoComplete="off" />
+          <Field label="Buscar relatórios" htmlFor="fixos-busca" hint="Pelo código, título, descrição ou assunto">
+            <Input id="fixos-busca" type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Ex.: AG09, cotas, reagendamento, conferência" autoComplete="off" />
           </Field>
         </CardBody>
       </Card>
       <p className="text-sm text-slate-700" role="status" aria-live="polite">
-        {todos.loading && !todos.data ? 'Carregando os relatórios…' : todos.data && !nenhumCadastrado ? (itens.length === 1 ? '1 relatório' : `${itens.length} relatórios`) : ''}
+        {todos.loading && !todos.data ? 'Carregando os relatórios…' : todos.data && !nenhumParaOPapel ? (itens.length === 1 ? '1 relatório' : `${itens.length} relatórios`) : ''}
       </p>
       {todos.erro && <Alert tone="error">{mensagemDaLeitura(todos.erro)}</Alert>}
-      {buscaFalhou && <Alert tone="warn">A busca pelas palavras-chave não respondeu: a lista mostra só o que bate no título, no código, no assunto e na descrição.</Alert>}
+      {buscaFalhou && <Alert tone="warn">A busca na API não respondeu: a lista mostra o que a tela achou sozinha (no código, no título, na descrição e nas palavras de busca).</Alert>}
       {todos.loading && !todos.data ? (
         <Spinner />
-      ) : nenhumCadastrado ? (
+      ) : nenhumParaOPapel ? (
         <Card>
           <EmptyState
-            icon={<FileClock className="h-8 w-8" aria-hidden />}
-            title="Os relatórios do sistema anterior ainda não chegaram"
-            description={`Os relatórios prontos do sistema anterior (como os de agendamentos por unidade e por data, de cotas e de conferência) chegam com os modelos do legado. ${podePersonalizar ? 'Enquanto isso, monte o seu em "Relatórios Personalizados".' : 'Enquanto isso, use os modelos compartilhados em "Relatórios Personalizados".'}`}
+            icon={<FileLock2 className="h-8 w-8" aria-hidden />}
+            title="Nenhum relatório pronto para o seu papel"
+            description={`Os relatórios prontos aparecem conforme o acesso do seu papel: os da agenda (agendamentos, cotas, reagendamentos e conferência) pedem acesso à agenda. Se precisar de um deles, fale com a administração da instituição. ${podePersonalizar ? 'Você também pode montar o seu em "Relatórios Personalizados".' : 'Veja também os modelos compartilhados em "Relatórios Personalizados".'}`}
           />
         </Card>
       ) : todos.data && itens.length === 0 ? (
@@ -93,6 +110,7 @@ export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: 
                       <span className="text-slate-600">{r.codigo}</span> {r.titulo}
                     </p>
                     <p className="text-sm text-slate-700">{r.descricao}</p>
+                    <p className="mt-1 text-xs text-slate-600">{textoDoQueMostra(oQueMostra(r, relatorioFixo(r.id)))}</p>
                     {!r.disponivel && (
                       <div className="mt-2 flex items-start gap-2 text-sm text-amber-900">
                         <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -121,6 +139,9 @@ export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: 
 }
 
 const ehIntervalo = (v: ValorFormulario | undefined): v is { de?: string | null; ate?: string | null } => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A ajuda do período e das datas: a da definição e, nas datas (como a digitação do AG02), que uma data só também vale. */
+const dicaDasDatas = (f: CampoFormulario): string =>
+  [f.ajuda, f.tipo === 'datas' ? (f.obrigatorio ? 'Preencha uma das datas ou as duas.' : 'Em branco, qualquer data; pode preencher só uma das datas.') : null].filter(Boolean).join(' ');
 const listaDe = (v: ValorFormulario | undefined): string[] => (Array.isArray(v) ? [...(v as string[])] : typeof v === 'string' && v ? [v] : []);
 
 /** Valores iniciais da definição, com o período trazido do histórico (repetir) quando há. */
@@ -174,8 +195,9 @@ function ListaDaReferencia({
 }
 
 /**
- * Formulário de filtros do relatório pronto, gerado da definição (período com atalhos, datas, listas, texto e sim ou
- * não), validado em tempo real com `validarFormulario`, e o resultado abaixo.
+ * Formulário de filtros do relatório pronto, gerado da definição (período com atalhos, datas opcionais, listas com o
+ * padrão da definição, texto e sim ou não), validado em tempo real com `validarFormulario`, e o resultado abaixo, com os
+ * botões de baixar o que está na tela. Os arquivos levam no nome o código e o período.
  */
 export function FormularioFixo({
   id,
@@ -201,8 +223,10 @@ export function FormularioFixo({
   const [nomes, setNomes] = useState<Record<string, string>>({});
   const execucao = useExecucao();
   const exportacao = useExportacao(hoje);
+  const botaoGerar = useRef<HTMLButtonElement>(null);
   const d = detalhe.data;
-  const valores = useMemo(() => editados ?? (d ? valoresIniciais(d, periodoInicial) : {}), [editados, d, periodoInicial]);
+  const iniciais = useMemo(() => (d ? valoresIniciais(d, periodoInicial) : {}), [d, periodoInicial]);
+  const valores = editados ?? iniciais;
   const erros = d ? { ...validarFormulario(d, valores), ...errosDaApi } : {};
   const fonte = d ? fonteDoCatalogo(d.fonte) : undefined;
   const qtdErros = Object.keys(erros).length;
@@ -237,6 +261,14 @@ export function FormularioFixo({
     }
     return true;
   };
+  const voltarAosPadroes = () => {
+    setEditados(null);
+    setTocados(new Set());
+    setErrosDaApi({});
+    setMostrarTodos(false);
+    // O botão some com os padrões de volta: o foco vai para o "Gerar relatório" (e não para o começo da página).
+    setTimeout(() => botaoGerar.current?.focus(), 0);
+  };
   const executar = (vals: Record<string, ValorFormulario>, pagina: number) =>
     execucao.executar(async () => {
       try {
@@ -256,10 +288,17 @@ export function FormularioFixo({
     setExecutados(valores);
     void executar(valores, 1);
   };
+  const exportar = (formato: FormatoExportacao, vals: Record<string, ValorFormulario>) =>
+    void exportacao.baixar(formato, d.titulo, `/relatorios/fixos/${encodeURIComponent(id)}/exportar`, { valores: vals }, nomeDoArquivoFixo(d, periodoDoFormulario(d.formulario, vals), formato, hoje));
+  /** Do formulário: com os filtros de agora (sem gerar na tela antes). */
   const baixar = (formato: FormatoExportacao) => {
-    if (pronto()) void exportacao.baixar(formato, d.titulo, `/relatorios/fixos/${encodeURIComponent(id)}/exportar`, { valores });
+    if (pronto()) exportar(formato, valores);
   };
   const desatualizado = !!executados && JSON.stringify(executados) !== JSON.stringify(valores);
+  const noPadrao = JSON.stringify(valores) === JSON.stringify(iniciais);
+  // Do resultado: com os filtros dele, para o arquivo trazer os mesmos números da tela (mesmo depois de mexer nos filtros).
+  const acoesDoResultado =
+    podeExportar && executados && !execucao.erro ? <BotoesExportar formatos={formatos} baixando={exportacao.baixando} onBaixar={(f) => exportar(f, executados)} rotulo="Baixar este resultado" /> : undefined;
 
   const campoDoFormulario = (f: CampoFormulario) => {
     const v = valores[f.chave];
@@ -300,8 +339,9 @@ export function FormularioFixo({
             onChange={(x) => mudar(f.chave, { de: x.de || null, ate: x.ate || null })}
             erroDe={erro && !de ? erro : undefined}
             erroAte={erro && de ? erro : undefined}
+            rotulos={f.tipo === 'datas' ? ['A partir de', 'Até'] : undefined}
           />
-          {f.ajuda && <p className="text-xs text-slate-600">{f.ajuda}</p>}
+          {dicaDasDatas(f) && <p className="text-xs text-slate-600">{dicaDasDatas(f)}</p>}
         </fieldset>
       );
     }
@@ -314,13 +354,27 @@ export function FormularioFixo({
           </div>
         );
       const opcoes = (campo?.valores ?? []).map((o) => ({ valor: o.valor, rotulo: o.rotulo }));
-      if (f.multiplo)
+      if (f.multiplo) {
+        // A lista que abre com um padrão (a situação "pendentes" do AG02 e do AG03) ganha os atalhos de voltar a ele e de
+        // qualquer valor; sem nenhum marcado, o filtro sai.
+        const atalhos = atalhosDaLista(f, (x) => opcoes.find((o) => o.valor === x)?.rotulo ?? x);
+        const dica = f.ajuda ?? (!f.obrigatorio && lista.length === 0 ? `Sem escolha, o relatório traz qualquer ${f.rotulo.toLowerCase()}.` : null);
         return (
-          <div key={f.chave} className="sm:col-span-2">
+          <div key={f.chave} className="flex min-w-0 flex-col gap-2 sm:col-span-2">
             <SeletorOpcoes id={`fixo-${f.chave}`} rotulo={f.rotulo} obrigatorio={f.obrigatorio} opcoes={opcoes} selecionados={lista} onChange={(x) => mudar(f.chave, x)} outro={campo?.valoresAbertos} erro={erro} />
-            {f.ajuda && <p className="mt-1 text-xs text-slate-600">{f.ajuda}</p>}
+            {atalhos && (
+              <AtalhosDeValores
+                rotulo={`Atalhos de ${f.rotulo.toLowerCase()}`}
+                itens={[
+                  { chave: 'padrao', rotulo: atalhos.rotuloPadrao, ativo: mesmosValores(lista, atalhos.padrao), onEscolher: () => mudar(f.chave, atalhos.padrao) },
+                  { chave: 'qualquer', rotulo: atalhos.rotuloQualquer, ativo: lista.length === 0, onEscolher: () => mudar(f.chave, []) },
+                ]}
+              />
+            )}
+            {dica && <p className="text-xs text-slate-600">{dica}</p>}
           </div>
         );
+      }
       return (
         <Field key={f.chave} label={f.rotulo} htmlFor={`fixo-${f.chave}`} required={f.obrigatorio} error={erro} hint={f.ajuda}>
           <Select id={`fixo-${f.chave}`} value={lista[0] ?? ''} onChange={(e) => mudar(f.chave, e.target.value ? [e.target.value] : [])}>
@@ -379,10 +433,15 @@ export function FormularioFixo({
               {d.formulario.some((f) => f.obrigatorio) && <RequiredLegend />}
               {d.formulario.length === 0 ? <p className="text-sm text-slate-700">Este relatório não tem filtros.</p> : <div className="grid gap-4 sm:grid-cols-2">{d.formulario.map(campoDoFormulario)}</div>}
               <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-                <Button type="submit" loading={execucao.carregando}>
+                <Button ref={botaoGerar} type="submit" loading={execucao.carregando}>
                   {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar relatório
                 </Button>
-                {podeExportar && <BotoesExportar formatos={formatos} baixando={exportacao.baixando} onBaixar={baixar} />}
+                {podeExportar && <BotoesExportar formatos={formatos} baixando={exportacao.baixando} onBaixar={baixar} rotulo="Baixar com estes filtros" />}
+                {!noPadrao && (
+                  <Button variant="ghost" onClick={voltarAosPadroes}>
+                    <RotateCcw className="h-4 w-4" aria-hidden /> Voltar aos padrões
+                  </Button>
+                )}
                 {mostrarTodos && qtdErros > 0 && <p className="text-sm font-medium text-red-700">{qtdErros === 1 ? 'Corrija o campo marcado.' : `Corrija os ${qtdErros} campos marcados.`}</p>}
               </div>
             </form>
@@ -394,7 +453,7 @@ export function FormularioFixo({
           {exportacao.erro.mensagem}
         </Alert>
       )}
-      <AreaDoResultado execucao={execucao} onPagina={(n) => executados && void executar(executados, n)} desatualizado={desatualizado} />
+      <AreaDoResultado execucao={execucao} onPagina={(n) => executados && void executar(executados, n)} desatualizado={desatualizado} acoes={acoesDoResultado} />
     </div>
   );
 }
