@@ -3,6 +3,8 @@ import {
   avisoDasColunasNoPdf,
   CATALOGO_RELATORIOS,
   colunasNoPdf,
+  cortarTextoPdf,
+  larguraSemColisaoPdf,
   layoutPadrao,
   medirTextoPdf,
   normalizarEspecificacao,
@@ -10,6 +12,7 @@ import {
   RELATORIOS_FIXOS,
   textoWinAnsi,
   valoresIniciaisFormulario,
+  type ColunasNoPdf,
   type EspecificacaoNormalizada,
   type LayoutRelatorio,
   type MedidaTextoPdf,
@@ -159,22 +162,31 @@ describe('colunasNoPdf: a conta das colunas do PDF', () => {
   });
 
   it('as situações e os avisos: título cortado, colunas estreitas e colunas demais', () => {
-    // 15 colunas dos encaminhamentos: os textos livres ficam estreitos (as enumerações curtas, como a via, não).
-    const quinze = colunasNoPdf(
-      especificacao(
-        'referencias',
-        CATALOGO_RELATORIOS.find((f) => f.chave === 'referencias')!
-          .campos.slice(0, 15)
-          .map((c) => c.chave),
-      ),
-    )!;
-    expect(quinze.situacao).toBe('espremidas');
-    const estreitas = quinze.colunas.filter((c) => c.espremida);
+    const primeiras = (n: number) =>
+      colunasNoPdf(
+        especificacao(
+          'referencias',
+          CATALOGO_RELATORIOS.find((f) => f.chave === 'referencias')!
+            .campos.slice(0, n)
+            .map((c) => c.chave),
+        ),
+      )!;
+    // 15 colunas dos encaminhamentos: no construtor, os valores de texto ficam inteiros ou legíveis, e quem cede são os
+    // títulos (cortados na segunda linha).
+    const quinze = primeiras(15);
+    expect(quinze).toMatchObject({ situacao: 'titulos_cortados', minimas: 'do_valor' });
+    expect(quinze.colunas.some((c) => c.espremida || c.valoresIguais)).toBe(false);
+    // 18 colunas: nem os valores legíveis cabem, e os textos livres ficam estreitos (as enumerações curtas, como a via, não).
+    const dezoito = primeiras(18);
+    expect(dezoito.situacao).toBe('espremidas');
+    const estreitas = dezoito.colunas.filter((c) => c.espremida);
     expect(estreitas.length).toBeGreaterThan(0);
     expect(estreitas.every((c) => c.textoLivre)).toBe(true);
-    expect(quinze.colunas.find((c) => c.chave === 'via')!.espremida).toBe(false);
-    expect(avisoDasColunasNoPdf(quinze)).toMatch(/^No PDF, .+ (fica estreita|ficam estreitas): o texto sai cortado em poucas letras\. Tire colunas ou exporte em XLSX ou CSV\.$/);
-    if (estreitas.length > 4) expect(avisoDasColunasNoPdf(quinze)).toContain(`e mais ${estreitas.length - 4}`);
+    expect(dezoito.colunas.find((c) => c.chave === 'via')!.espremida).toBe(false);
+    expect(avisoDasColunasNoPdf(dezoito)).toMatch(
+      /^No PDF, .+ (fica estreita|ficam estreitas): o texto sai cortado em poucas letras\.( O de .+ também sai cortado, e valores diferentes podem sair iguais\.)? Tire colunas ou exporte em XLSX ou CSV\.$/,
+    );
+    if (estreitas.length > 4) expect(avisoDasColunasNoPdf(dezoito)).toContain(`e mais ${estreitas.length - 4}`);
 
     // 40 colunas: nem as mínimas dos valores cabem.
     const quarenta = colunasNoPdf(
@@ -215,5 +227,174 @@ describe('colunasNoPdf: a conta das colunas do PDF', () => {
       ['protocolo', 'Protocolo'],
       ['dias_ate_realizacao', 'Dias até a realização (dias)'],
     ]);
+  });
+});
+
+describe('o valor de texto no PDF do construtor: inteiro quando cabe, nunca igual a outro sem aviso', () => {
+  /** O texto da célula como o PDF da API imprime (`cortarTextoPdf` com a medida do pdf-lib). */
+  const naCelula = (texto: string, largura: number) => cortarTextoPdf(texto, largura - 2 * PAGINA_PDF.espacoCelula, (t) => pdfLib(t, 'regular', PAGINA_PDF.corpo));
+  const campo = (fonte: string, chave: string) => CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.find((c) => c.chave === chave)!;
+  const rotulos = (fonte: string, chave: string) => campo(fonte, chave).valores!.map((v) => v.rotulo);
+  const coluna = (pdf: ColunasNoPdf, chave: string) => pdf.colunas.find((c) => c.chave === chave)!;
+  const PESSOAS = ['codigo', 'nome', 'cpf', 'cns', 'data_nascimento', 'sexo'];
+  const ENCAMINHAMENTOS = ['protocolo', 'encaminhado_em', 'destino', 'via', 'prioridade', 'situacao', 'paciente', 'agendado_para'];
+  const PROTOCOLOS = Array.from({ length: 13 }, (_, i) => `ENC-2026-${String(i + 1).padStart(6, '0')}`);
+
+  it('Pessoas com as 6 colunas padrão e a escolaridade (e o município): as escolaridades não saem iguais, e as de até um quarto da página saem inteiras', () => {
+    const escolaridades = rotulos('pessoas', 'escolaridade');
+    expect(escolaridades).toContain('Ensino fundamental EJA, séries iniciais');
+    for (const extra of [['escolaridade'], ['escolaridade', 'municipio'], ['nome_mae', 'escolaridade', 'municipio']]) {
+      const pdf = colunasNoPdf(especificacao('pessoas', [...PESSOAS, ...extra]), { medir: pdfLib })!;
+      const esc = coluna(pdf, 'escolaridade');
+      const textos = escolaridades.map((r) => naCelula(r, esc.largura));
+      expect(new Set(textos).size, extra.join('+')).toBe(escolaridades.length);
+      // Inteiras: todas menos a "Superior, aperfeiçoamento, especialização, mestrado, doutorado", maior que o teto.
+      expect(
+        textos.filter((t, i) => t !== escolaridades[i]),
+        extra.join('+'),
+      ).toEqual(['Superior, aperfeiçoamento, especialização, mestr…']);
+      expect(pdf.situacao, extra.join('+')).toBe('cabem');
+      expect(avisoDasColunasNoPdf(pdf)).toBeNull();
+    }
+  });
+
+  it('Encaminhamentos com as 8 colunas padrão e mais 2 a 5: o protocolo sai inteiro, e a situação também', () => {
+    const extras = ['unidade_solicitante', 'profissional_solicitante', 'paciente_cpf', 'unidade_destino', 'cbo_solicitante'];
+    const situacoes = rotulos('referencias', 'situacao');
+    for (let n = 0; n <= extras.length; n++) {
+      const pdf = colunasNoPdf(especificacao('referencias', [...ENCAMINHAMENTOS, ...extras.slice(0, n)]), { medir: pdfLib })!;
+      const nome = `${ENCAMINHAMENTOS.length + n} colunas`;
+      expect(
+        PROTOCOLOS.map((p) => naCelula(p, coluna(pdf, 'protocolo').largura)),
+        nome,
+      ).toEqual(PROTOCOLOS);
+      expect(
+        situacoes.map((r) => naCelula(r, coluna(pdf, 'situacao').largura)),
+        nome,
+      ).toEqual(situacoes);
+      expect(pdf.situacao, nome).toBe('cabem');
+    }
+    // O protocolo da regulação também tem o maior valor no catálogo.
+    expect(campo('encaminhamentos', 'protocolo').maiorValor).toBe('REG-0000-000000');
+    expect(campo('referencias', 'protocolo').maiorValor).toBe('ENC-0000-000000');
+  });
+
+  it('Atendimentos com 13 colunas: "Aguardando" e "Aguardando o preceptor" (a situação na tela) não saem iguais', () => {
+    const campos = ['data', 'hora', 'unidade', 'tipo', 'situacao', 'profissional', 'paciente', 'situacao_tela', 'academico', 'validado_por', 'revisao_preceptor', 'lancado_em', 'encerrado_por'];
+    const pdf = colunasNoPdf(especificacao('atendimentos', campos), { medir: pdfLib })!;
+    for (const chave of ['situacao_tela', 'revisao_preceptor', 'situacao', 'tipo']) {
+      const lista = rotulos('atendimentos', chave);
+      expect(new Set(lista.map((r) => naCelula(r, coluna(pdf, chave).largura))).size, chave).toBe(lista.length);
+    }
+    expect(pdf.situacao).toBe('cabem');
+  });
+
+  it('sem a largura do valor (o layout dos AG) ou sem espaço, o aviso nomeia a coluna em que valores diferentes saem iguais', () => {
+    // O layout padrão sem `valorInteiro` divide a página só pelos pesos, como antes da correção: a escolaridade e o
+    // protocolo saíam cortados sem aviso. Agora a conta marca as colunas e o construtor avisa.
+    const semValorInteiro = (spec: EspecificacaoNormalizada): LayoutRelatorio => {
+      const l = layoutPadrao(spec, '');
+      return { ...l, detalhe: l.detalhe.modo === 'colunas' ? { modo: 'colunas', colunas: l.detalhe.colunas.map(({ valorInteiro: _, ...c }) => c) } : l.detalhe };
+    };
+    const pessoas = especificacao('pessoas', [...PESSOAS, 'escolaridade']);
+    const comPesos = colunasNoPdf(pessoas, { layout: semValorInteiro(pessoas), medir: pdfLib })!;
+    const esc = coluna(comPesos, 'escolaridade');
+    expect(naCelula('Ensino fundamental EJA, séries iniciais', esc.largura)).toBe(naCelula('Ensino fundamental EJA, séries finais', esc.largura));
+    expect(comPesos).toMatchObject({ situacao: 'valores_iguais' });
+    expect(comPesos.colunas.filter((c) => c.valoresIguais).map((c) => c.chave)).toEqual(['escolaridade']);
+    expect(avisoDasColunasNoPdf(comPesos)).toBe('No PDF, o texto de Escolaridade sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.');
+
+    const dez = especificacao('referencias', [...ENCAMINHAMENTOS, 'unidade_solicitante', 'profissional_solicitante']);
+    const protocolo = colunasNoPdf(dez, { layout: semValorInteiro(dez), medir: pdfLib })!;
+    expect(new Set(PROTOCOLOS.map((p) => naCelula(p, coluna(protocolo, 'protocolo').largura))).size).toBe(1);
+    expect(protocolo.colunas.filter((c) => c.valoresIguais).map((c) => c.titulo)).toEqual(['Protocolo']);
+    expect(avisoDasColunasNoPdf(protocolo)).toBe('No PDF, o texto de Protocolo sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.');
+  });
+
+  it('em toda fonte, das colunas padrão a 24 colunas: o valor de enumeração ou o protocolo que sai igual a outro no PDF sempre tem aviso', () => {
+    let conferidas = 0;
+    for (const f of CATALOGO_RELATORIOS) {
+      const todos = f.campos.map((c) => c.chave);
+      const padrao = f.campos.filter((c) => c.padrao).map((c) => c.chave);
+      const enums = f.campos.filter((c) => c.tipo === 'enumeracao' && (c.valores?.length ?? 0) > 1).map((c) => c.chave);
+      const listas = [
+        ...Array.from({ length: 19 }, (_, i) => todos.slice(0, 6 + i)),
+        ...enums.map((e) => [...new Set([...padrao, e])]),
+        ...enums.map((e) => [...new Set([...padrao, e, ...todos.filter((c) => !padrao.includes(c)).slice(0, 6)])]),
+      ];
+      for (const campos of listas) {
+        const pdf = colunasNoPdf(especificacao(f.chave, campos), { medir: pdfLib })!;
+        const aviso = avisoDasColunasNoPdf(pdf);
+        for (const c of pdf.colunas) {
+          const def = c.chave ? f.campos.find((x) => x.chave === c.chave) : undefined;
+          if (!def) continue;
+          const valores = def.tipo === 'enumeracao' ? (def.valores ?? []).map((v) => v.rotulo) : def.maiorValor ? [def.maiorValor] : [];
+          if (!valores.length) continue;
+          conferidas++;
+          const iguais = def.maiorValor ? naCelula(def.maiorValor, c.largura) !== def.maiorValor : new Set(valores.map((v) => naCelula(v, c.largura))).size < new Set(valores).size;
+          const nome = `${f.chave} (${campos.length} colunas): ${def.chave}`;
+          expect(c.valoresIguais, nome).toBe(iguais);
+          if (iguais) {
+            expect(aviso, nome).not.toBeNull();
+            expect(['valores_iguais', 'espremidas', 'colunas_demais'], nome).toContain(pdf.situacao);
+          }
+        }
+      }
+    }
+    expect(conferidas).toBeGreaterThan(500);
+  });
+
+  it('os relatórios fixos não pedem a largura do valor: as colunas dos AG têm as larguras de antes da correção', () => {
+    for (const def of RELATORIOS_FIXOS) {
+      const colunas = [...(def.layout.detalhe.modo === 'colunas' ? def.layout.detalhe.colunas : []), ...def.layout.grupos.flatMap((g) => g.linha ?? [])];
+      expect(
+        colunas.some((c) => c.valorInteiro),
+        def.id,
+      ).toBe(false);
+    }
+    // As larguras (pontos) na orientação de cada AG, medidas antes da correção (o PDF dos AG, validado com o legado).
+    const antes: Record<string, number[] | null> = {
+      AG02: [58.53, 45.023, 135.068, 63.032, 27.014, 63.032, 135.068, 85.543, 157.58],
+      AG03: [76.227, 228.68, 304.907, 45.736, 114.34],
+      AG04: [65.378, 43.585, 163.444, 43.585, 43.844, 163.444],
+      AG05: [57.503, 57.503, 287.516, 34.502, 86.255],
+      AG07: [130.82, 130.82, 130.82, 130.82],
+      AG08: [100.42, 117.157, 100.42, 83.684, 100.42, 125.526, 46.026, 96.236],
+      AG09: null,
+    };
+    expect(Object.keys(antes).sort()).toEqual(RELATORIOS_FIXOS.map((d) => d.id).sort());
+    for (const def of RELATORIOS_FIXOS) {
+      const spec = normalizarEspecificacao(aplicarFormulario(def, valoresIniciaisFormulario(def, '2031-03-15')) as never);
+      const larguras = colunasNoPdf(spec, { layout: def.layout, medir: pdfLib })?.colunas.map((c) => c.largura) ?? null;
+      if (antes[def.id] === null) expect(larguras, def.id).toBeNull();
+      else {
+        expect(larguras, def.id).toHaveLength(antes[def.id]!.length);
+        larguras!.forEach((l, i) => expect(l, `${def.id}, coluna ${i + 1}`).toBeCloseTo(antes[def.id]![i]!, 2));
+      }
+    }
+  });
+
+  it('cortarTextoPdf corta como o legado (o PDF da API usa a mesma função) e larguraSemColisaoPdf é a menor largura sem dois textos iguais', () => {
+    const largura = (t: string) => pdfLib(t, 'regular', 8);
+    expect(cortarTextoPdf('Agendado', 100, largura)).toBe('Agendado');
+    expect(cortarTextoPdf('Ensino fundamental EJA, séries iniciais', largura('Ensino fundamental EJA…'), largura)).toBe('Ensino fundamental EJA…');
+    expect(cortarTextoPdf('Ensino fundamental EJA, séries iniciais', 100, largura)).toBe('Ensino fundamental EJA,…');
+    // O espaço antes das reticências sai ("Ensino fundamental…", não "Ensino fundamental …").
+    expect(cortarTextoPdf('Ensino fundamental EJA', largura('Ensino fundamental …'), largura)).toBe('Ensino fundamental…');
+    expect(cortarTextoPdf('Linha 1\nLinha 2', 200, largura)).toBe('Linha 1 Linha 2');
+    expect(cortarTextoPdf('Agendado', 2, largura)).toBe('');
+    expect(cortarTextoPdf('x'.repeat(20_000), 50, largura)).toMatch(/^x+…$/);
+    const escolaridades = rotulos('pessoas', 'escolaridade');
+    const semColisao = larguraSemColisaoPdf(escolaridades, pdfLib);
+    expect(semColisao).toBe(larguraSemColisaoPdf(escolaridades));
+    // A largura do texto, sem o espaço da célula (a coluna soma o espaço e a folga, como as outras mínimas).
+    const textos = (max: number) => new Set(escolaridades.map((r) => cortarTextoPdf(r, max, largura)));
+    expect(textos(semColisao).size).toBe(escolaridades.length);
+    expect(textos(semColisao - 0.01).size).toBeLessThan(escolaridades.length);
+    expect(naCelula('Ensino fundamental EJA, séries iniciais', semColisao + 2 * PAGINA_PDF.espacoCelula + PAGINA_PDF.folgaAmostra)).not.toBe(
+      naCelula('Ensino fundamental EJA, séries finais', semColisao + 2 * PAGINA_PDF.espacoCelula + PAGINA_PDF.folgaAmostra),
+    );
+    expect(larguraSemColisaoPdf(['Brasileira'])).toBe(0);
+    expect(larguraSemColisaoPdf(['Sim', 'Sim'])).toBe(0);
   });
 });

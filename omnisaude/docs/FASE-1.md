@@ -425,8 +425,8 @@ recepção). A `0039` entrou em `migracoes-publicadas.json`.
 Feita em três etapas (o modelo e o motor, a tela e a demonstração) sobre o construtor publicado em 10/12/2026, com as
 decisões do orquestrador (em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração `0040_construtor` (nova, escrita
 à mão, só views, o GRANT e os comentários; entra em `migracoes-publicadas.json` na publicação). Verificada em três
-frentes (dados, telas e cobertura das telas das entregas 1 a 3) e corrigida no mesmo dia. O contrato está em
-[`RELATORIOS.md`](RELATORIOS.md) (decisões 73 a 83).
+frentes (dados, telas e cobertura das telas das entregas 1 a 3), corrigida no mesmo dia, reverificada e corrigida de
+novo (o PDF do construtor). O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (decisões 73 a 84).
 
 **O que já pode ser usado (depois da publicação):**
 
@@ -446,9 +446,10 @@ frentes (dados, telas e cobertura das telas das entregas 1 a 3) e corrigida no m
   destino e situação, atendimentos por acadêmico e revisão do preceptor, faltas por profissional e pessoas por situação
   do cadastro, na tela e em PDF, XLSX e CSV com os mesmos números.
 - Na tela: os campos em grupos (o registro, as datas, as unidades, os profissionais, o paciente e os dados clínicos);
-  o aviso antes de baixar em PDF quando as colunas não cabem; os filtros do detalhe dos modelos (mostrar, editar e
-  tirar); o "hoje" que vira à meia-noite; e, no PDF, a lista longa dos filtros numa faixa antes dos títulos das
-  colunas.
+  o aviso antes de baixar em PDF quando as colunas não cabem ou quando valores diferentes sairiam iguais; os filtros do
+  detalhe dos modelos (mostrar, editar e tirar); o "hoje" que vira à meia-noite; e, no PDF, a lista longa dos filtros
+  numa faixa antes dos títulos das colunas e a enumeração e o protocolo com a largura do valor (inteiros, ou ao menos
+  sem dois valores iguais).
 - A demonstração com destinos internos e externos e encaminhamentos sintéticos nas oito situações: a carga do zero os
   cria, e a complementação, a cada partida, só na demonstração que não tem encaminhamento nem destino da gestão.
 - Desempenho no volume da UNIRG (um ano de seis unidades: 45 mil agendamentos, 37 mil atendimentos, 12 mil
@@ -461,14 +462,26 @@ Encaminhamentos, que passa a se chamar "CBO do destino"; os campos que as telas 
 campos codificados da pessoa, que um motivo errado nos documentos deixava de fora; a agenda e o importado nos
 atendimentos; a agenda e o profissional do agendamento nos encaminhamentos); e os documentos que ainda descreviam a tela
 de antes. Ficaram, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 5): o rótulo longo de enumeração e o código comprido
-cortados no PDF, a realização antes da emissão aceita no acompanhamento do encaminhamento externo, o teste de navegador
-do foco e o que as telas mostram e ficou de fora das fontes (a gestão diz o que falta).
+cortados no PDF (resolvido na correção 2, abaixo), a realização antes da emissão aceita no acompanhamento do
+encaminhamento externo, o teste de navegador do foco e o que as telas mostram e ficou de fora das fontes (a gestão diz
+o que falta).
 
 **Verificação das correções (13/12/2026, das 9h14 às 9h23 de Brasília, cluster de testes UTF8):** tipos dos pacotes, da
 API e da web sem erro; formatação conferida nos 45 arquivos de código novos e alterados; suítes completas: bibliotecas
 64 arquivos e 692 testes, web 59 arquivos e 929 testes, API 137 arquivos e 1.203 testes, todos passando. A medida do
 desempenho, refeita com os campos da correção no volume da UNIRG, ficou abaixo de 0,3 s ([`RELATORIOS.md`](RELATORIOS.md),
 "Migração `0040_construtor`").
+
+**Reverificação e correção 2 (13/12/2026):** a reverificação achou um grave: o PDF do construtor e dos modelos cortava,
+sem aviso, valores dos campos e da fonte novos até saírem iguais ("Ensino fundamental EJA…" para as séries iniciais e as
+finais da escolaridade; "ENC-2026-00…" em todo protocolo de Encaminhamentos com 10 colunas). Corrigido: no layout do
+construtor, a enumeração pede a largura do maior rótulo (até 1/4 da página) e, no mínimo, a em que nenhum rótulo sai
+igual a outro, e o código de formato fixo (o protocolo, o código SIGTAP), a do maior valor; sem espaço nem para isso, o
+construtor avisa antes de baixar. O PDF dos AG saiu igual ao validado com o legado. Ficou em
+[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 5) o aviso, que não prevê os tipos de vaga cadastrados pela instituição.
+Verificação (das 12h14 às 12h23 de Brasília): tipos dos pacotes, da API e da web sem erro; formatação conferida nos 45
+arquivos de código da entrega; suítes completas: bibliotecas 64 arquivos e 693 testes, web 59 arquivos e 930 testes,
+API 137 arquivos e 1.214 testes, todos passando.
 
 **O que falta para o uso real do construtor:**
 

@@ -1,4 +1,14 @@
-import { CATALOGO_RELATORIOS, colunasDoResultado, layoutPadrao, normalizarEspecificacao, totalizadoresDoResultado, type EspecificacaoNormalizada, type ValorCelula } from '@omnisaude/shared/relatorios';
+import {
+  avisoDasColunasNoPdf,
+  CATALOGO_RELATORIOS,
+  colunasDoResultado,
+  colunasNoPdf,
+  layoutPadrao,
+  normalizarEspecificacao,
+  totalizadoresDoResultado,
+  type EspecificacaoNormalizada,
+  type ValorCelula,
+} from '@omnisaude/shared/relatorios';
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, type PDFStream } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { EscritorPdf } from '../src/modules/relatorios/exportacao/pdf';
@@ -9,8 +19,9 @@ import type { GrupoMontado } from '../src/modules/relatorios/resultado';
  * O PDF do relatório (docs/RELATORIOS.md, "Exportação"), direto no escritor, sem banco (dados sintéticos, nomes
  * inventados): as colunas com o valor de formato fixo (data e hora, hora, número) nunca cortadas no layout padrão do
  * construtor, os títulos das colunas em até duas linhas, o subtotal do grupo que passa para a página seguinte com o
- * cabeçalho do grupo como continuação e a lista de filtros longa (no construtor, numa faixa antes da tabela da primeira
- * página, com os títulos das colunas logo acima das linhas; no relatório fixo, como antes).
+ * cabeçalho do grupo como continuação, a lista de filtros longa (no construtor, numa faixa antes da tabela da primeira
+ * página, com os títulos das colunas logo acima das linhas; no relatório fixo, como antes) e o valor de texto do
+ * construtor inteiro quando cabe (a enumeração e o protocolo nunca saem iguais a outro valor sem aviso).
  */
 
 const PERIODO = { tipo: 'absoluto', de: '2031-03-01', ate: '2031-03-31' } as const;
@@ -387,6 +398,100 @@ describe('relatórios: o PDF', () => {
       expect(f.textos[f.titulos - 1]!.endsWith('(lista completa na 1ª página)')).toBe(true);
       expect(f.textos.slice(f.titulos + TITULOS.length, f.filtros)).toEqual([USUARIO]);
       expect(f.textos.slice(f.filtros + 1, f.linha)).toEqual(LONGOS);
+    });
+  });
+
+  describe('o valor de texto que a tela mostra inteiro (a reverificação da entrega 5)', () => {
+    const rotulos = (fonte: string, campo: string) =>
+      new Map(
+        CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!
+          .campos.find((c) => c.chave === campo)!
+          .valores!.map((v) => [v.valor, v.rotulo]),
+      );
+    const ESCOLARIDADE = rotulos('pessoas', 'escolaridade');
+    const PESSOAS = ['codigo', 'nome', 'cpf', 'cns', 'data_nascimento', 'sexo'];
+    const pessoas = (campos: string[]) => normalizarEspecificacao({ v: 1, fonte: 'pessoas', colunas: campos.map((campo) => ({ campo })) } as never);
+    // Pessoas inventadas, sem CPF nem CNS (as colunas ficam vazias).
+    const pessoa = (i: number, escolaridade: string) => ({
+      codigo: null,
+      nome: `Pessoa Sintética ${i}`,
+      cpf: null,
+      cns: null,
+      data_nascimento: `1970-01-${String(i + 1).padStart(2, '0')}`,
+      sexo: i % 2 ? 'F' : 'M',
+      escolaridade,
+      municipio: 'Município Sintético',
+    });
+    const ENCAMINHAMENTOS = ['protocolo', 'encaminhado_em', 'destino', 'via', 'prioridade', 'situacao', 'paciente', 'agendado_para'];
+    const PROTOCOLOS = Array.from({ length: 13 }, (_, i) => `ENC-2026-${String(i + 1).padStart(6, '0')}`);
+    const encaminhamentos = PROTOCOLOS.map((protocolo, i) => ({
+      protocolo,
+      encaminhado_em: '2026-12-01T08:00',
+      destino: 'Cardiologia (Policlínica Sintética)',
+      via: 'INTERNO',
+      prioridade: 'VERDE',
+      situacao: i % 2 ? 'CONTRARREFERENCIA' : 'AGENDAMENTO_CANCELADO',
+      paciente: `Pessoa Sintética ${i + 1}`,
+      agendado_para: '2026-12-10T09:00',
+      unidade_solicitante: 'UBS Sintética Solicitante',
+      profissional_solicitante: 'Profissional Sintético',
+      paciente_cpf: null,
+      unidade_destino: 'Policlínica Sintética',
+      cbo_solicitante: '225142',
+    }));
+
+    it('Pessoas com as 6 colunas padrão e a escolaridade: "séries iniciais" e "séries finais" saem inteiras, e não iguais', async () => {
+      const spec = pessoas([...PESSOAS, 'escolaridade']);
+      const [pagina] = await pdfDe(spec, 'Pessoas', [pessoa(1, '08'), pessoa(2, '09')]);
+      const textos = pagina!.map((t) => t.texto);
+      expect(textos).toContain('Ensino fundamental EJA, séries iniciais');
+      expect(textos).toContain('Ensino fundamental EJA, séries finais');
+      expect(avisoDasColunasNoPdf(colunasNoPdf(spec))).toBeNull();
+    });
+
+    it('com o município (8 colunas), as seis escolaridades do ensino fundamental (04 a 09) saem inteiras', async () => {
+      const codigos = ['04', '05', '06', '07', '08', '09'];
+      const spec = pessoas([...PESSOAS, 'escolaridade', 'municipio']);
+      const [pagina] = await pdfDe(
+        spec,
+        'Pessoas',
+        codigos.map((c, i) => pessoa(i, c)),
+      );
+      expect(pagina!.map((t) => t.texto).filter((t) => t.startsWith('Ensino fundamental'))).toEqual(codigos.map((c) => ESCOLARIDADE.get(c)));
+      expect(avisoDasColunasNoPdf(colunasNoPdf(spec))).toBeNull();
+    });
+
+    it('Encaminhamentos com as 8 colunas padrão e mais 2 a 5: os 13 protocolos e as situações saem inteiros', async () => {
+      const extras = ['unidade_solicitante', 'profissional_solicitante', 'paciente_cpf', 'unidade_destino', 'cbo_solicitante'];
+      const situacoes = rotulos('referencias', 'situacao');
+      for (const n of [2, 5]) {
+        const spec = especificacao('referencias', [...ENCAMINHAMENTOS, ...extras.slice(0, n)]);
+        const [pagina] = await pdfDe(spec, 'Encaminhamentos', encaminhamentos);
+        const textos = pagina!.map((t) => t.texto);
+        expect(
+          textos.filter((t) => t.startsWith('ENC-')),
+          `${8 + n} colunas`,
+        ).toEqual(PROTOCOLOS);
+        expect(
+          textos.filter((t) => t === situacoes.get('CONTRARREFERENCIA') || t === situacoes.get('AGENDAMENTO_CANCELADO')),
+          `${8 + n} colunas`,
+        ).toHaveLength(13);
+        expect(avisoDasColunasNoPdf(colunasNoPdf(spec))).toBeNull();
+      }
+    });
+
+    it('sem espaço nem para o valor sem colisão (18 colunas), o protocolo sai cortado no PDF, e o construtor avisa antes', async () => {
+      const campos = CATALOGO_RELATORIOS.find((f) => f.chave === 'referencias')!
+        .campos.slice(0, 18)
+        .map((c) => c.chave);
+      const spec = especificacao('referencias', campos);
+      const [pagina] = await pdfDe(spec, 'Encaminhamentos', encaminhamentos);
+      const protocolos = pagina!.map((t) => t.texto).filter((t) => t.startsWith('ENC'));
+      expect(protocolos).toHaveLength(13);
+      expect(new Set(protocolos).size).toBeLessThan(13);
+      const pdf = colunasNoPdf(spec)!;
+      expect(pdf.colunas.find((c) => c.chave === 'protocolo')).toMatchObject({ valoresIguais: true });
+      expect(avisoDasColunasNoPdf(pdf)).toMatch(/Protocolo/);
     });
   });
 });

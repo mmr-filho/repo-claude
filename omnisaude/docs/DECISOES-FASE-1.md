@@ -567,7 +567,7 @@ AG08 com quem usa).
 
 O construtor passa a cobrir o que as entregas 1 a 3 criaram. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (a
 fonte `referencias`, os campos novos, a chave da regulação, as colunas no PDF e a migração `0040_construtor`), e a lista
-numerada (decisões 73 a 83), em "Decisões".
+numerada (decisões 73 a 84), em "Decisões".
 
 Do orquestrador:
 
@@ -641,6 +641,19 @@ Da correção (verificação em três frentes, dados, telas e cobertura das tela
   solicitante": a IA da entrega 6 escolhe o campo pela descrição.
 - O botão ocupado da tela de relatórios não perde o foco (`aria-busy`, sem desabilitar); quando a API recusa a
   especificação, o foco vai ao resumo dos erros; depois de Repetir pelo histórico, fica na vista que abriu.
-- Ficam para depois ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5): o rótulo longo de enumeração cortado no PDF numa
-  coluna de umas 8 letras (a largura mínima pelo maior rótulo mudaria a página dos AG) e a realização antes da emissão
-  aceita no acompanhamento do encaminhamento externo (entrega 3).
+- Fica para depois ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5): a realização antes da emissão aceita no
+  acompanhamento do encaminhamento externo (entrega 3). O valor cortado no PDF, que esta correção também deixava para
+  depois, foi resolvido na correção 2 (abaixo).
+
+Da correção 2 (a reverificação achou um grave: o PDF do construtor cortava valores até saírem iguais, sem aviso):
+
+- O adiamento partia de duas premissas erradas: o corte não ficava só na coluna de umas 8 letras (as colunas da
+  escolaridade e do protocolo tinham espaço para 15 a 22), e a largura pelo valor não mudaria a página dos AG, que usam
+  o layout próprio (`def.layout`), e não o do construtor.
+- O layout do construtor e dos modelos pede a largura do valor de texto (`LayoutColuna.valorInteiro`): a enumeração, a
+  do maior rótulo até 1/4 da página e, no mínimo, a em que nenhum rótulo sai igual a outro; o protocolo, a do maior
+  valor. O valor sem colisão vem antes do título inteiro (o título cortado sai uma vez; o valor igual, em toda linha).
+- Sem espaço nem para isso, o construtor avisa antes de baixar ("o texto de Protocolo sai cortado, e valores
+  diferentes podem sair iguais"), sem impedir. O PDF do construtor e dos modelos muda de propósito; o dos AG saiu
+  igual ao validado com o legado (os nove PDFs da comparação com o escritor de antes da entrega, e as larguras fixadas
+  no teste).

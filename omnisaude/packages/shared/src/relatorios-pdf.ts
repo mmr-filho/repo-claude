@@ -156,6 +156,63 @@ export const medirTextoPdf: MedidaTextoPdf = (texto, fonte, tamanho) => {
   return soma * (tamanho / 1000);
 };
 
+/**
+ * Menor avanço de um caractere das fontes padrão, em fração do tamanho (o do apóstrofo seguido de espaço, com o ajuste
+ * do par, é 0,152): o texto com mais caracteres do que cabem com esse avanço não cabe, e o corte nem mede o resto.
+ */
+const MENOR_AVANCO = 0.15;
+
+/**
+ * O texto que cabe em `max` pontos, como o PDF o imprime (o PDF da API corta com esta função): inteiro quando cabe (em
+ * WinAnsi, com a quebra de linha como espaço); senão, como o legado, o maior começo que cabe com as reticências, sem o
+ * espaço do fim, ou "" quando nem uma letra cabe. Busca binária no comprimento, medindo no máximo o que cabe com o
+ * MENOR_AVANCO (um texto de 20.000 letras custa umas dez medidas curtas, e não uma medida do texto inteiro por letra
+ * tirada). `largura`: a medida do texto na fonte e no `tamanho` em que ele sai.
+ */
+export function cortarTextoPdf(texto: string, max: number, largura: (texto: string) => number, tamanho: number = PAGINA_PDF.corpo): string {
+  const teto = Math.max(0, Math.floor(max / (MENOR_AVANCO * tamanho))) + 1;
+  const t = textoWinAnsi(texto.length > 2 * teto ? texto.slice(0, 2 * teto) : texto).replace(/\n/g, ' ');
+  if (t.length <= teto && largura(t) <= max) return t;
+  let cabe = 0;
+  let naoCabe = Math.min(t.length, teto) + 1;
+  while (naoCabe - cabe > 1) {
+    const meio = Math.floor((cabe + naoCabe) / 2);
+    if (largura(`${t.slice(0, meio)}…`) <= max) cabe = meio;
+    else naoCabe = meio;
+  }
+  return cabe > 0 ? `${t.slice(0, cabe).trimEnd()}…` : '';
+}
+
+/** As larguras sem colisão já medidas com `medirTextoPdf` (as listas de rótulos do catálogo não mudam). */
+const SEM_COLISAO = new Map<string, number>();
+
+/**
+ * A menor largura de texto (sem o espaço da célula) em que os textos, no corpo das linhas e cortados como o PDF corta
+ * (`cortarTextoPdf`), saem todos diferentes: mais estreita que isso, dois rótulos de uma enumeração saem iguais ("Ensino
+ * fundamental EJA…" para as séries iniciais e as finais). 0 com menos de dois textos diferentes.
+ */
+export function larguraSemColisaoPdf(textos: readonly string[], medir: MedidaTextoPdf = medirTextoPdf): number {
+  const lista = [...new Set(textos.map((t) => textoWinAnsi(t).replace(/\n/g, ' ')))];
+  if (lista.length < 2) return 0;
+  const chave = medir === medirTextoPdf ? lista.join('\u0000') : null;
+  const medida = chave === null ? undefined : SEM_COLISAO.get(chave);
+  if (medida !== undefined) return medida;
+  const largura = (t: string) => medir(t, 'regular', PAGINA_PDF.corpo);
+  // O corte de um texto só muda quando a largura passa pela de um começo dele com as reticências ou pela dele inteiro.
+  const marcos = [...new Set(lista.flatMap((t) => [largura(t), ...Array.from({ length: t.length }, (_, n) => largura(`${t.slice(0, n + 1)}…`))]))].sort((a, b) => a - b);
+  const diferentes = (max: number) => new Set(lista.map((t) => cortarTextoPdf(t, max, largura))).size === lista.length;
+  // Os textos que saem diferentes continuam diferentes com mais largura; no maior marco, saem todos inteiros.
+  let de = 0;
+  let ate = marcos.length - 1;
+  while (de < ate) {
+    const meio = Math.floor((de + ate) / 2);
+    if (diferentes(marcos[meio]!)) ate = meio;
+    else de = meio + 1;
+  }
+  if (chave !== null) SEM_COLISAO.set(chave, marcos[de]!);
+  return marcos[de]!;
+}
+
 /** O maior texto do valor com máscara (para a coluna não cortá-lo). */
 const AMOSTRA_MASCARA: Record<MascaraCampo, string> = { cpf: '000.000.000-00', cns: '000 0000 0000 0000', telefone: '(00) 00000-0000', cep: '00000-000' };
 
@@ -226,15 +283,48 @@ export function minimasDaColunaPdf(coluna: { titulo: string; formato?: FormatoCo
 export type MinimasUsadasPdf = 'com_titulo' | 'do_valor' | 'nenhuma';
 
 /**
- * A largura de cada coluna pelos pesos (`LayoutColuna.largura`, no mínimo 0,1), com a mínima de cada uma: a coluna que
- * pelo peso fica abaixo da mínima fica na mínima, e o resto se divide pelos pesos entre as outras. Se as mínimas com o
- * título não cabem em `util`, valem só as do valor (o título corta com reticências na segunda linha); se nem essas
- * cabem (colunas demais), só os pesos. As larguras somam `util`.
+ * As mínimas de uma coluna para o valor de texto não sair cortado (só no layout do construtor, `LayoutColuna.valorInteiro`):
+ * `inteiro`, com o valor inteiro (a enumeração com o maior rótulo, até um teto; o código de formato conhecido, como o
+ * protocolo; o texto livre com umas 8 letras); `distinto`, com o valor cortado, mas nunca igual a outro (a enumeração
+ * sem dois rótulos iguais). 0 (ou ausentes): sem mínima pelo valor de texto.
  */
-export function largurasDasColunasPdf(colunas: readonly { peso: number; minimas: Pick<MinimasColunaPdf, 'doValor' | 'comTitulo'> }[], util: number): { larguras: number[]; minimas: MinimasUsadasPdf } {
+export interface MinimasDoTextoPdf {
+  inteiro?: number;
+  distinto?: number;
+}
+
+/**
+ * As mínimas que valem, da melhor divisão da página à pior (a primeira que cabe): o título inteiro em duas linhas e o
+ * valor de texto inteiro; o título e o valor de texto sem colisão; o valor de texto sem colisão (o título corta); só o
+ * título; e só o valor de formato fixo. O valor sem colisão vem antes do título: o título cortado sai uma vez, no
+ * cabeçalho, e o valor igual a outro, em toda linha. Sem as mínimas do texto (o relatório fixo), a primeira, a segunda e
+ * a quarta são a mesma (só o título), e a terceira e a quinta também (só o valor de formato fixo): a divisão é a de
+ * antes, a validada com o legado.
+ */
+const NIVEIS_DAS_MINIMAS: readonly { comTitulo: boolean; texto?: keyof MinimasDoTextoPdf }[] = [
+  { comTitulo: true, texto: 'inteiro' },
+  { comTitulo: true, texto: 'distinto' },
+  { comTitulo: false, texto: 'distinto' },
+  { comTitulo: true },
+  { comTitulo: false },
+];
+
+/**
+ * A largura de cada coluna pelos pesos (`LayoutColuna.largura`, no mínimo 0,1), com a mínima de cada uma: a coluna que
+ * pelo peso fica abaixo da mínima fica na mínima, e o resto se divide pelos pesos entre as outras. As mínimas, da melhor
+ * divisão à pior, até uma caber em `util` (NIVEIS_DAS_MINIMAS): com o título e o valor de texto inteiros (`texto`, só no
+ * construtor); com o título e o valor de texto sem colisão; com o valor de texto sem colisão (o título corta com
+ * reticências na segunda linha); com o título; só as do valor de formato fixo; e, se nem essas cabem (colunas demais),
+ * só os pesos. As larguras somam `util`.
+ */
+export function largurasDasColunasPdf(
+  colunas: readonly { peso: number; minimas: Pick<MinimasColunaPdf, 'doValor' | 'comTitulo'>; texto?: MinimasDoTextoPdf }[],
+  util: number,
+): { larguras: number[]; minimas: MinimasUsadasPdf } {
   const pesos = colunas.map((c) => Math.max(0.1, c.peso));
-  for (const comTitulo of [true, false]) {
-    const minimas = colunas.map((c) => (comTitulo ? c.minimas.comTitulo : c.minimas.doValor));
+  for (const nivel of NIVEIS_DAS_MINIMAS) {
+    const comTitulo = nivel.comTitulo;
+    const minimas = colunas.map((c) => Math.max(comTitulo ? c.minimas.comTitulo : c.minimas.doValor, nivel.texto ? (c.texto?.[nivel.texto] ?? 0) : 0));
     if (minimas.reduce((s, m) => s + m, 0) > util) continue;
     const fixas = new Set<number>();
     for (;;) {

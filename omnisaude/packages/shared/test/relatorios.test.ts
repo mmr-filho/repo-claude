@@ -852,6 +852,28 @@ describe('layout', () => {
     expect(validarLayout(layout, spec)).toEqual([]);
   });
 
+  it('as colunas do layout do construtor pedem, no PDF, a largura do valor de texto; as dos relatórios fixos não (dividem a página como o validado com o legado)', () => {
+    const analitico = layoutPadrao(valida(base({ colunas: ['paciente', 'situacao', 'hora_inicial'].map((campo) => ({ campo })) })), 'Agendamentos');
+    expect(analitico.detalhe.modo === 'colunas' && analitico.detalhe.colunas.map((c) => c.valorInteiro)).toEqual([true, true, true]);
+    const sintetico = layoutPadrao(valida(base({ modo: 'sintetico', agrupamentos: [{ campo: 'situacao' }] })), 'Por situação');
+    expect(sintetico.grupos[0]?.linha?.map((c) => c.valorInteiro)).toEqual([true, true]);
+    for (const def of RELATORIOS_FIXOS) {
+      const colunas = [...(def.layout.detalhe.modo === 'colunas' ? def.layout.detalhe.colunas : []), ...def.layout.grupos.flatMap((g) => g.linha ?? [])];
+      expect(
+        colunas.filter((c) => c.valorInteiro).map((c) => c.titulo),
+        def.id,
+      ).toEqual([]);
+    }
+    // O protocolo (o do encaminhamento e o da regulação) e o código SIGTAP (char(10) no banco) têm formato fixo: o maior
+    // valor dá a largura da coluna.
+    expect(campoDaFonte(fonteDoCatalogo('referencias'), 'protocolo')?.maiorValor).toBe('ENC-0000-000000');
+    expect(campoDaFonte(fonteDoCatalogo('encaminhamentos'), 'protocolo')?.maiorValor).toBe('REG-0000-000000');
+    expect(campoDaFonte(fonteDoCatalogo('agendamentos'), 'protocolo_regulacao')?.maiorValor).toBe('REG-0000-000000');
+    expect(campoDaFonte(fonteDoCatalogo('encaminhamentos'), 'procedimento_codigo')?.maiorValor).toBe('0000000000');
+    const comMaiorValor = CATALOGO_RELATORIOS.flatMap((f) => f.campos.filter((c) => c.maiorValor).map((c) => `${f.chave}.${c.chave}`));
+    expect(comMaiorValor.sort()).toEqual(['agendamentos.protocolo_regulacao', 'encaminhamentos.procedimento_codigo', 'encaminhamentos.protocolo', 'referencias.protocolo']);
+  });
+
   it('o texto do grupo sem valor substitui um cabeçalho e não fica vazio', () => {
     const spec = valida(base({ agrupamentos: [{ campo: 'profissional' }, { campo: 'situacao' }] }));
     const grupo = (extra: object) => ({ cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional' }], rodape: [], ...extra });

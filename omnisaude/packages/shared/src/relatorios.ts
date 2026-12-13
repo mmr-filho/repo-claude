@@ -19,7 +19,18 @@ import { FAIXAS_ETARIAS } from './migracao';
 import { FONTE_OBITO, mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, NACIONALIDADE_BRASILEIRA, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
 import { ESPECIALIDADES, PRIORIDADES, PROCEDIMENTOS_REGULADOS, STATUS_SOLICITACAO } from './regulacao';
 import { RELATORIOS_AG } from './relatorios-ag';
-import { largurasDasColunasPdf, medirTextoPdf, minimasDaColunaPdf, PAGINA_PDF, textoWinAnsi, type MedidaTextoPdf, type MinimasUsadasPdf } from './relatorios-pdf';
+import {
+  cortarTextoPdf,
+  larguraSemColisaoPdf,
+  largurasDasColunasPdf,
+  medirTextoPdf,
+  minimasDaColunaPdf,
+  PAGINA_PDF,
+  textoWinAnsi,
+  type MedidaTextoPdf,
+  type MinimasDoTextoPdf,
+  type MinimasUsadasPdf,
+} from './relatorios-pdf';
 import { ROLE_LABELS, type Permission } from './roles';
 
 // ─── Versão, limites e tetos ──────────────────────────────────────────────────
@@ -382,6 +393,12 @@ export interface CampoCatalogo {
   /** Na referência: a lista de opções do filtro. Na enumeração aberta: a lista que completa as sugestões (os tipos de vaga). */
   lista?: ListaOpcoes;
   mascara?: MascaraCampo;
+  /**
+   * O maior valor do código de formato fixo (o protocolo, "ENC-0000-000000"; o código SIGTAP, "0000000000"): no PDF do
+   * construtor, a coluna fica com a largura dele quando a página tem espaço, e o código não sai cortado (cortado no fim,
+   * dois protocolos saem iguais).
+   */
+  maiorValor?: string;
   casasDecimais?: number;
   /** Unidade do número ("anos", "min", "dias"), para o título da coluna. */
   unidadeMedida?: string;
@@ -679,7 +696,7 @@ const AGENDAMENTOS: FonteCatalogo = {
     novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento ligado ao agendamento (vazio sem chegada).', { valores: SITUACOES_ATENDIMENTO }),
     ...camposDoAtendimentoLigado(),
     novoCampo('veio_da_regulacao', 'Veio da regulação', 'booleano', 'O agendamento atende a uma solicitação da regulação.'),
-    novoCampo('protocolo_regulacao', 'Protocolo da regulação', 'codigo', 'Protocolo da solicitação atendida pelo agendamento.'),
+    novoCampo('protocolo_regulacao', 'Protocolo da regulação', 'codigo', 'Protocolo da solicitação atendida pelo agendamento.', { maiorValor: 'REG-0000-000000' }),
   ],
 };
 
@@ -847,7 +864,7 @@ const REFERENCIAS: FonteCatalogo = {
   camposPeriodo: ['encaminhado_em', 'agendado_para', 'realizado_em', 'contrarreferencia_em', 'cancelado_em'],
   periodoObrigatorio: true,
   campos: [
-    novoCampo('protocolo', 'Protocolo', 'codigo', 'Protocolo do encaminhamento (ENC-AAAA-NNNNNN).', { padrao: true }),
+    novoCampo('protocolo', 'Protocolo', 'codigo', 'Protocolo do encaminhamento (ENC-AAAA-NNNNNN).', { padrao: true, maiorValor: 'ENC-0000-000000' }),
     novoCampo('encaminhado_em', 'Encaminhado em', 'data_hora', 'Quando o encaminhamento foi feito (no importado, a data do sistema anterior).', { padrao: true }),
     novoCampo('destino', 'Destino', 'texto', 'Especialidade ou serviço de destino, com o nome gravado no encaminhamento.', { agrupa: true, padrao: true }),
     novoCampo('destino_codigo', 'Código do destino', 'codigo', 'Código do destino no catálogo de destinos.', { agrupa: true }),
@@ -906,10 +923,10 @@ const ENCAMINHAMENTOS: FonteCatalogo = {
   periodoObrigatorio: true,
   exigeChave: 'regulacao',
   campos: [
-    novoCampo('protocolo', 'Protocolo', 'codigo', 'Número da solicitação na regulação.', { padrao: true }),
+    novoCampo('protocolo', 'Protocolo', 'codigo', 'Número da solicitação na regulação.', { padrao: true, maiorValor: 'REG-0000-000000' }),
     novoCampo('tipo', 'Tipo', 'enumeracao', 'Consulta, exame ou procedimento.', { valores: opcoesDe(ROTULOS_TIPO_SOLICITACAO), padrao: true }),
     novoCampo('especialidade', 'Especialidade ou procedimento', 'enumeracao', 'O que foi pedido (protocolo de encaminhamento).', { valores: PEDIDOS_REGULACAO, valoresAbertos: true, padrao: true }),
-    novoCampo('procedimento_codigo', 'Código SIGTAP', 'codigo', 'Procedimento SIGTAP pedido.', { agrupa: true }),
+    novoCampo('procedimento_codigo', 'Código SIGTAP', 'codigo', 'Procedimento SIGTAP pedido.', { agrupa: true, maiorValor: '0000000000' }),
     novoCampo('procedimento', 'Procedimento', 'texto', 'Nome do procedimento pedido.', { agrupa: true }),
     novoCampo('prioridade', 'Prioridade', 'enumeracao', 'Prioridade atual (a da regulação, depois da decisão).', { valores: PRIORIDADES_REGULACAO, padrao: true }),
     novoCampo('prioridade_solicitada', 'Prioridade pedida', 'enumeracao', 'Prioridade pedida pela unidade solicitante.', { valores: PRIORIDADES_REGULACAO }),
@@ -1820,6 +1837,13 @@ export interface LayoutColuna {
   /** Peso da largura (as colunas dividem a linha na proporção dos pesos). */
   largura: number;
   alinhamento?: 'esquerda' | 'centro' | 'direita';
+  /**
+   * No PDF, a coluna de texto pede a largura do valor quando a página tem espaço (`colunasNoPdf`): a enumeração, a do
+   * maior rótulo (até um quarto da página) e, no mínimo, a em que dois rótulos não saem iguais; o código de formato
+   * conhecido (`CampoCatalogo.maiorValor`), a dele inteiro; o texto livre, a de umas 8 letras. Só o layout do construtor
+   * (`layoutPadrao`) marca: os relatórios fixos dividem a página só pelos pesos, como o validado com o legado.
+   */
+  valorInteiro?: boolean;
 }
 
 /** Total com o rótulo próprio ("Total por Unidade Realizadora: 15"). */
@@ -1946,7 +1970,8 @@ function partesDoGrupo(g: AgrupamentoNormalizado, fonte: Pick<FonteCatalogo, 'ca
 
 /**
  * Layout padrão de uma especificação (o construtor usa este; o relatório fixo traz o dele). Paisagem com mais de 6
- * colunas; um cabeçalho e um rodapé por nível; no sintético, o último nível vira linha.
+ * colunas; um cabeçalho e um rodapé por nível; no sintético, o último nível vira linha. As colunas pedem, no PDF, a
+ * largura do valor de texto (`valorInteiro`).
  */
 export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): LayoutRelatorio {
   const fonte = fonteDoCatalogo(spec.fonte);
@@ -1955,8 +1980,8 @@ export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): La
   const grupos = spec.agrupamentos.map((g, i): LayoutGrupo => {
     if (spec.modo === 'sintetico' && i === ultimo) {
       const linha: LayoutColuna[] = [
-        { titulo: rotuloAgrupamento(g, fonte), partes: partesDoGrupo(g, fonte), largura: 3 },
-        ...totais.map((t): LayoutColuna => ({ titulo: t.rotulo, partes: [{ totalizador: t.totalizador }], largura: 1, alinhamento: 'direita' })),
+        { titulo: rotuloAgrupamento(g, fonte), partes: partesDoGrupo(g, fonte), largura: 3, valorInteiro: true },
+        ...totais.map((t): LayoutColuna => ({ titulo: t.rotulo, partes: [{ totalizador: t.totalizador }], largura: 1, alinhamento: 'direita', valorInteiro: true })),
       ];
       return { cabecalho: null, rodape: [], linha };
     }
@@ -1970,7 +1995,13 @@ export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): La
           colunas: spec.colunas.map((c): LayoutColuna => {
             const campo = campoDaFonte(fonte, c.campo);
             const tipo = campo?.tipo ?? 'texto';
-            return { titulo: c.rotulo ?? campo?.rotulo ?? c.campo, partes: [{ campo: c.campo }], largura: LARGURA_POR_TIPO[tipo], ...(tipo === 'numero' ? { alinhamento: 'direita' as const } : {}) };
+            return {
+              titulo: c.rotulo ?? campo?.rotulo ?? c.campo,
+              partes: [{ campo: c.campo }],
+              largura: LARGURA_POR_TIPO[tipo],
+              ...(tipo === 'numero' ? { alinhamento: 'direita' as const } : {}),
+              valorInteiro: true,
+            };
           }),
         };
   const largura = spec.modo === 'sintetico' ? spec.agrupamentos.length + spec.totalizadores.length : spec.colunas.length;
@@ -2132,7 +2163,9 @@ export function tituloComUnidade(titulo: string, coluna: (Pick<FormatoValor, 'ti
 
 export {
   amostrasDoValorPdf,
+  cortarTextoPdf,
   larguraDoTituloPdf,
+  larguraSemColisaoPdf,
   largurasDasColunasPdf,
   medirTextoPdf,
   minimasDaColunaPdf,
@@ -2142,16 +2175,18 @@ export {
   type FormatoColunaPdf,
   type MedidaTextoPdf,
   type MinimasColunaPdf,
+  type MinimasDoTextoPdf,
   type MinimasUsadasPdf,
 } from './relatorios-pdf';
 
 /**
  * Como as colunas saem no PDF, da melhor à pior: todas cabem com o título inteiro e o texto legível; algum título não
- * cabe em duas linhas e sai cortado; alguma coluna de texto livre fica com menos de umas 8 letras e o texto sai
- * cortado em poucas letras ("Pesso…"); colunas demais até para as mínimas dos valores, e as datas e os números também
- * saem cortados (o PDF divide a página só pelos pesos).
+ * cabe em duas linhas e sai cortado; o texto de alguma coluna sai cortado a ponto de valores diferentes saírem iguais
+ * (dois rótulos de uma enumeração, "Ensino fundamental EJA…", ou o protocolo, "ENC-2026-00…"); alguma coluna de texto
+ * livre fica com menos de umas 8 letras e o texto sai cortado em poucas letras ("Pesso…"); colunas demais até para as
+ * mínimas dos valores, e as datas e os números também saem cortados (o PDF divide a página só pelos pesos).
  */
-export type SituacaoColunasPdf = 'cabem' | 'titulos_cortados' | 'espremidas' | 'colunas_demais';
+export type SituacaoColunasPdf = 'cabem' | 'titulos_cortados' | 'valores_iguais' | 'espremidas' | 'colunas_demais';
 
 /** Uma coluna no PDF (larguras em pontos). */
 export interface ColunaNoPdf {
@@ -2170,6 +2205,11 @@ export interface ColunaNoPdf {
   textoLivre: boolean;
   /** Texto livre mais estreito que umas 8 letras (a enumeração, que o maior texto dela): o texto sai cortado em poucas letras. */
   espremida: boolean;
+  /**
+   * Valores diferentes saem iguais (cortados): dois rótulos da enumeração ("Ensino fundamental EJA…") ou o código de
+   * formato conhecido que não cabe inteiro (`CampoCatalogo.maiorValor`: o protocolo cortado no fim, "ENC-2026-00…").
+   */
+  valoresIguais: boolean;
   /** O título não cabe em duas linhas e sai cortado com reticências. */
   tituloCortado: boolean;
   /** O valor de formato fixo não cabe inteiro (só com colunas demais). */
@@ -2193,10 +2233,18 @@ export interface ColunasNoPdf {
 const AMOSTRA_LEGIVEL = 'nnnnnnnn';
 
 /**
+ * Na coluna com `valorInteiro` (o layout do construtor), a enumeração pede a largura do maior rótulo até esta fração da
+ * largura útil da página: o rótulo mais longo que isso sai cortado, mas nunca igual a outro (a largura sem colisão vale
+ * acima do teto).
+ */
+const TETO_DO_ROTULO = 0.25;
+
+/**
  * As colunas de uma especificação no PDF, com a conta do PDF da API (apps/api/src/modules/relatorios/exportacao/pdf.ts
  * usa esta função): as colunas do detalhe ou, no sintético, as da linha do último grupo; a largura de cada uma pelos
- * pesos e pelas mínimas (`largurasDasColunasPdf`); a situação, para o construtor avisar antes de exportar. null: o
- * relatório não sai em colunas no PDF (o detalhe em linhas de texto ou o sintético sem grupo).
+ * pesos e pelas mínimas (`largurasDasColunasPdf`; na coluna com `valorInteiro`, também as do valor de texto); a
+ * situação, para o construtor avisar antes de exportar. null: o relatório não sai em colunas no PDF (o detalhe em
+ * linhas de texto ou o sintético sem grupo).
  *
  * `layout`: o do relatório (padrão: `layoutPadrao`, o do construtor). `colunas` e `totalizadores`: as do resultado, para
  * os formatos (padrão: `colunasDoResultado` e `totalizadoresDoResultado`). `medir`: a medida do texto (padrão:
@@ -2208,6 +2256,7 @@ export function colunasNoPdf(
 ): ColunasNoPdf | null {
   const layout = opcoes.layout ?? layoutPadrao(spec, '');
   const medir = opcoes.medir ?? medirTextoPdf;
+  const fonte = fonteDoCatalogo(spec.fonte);
   const resultado = opcoes.colunas ?? colunasDoResultado(spec);
   const formatos = new Map<string, ColunaResultado>([...resultado, ...(opcoes.totalizadores ?? totalizadoresDoResultado(spec))].map((c) => [c.chave, c]));
   const niveis = spec.agrupamentos.length;
@@ -2217,9 +2266,10 @@ export function colunasNoPdf(
   const colunas = layout.detalhe.modo === 'colunas' ? layout.detalhe.colunas : sintetico && niveis > 0 ? (layout.grupos[niveis - 1]?.linha ?? doResultado()) : null;
   if (!colunas?.length) return null;
 
-  const { a4, margem, corpo, espacoCelula } = PAGINA_PDF;
+  const { a4, margem, corpo, espacoCelula, folgaAmostra } = PAGINA_PDF;
   const util = (layout.orientacao === 'paisagem' ? a4.maior : a4.menor) - 2 * margem;
-  const legivel = medir(AMOSTRA_LEGIVEL, 'regular', corpo) + 2 * espacoCelula;
+  const larguraNoCorpo = (texto: string) => medir(texto, 'regular', corpo);
+  const legivel = larguraNoCorpo(AMOSTRA_LEGIVEL) + 2 * espacoCelula;
   const medidas = colunas.map((c) => {
     const unica = c.partes.length === 1 ? c.partes[0] : undefined;
     const chave = unica ? chaveDaParte(unica, spec, nivel) : null;
@@ -2227,19 +2277,35 @@ export function colunasNoPdf(
     const titulo = chave ? tituloComUnidade(c.titulo, formato) : c.titulo;
     const parte = unica && !('texto' in unica) ? unica : undefined;
     const minimas = minimasDaColunaPdf(parte && chave ? { titulo, formato, prefixo: parte.prefixo, sufixo: parte.sufixo } : { titulo }, medir);
-    // A enumeração (pelo rótulo ou, com `formato: 'valor'`, pelo código) não fica espremida enquanto couber o maior
-    // texto dela.
-    const rotulos = parte && 'campo' in parte && formato?.tipo === 'enumeracao' && formato.valores?.length ? formato.valores.map((v) => (parte.formato === 'valor' ? v.valor : v.rotulo)) : null;
-    const precisa = rotulos ? Math.min(legivel, Math.max(...rotulos.map((r) => medir(textoWinAnsi(r), 'regular', corpo))) + 2 * espacoCelula) : legivel;
-    return { c, chave, titulo, minimas, precisa };
+    const naCelula = (valor: string) => textoWinAnsi(`${parte?.prefixo ?? ''}${valor}${parte?.sufixo ?? ''}`);
+    // Os textos da enumeração (pelo rótulo ou, com `formato: 'valor'`, pelo código) e o maior valor do código de formato
+    // conhecido (o protocolo), como a célula mostra.
+    const rotulos = parte && 'campo' in parte && formato?.tipo === 'enumeracao' && formato.valores?.length ? formato.valores.map((v) => naCelula(parte.formato === 'valor' ? v.valor : v.rotulo)) : null;
+    const doCatalogo = parte && 'campo' in parte && chave === parte.campo && formato?.tipo === 'codigo' && !formato.mascara ? campoDaFonte(fonte, parte.campo)?.maiorValor : undefined;
+    const maiorValor = doCatalogo ? naCelula(doCatalogo) : null;
+    const maiorRotulo = rotulos ? Math.max(...rotulos.map(larguraNoCorpo)) + 2 * espacoCelula : 0;
+    // A enumeração não fica espremida enquanto couber o maior texto dela.
+    const precisa = rotulos ? Math.min(legivel, maiorRotulo) : legivel;
+    // Com `valorInteiro`, as mínimas do valor de texto: a enumeração sem dois rótulos iguais e, se a página deixa, com o
+    // maior rótulo (até o teto); o código de formato conhecido inteiro; o texto livre legível.
+    const texto: MinimasDoTextoPdf = {};
+    if (c.valorInteiro && minimas.valor === 0) {
+      if (rotulos) {
+        texto.distinto = Math.max(precisa, larguraSemColisaoPdf(rotulos, medir) + 2 * espacoCelula + folgaAmostra);
+        texto.inteiro = Math.max(texto.distinto, Math.min(maiorRotulo + folgaAmostra, util * TETO_DO_ROTULO));
+      } else texto.inteiro = texto.distinto = maiorValor ? Math.max(precisa, larguraNoCorpo(maiorValor) + 2 * espacoCelula + folgaAmostra) : precisa;
+    }
+    return { c, chave, titulo, minimas, precisa, rotulos, maiorValor, texto };
   });
   const { larguras, minimas } = largurasDasColunasPdf(
-    medidas.map((m) => ({ peso: m.c.largura, minimas: m.minimas })),
+    medidas.map((m) => ({ peso: m.c.largura, minimas: m.minimas, texto: m.texto })),
     util,
   );
   const resultadoPdf = medidas.map((m, i): ColunaNoPdf => {
     const largura = larguras[i]!;
     const textoLivre = m.minimas.valor === 0;
+    const max = largura - 2 * espacoCelula;
+    const valoresIguais = textoLivre && (m.rotulos ? new Set(m.rotulos.map((r) => cortarTextoPdf(r, max, larguraNoCorpo))).size < new Set(m.rotulos).size : m.maiorValor !== null && larguraNoCorpo(m.maiorValor) > max);
     return {
       layout: m.c,
       chave: m.chave,
@@ -2249,11 +2315,21 @@ export function colunasNoPdf(
       minimaComTitulo: m.minimas.comTitulo,
       textoLivre,
       espremida: textoLivre && largura < m.precisa,
+      valoresIguais,
       tituloCortado: largura - 2 * espacoCelula < m.minimas.titulo,
       valorCortado: !textoLivre && largura - 2 * espacoCelula < m.minimas.valor,
     };
   });
-  const situacao: SituacaoColunasPdf = minimas === 'nenhuma' ? 'colunas_demais' : resultadoPdf.some((c) => c.espremida) ? 'espremidas' : resultadoPdf.some((c) => c.tituloCortado) ? 'titulos_cortados' : 'cabem';
+  const situacao: SituacaoColunasPdf =
+    minimas === 'nenhuma'
+      ? 'colunas_demais'
+      : resultadoPdf.some((c) => c.espremida)
+        ? 'espremidas'
+        : resultadoPdf.some((c) => c.valoresIguais)
+          ? 'valores_iguais'
+          : resultadoPdf.some((c) => c.tituloCortado)
+            ? 'titulos_cortados'
+            : 'cabem';
   return { orientacao: layout.orientacao, util, minimas, situacao, colunas: resultadoPdf };
 }
 
@@ -2263,7 +2339,8 @@ const TETO_COLUNAS_NO_AVISO = 4;
 /**
  * O aviso do construtor para o PDF (null quando as colunas cabem), com os títulos das colunas que saem cortadas:
  * "No PDF, Paciente e Unidade realizadora ficam estreitas: o texto sai cortado em poucas letras. Tire colunas ou exporte
- * em XLSX ou CSV."
+ * em XLSX ou CSV."; "No PDF, o texto de Escolaridade e Protocolo sai cortado, e valores diferentes podem sair iguais.
+ * Tire colunas ou exporte em XLSX ou CSV."
  */
 export function avisoDasColunasNoPdf(pdf: Pick<ColunasNoPdf, 'situacao' | 'colunas'> | null): string | null {
   if (!pdf || pdf.situacao === 'cabem') return null;
@@ -2276,8 +2353,11 @@ export function avisoDasColunasNoPdf(pdf: Pick<ColunasNoPdf, 'situacao' | 'colun
   if (pdf.situacao === 'colunas_demais') return `No PDF, as ${pdf.colunas.length} colunas não cabem na página: as datas e os números também saem cortados. ${saida}`;
   if (pdf.situacao === 'espremidas') {
     const cs = pdf.colunas.filter((c) => c.espremida);
-    return `No PDF, ${lista(cs)} ${cs.length === 1 ? 'fica estreita' : 'ficam estreitas'}: o texto sai cortado em poucas letras. ${saida}`;
+    const iguais = pdf.colunas.filter((c) => c.valoresIguais && !c.espremida);
+    const tambem = iguais.length ? ` O de ${lista(iguais)} também sai cortado, e valores diferentes podem sair iguais.` : '';
+    return `No PDF, ${lista(cs)} ${cs.length === 1 ? 'fica estreita' : 'ficam estreitas'}: o texto sai cortado em poucas letras.${tambem} ${saida}`;
   }
+  if (pdf.situacao === 'valores_iguais') return `No PDF, o texto de ${lista(pdf.colunas.filter((c) => c.valoresIguais))} sai cortado, e valores diferentes podem sair iguais. ${saida}`;
   const cs = pdf.colunas.filter((c) => c.tituloCortado);
   return `No PDF, ${cs.length === 1 ? `o título de ${lista(cs)} sai cortado` : `os títulos de ${lista(cs)} saem cortados`}.`;
 }

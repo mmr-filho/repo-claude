@@ -1,4 +1,4 @@
-import { colunasNoPdf, PAGINA_PDF, type ColunaNoPdf, type LayoutColuna, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
+import { colunasNoPdf, cortarTextoPdf, PAGINA_PDF, type ColunaNoPdf, type LayoutColuna, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from 'pdf-lib';
 import { toWinAnsi } from '../../signatures/pdf';
 import type { LinhaResultado, ResumoRelatorio } from '../motor';
@@ -30,11 +30,6 @@ const LINHAS_TITULO = 2;
 /** Linhas dos filtros no cabeçalho de cada página; com mais, a lista inteira sai uma vez, no corpo da primeira página. */
 const LINHAS_FILTROS = 2;
 const AVISO_FILTROS = ' (lista completa na 1ª página)';
-/**
- * Menor avanço de um caractere das fontes padrão, em fração do tamanho (o do apóstrofo seguido de espaço, com o ajuste
- * do par, é 0,152): o texto com mais caracteres do que cabem com esse avanço não cabe, e o corte nem mede o resto.
- */
-const MENOR_AVANCO = 0.15;
 const RECUO = 10;
 const ESPACO_CELULA = PAGINA_PDF.espacoCelula;
 /** Linhas do título de uma coluna; o que passa sai cortado com reticências. */
@@ -429,22 +424,11 @@ export class EscritorPdf implements EscritorArquivo {
   // ─── Texto ──────────────────────────────────────────────────────────────────
 
   /**
-   * Corta com reticências o que não cabe (como o legado): o maior começo que cabe com as reticências, por busca binária
-   * no comprimento, medindo no máximo o que cabe com o MENOR_AVANCO (um texto de 20.000 letras custa umas dez medidas
-   * curtas, e não uma medida do texto inteiro por letra tirada).
+   * Corta com reticências o que não cabe (como o legado), com a conta do pacote compartilhado (`cortarTextoPdf`, a mesma
+   * que o construtor usa para avisar quando dois valores saem iguais): o maior começo que cabe com as reticências.
    */
   private cortar(texto: string, fonte: PDFFont, tamanho: number, max: number): string {
-    const teto = Math.max(0, Math.floor(max / (MENOR_AVANCO * tamanho))) + 1;
-    const t = toWinAnsi(texto.length > 2 * teto ? texto.slice(0, 2 * teto) : texto).replace(/\n/g, ' ');
-    if (t.length <= teto && fonte.widthOfTextAtSize(t, tamanho) <= max) return t;
-    let cabe = 0;
-    let naoCabe = Math.min(t.length, teto) + 1;
-    while (naoCabe - cabe > 1) {
-      const meio = Math.floor((cabe + naoCabe) / 2);
-      if (fonte.widthOfTextAtSize(`${t.slice(0, meio)}…`, tamanho) <= max) cabe = meio;
-      else naoCabe = meio;
-    }
-    return cabe > 0 ? `${t.slice(0, cabe).trimEnd()}…` : '';
+    return cortarTextoPdf(texto, max, (t) => fonte.widthOfTextAtSize(t, tamanho), tamanho);
   }
 
   /** Os itens em linhas, com SEPARADOR_TOTAIS entre eles; o item que não cabe sozinho numa linha é cortado. */

@@ -448,6 +448,10 @@ function avisoCurtoDoPdf(pdf: Pick<ColunasNoPdf, 'situacao' | 'colunas'>): strin
     const n = pdf.colunas.filter((c) => c.espremida).length;
     return n === 1 ? 'No PDF, uma coluna fica estreita demais.' : `No PDF, ${n} colunas ficam estreitas demais.`;
   }
+  if (pdf.situacao === 'valores_iguais') {
+    const n = pdf.colunas.filter((c) => c.valoresIguais).length;
+    return n === 1 ? 'No PDF, o texto de uma coluna sai cortado.' : `No PDF, o texto de ${n} colunas sai cortado.`;
+  }
   const n = pdf.colunas.filter((c) => c.tituloCortado).length;
   return n === 1 ? 'No PDF, o título de uma coluna sai cortado.' : `No PDF, ${n} títulos de coluna saem cortados.`;
 }

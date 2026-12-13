@@ -462,6 +462,7 @@ describe('aviso das colunas no PDF', () => {
     minimaComTitulo: 40,
     textoLivre: true,
     espremida: false,
+    valoresIguais: false,
     tituloCortado: false,
     valorCortado: false,
     ...parcial,
@@ -534,6 +535,42 @@ describe('aviso das colunas no PDF', () => {
     expect(avisoDasColunas({ situacao: 'espremidas', colunas: [coluna('Destino', { espremida: true }), coluna('Via', { espremida: true })] })?.curto).toBe('No PDF, 2 colunas ficam estreitas demais.');
     expect(avisoDasColunas({ situacao: 'cabem', colunas: [coluna('Via')] })).toBeNull();
     expect(avisoDasColunas(null)).toBeNull();
+  });
+
+  it('valores diferentes que sairiam iguais no PDF (a escolaridade, o protocolo): o construtor alarga a coluna e, sem espaço, avisa', () => {
+    // A reverificação da entrega 5: com as 6 colunas padrão de Pessoas e a escolaridade, ou com as 8 de Encaminhamentos e
+    // mais 2, o PDF cortava "Ensino fundamental EJA…" e "ENC-2026-00…" sem aviso. Agora a coluna pede a largura do valor.
+    const pessoas = normalizar({ v: 1, fonte: 'pessoas', modo: 'analitico', colunas: ['codigo', 'nome', 'cpf', 'cns', 'data_nascimento', 'sexo', 'escolaridade', 'municipio'].map((campo) => ({ campo })) });
+    const dez = normalizar({
+      v: 1,
+      fonte: 'referencias',
+      modo: 'analitico',
+      colunas: ['protocolo', 'encaminhado_em', 'destino', 'via', 'prioridade', 'situacao', 'paciente', 'agendado_para', 'unidade_solicitante', 'profissional_solicitante'].map((campo) => ({ campo })),
+      periodo: ESTE_MES('encaminhado_em'),
+    });
+    for (const spec of [pessoas, dez]) {
+      const pdf = colunasNoPdf(spec)!;
+      expect(
+        pdf.colunas.some((c) => c.valoresIguais),
+        spec.fonte,
+      ).toBe(false);
+      expect(avisoDoPdf(spec), spec.fonte).toBeNull();
+    }
+    // Quando não há espaço, o aviso nomeia a coluna (o texto do contrato, com o que fazer) e a versão curta conta as colunas.
+    expect(avisoDasColunas({ situacao: 'valores_iguais', colunas: [coluna('Escolaridade', { valoresIguais: true }), coluna('Nome')] })).toEqual({
+      situacao: 'valores_iguais',
+      texto: 'No PDF, o texto de Escolaridade sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.',
+      curto: 'No PDF, o texto de uma coluna sai cortado.',
+    });
+    const duas = { situacao: 'valores_iguais' as const, colunas: [coluna('Protocolo', { valoresIguais: true }), coluna('Escolaridade', { valoresIguais: true })] };
+    expect(avisoDasColunas(duas)?.curto).toBe('No PDF, o texto de 2 colunas sai cortado.');
+    expect(avisoDasColunas(duas, { mudaColunas: false })?.texto).toBe(
+      'No PDF, o texto de Protocolo e Escolaridade sai cortado, e valores diferentes podem sair iguais. As colunas são as do modelo: baixe em XLSX ou CSV.',
+    );
+    // Com uma coluna espremida, o aviso dela vem antes e o dos valores iguais vai junto.
+    expect(avisoDasColunas({ situacao: 'espremidas', colunas: [coluna('Destino', { espremida: true }), coluna('Protocolo', { valoresIguais: true })] })?.texto).toBe(
+      'No PDF, Destino fica estreita: o texto sai cortado em poucas letras. O de Protocolo também sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.',
+    );
   });
 
   it('o botão do PDF ganha o sinal e o aviso como descrição, e continua baixando; o construtor e o modelo ligam o aviso a ele', () => {
