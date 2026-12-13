@@ -90,7 +90,15 @@ describe('o painel "Montar com a IA"', () => {
     const painel = fonte('components/relatorios/painel-ia.tsx');
     expect(painel).toContain("api.post<RespostaMontarIa>('/relatorios/ia/montar', { pedido: pedidoParaEnviar(texto) }, { signal: c.signal })");
     expect(painel).toMatch(/const cancelar = \(\) => \{\s+seq\.current\+\+;\s+controle\.current\?\.abort\(\);[\s\S]*?campo\.current\?\.focus\(\);/);
-    expect(painel).toContain("if (e.key === 'Escape' && enviando)");
+    // O Esc vale no painel inteiro (o cartão), não só no formulário: o foco pode estar no cabeçalho ou numa caixa.
+    expect(painel).toMatch(/<Card\s+className="min-w-0 border-violet-200"\s+onKeyDown=\{\(e\) => \{[\s\S]*?if \(e\.key === 'Escape' && enviando\)/);
+    expect(painel.match(/e\.key === 'Escape'/g)).toHaveLength(1);
+    // "Tentar de novo" some com o erro: o foco vai antes ao pedido.
+    expect(painel).toMatch(/campo\.current\?\.focus\(\);\s+void montar\(\);\s+\}\}\s+>\s+Tentar de novo/);
+    // Os textos do modelo (título, explicação, pendências, motivo) quebram a palavra longa.
+    expect(painel).toContain('{r.explicacao && <p className="mt-1 break-words">{r.explicacao}</p>}');
+    expect(painel).toContain('{r.motivo && <p className="mt-1 break-words">{r.motivo}</p>}');
+    expect(painel).toContain('<p className="min-w-0 break-words">');
     // A resposta que chega depois do cancelamento é ignorada; sair do construtor também para de esperar.
     expect(painel).toContain("if (minha !== seq.current || (err instanceof Error && err.name === 'AbortError')) return;");
     expect(painel).toContain('useEffect(() => () => controle.current?.abort(), []);');
@@ -164,7 +172,11 @@ describe('o construtor com a IA', () => {
   });
 
   it('o painel só no relatório novo, pela disponibilidade do catálogo; a resposta pede confirmação com mudanças da pessoa', () => {
-    expect(construtor).toContain('const painel = abertura.modelo ? null : painelDaIa(catalogo.ia);');
+    // Pelo modelo de agora: o relatório novo salvo como modelo vira "Alterar modelo", e o painel sai.
+    expect(construtor).toContain('const painel = modelo ? null : painelDaIa(catalogo.ia);');
+    // O subtítulo só fala da IA com o painel ativo (desligada ou sem provedor, o painel aparece desativado).
+    expect(construtor).toContain("{painel?.visivel && painel.ativo ? 'Descreva o relatório para a IA montar, ou escolha a fonte, o período, as colunas e os filtros.'");
+    expect(construtor).toContain('<span className="min-w-0 break-words">{p.mensagem}</span>');
     expect(construtor).toContain('sujo={confirmarAntesDeTrocar(estado, tocados)}');
     expect(construtor).toContain('onMontado={aplicarIa}');
     // Aberto pelo "Montar com a IA", o foco vai ao pedido; senão, ao título (como antes).

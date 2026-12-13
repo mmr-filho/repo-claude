@@ -6,6 +6,7 @@ import {
   construtorIa as c,
   EXEMPLOS_IA,
   FakeLlmClient,
+  listasEnviadasIa,
   LlmRefusalError,
   LlmUnavailableError,
   MARCA_CORRECAO_IA,
@@ -167,6 +168,100 @@ describe('prompt (montarPromptSistemaIa e montarMensagemIa)', () => {
     expect(msg).not.toContain(CPF);
     const muitas = Array.from({ length: MAXIMO_OPCOES_MENSAGEM_IA + 5 }, (_, i) => ({ valor: `u${i}`, rotulo: `Unidade ${i}` }));
     expect(montarMensagemIa({ hoje: HOJE, fuso: FUSO, unidades: muitas, pedido: 'x' })).toContain('(e mais 5, que não cabem aqui');
+  });
+});
+
+describe('regras de período do prompt (mês sem o ano e o pendente sem período)', () => {
+  const sistema = montarPromptSistemaIa(catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { chaves: { regulacao: false } }));
+
+  it('o mês ou a data sem o ano: o que já aconteceu na ocorrência mais recente, o que vem na próxima, com o ano na explicação', () => {
+    // A regra antiga ("com o ano da data de hoje") punha "dezembro", pedido em janeiro, no dezembro que ainda não veio.
+    expect(sistema).not.toContain('com o ano da data de hoje');
+    expect(sistema).toContain('Mês ou data sem o ano: o que já aconteceu');
+    expect(sistema).toContain('fica na ocorrência mais recente que já começou (em janeiro, "dezembro" é o do ano passado)');
+    expect(sistema).toContain('fica na próxima que ainda não terminou (em dezembro, "janeiro" é o do ano que vem). Diga o ano na explicação.');
+  });
+
+  it('o pendente sem período (a fila, os que aguardam vaga) pega os últimos 24 meses, não só o mês atual, e o exemplo mostra', () => {
+    expect(sistema).toContain('se ele pede o que está pendente ou em aberto (a fila, os que aguardam vaga, os que aguardam o preceptor), use os últimos 24 meses (unidade mes, de -23, ate 0)');
+    const fila = EXEMPLOS_IA.find((e) => e.resposta.especificacao?.filtros.some((f) => f.campo === 'situacao' && f.valores.includes('AGUARDANDO_VAGA')));
+    expect(fila?.resposta.especificacao?.periodo).toMatchObject({ tipo: 'relativo', unidade: 'mes', de: -23, ate: 0 });
+    expect(fila?.resposta.explicacao).toContain('últimos 24 meses');
+    // Os 24 meses cabem no limite do período em qualquer mês (com o ano bissexto).
+    const valida = (hoje: string) => conferirRespostaIa(fila!.resposta, { fontes: GESTOR, chaves: { regulacao: true }, hoje, substituicoes: [] }).ok;
+    for (const hoje of ['2026-12-13', '2024-12-31', '2025-02-28', '2028-02-29']) expect(valida(hoje), hoje).toBe(true);
+  });
+});
+
+describe('conferência dos filtros de referência com as listas da mensagem', () => {
+  const UNIDADE_A = '0197a000-0000-7000-8000-00000000000a';
+  const UNIDADE_B = '0197a000-0000-7000-8000-00000000000b';
+  const listas = listasEnviadasIa({ unidades: [{ valor: UNIDADE_A, rotulo: 'UBS A' }], tiposVaga: [{ valor: 'PRIMEIRA_CONSULTA', rotulo: 'Primeira consulta' }] });
+  const porFiltro = (campo: string, valor: string) =>
+    c.resposta({
+      situacao: 'montado',
+      titulo: 'Agendamentos',
+      especificacao: c.especificacao('agendamentos', {
+        periodo: c.periodoRelativo('mes', 0, 0),
+        filtros: [c.filtro(campo, 'igual', [valor])],
+        agrupamentos: [c.agrupamento('situacao')],
+        totalizadores: [c.totalizador('agendamentos')],
+      }),
+    });
+  const conferir = (r: RespostaIa) => conferirRespostaIa(r, { fontes: GESTOR, chaves: { regulacao: true }, hoje: HOJE, substituicoes: [], listas });
+
+  it('listasEnviadasIa: os valores que couberam na mensagem, por lista', () => {
+    expect(listas).toEqual({ unidades: [UNIDADE_A], unidades_solicitantes: undefined, tipos_vaga: ['PRIMEIRA_CONSULTA'] });
+    const muitas = Array.from({ length: MAXIMO_OPCOES_MENSAGEM_IA + 5 }, (_, i) => ({ valor: `u${i}`, rotulo: `Unidade ${i}` }));
+    expect(listasEnviadasIa({ unidades: muitas }).unidades).toHaveLength(MAXIMO_OPCOES_MENSAGEM_IA);
+  });
+
+  it('a unidade da lista passa; a que não veio na mensagem (outra unidade do banco) vai para a correção', () => {
+    expect(conferir(porFiltro('unidade_realizadora', UNIDADE_A)).ok).toBe(true);
+    const fora = conferir(porFiltro('unidade_realizadora', UNIDADE_B));
+    expect(fora.ok).toBe(false);
+    expect(!fora.ok && fora.erros).toEqual([
+      {
+        codigo: 'VALOR_INVALIDO',
+        caminho: 'especificacao.filtros.0.valores',
+        mensagem: 'Use só ids da lista de unidades da mensagem; se o item citado não estiver lá, tire esse filtro e deixe uma pendência no campo unidade_realizadora.',
+      },
+    ]);
+  });
+
+  it('o id de profissional, agenda ou usuário (listas que não vão ao modelo) é inventado: vai para a correção, com a pendência', () => {
+    for (const campo of ['profissional', 'agenda', 'marcado_por']) {
+      const r = conferir(porFiltro(campo, '0197a000-0000-7000-8000-0000000000ff'));
+      expect(r.ok, campo).toBe(false);
+      expect(!r.ok && r.erros.map((e) => [e.codigo, e.caminho]), campo).toEqual([['VALOR_INVALIDO', 'especificacao.filtros.0.valores']]);
+      expect(!r.ok && r.erros[0]!.mensagem, campo).toContain(`deixe uma pendência no campo ${campo}`);
+    }
+    // Sem valor (vazio, não vazio), o filtro de referência não cita id e passa.
+    const vazio = c.resposta({
+      situacao: 'montado',
+      especificacao: c.especificacao('agendamentos', { periodo: c.periodoRelativo('mes', 0, 0), filtros: [c.filtro('marcado_por', 'vazio')], totalizadores: [c.totalizador('n')] }),
+    });
+    expect(conferir(vazio).ok).toBe(true);
+  });
+
+  it('no laço: o id inventado volta ao modelo, que tira o filtro e deixa a pendência', async () => {
+    const comPendencia = c.resposta({
+      situacao: 'montado',
+      titulo: 'Agendamentos do mês',
+      pendencias: [{ campo: 'profissional', mensagem: 'Escolha o profissional citado no filtro Profissional.' }],
+      especificacao: c.especificacao('agendamentos', { periodo: c.periodoRelativo('mes', 0, 0), agrupamentos: [c.agrupamento('situacao')], totalizadores: [c.totalizador('agendamentos')] }),
+    });
+    const llm = new FakeLlmClient([porFiltro('profissional', '0197a000-0000-7000-8000-0000000000ff'), comPendencia]);
+    const r = await montarEspecificacaoComIa(entrada(llm, 'agendamentos do doutor Fulano este mês', { unidades: [{ valor: UNIDADE_A, rotulo: 'UBS A' }] }));
+    expect(r).toMatchObject({ situacao: 'MONTADO', tentativas: 2 });
+    expect(llm.calls[1]!.content).toContain('especificacao.filtros.0.valores [VALOR_INVALIDO]: A mensagem não traz a lista de profissionais');
+  });
+
+  it('a chave com caractere de controle volta citada sem ele (na correção, na tela e no registro)', () => {
+    const r = conferir(c.resposta({ situacao: 'montado', especificacao: c.especificacao('agendamentos\u0000', { periodo: c.periodoRelativo('mes', 0, 0) }) }));
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(!r.ok && r.erros)).not.toMatch(/\\u0000|\u0000/);
+    expect(!r.ok && r.erros[0]!.mensagem).toContain('agendamentos\ufffd');
   });
 });
 

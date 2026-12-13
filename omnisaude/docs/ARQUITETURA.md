@@ -137,8 +137,9 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
 - **LGPD**: visualização de prontuário, de documentos e cada execução e exportação de relatório ficam registradas;
   recursos que enviam dados pessoais a um provedor de IA (OCR de documento, ditado estruturado) só funcionam com
   `aiEnabled` no tenant. A IA dos relatórios tem chave própria (`iaRelatoriosEnabled`, padrão false; a demonstração
-  liga) e não envia dado de paciente: vão o catálogo de campos de quem pede e o pedido com CPF, CNS, telefone e e-mail
-  mascarados. O ditado clínico e o comando de voz têm chave própria
+  liga) e não envia linha de dado: vão o catálogo de campos de quem pede, os nomes das unidades e dos tipos de vaga e o
+  pedido com CPF, CNS, telefone e e-mail mascarados (o nome digitado não é mascarado; a tela avisa para não escrever
+  nomes de pacientes). O ditado clínico e o comando de voz têm chave própria
   (`ditadoEnabled`, padrão false; a carga da demonstração grava true e liga a demonstração existente sem a chave),
   porque o reconhecimento de voz do navegador envia o áudio a terceiros: `GET /auth/me` devolve
   `features.ditadoEnabled`; sem a chave, a web não mostra o botão, a dica de voz nem o aviso de indisponível (editor
@@ -288,10 +289,12 @@ contra PostgreSQL real (`apps/api/test/harness.ts`). O `fileParallelism: false` 
 Nenhuma rota recebe SQL, nem do navegador nem da IA: o BI conversacional, que aceitava SQL, saiu na entrega 6.
 
 1. O modelo recebe só o catálogo de campos de quem pede (chaves, rótulos, tipos e operadores), as unidades e os tipos de
-   vaga que a pessoa pode usar e o pedido com CPF, CNS, telefone e e-mail mascarados (nenhum dado de paciente).
+   vaga que a pessoa pode usar e o pedido com CPF, CNS, telefone e e-mail mascarados: nenhuma linha de dado, resultado
+   ou lista de pessoas (o nome digitado no pedido não é mascarado, e a tela avisa para não escrever nomes de pacientes).
 2. Ele devolve a especificação do construtor (JSON), que passa pela mesma validação do construtor
-   (`validarEspecificacao` com o catálogo, as permissões e o escopo de quem pede); com erro, os erros voltam ao modelo,
-   até 3 tentativas. A pessoa revisa no construtor antes de executar.
+   (`validarEspecificacao` com o catálogo e as permissões de quem pede), e o filtro por id só passa com um id das listas
+   que foram na mensagem; com erro, os erros voltam ao modelo, até 3 tentativas. A pessoa revisa no construtor antes de
+   executar, e o escopo (a unidade da sessão ou a rede) entra na execução, como em todo relatório.
 3. Na execução de sempre, o compilador escreve o SQL a partir do catálogo, com os valores como parâmetros, e o validador
    de AST (`packages/ai-engine/src/sql-guard.ts`, parser real do PostgreSQL via WASM) confere de novo: uma única
    instrução `SELECT`, sem `INTO`, sem `FOR UPDATE`, sem CTE de escrita, relações só das views dos relatórios, funções

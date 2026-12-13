@@ -22,7 +22,7 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Gerar Atendimentos | parcial (**feito** e publicado na entrega 3, 12/12/2026) | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
 | Atendimento | parcial (**feito** e publicado na entrega 3, 12/12/2026) | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
 | Encaminhamentos | parcial (**feito** e publicado na entrega 3, 12/12/2026, menos a contrarreferência do interno, que foi para o backlog) | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
-| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** e publicados na entrega 4, 13/12/2026; o construtor com as fontes das entregas 1 a 3 **feito** e publicado na entrega 5, 13/12/2026) | BI conversacional (`/bi`, só a gestão; aceitava SQL e saiu na entrega 6, trocado pela IA que monta o relatório no construtor) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
+| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** e publicados na entrega 4, 13/12/2026; o construtor com as fontes das entregas 1 a 3 **feito** e publicado na entrega 5, 13/12/2026; a IA que monta o relatório no construtor **feita** na entrega 6, 13/12/2026, falta publicar) | BI conversacional (`/bi`, só a gestão; aceitava SQL e saiu na entrega 6, trocado pela IA que monta o relatório no construtor) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
 
 ### Relatórios do grupo Agenda
 
@@ -55,7 +55,7 @@ atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem de
 | 3. Mesmos dados | faltando | Importação do legado (pessoas, agendas, agendamentos, atendimentos, encaminhamentos) com prévia, aplicação idempotente, de-para e relatório de conferência de totais. Há um molde reaproveitável (a importação da vigilância). Depende do formato dos dados do legado |
 | 4. Os 7 relatórios em tela, PDF e Excel | pronto | Feitos e publicados na entrega 4 (13/12/2026), conferidos com os PDFs do legado; falta conferi-los com quem usa nas primeiras semanas de uso (o AG08 em especial) |
 | 5. Construtor dinâmico | pronto | Feito e publicado na entrega 5 (13/12/2026): especificação estruturada, compilador seguro, escopo por perfil e unidade, modelos salvos e compartilhados, a tela do construtor e as fontes do que as entregas 1 a 3 criaram (com a fonte nova dos encaminhamentos). O que as telas mostram e ficou de fora entra se a gestão pedir |
-| 6. IA para saída de dados | parcial | A Claude já é usada com saída estruturada (`packages/ai-engine`), mas o BI de hoje gera SQL e a API aceita SQL vindo do navegador, o que a regra proíbe. Desde a entrega 5, a base está pronta: o catálogo do usuário com rótulos e descrições (a IA escolhe o campo por eles), a validação e o compilador, sem SQL. Falta a entrega 6: o pedido em português vira especificação validada pela mesma camada, com o escopo de quem pede, máscara de CPF e CNS no pedido, auditoria encadeada, um interruptor próprio e o fim do SQL vindo do navegador no BI |
+| 6. IA para saída de dados | parcial | Feita na entrega 6 (13/12/2026; falta publicar): o pedido em português vira a especificação do construtor, conferida pela mesma validação, com o catálogo e o escopo de quem pede, e a pessoa revisa antes de gerar; ao modelo vão só o esquema e o pedido, com CPF, CNS, telefone e e-mail trocados por marcadores (nunca linhas de dados); cada pedido fica registrado e na trilha encadeada, com limites de uso e um interruptor próprio; o BI que aceitava SQL vindo do navegador saiu. Depende da instituição: quem contrata a chave do provedor, o aval do encarregado de dados (LGPD), a avaliação com o modelo de verdade (o script está pronto) e ligar `iaRelatoriosEnabled` na UNIRG ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6) |
 
 ### Riscos para o uso real (corrigidos dentro das entregas)
 
@@ -86,7 +86,7 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 | 3. Atendimento e encaminhamentos (**feita** e publicada em 12/12/2026; [`ATENDIMENTO.md`](ATENDIMENTO.md)) | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
 | 4. Relatórios fixos (**feita** e publicada em 13/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "Os AG do legado") | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
 | 5. Construtor dinâmico (**feita** e publicada em 13/12/2026; [`RELATORIOS.md`](RELATORIOS.md)) | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
-| 6. IA para saída de dados | Pedido em linguagem natural vira especificação do construtor (só o esquema vai ao modelo, com CPF e CNS mascarados), validada pela camada segura; saída em tela, PDF, XLSX e CSV; ajustar e salvar como modelo; auditoria encadeada; fim do SQL vindo do navegador no BI | Pedir um relatório em português e ajustá-lo |
+| 6. IA para saída de dados (**feita** em 13/12/2026; falta publicar; [`RELATORIOS.md`](RELATORIOS.md), "IA que monta a especificação") | Pedido em linguagem natural vira especificação do construtor (só o esquema e o pedido vão ao modelo, com CPF, CNS, telefone e e-mail mascarados), validada pela camada segura; saída em tela, PDF, XLSX e CSV; ajustar e salvar como modelo; auditoria encadeada; fim do SQL vindo do navegador no BI | Pedir um relatório em português e ajustá-lo (quando a instituição ligar a IA dos relatórios) |
 
 ### Material do legado que cada entrega precisa
 
@@ -519,10 +519,79 @@ oito situações, no sintético e no analítico, em PDF, XLSX e CSV (o CSV com a
 revisão do preceptor; os sete AG na lista, na busca e gerados com um ano de período; a recepção com o AG02 da unidade
 dela; e a acadêmica sem acesso aos relatórios. Teste de fumaça com a API compilada e a exportação estática servida como
 no Worker: 44 telas, os seis AG gerados na tela e baixados em PDF e o construtor com as fontes Encaminhamentos (a
-375 px) e Atendimentos, com a prévia e o PDF baixado. A `0040` entrou em `migracoes-publicadas.json`.
+375 px) e Atendimentos, com a prévia e o PDF baixado. A `0040` entrou em `migracoes-publicadas.json`. Em produção, a
+complementação criou 10 dos 13 encaminhamentos de exemplo (os que pedem horário livre nas agendas de Cardiologia e
+Oftalmologia da demonstração ficaram de fora, como o roteiro prevê).
 
 **O que falta para o uso real do construtor:**
 
 - Criar a UNIRG em produção e importar o histórico da agenda e dos atendimentos, que o construtor passa a mostrar.
 - A gestão dizer, nas primeiras semanas de uso, o que falta nos relatórios entre o que as telas mostram
   ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5).
+
+### Entrega 6, IA para saída de dados (feita em 13/12/2026; falta publicar)
+
+Feita em três etapas (o motor; a tela; a saída do BI, com a demonstração e a avaliação), com as decisões do orquestrador
+(em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração `0041_relatorios_ia` (nova, escrita à mão: só a tabela
+`report_ai_requests` e os índices dela; fora de `migracoes-publicadas.json` até a publicação). Verificada em três
+frentes (segurança, tela no navegador e qualidade da IA) e corrigida no mesmo dia. O contrato está em
+[`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação", decisões 86 a 96). Neste ambiente não há chave do
+provedor: os testes usam respostas roteirizadas (`FakeLlmClient`), que passam pelo mesmo esquema, pela mesma
+conferência, pelo mesmo registro e pela mesma trilha; o uso de verdade depende da instituição (abaixo).
+
+**O que passa a ser usado (quando a instituição ligar a IA dos relatórios):**
+
+- Na aba Relatórios Personalizados, o painel **"Montar com a IA"**: quem monta relatórios (a gestão) descreve o que
+  quer em português ("faltas por profissional no mês passado", "encaminhamentos aguardando vaga por destino") e a IA
+  preenche o construtor com a fonte, as colunas, os filtros, o período, os grupos e os totais, com um título e uma
+  explicação curta. O que só a pessoa sabe (a profissional citada pelo nome, a agenda) vem como pendência, marcada no
+  lugar dela no construtor. A pessoa confere, gera a prévia, baixa em PDF, XLSX ou CSV e salva como modelo, como no
+  construtor; a recepção, que não monta relatórios, não tem o painel.
+- A IA nunca executa nada, nunca escreve SQL e nunca vê linha de dado: a especificação passa pela mesma validação, só
+  com os ids das unidades e dos tipos de vaga que foram na mensagem, e a execução usa as permissões e o escopo de quem
+  pede. Ao modelo vão o catálogo de quem pede (os nomes e as descrições dos campos), a data, os nomes das unidades e dos
+  tipos de vaga e o pedido, com CPF, CNS, telefone e e-mail trocados por marcadores (o valor volta só no filtro). A tela
+  avisa para não escrever nomes de pacientes.
+- Cada pedido fica registrado (`report_ai_requests`, com o texto mascarado) e na trilha encadeada
+  (`relatorio.ia_montar`, com o hash do pedido), e cada execução do que a IA montou leva ao pedido. Limites: 20 pedidos
+  por pessoa por hora e 300 por instituição por dia.
+- O BI conversacional, que aceitava SQL vindo do navegador, saiu (isso vale desde a publicação, com a IA ligada ou
+  não): nenhuma rota recebe SQL, o item saiu do menu e o endereço antigo `/bi` abre os Relatórios Personalizados (com o
+  painel, quando a IA está disponível).
+- A chave `iaRelatoriosEnabled` nasce desligada na instituição nova e fica desligada na UNIRG; a demonstração a liga.
+  Sem a chave do provedor no servidor, o painel aparece desativado, com a mensagem. Fora da produção, a API pode usar o
+  modelo simulado (`OMNI_AI_SIMULADO=1`), que monta os pedidos de exemplo.
+
+**Correções da verificação (13/12/2026):** quatro graves, corrigidos: a máscara deixava passar ao provedor e ao registro
+o CPF com espaços, o CNS com hífens e o telefone em formatos comuns ("63 9 8765-4321", "3212-3456"); agora cada número
+do pedido é lido como grupos de dígitos e classificado pelos formatos do CPF, do CNS e do telefone (com os DDDs) e pelo
+rótulo antes dele, e na dúvida mascara. A resposta do modelo com um caractere nulo na chave da fonte fazia a gravação
+falhar (400, o pedido ficava "em andamento" e sem trilha): agora dá 422 "a IA não montou", com o registro e a trilha, e
+uma falha ao gravar o fechamento fecha o pedido como falho, também com a trilha. O mês citado sem o ano saía no ano
+errado na virada ("dezembro" pedido em janeiro, "janeiro" pedido em dezembro): o prompt resolve pelo que o pedido conta
+(o que já aconteceu, na ocorrência mais recente; o que vai acontecer, na próxima) e diz o ano na explicação. Dos
+menores, corrigidos: o filtro por um id que não veio da mensagem (a profissional com id inventado, a unidade fora do
+escopo da recepção) montava um relatório que sairia vazio, e agora volta à correção; o código de 11 dígitos depois de
+"código", "protocolo" ou "prontuário" saía como CPF; o pedido da fila sem período ficava só no mês atual (agora, os
+últimos 24 meses, com um exemplo no prompt); na tela, o foco depois de "Tentar de novo", o Esc fora do campo, o painel
+que continuava depois de "Salvar como modelo" (um pedido novo trocava o modelo sem perguntar), o subtítulo que falava da
+IA com o painel desativado e o texto longo do modelo que fazia a página rolar de lado no celular; e os documentos (os
+tamanhos do prompt, o interruptor geral da IA, as menções ao BI e as decisões da tela). A avaliação ganhou três casos (o
+mês sem o ano nas duas viradas e a fila sem período). Ficaram, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 6): o par de
+números de 4 dígitos ligados por hífen que sai como telefone, o "Cancelar" que só para de esperar, o pedido "em
+andamento" quando o processo cai, o nome digitado sem máscara e a avaliação com o modelo de verdade.
+
+**Verificação das correções (13/12/2026, das 18h40 às 18h48 de Brasília, cluster de testes UTF8):** tipos dos
+pacotes, da API e da web sem erro; formatação conferida nos arquivos de código novos e alterados; suítes completas:
+bibliotecas 65 arquivos e 746 testes, web 61 arquivos e 972 testes, API 141 arquivos e 1.239 testes, todos passando,
+menos o teste de carga da importação da vigilância, que falha com a máquina ocupada e passou sozinho. Os testes novos
+da correção falham no código de antes (9 nas bibliotecas e 4 na API) e passam no corrigido.
+
+**O que falta para o uso real da IA dos relatórios:**
+
+- Publicar a entrega (a `0041` entra em `migracoes-publicadas.json`).
+- A instituição decidir quem contrata a chave do provedor e o encarregado de dados aprovar o envio do catálogo e do
+  pedido mascarado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6 e linha Transversal).
+- Com a chave, rodar a avaliação com o modelo de verdade (36 pedidos no jeito da UNIRG, para a gestão e a recepção) e,
+  com o resultado, ligar `iaRelatoriosEnabled` na UNIRG pela plataforma ([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos
+  relatórios").

@@ -276,6 +276,10 @@ dado; só quem tem a permissão de personalizar relatórios (o Gestor) vê o pai
 hora e 300 por instituição por dia, e cada pedido fica registrado (`report_ai_requests` e a trilha
 `relatorio.ia_montar`). Detalhes em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação").
 
+Antes dos passos, a instituição decide quem contrata a chave do provedor (a prefeitura abre a conta e entrega a chave,
+ou autoriza o uso da nossa com custo combinado) e o encarregado de dados (LGPD) aprova o envio do catálogo e do pedido
+mascarado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6 e linha Transversal). Na UNIRG, o interruptor começa desligado.
+
 1. **A chave:** em **repo-claude → Settings → Variables and Secrets**, o segredo `ANTHROPIC_API_KEY`, sempre como
    **Secret** no painel da Cloudflare (ou `wrangler secret put`) e **nunca no `wrangler.jsonc`**, que está no
    repositório e é regravado a cada deploy. O Worker reinicia a API com a chave. O modelo é o padrão da API; o segredo
@@ -292,9 +296,10 @@ hora e 300 por instituição por dia, e cada pedido fica registrado (`report_ai_
    Remove-Item Env:ANTHROPIC_API_KEY
    ```
 
-   O relatório (markdown) e os dados (JSON) ficam na pasta de `--saida`; o caminho sai no fim. Sem a chave, o script não
-   chama nada e explica como rodar; com `--simulado`, confere só o script ([`RELATORIOS.md`](RELATORIOS.md),
-   "Avaliação").
+   O relatório (markdown) e os dados (JSON) ficam na pasta de `--saida`; o caminho sai no fim. A rodada faz 72 pedidos
+   (36 casos no jeito da UNIRG, com o catálogo da gestão e o da recepção), cada um com uns 25 mil tokens de prompt de
+   sistema, a maior parte lida do cache do provedor. Sem a chave, o script não chama nada e explica como rodar; com
+   `--simulado`, confere só o script ([`RELATORIOS.md`](RELATORIOS.md), "Avaliação").
 3. **Ligar na instituição:** com o login da plataforma (seção anterior),
    `PATCH /omnisaude/api/platform/tenants/<id>` com `{"settings": {"iaRelatoriosEnabled": true}}`; desligar é o mesmo
    com `false`. O interruptor é só dos relatórios: não depende do `aiEnabled` (OCR, ditado estruturado e assistente) nem

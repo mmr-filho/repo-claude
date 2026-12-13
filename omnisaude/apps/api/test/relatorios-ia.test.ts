@@ -253,6 +253,33 @@ describe.runIf(enabled)('relatórios: IA que monta a especificação (POST /rela
     expect(exec.body.linhas.map((l: Record<string, unknown>) => l.data_agendada)).toEqual(['2031-03-10', '2031-03-14']);
   });
 
+  it('a máscara pega o CPF com espaços, o CNS com hífens e o celular e o fixo escritos de jeito comum: nada disso vai ao provedor, ao registro nem à trilha', async () => {
+    const llm = usar(new FakeLlmClient(() => c.resposta({ situacao: 'esclarecer', motivo: 'De qual período?' }))) as FakeLlmClient;
+    const p = d.pacientes[0]!;
+    const cns = cnsFromBase('16485987320');
+    const numeros = [
+      `${p.cpf.slice(0, 3)} ${p.cpf.slice(3, 6)} ${p.cpf.slice(6, 9)} ${p.cpf.slice(9)}`,
+      `${cns.slice(0, 3)}-${cns.slice(3, 7)}-${cns.slice(7, 11)}-${cns.slice(11)}`,
+      '63 9 8765-4321',
+      '63 3312-0000',
+      '3212-3456',
+    ];
+    const pedido = `agendamentos da paciente ${numeros[0]}, carteirinha ${numeros[1]}, que atende no ${numeros[2]}, no telefone fixo ${numeros[3]} ou no ${numeros[4]}`;
+    const r = await montar(gestora, pedido).expect(200);
+    expect(r.body.mascaras).toEqual({ cpf: 1, cns: 1, telefone: 3, email: 0 });
+    expect(r.body.pedidoEnviado).toBe('agendamentos da paciente [CPF_1], carteirinha [CNS_1], que atende no [TELEFONE_1], no telefone fixo [TELEFONE_2] ou no [TELEFONE_3]');
+    const [chamada] = llm.calls as [{ content: string }];
+    const linha = await d.db.reportAiRequest.findUniqueOrThrow({ where: { id: r.body.pedidoId } });
+    const trilha = JSON.stringify(await d.db.auditEntry.findMany({ where: { entityId: r.body.pedidoId } }), (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+    for (const numero of [...numeros, p.cpf, cns, '987654321', '33120000', '32123456']) {
+      expect(chamada.content, `ao provedor: ${numero}`).not.toContain(numero);
+      expect(linha.requestText, `no registro: ${numero}`).not.toContain(numero);
+      expect(trilha, `na trilha: ${numero}`).not.toContain(numero);
+    }
+    expect(linha.masks).toEqual({ cpf: 1, cns: 1, telefone: 3, email: 0 });
+    await registroDoPedido(r.body.pedidoId);
+  });
+
   it('o pedido que cita um profissional pelo nome volta montado sem o filtro, com a pendência no campo', async () => {
     usar(
       new FakeLlmClient([
@@ -268,6 +295,49 @@ describe.runIf(enabled)('relatórios: IA que monta a especificação (POST /rela
     const r = await montar(gestora, 'agendamentos da Dra. Alice em março de 2031').expect(200);
     expect(r.body.pendencias).toEqual([{ campo: 'profissional', rotulo: 'Profissional', mensagem: 'Escolha a profissional citada no filtro Profissional.' }]);
     expect(r.body.especificacao.filtros).toEqual([]);
+  });
+
+  it('o filtro por id que não veio da mensagem (o profissional, que não vai ao modelo, ou a unidade fora da lista do papel) não sai montado: volta para a correção', async () => {
+    const porProfissional = c.resposta({
+      situacao: 'montado',
+      titulo: 'Agendamentos do profissional',
+      especificacao: c.especificacao('agendamentos', {
+        periodo: MARCO,
+        filtros: [c.filtro('profissional', 'igual', [randomUUID()])],
+        agrupamentos: [c.agrupamento('data_agendada')],
+        totalizadores: [c.totalizador('n')],
+      }),
+    });
+    const llm = usar(new FakeLlmClient(() => porProfissional)) as FakeLlmClient;
+    const r = await montar(gestora, 'agendamentos do doutor Fulano de Tal em março de 2031').expect(422);
+    expect(r.body).toMatchObject({ code: 'IA_NAO_MONTOU', details: { tentativas: 3, erros: [expect.objectContaining({ codigo: 'VALOR_INVALIDO', caminho: 'especificacao.filtros.0.valores' })] } });
+    expect(llm.calls[1]!.content).toContain('A mensagem não traz a lista de profissionais: tire esse filtro e deixe uma pendência no campo profissional.');
+
+    // A recepção (no serviço: a rota pede relatorios.personalizar) recebe na mensagem só a unidade da sessão; o filtro
+    // pela unidade B volta para a correção, e a segunda resposta, com a unidade da lista, monta.
+    const ia = t.app.get(IaRelatoriosService);
+    const ctx = await contextoDoPapel(t, d, 'RECEPCAO', d.unidades.a, d.usuarios.recepcao);
+    const daUnidade = (unidade: string) =>
+      c.resposta({
+        situacao: 'montado',
+        titulo: 'Agendamentos da unidade',
+        especificacao: c.especificacao('agendamentos', {
+          periodo: MARCO,
+          filtros: [c.filtro('unidade_realizadora', 'igual', [unidade])],
+          agrupamentos: [c.agrupamento('profissional')],
+          totalizadores: [c.totalizador('n')],
+        }),
+      });
+    const daRecepcao = usar(new FakeLlmClient([daUnidade(d.unidades.b), daUnidade(d.unidades.a)])) as FakeLlmClient;
+    const corrigido = await ia.montar(ctx, { pedido: 'agendamentos da UBS B em março de 2031' });
+    const unidadesDaMensagem = String(daRecepcao.calls[0]!.content)
+      .split('\n\n')
+      .find((p) => p.startsWith('Unidades que você pode usar'));
+    expect(unidadesDaMensagem).toContain(`- ${d.unidades.a}: ${UNIDADE_A}`);
+    expect(unidadesDaMensagem).not.toContain(d.unidades.b);
+    expect(daRecepcao.calls[1]!.content).toContain('Use só ids da lista de unidades da mensagem');
+    expect(corrigido).toMatchObject({ situacao: 'montado', tentativas: 2 });
+    expect(corrigido.especificacao!.filtros).toEqual([{ campo: 'unidade_realizadora', operador: 'igual', valores: [d.unidades.a] }]);
   });
 
   it('fora do escopo e esclarecer: 200 sem especificação, com o motivo; o registro e a trilha de cada um', async () => {
@@ -297,6 +367,45 @@ describe.runIf(enabled)('relatórios: IA que monta a especificação (POST /rela
     expect(linha).toMatchObject({ status: 'NAO_MONTOU', attempts: 3, error: 'IA_NAO_MONTOU', spec: null, specHash: null });
     expect(linha.errorDetail).toContain('especificacao.agrupamentos.0.campo [CAMPO_DESCONHECIDO]');
     expect(payload).toMatchObject({ situacao: 'NAO_MONTOU', erro: 'IA_NAO_MONTOU', especificacaoHash: null, fonte: null });
+  });
+
+  it('a resposta com caractere nulo na chave da fonte ou do campo: 422 IA_NAO_MONTOU, com o registro fechado e a trilha (não 400 com o registro EM_ANDAMENTO)', async () => {
+    const naFonte = c.resposta({ situacao: 'montado', titulo: 'Agendamentos', especificacao: c.especificacao('agendamentos\u0000', { periodo: MARCO, totalizadores: [c.totalizador('n')] }) });
+    for (const [caso, resposta] of [
+      ['fonte', naFonte],
+      ['campo', comCampo('profissional\u0000')],
+    ] as const) {
+      const llm = usar(new FakeLlmClient(() => resposta)) as FakeLlmClient;
+      const falhou = await montar(gestora, `agendamentos por profissional em março de 2031 (${caso})`).expect(422);
+      expect(falhou.body, caso).toMatchObject({ code: 'IA_NAO_MONTOU', details: { tentativas: 3 } });
+      expect(llm.calls, caso).toHaveLength(3);
+      // Nem a resposta, nem a correção que volta ao modelo, nem o registro levam o caractere de controle.
+      expect(JSON.stringify(falhou.body), caso).not.toContain('\\u0000');
+      expect(llm.calls[1]!.content, caso).not.toContain('\u0000');
+      const { linha } = await registroDoPedido(falhou.body.details.pedidoId);
+      expect(linha, caso).toMatchObject({ status: 'NAO_MONTOU', attempts: 3, error: 'IA_NAO_MONTOU' });
+      expect(linha.errorDetail, caso).toContain(caso === 'fonte' ? 'FONTE_DESCONHECIDA' : 'CAMPO_DESCONHECIDO');
+      expect(linha.errorDetail, caso).not.toMatch(/[\u0000-\u0008]/);
+    }
+  });
+
+  it('a gravação do resultado que falha fecha o pedido como FALHOU, com a trilha, e responde 500 (nunca o resultado sem registro)', async () => {
+    const ia = t.app.get(IaRelatoriosService);
+    const fechar = vi.spyOn(ia as unknown as { fechar: () => Promise<void> }, 'fechar').mockRejectedValueOnce(new Error('falha simulada ao gravar'));
+    const erros = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      usar(new FakeLlmClient([PORPROFISSIONAL]));
+      const r = await montar(gestora, 'agendamentos por profissional em março de 2031').expect(500);
+      expect(r.body).toMatchObject({ message: 'Erro interno' });
+      expect(fechar).toHaveBeenCalledTimes(2);
+      const ultimo = await d.db.reportAiRequest.findFirstOrThrow({ where: { userId: d.usuarios.gestora }, orderBy: { createdAt: 'desc' } });
+      const { linha, payload } = await registroDoPedido(ultimo.id);
+      expect(linha).toMatchObject({ status: 'FALHOU', error: 'ERRO_INTERNO', errorDetail: 'A gravação de MONTADO falhou.', spec: null, specHash: null, attempts: 1 });
+      expect(payload).toMatchObject({ situacao: 'FALHOU', erro: 'ERRO_INTERNO', especificacaoHash: null });
+    } finally {
+      fechar.mockRestore();
+      erros.mockRestore();
+    }
   });
 
   it('recusa (422 IA_RECUSOU), provedor fora (503 IA_INDISPONIVEL), prazo (503 IA_DEMOROU) e erro interno (500): todos registrados', async () => {

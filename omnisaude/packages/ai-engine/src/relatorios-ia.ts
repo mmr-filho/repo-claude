@@ -17,8 +17,11 @@ import {
   type EspecificacaoIa,
   type EspecificacaoNormalizada,
   type ErroEspecificacao,
+  type EspecificacaoRelatorio,
   type FiltroIa,
+  type FiltroRelatorio,
   type FonteCatalogo,
+  type ListaOpcoes,
   type Operador,
   type PeriodoIa,
   type RespostaIa,
@@ -117,15 +120,19 @@ export const EXEMPLOS_IA: readonly ExemploIa[] = [
     }),
   },
   {
-    pedido: 'encaminhamentos por destino e situação nos últimos 30 dias',
+    pedido: 'encaminhamentos aguardando vaga por destino, dos mais antigos primeiro, com protocolo, paciente e prioridade',
     resposta: c.resposta({
       situacao: 'montado',
-      titulo: 'Encaminhamentos por destino e situação',
-      explicacao: 'Encaminhamentos feitos nos últimos 30 dias, agrupados pelo destino e, dentro dele, pela situação.',
+      titulo: 'Encaminhamentos aguardando vaga por destino',
+      explicacao: 'Uma linha por encaminhamento que aguarda vaga, agrupados pelo destino, do mais antigo para o mais novo. Como o pedido é da fila, usei os últimos 24 meses, o maior período.',
       especificacao: c.especificacao('referencias', {
-        periodo: c.periodoRelativo('dia', -29, 0),
-        agrupamentos: [c.agrupamento('destino'), c.agrupamento('situacao')],
+        modo: 'analitico',
+        colunas: [c.coluna('protocolo'), c.coluna('encaminhado_em'), c.coluna('paciente'), c.coluna('prioridade')],
+        filtros: [c.filtro('situacao', 'igual', ['AGUARDANDO_VAGA'])],
+        periodo: c.periodoRelativo('mes', -23, 0),
+        agrupamentos: [c.agrupamento('destino')],
         totalizadores: [c.totalizador('encaminhamentos', { rotulo: 'Encaminhamentos' })],
+        ordenacao: [c.ordenacao('encaminhado_em')],
       }),
     }),
   },
@@ -296,7 +303,7 @@ Situações da resposta:
 - "esclarecer": o pedido é vago demais para escolher a fonte ou o que mostrar. motivo: a pergunta, curta. especificacao: null. Prefira montar com uma suposição razoável, dita na explicação, a perguntar.
 - "fora_do_escopo": o catálogo não tem os dados pedidos, ou o pedido não é de relatório. motivo: por que não dá e uma sugestão do que pedir. especificacao: null.
 
-Pessoas e listas: você não recebe a lista de pacientes, profissionais, usuários nem agendas, e nunca inventa id. Se o pedido citar alguém pelo nome (paciente, profissional ou usuário) ou uma agenda pelo nome, monte o relatório sem esse filtro e ponha uma pendência no campo correspondente (campo "profissional", mensagem "Escolha ... no filtro Profissional."). Filtro por código (código da agenda, CNES, CBO) pode ir direto. As unidades e os tipos de vaga que a pessoa pode usar vêm na mensagem, com o id ou o código: use exatamente esses valores; se o nome citado não estiver lá, deixe uma pendência.
+Pessoas e listas: você não recebe a lista de pacientes, profissionais, usuários nem agendas, e nunca inventa id. Se o pedido citar alguém pelo nome (paciente, profissional ou usuário) ou uma agenda pelo nome, monte o relatório sem esse filtro e ponha uma pendência no campo correspondente (campo "profissional", mensagem "Escolha ... no filtro Profissional."). Filtro por código (código da agenda, CNES, CBO) pode ir direto. As unidades e os tipos de vaga que a pessoa pode usar vêm na mensagem, com o id ou o código: use exatamente esses valores; se o nome citado não estiver lá, deixe uma pendência. O sistema recusa id que não veio da mensagem.
 
 Dados mascarados: CPF, CNS, telefone e e-mail chegam como marcadores ([CPF_1], [CNS_1], [TELEFONE_1], [EMAIL_1]). Para filtrar por um deles, use o marcador sozinho como valor de filtro de um campo do mesmo tipo (mascara "cpf", "cns" ou "telefone"); o sistema recoloca o valor. Não escreva marcador no título, na explicação, nos rótulos nem nas pendências.
 
@@ -305,7 +312,7 @@ Formato da especificação (todas as propriedades sempre presentes; o vazio é "
 - modo: "analitico" (uma linha por registro, com as colunas) ou "sintetico" (uma linha por grupo, com os totalizadores; colunas vazias).
 - colunas (só no analítico): campos da fonte, na ordem; rotulo vazio usa o do catálogo. Quando o pedido não diz quais, use os campos com "padrao".
 - filtros: E entre eles. Cada campo aceita os operadores do tipo dele (tabela abaixo) ou só os da lista "operadores" do campo. Valores sempre como texto: na enumeração, o primeiro item do par [valor, rótulo] (o valor, nunca o rótulo); sim ou não, "true" ou "false"; data, AAAA-MM-DD; hora, HH:MM; número sem separador de milhar; referência, o id da lista da mensagem.
-- periodo: o intervalo do campo de data (campo vazio usa o campoPeriodo da fonte; outro campo só se estiver em camposPeriodo). Na fonte com periodoObrigatorio, sempre informe; se o pedido não diz, use o mês atual e diga na explicação. "relativo": unidade (dia, semana, mes ou ano; a semana vai de segunda a domingo) e os deslocamentos de e ate a partir da unidade atual, os dois inclusive (0 = atual, -1 = anterior). "absoluto": dataInicial e dataFinal (AAAA-MM-DD, inclusive), para datas ou meses citados, com o ano da data de hoje quando o pedido não diz. "nenhum": só na fonte sem período obrigatório, quando o pedido não fala de período. Prefira o relativo quando o pedido é relativo: o modelo salvo se atualiza sozinho. No máximo ${LIMITES_RELATORIO.diasPeriodo} dias.
+- periodo: o intervalo do campo de data (campo vazio usa o campoPeriodo da fonte; outro campo só se estiver em camposPeriodo). Na fonte com periodoObrigatorio, sempre informe. Se o pedido não diz o período, use o mês atual e diga na explicação; mas, se ele pede o que está pendente ou em aberto (a fila, os que aguardam vaga, os que aguardam o preceptor), use os últimos 24 meses (unidade mes, de -23, ate 0), o maior período, e diga na explicação. "relativo": unidade (dia, semana, mes ou ano; a semana vai de segunda a domingo) e os deslocamentos de e ate a partir da unidade atual, os dois inclusive (0 = atual, -1 = anterior, 1 = próximo). "absoluto": dataInicial e dataFinal (AAAA-MM-DD, inclusive), para datas ou meses citados. Mês ou data sem o ano: o que já aconteceu (atendimentos, faltas, cancelamentos, remarcações, encaminhamentos feitos, cadastros) fica na ocorrência mais recente que já começou (em janeiro, "dezembro" é o do ano passado); o que ainda vai acontecer (vagas, cotas e agendamentos marcados para a frente) fica na próxima que ainda não terminou (em dezembro, "janeiro" é o do ano que vem). Diga o ano na explicação. "nenhum": só na fonte sem período obrigatório, quando o pedido não fala de período. Prefira o relativo quando o pedido é relativo: o modelo salvo se atualiza sozinho. No máximo ${LIMITES_RELATORIO.diasPeriodo} dias.
 - agrupamentos: até ${LIMITES_RELATORIO.niveisGrupo} níveis, do mais externo ao mais interno, só com campos que têm "agrupa". granularidade (dia, mes ou ano) só em campo de data. exibir: campos mostrados junto ao do grupo no cabeçalho (como o código ou o CNES). incluirVazios: só no agrupamento pela data do período, para mostrar também os dias, meses ou anos sem linha. No sintético, os grupos são as linhas.
 - totalizadores (no sintético, as colunas de números; no analítico, os totais dos grupos e o geral): id com letras minúsculas sem acento, números e _ (começa por letra; não pode ser chave de campo da fonte). funcao "contagem" conta as linhas (campo vazio); "contagem_distinta", "soma", "media", "minimo" e "maximo" pedem campo com "totaliza", conforme o tipo (tabela abaixo); "derivado" faz a operacao (subtracao, adicao, divisao ou percentual = 100 × primeiro ÷ segundo) entre os ids de dois totalizadores simples em operandos, com campo e condicoes vazios. condicoes: filtros (E entre eles) da contagem condicional, como faltas = contagem com nao_compareceu igual "true". rotulo: o título da coluna. casasDecimais: -1 (padrão) ou de 0 a ${LIMITES_RELATORIO.casasDecimais} (no percentual, 1). No sintético sem totalizador, o sistema conta as linhas.
 - subtotais: true para o subtotal de cada grupo; totalGeral: true para a linha de total geral.
@@ -415,6 +422,9 @@ export function montarMensagemCorrecaoIa(mensagem: string, anterior: TentativaRe
 
 // ─── Conferência da resposta ──────────────────────────────────────────────────
 
+/** Os valores de cada lista que foram na mensagem (as unidades, as solicitantes e os tipos de vaga; nunca pessoas nem agendas). */
+export type ListasEnviadasIa = Partial<Record<ListaOpcoes, readonly string[]>>;
+
 export interface OpcoesConferenciaIa {
   /** O catálogo do usuário (`catalogoPermitido` com as permissões do papel e as chaves da instituição). */
   fontes: readonly FonteCatalogo[];
@@ -422,28 +432,77 @@ export interface OpcoesConferenciaIa {
   hoje: string;
   /** O que a máscara trocou (`mascararPedido(...).substituicoes`). */
   substituicoes: readonly SubstituicaoIa[];
+  /**
+   * As listas que foram na mensagem (`listasEnviadasIa`). Com elas, o filtro de referência só passa com um valor da
+   * lista da mensagem, e o de uma lista que não foi (profissionais, agendas, usuários) não passa: o id seria inventado.
+   * Sem elas, não confere (os testes da validação).
+   */
+  listas?: ListasEnviadasIa;
 }
 
 export type ConferenciaIa = { ok: true; especificacao: EspecificacaoNormalizada; avisos: string[] } | { ok: false; erros: ErroEspecificacao[] };
 
 const MSG_PERIODO_INVALIDO = 'Período inválido: no relativo, informe unidade (dia, semana, mes ou ano), de e ate; no absoluto, dataInicial e dataFinal (AAAA-MM-DD).';
 
+const NOME_DA_LISTA: Record<ListaOpcoes, string> = {
+  unidades: 'unidades',
+  profissionais: 'profissionais',
+  agendas: 'agendas',
+  usuarios: 'usuários',
+  unidades_solicitantes: 'unidades solicitantes',
+  tipos_vaga: 'tipos de vaga',
+};
+
+/** Os valores das listas da mensagem (`montarMensagemIa`: os itens que couberam). */
+export function listasEnviadasIa(e: Pick<EntradaMensagemIa, 'unidades' | 'unidadesSolicitantes' | 'tiposVaga'>): ListasEnviadasIa {
+  const valores = (opcoes: readonly OpcaoMensagemIa[] | undefined) => opcoes?.slice(0, MAXIMO_OPCOES_MENSAGEM_IA).map((o) => umaLinha(o.valor));
+  return { unidades: valores(e.unidades), unidades_solicitantes: valores(e.unidadesSolicitantes), tipos_vaga: valores(e.tiposVaga) };
+}
+
+/**
+ * O filtro de referência (unidade, profissional, agenda, usuário) com um valor que não veio da mensagem: o da lista que
+ * foi (as unidades) precisa ser um dos itens dela; o da lista que não foi (as pessoas e as agendas) é id inventado, e o
+ * certo é tirar o filtro e deixar a pendência. Um erro por filtro, com o caminho da v1.
+ */
+function conferirListas(e: EspecificacaoRelatorio, fonte: FonteCatalogo | undefined, listas: ListasEnviadasIa): ErroEspecificacao[] {
+  const erros: ErroEspecificacao[] = [];
+  const conferir = (filtros: readonly FiltroRelatorio[] | null | undefined, base: string) =>
+    filtros?.forEach((f, i) => {
+      const campo = fonte?.campos.find((c) => c.chave === f.campo);
+      if (!campo || campo.tipo !== 'referencia' || !campo.lista || !f.valores?.length) return;
+      const enviados = listas[campo.lista];
+      const caminho = `${base}.${i}.valores`;
+      if (!enviados) erros.push({ codigo: 'VALOR_INVALIDO', caminho, mensagem: `A mensagem não traz a lista de ${NOME_DA_LISTA[campo.lista]}: tire esse filtro e deixe uma pendência no campo ${campo.chave}.` });
+      else if (f.valores.some((v) => typeof v !== 'string' || !enviados.includes(v.trim())))
+        erros.push({
+          codigo: 'VALOR_INVALIDO',
+          caminho,
+          mensagem: `Use só ids da lista de ${NOME_DA_LISTA[campo.lista]} da mensagem; se o item citado não estiver lá, tire esse filtro e deixe uma pendência no campo ${campo.chave}.`,
+        });
+    });
+  conferir(e.filtros, 'filtros');
+  conferir(e.filtrosDoDetalhe, 'filtrosDoDetalhe');
+  e.totalizadores?.forEach((t, i) => conferir(t.condicoes, `totalizadores.${i}.condicoes`));
+  return erros;
+}
+
+/** O texto do erro sem caractere de controle (a chave que o modelo escreveu volta citada): vai ao modelo, à tela e ao registro. */
+const semControle = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, '\ufffd');
+
 /**
  * Confere a resposta "montado": converte para a v1 (`converterRespostaIa`), recoloca os valores mascarados
- * (`recolocarValores`) e valida com o catálogo do usuário e as mesmas opções da API (`validarEspecificacao`, com hoje e
- * as chaves). Os erros voltam com o caminho no formato da resposta (`caminhoNaRespostaIa`), para o laço de correção.
+ * (`recolocarValores`), confere os filtros de referência com as listas da mensagem e valida com o catálogo do usuário e
+ * as mesmas opções da API (`validarEspecificacao`, com hoje e as chaves). Os erros voltam com o caminho no formato da
+ * resposta (`caminhoNaRespostaIa`), para o laço de correção.
  */
 export function conferirRespostaIa(resposta: RespostaIa, opcoes: OpcoesConferenciaIa): ConferenciaIa {
   const e = resposta.especificacao;
   if (!e) return { ok: false, erros: [{ codigo: 'ESQUEMA', caminho: 'especificacao', mensagem: 'Na situação "montado", a especificação é obrigatória.' }] };
   const v1 = converterRespostaIa(e, opcoes.fontes);
-  const recolocada = recolocarValores(
-    v1,
-    opcoes.substituicoes,
-    opcoes.fontes.find((f) => f.chave === v1.fonte),
-  );
+  const fonte = opcoes.fontes.find((f) => f.chave === v1.fonte);
+  const recolocada = recolocarValores(v1, opcoes.substituicoes, fonte);
   const validada = validarEspecificacao(recolocada.especificacao, opcoes.fontes, { hoje: opcoes.hoje, chaves: opcoes.chaves });
-  const erros = [...recolocada.erros, ...(validada.ok ? [] : validada.erros)];
+  const erros = [...recolocada.erros, ...(opcoes.listas ? conferirListas(recolocada.especificacao, fonte, opcoes.listas) : []), ...(validada.ok ? [] : validada.erros)];
   if (validada.ok && erros.length === 0) {
     // Nenhum marcador passa da conferência (a máscara não volta por campo, id, data ou rótulo).
     if (marcadoresDoTexto(JSON.stringify(validada.especificacao)).length === 0) return { ok: true, especificacao: validada.especificacao, avisos: validada.avisos };
@@ -453,8 +512,8 @@ export function conferirRespostaIa(resposta: RespostaIa, opcoes: OpcoesConferenc
   const mapeados = erros
     .map((x) => ({
       codigo: x.codigo,
-      caminho: caminhoNaRespostaIa(x.caminho, e),
-      mensagem: x.codigo === 'ESQUEMA' && x.caminho === 'periodo' ? MSG_PERIODO_INVALIDO : x.mensagem,
+      caminho: semControle(caminhoNaRespostaIa(x.caminho, e)),
+      mensagem: semControle(x.codigo === 'ESQUEMA' && x.caminho === 'periodo' ? MSG_PERIODO_INVALIDO : x.mensagem),
     }))
     .filter((x) => {
       const k = `${x.caminho}|${x.mensagem}`;
@@ -515,6 +574,7 @@ export async function montarEspecificacaoComIa(entrada: EntradaMontarIa): Promis
   const prazoMs = entrada.prazoMs ?? LIMITES_RELATORIO.ia.prazoMs;
   const system = montarPromptSistemaIa(entrada.fontes);
   const mensagem = montarMensagemIa({ ...entrada, pedido: entrada.pedido.texto });
+  const listas = listasEnviadasIa(entrada);
   const tokens = { entrada: 0, saida: 0 };
   let modelo: string | null = null;
   let usadas = 0;
@@ -577,7 +637,7 @@ export async function montarEspecificacaoComIa(entrada: EntradaMontarIa): Promis
       resposta = r.output;
       if (resposta.situacao === 'fora_do_escopo') return fim('FORA_DO_ESCOPO');
       if (resposta.situacao === 'esclarecer') return fim('ESCLARECER');
-      const conferida = conferirRespostaIa(resposta, { fontes: entrada.fontes, chaves: entrada.chaves, hoje: entrada.hoje, substituicoes: entrada.pedido.substituicoes });
+      const conferida = conferirRespostaIa(resposta, { fontes: entrada.fontes, chaves: entrada.chaves, hoje: entrada.hoje, substituicoes: entrada.pedido.substituicoes, listas });
       if (conferida.ok) return fim('MONTADO', { especificacao: conferida.especificacao, avisos: conferida.avisos });
       ultima = { resposta, erros: conferida.erros };
       conteudo = montarMensagemCorrecaoIa(mensagem, ultima);

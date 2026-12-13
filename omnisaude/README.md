@@ -3,14 +3,14 @@
 Sistema integrado de gestão para redes públicas de saúde municipais e consórcios intermunicipais: da
 Atenção Primária (UBS) à urgência (UPA) e ao hospital, com farmácia rastreável do fornecedor ao leito,
 faturamento SUS, interoperabilidade com a RNDS, WhatsApp e uma camada de IA (visão, voz, copiloto clínico
-e BI conversacional).
+e a montagem de relatórios a partir de um pedido em português).
 
 > Nome inicial do projeto. A especificação de origem é o documento "SIGS-SUS + AI".
 
 ## O que já funciona
 
 - **Multitenancy de verdade**: um banco PostgreSQL por contratante, catálogo de roteamento no
-  `master_auth_db`, réplica de leitura para BI e provisionamento de novos tenants por linha de comando ou API.
+  `master_auth_db`, réplica de leitura para os relatórios e provisionamento de novos tenants por linha de comando ou API.
 - **Acesso por contexto**: login por CPF, 2FA (TOTP), escolha de unidade + papel, 15 papéis e 87 permissões,
   negação por padrão em toda rota.
 - **Trilha de auditoria imutável** com hash SHA-256 encadeado (conteúdo + instante UTC + IP + 2FA).
@@ -48,7 +48,9 @@ e BI conversacional).
   quarteirões no raio de 150 m; zonas, supervisão, larvicidas, índices larvários e a ficha de visita do e-SUS
   ([`docs/ENDEMIAS.md`](docs/ENDEMIAS.md)).
 - **Leitos/NIR**, **POPs** (hard e soft gates), **faturamento** (SIGTAP, crítica pré-glosa, BPA-I/BPA-C),
-  **BI conversacional** com Text-to-SQL blindado, **gestão** (produtividade, SLAs, pautas) e **busca ativa**.
+  **relatórios** (os prontos, o construtor e a IA que monta a especificação do construtor a partir de um pedido em
+  português, sem SQL vindo de fora; [`docs/RELATORIOS.md`](docs/RELATORIOS.md)), **gestão** (produtividade, SLAs,
+  pautas) e **busca ativa**. O BI conversacional, que aceitava SQL, saiu na entrega 6 da Fase 1.
 - **Acessibilidade**: VLibras e chamada de intérprete de Libras por vídeo (WebRTC).
 
 O que está parcial ou pendente está listado em [`docs/STATUS.md`](docs/STATUS.md); o que depende da instituição
@@ -69,7 +71,7 @@ apps/mobile            Capacitor 8: app Android (smartphones e tablets)
 apps/cloudflare        publicação na Cloudflare: Worker (telas estáticas, rota da API, jobs) e container da API
 packages/shared        papéis/permissões, CPF/CNS, ACCR, GS1, datas, indicadores e programas da APS, calendário vacinal, campo do ACS, protocolos de regulação
 packages/database      esquemas Prisma (master e tenant), migrações, roteamento, auditoria, carga demo
-packages/ai-engine     OCR, Speech-to-SOAP, copiloto clínico, protocolos, Text-to-SQL com validação AST
+packages/ai-engine     OCR, Speech-to-SOAP, copiloto clínico, protocolos, IA dos relatórios e o validador de SQL por AST
 packages/messaging     WhatsApp Business (Cloud API) com regras de horário
 packages/fhir          FHIR R4 para a RNDS, cliente mTLS e CADSUS
 packages/accessibility VLibras e WebRTC para intérpretes de Libras
@@ -158,14 +160,14 @@ Os testes da API criam bancos próprios por arquivo e exigem os papéis de `dock
 |---|---|
 | `MASTER_DATABASE_URL` | master_auth_db |
 | `TENANT_DB_HOST/PORT`, `TENANT_REPLICA_HOST/PORT` | primário e réplica dos bancos de tenant |
-| `TENANT_DB_*`, `TENANT_ADMIN_*`, `TENANT_BI_*` | credenciais da aplicação, do provisionamento e do BI |
+| `TENANT_DB_*`, `TENANT_ADMIN_*`, `TENANT_BI_*` | credenciais da aplicação, do provisionamento e da leitura dos relatórios (papel `omni_bi`) |
 | `DB_SSL`, `DB_POOL_SIZE` | TLS com o banco (bancos gerenciados) e conexões por banco de tenant |
 | `PLATFORM_ADMIN_EMAIL/PASSWORD` | conta de operação da plataforma criada na partida (`cli.js boot`/`seed`) |
 | `PEC_URL`, `PEC_USUARIO`, `PEC_SENHA` | PEC e-SUS APS do município e credencial de integração para o envio das fichas (`docs/ESUS.md`) |
 | `JWT_SECRET`, `DATA_KEY` | assinatura das sessões e chave AES-256 de segredos guardados (2FA, certificados A1 dos profissionais) |
 | `REDIS_URL`, `RUN_JOBS` | filas BullMQ e jobs em segundo plano |
 | `JOBS_SECRET` | disparo externo dos jobs (`POST /api/jobs/tick`), usado pelos Cron Triggers da Cloudflare |
-| `ANTHROPIC_API_KEY`, `OMNI_AI_MODEL` | IA (OCR, ditado estruturado, BI); padrão `claude-opus-5-5` |
+| `ANTHROPIC_API_KEY`, `OMNI_AI_MODEL` | IA (OCR, ditado estruturado, IA dos relatórios); padrão `claude-opus-5-5` |
 | `R2_*` | Cloudflare R2 (documentos); sem isso, pasta local |
 | `RNDS_*` | ambiente (`homologacao`/`producao`) e UF, ou URLs manuais; certificado e-CNPJ (PFX: caminho ou `r2:<chave>`) e CNS do solicitante (`docs/RNDS.md`) |
 | `WHATSAPP_*` | Cloud API (número, token, segredo do app, token de verificação) |

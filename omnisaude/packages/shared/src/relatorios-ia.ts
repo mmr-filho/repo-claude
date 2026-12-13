@@ -176,11 +176,11 @@ const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}
  * com mais de um caractere (" - ", ", ", " a ") começa outro número.
  */
 const GRUPO = String.raw`(?:\(\d{2,3}\)|\d+)`;
-const CORRIDA = String.raw`(?:\+[  ]?)?${GRUPO}(?:(?:[  .\-\/]|(?<=\))|(?=\())${GRUPO})*`;
+const CORRIDA = String.raw`(?:\+[ \u00a0]?)?${GRUPO}(?:(?:[ \u00a0.\-\/]|(?<=\))|(?=\())${GRUPO})*`;
 /** Palavras que dizem o que é o número logo depois. */
 const ROTULO_DO_NUMERO = String.raw`cpf|cns|cart[aã]o|carteirinha|telefone|tel|fone|celular|cel|whatsapp|whats|wpp|zap|contato|fixo|recado|c[oó]digo|c[oó]d|protocolo|prontu[aá]rio`;
 /** O que pode vir entre o rótulo e o número: pontuação, "nº", "número" e qualificadores ("telefone fixo de recado 63 3212-3456"). */
-const MEIO_DO_ROTULO = String.raw`(?:[\s ]*(?:n[ºo°]\.?|n\.|n[uú]mero|num\.?|[:=#.,\-]|[ée]|do|da|de|dos|das|para|fixo|residencial|comercial|recado|reserva|principal|alternativo|pessoal|sus|nacional|sa[uú]de|externo|legado|anterior)(?![\p{L}]))*[\s ]*`;
+const MEIO_DO_ROTULO = String.raw`(?:[\s\u00a0]*(?:n[ºo°]\.?|n\.|n[uú]mero|num\.?|[:=#.,\-]|[ée]|do|da|de|dos|das|para|fixo|residencial|comercial|recado|reserva|principal|alternativo|pessoal|sus|nacional|sa[uú]de|externo|legado|anterior)(?![\p{L}]))*[\s\u00a0]*`;
 /** O número com o rótulo na frente (1: rótulo, 2: o meio, 3: o número) ou sozinho (4). */
 const NUMERO_NO_PEDIDO = new RegExp(String.raw`(?<![\p{L}\p{N}_])(${ROTULO_DO_NUMERO})(?![\p{L}])(${MEIO_DO_ROTULO})(${CORRIDA})|(?<![\p{N}_])(${CORRIDA})`, 'giu');
 

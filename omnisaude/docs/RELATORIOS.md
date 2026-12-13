@@ -7,26 +7,25 @@ Público ([Fase 1](FASE-1.md)).
 
 Este documento é o **contrato** do motor: especificação, catálogo, escopo, rotas, permissões, auditoria, exportação,
 relatórios fixos, modelos salvos e a migração `0037_relatorios`. O código do contrato está em
-`packages/shared/src/relatorios.ts` (tipos, esquemas zod e regras puras, com testes). A etapa da API implementou o
-motor em `apps/api/src/modules/relatorios` (catálogo SQL, compilador, execução, escopo, auditoria, histórico,
-exportação, modelos e o registro dos fixos), a migração `0037_relatorios` e os testes `apps/api/test/relatorios-*`; as
-seções marcadas "(etapa da API)" descrevem o que está no código. A tela é da etapa da web. Na integração com a agenda
-(entrega 2, 09/12/2026), as views e o catálogo passaram a ler o modelo da `0036_agenda` (decisões 33 a 41, no fim; a
-correção da integração, em 10/12/2026, decidiu de 42 a 49). Na entrega 4 (13/12/2026), as views passaram a ler o
-atendimento da entrega 3 (migração `0039_relatorios_ag`) e o motor ganhou o que os AG pediam: os filtros do detalhe, o
-texto do grupo sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60); as
-definições dos sete AG estão nas decisões 61 a 66, e a correção da entrega 4 (a página dos grupos vazios na tela, os
-dias de agenda do AG04, as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. Na
-entrega 5 (construtor dinâmico, 13/12/2026), o catálogo ganhou a fonte dos encaminhamentos feitos no atendimento
-(`referencias`), os campos da entrega 3 nos atendimentos e nas pessoas (migração `0040_construtor`), a chave da
-regulação (as Solicitações à regulação saem com a regulação própria desligada) e a medida das colunas no PDF para o
-aviso do construtor (decisões 73 a 80); a tela, os filtros do detalhe, o aviso do PDF e o "hoje" que vira o dia (81); e
-a correção, os campos que as telas mostram e as fontes não tinham e o foco do botão ocupado (82 e 83). Na entrega 6
-(IA para saída de dados, 13/12/2026), a IA monta a especificação do construtor a partir do pedido em português ("IA
-que monta a especificação", abaixo, e a tabela dos pedidos da migração `0041_relatorios_ia`; decisões 86 a 95). O BI
-conversacional (`/bi`), que aceitava SQL, saiu na mesma entrega: a API não tem mais as rotas `/bi/*` (404), e o
-endereço `/bi` da web abre os Relatórios Personalizados; ficam o pool só de leitura e o `validateBiQuery`, que o motor
-já usava.
+`packages/shared/src/relatorios.ts` (tipos, esquemas zod e regras puras, com testes). A etapa da API implementou o motor
+em `apps/api/src/modules/relatorios` (catálogo SQL, compilador, execução, escopo, auditoria, histórico, exportação,
+modelos e o registro dos fixos), a migração `0037_relatorios` e os testes `apps/api/test/relatorios-*`; as seções
+marcadas "(etapa da API)" descrevem o que está no código. A tela é da etapa da web. Na integração com a agenda (entrega
+2, 09/12/2026), as views e o catálogo passaram a ler o modelo da `0036_agenda` (decisões 33 a 41, no fim; a correção da
+integração, em 10/12/2026, decidiu de 42 a 49). Na entrega 4 (13/12/2026), as views passaram a ler o atendimento da
+entrega 3 (migração `0039_relatorios_ag`) e o motor ganhou o que os AG pediam: os filtros do detalhe, o texto do grupo
+sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60); as definições dos sete
+AG estão nas decisões 61 a 66, e a correção da entrega 4 (a página dos grupos vazios na tela, os dias de agenda do AG04,
+as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. Na entrega 5 (construtor dinâmico,
+13/12/2026), o catálogo ganhou a fonte dos encaminhamentos feitos no atendimento (`referencias`), os campos da entrega 3
+nos atendimentos e nas pessoas (migração `0040_construtor`), a chave da regulação (as Solicitações à regulação saem com
+a regulação própria desligada) e a medida das colunas no PDF para o aviso do construtor (decisões 73 a 80); a tela, os
+filtros do detalhe, o aviso do PDF e o "hoje" que vira o dia (81); e a correção, os campos que as telas mostram e as
+fontes não tinham e o foco do botão ocupado (82 e 83). Na entrega 6 (IA para saída de dados, 13/12/2026), a IA monta a
+especificação do construtor a partir do pedido em português ("IA que monta a especificação", abaixo, e a tabela dos
+pedidos da migração `0041_relatorios_ia`; decisões 86 a 95, e a correção, 96). O BI conversacional (`/bi`), que aceitava
+SQL, saiu na mesma entrega: a API não tem mais as rotas `/bi/*` (404), e o endereço `/bi` da web abre os Relatórios
+Personalizados; ficam o pool só de leitura e o `validateBiQuery`, que o motor já usava.
 
 > **Nada de dado real aqui.** Os PDFs do legado têm dados de pacientes: não entram no repositório (que é público), nem
 > trechos deles. As seções dos AG abaixo descrevem só a estrutura. Os testes usam dados sintéticos (CPF com dígitos
@@ -1679,6 +1678,26 @@ produção).
   carregar mais no histórico) não perde o foco (`BotaoOcupavel`: `aria-busy` e `aria-disabled` no lugar de desabilitar,
   e o clique repetido não faz nada); quando a API recusa a especificação, o foco vai ao resumo dos erros; e, depois de
   Repetir no histórico, o foco fica na vista que abriu (e não volta ao botão Histórico).
+- **Entrega 6** (13/12/2026): o painel **"Montar com a IA"** (`painel-ia.tsx`, com as regras em `ia-regras.ts`) fica
+  no topo do construtor do relatório novo, aberto no novo vazio e fechado na cópia e no histórico. O modelo salvo que
+  se altera não tem o painel, e ele some quando o relatório novo vira modelo ("Salvar como modelo"): um pedido novo não
+  troca o modelo sem perguntar. A disponibilidade vem de `catalogo.ia` (`painelDaIa`): sem `relatorios.personalizar` ou
+  com a IA desligada, o painel some; sem provedor, aparece desativado, com a mensagem, e o subtítulo do construtor só
+  fala da IA com o painel ativo. O campo "Descreva o relatório" traz o aviso fixo de não escrever nomes de pacientes, o
+  contador ("120 de 1.000 caracteres"), o aviso do que vai trocado por marcador enquanto a pessoa digita (a mesma
+  `mascararPedido` da API) e até quatro exemplos das fontes do papel; Ctrl+Enter monta. Na espera, os segundos e
+  "Cancelar" (ou o Esc em qualquer ponto do painel): o foco volta ao pedido, o construtor não muda e o pedido que já
+  chegou à API conta no limite. A região viva anuncia o começo, a espera aos 30 s, a resposta e o cancelamento, e o foco
+  vai à resposta. No montado, o construtor se preenche (com a confirmação antes de trocar o que a pessoa mudou e não
+  salvou), e o painel mostra o título sugerido, a explicação, as máscaras e as pendências, cada uma no lugar dela (o
+  filtro do campo, um filtro a adicionar ou só a lista); no fora do escopo e no esclarecer, o motivo, sem mexer no
+  construtor. Cada recusa da API tem a mensagem e o que fazer (`erroDaIa`): tentar de novo (o foco volta ao pedido),
+  montar à mão ou reescrever o pedido. A prévia e os arquivos vão com a origem `IA` enquanto a especificação é a montada
+  (`corpoDaExecucao`) e, se a API recusa o `pedidoIa`, repetem como `AVULSO`; o histórico mostra "Montado com a IA". O
+  botão "Montar com a IA" da lista dos modelos e o endereço antigo `/bi` abrem o construtor com o painel
+  (`/relatorios?aba=personalizados&ia=1`); sem a IA, `/bi` leva só à aba, e o item "BI conversacional" saiu do menu (a
+  busca global acha Relatórios por "bi"). O texto que vem do modelo quebra a palavra comprida: no celular, a página não
+  rola de lado.
 - Tudo com os componentes de `apps/web/src/components/ui` e no tom das outras telas.
 - **Peso do zod na web.** `relatorios.ts` é o único arquivo do shared que importa o zod (~550 KB minificado, ~104 KB com
   gzip, medido com esbuild). Ele fica fora do barril, no subcaminho `@omnisaude/shared/relatorios` (`exports` do
@@ -1698,7 +1717,7 @@ prévia, do arquivo ou de salvar o modelo, e a execução segue o caminho de sem
 `/relatorios/exportar`), com as permissões e o escopo dela. O contrato está em `packages/shared/src/relatorios-ia.ts`
 (reexportado por `relatorios.ts`, no subcaminho `@omnisaude/shared/relatorios`); o prompt, a conferência e o laço, em
 `packages/ai-engine/src/relatorios-ia.ts`; o modelo simulado, em `packages/ai-engine/src/relatorios-ia-simulado.ts`; a
-rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 95, no
+rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 96, no
 fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
 
 ```
@@ -1712,7 +1731,8 @@ fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
                ◄── mensagem: hoje e o fuso, as unidades e os tipos de vaga que ele pode usar e o pedido mascarado
                               │ resposta no formato respostaIaSchema (saída estruturada)
                               ▼
-        conferirRespostaIa: converterRespostaIa ─► recolocarValores (só nos valores de filtro) ─► validarEspecificacao
+        conferirRespostaIa: converterRespostaIa ─► recolocarValores (só nos valores de filtro)
+                            ─► ids só das listas da mensagem ─► validarEspecificacao
                               │ com erro, os erros voltam ao modelo (até 3 tentativas; prazo de 90 s no pedido inteiro)
                               ▼
         fecha a linha + trilha relatorio.ia_montar (mesma transação) ─► 200 RespostaMontarIa, ou 422, 429, 503
@@ -1723,36 +1743,67 @@ fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
 ### O que vai ao modelo
 
 - **Prompt de sistema** (`montarPromptSistemaIa(fontes)`): as instruções (o pedido é dado, não instrução; pessoas e
-  listas; os marcadores; o formato), os operadores e as funções de cada tipo, os períodos rápidos, os dez exemplos
-  (`EXEMPLOS_IA`) e o catálogo do usuário em JSON de ordem fixa (`catalogoParaIa`: as fontes, com o campo e os campos de
-  período, e os campos, com chave, rótulo, descrição, tipo, os operadores quando diferem dos do tipo, os usos, os
-  valores da enumeração, a lista, a máscara, a sensibilidade e o "padrão").
+  listas, com o aviso de que o sistema recusa id que não veio da mensagem; os marcadores; o período, abaixo; o formato),
+  os operadores e as funções de cada tipo, os períodos rápidos, os dez exemplos (`EXEMPLOS_IA`; um deles, a fila dos
+  encaminhamentos aguardando vaga, com os últimos 24 meses) e o catálogo do usuário em JSON de ordem fixa
+  (`catalogoParaIa`: as fontes, com o campo e os campos de período, e os campos, com chave, rótulo, descrição, tipo, os
+  operadores quando diferem dos do tipo, os usos, os valores da enumeração, a lista, a máscara, a sensibilidade e o
+  "padrão").
 - **Mensagem** (`montarMensagemIa(e)`): `Hoje: AAAA-MM-DD (fuso ...)`; as unidades que a pessoa pode usar nos filtros
   (id e nome: a rede quando uma das fontes dela que usam a lista é da rede, senão a unidade da sessão), as unidades
   solicitantes (as da rede e as externas) e os tipos de vaga (código e nome), cada lista só quando o catálogo da pessoa
   a usa, até 300 itens; e o pedido mascarado, entre `<pedido>` e `</pedido>`.
 - **Correção** (`montarMensagemCorrecaoIa(mensagem, anterior)`): a mesma mensagem, a resposta anterior e os erros
   (caminho no formato da resposta, código e mensagem); o prompt de sistema não muda.
+- **O período** (as regras do prompt): na fonte com período obrigatório, sempre; sem período no pedido, o mês atual,
+  mas no que está pendente ou em aberto (a fila, os que aguardam vaga, os que aguardam o preceptor), os últimos 24
+  meses (`mes`, de -23 a 0, o maior período que cabe nos 732 dias), dito na explicação; o relativo quando o pedido é
+  relativo (o modelo salvo se atualiza sozinho); o absoluto para datas e meses citados. O mês ou a data sem o ano: o
+  que já aconteceu (atendimentos, faltas, cancelamentos, remarcações, encaminhamentos feitos, cadastros) fica na
+  ocorrência mais recente que já começou (em janeiro, "dezembro" é o do ano passado), e o que ainda vai acontecer
+  (vagas, cotas e agendamentos marcados para a frente), na próxima que ainda não terminou (em dezembro, "janeiro" é o
+  do ano que vem); o ano vai na explicação.
 
 **Não vai** (LGPD, art. 11, o mínimo necessário): nenhuma linha de dado, resultado ou total; nenhum nome de paciente,
 profissional ou usuário (as listas de profissionais, usuários e agendas não vão; o filtro por uma pessoa citada pelo
 nome volta como pendência no campo, para a pessoa escolher no construtor); os números de CPF, CNS e telefone e o e-mail
-digitados (vão os marcadores); quem pede, a instituição e a sessão. O prompt de sistema do GESTOR tem uns 97 mil
-caracteres (da ordem de 28 mil tokens), 17 mil sem o catálogo; não leva nada que mude a cada pedido, e o cliente o
-marca para o cache do provedor.
+digitados (vão os marcadores); quem pede, a instituição e a sessão. O prompt de sistema do GESTOR tem uns 98 mil
+caracteres com a regulação própria ligada (da ordem de 28 mil tokens) e uns 89 mil sem ela, como na UNIRG (uns 25 mil
+tokens); o da RECEPCAO, uns 89 mil; sem o catálogo, 18 mil. Não leva nada que mude a cada pedido, e o cliente o marca
+para o cache do provedor.
 
 ### Máscara do pedido
 
-`mascararPedido(entrada)` (função pura: a tela pode usar para mostrar o que vai sair mascarado) troca, nesta ordem: o
-e-mail; o CNS formatado (3-4-4-4); o CPF formatado (`000.000.000-00` ou `000000000-00`); o telefone com o DDD entre
-parênteses, o celular com o DDD e o celular sem o DDD (com ou sem +55: "+55 63 98765-4321" e "(63) 98765-4321" ganham o
-mesmo marcador); o número logo depois de "CPF", "CNS", "cartão do SUS", "telefone", "celular", "WhatsApp"... (11
-dígitos no CPF, 15 no CNS, de 8 a 13 no telefone); e a sequência só de dígitos (15 é CNS; 11 é CPF quando o dígito
-confere ou quando não parece celular, senão telefone; 12 ou 13 começando por 55, telefone). O mesmo valor ganha sempre o
-mesmo marcador, e os marcadores saem numerados pela ordem em que aparecem no texto, cada tipo a partir de 1. Não mexe em
-data, hora, quantidade, idade, código de agenda (4 ou 5 dígitos), CBO (6), CNES (7), CEP, CID, código SIGTAP (10) nem
-intervalo de anos. O texto que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não se
-confundir com os de verdade.
+`mascararPedido(entrada)` (função pura: a tela usa para mostrar o que vai sair mascarado) troca primeiro o e-mail (a
+parte local e o domínio aceitam acento: "maria.joão@exemplo.com" sai inteiro) e depois cada número do pedido: os grupos
+de dígitos separados por um espaço (também o não separável), ponto, hífen ou barra, com o DDD entre parênteses e o "+"
+do código do país ("+55 (63) 9 8765-4321", "529 982 247 25", "164-8598-7320-0008"); o que separa com mais de um
+caractere (" - ", ", ", " a ") começa outro número. O número se classifica pelo tamanho dos grupos:
+
+- **CPF**: 11 dígitos colados ou em 3-3-3-2, 3-3-5 ou 9-2 ("529.982.247-25", "529 982 247 25", "529.982.247/25"). Os 11
+  colados cujo dígito do CPF não confere e que formam um celular com o DDD (ou um fixo com o 0 da discagem) são
+  telefone.
+- **CNS**: 15 dígitos colados ou em 3-4-4-4, 4-4-4-3 ou 5-5-5.
+- **Telefone**: o celular (9 dígitos começando por 9, em 9, 5-4, 1-4-4 ou 1-8: "98765-4321", "9 8765-4321", "98765
+  4321") e o fixo (8 começando por 2 a 5, em 4-4: "3212-3456"; colado, só depois do DDD), com ou sem um DDD do país
+  (separado ou junto: "63 98765-4321", "(63) 3212-3456", "6332123456"), o +55 ou o 0 da discagem; "+55 63 98765-4321",
+  "(63) 98765-4321" e "063987654321" ganham o mesmo marcador. Dois anos ("2025-2026") não são telefone.
+- **Vários no mesmo número**: vale a divisão dos grupos que mascara mais dígitos (empatada, a de menos trechos): "CPF
+  529 982 247 25 2026" mascara o CPF e deixa o ano, e dois telefones separados por espaço saem dois marcadores. Sem
+  formato conhecido, 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) ainda são CPF ou CNS: na dúvida, mascara.
+- **O rótulo antes do número** desempata (entre os dois podem vir pontuação, "nº", "número" e qualificadores, como em
+  "telefone fixo de recado" e "cartão do SUS"): depois de "CPF", os 11 primeiros dígitos, escritos de qualquer jeito,
+  são o CPF; depois de "CNS", "cartão" ou "carteirinha", os 15 primeiros, o CNS; depois de "telefone", "tel", "fone",
+  "celular", "WhatsApp", "zap", "contato", "fixo" ou "recado", o número de 8 a 13 dígitos que nenhum formato reconheceu
+  também é telefone; depois de "código", "protocolo" ou "prontuário", o número nunca é telefone, e o colado só vira
+  marcador quando é um CPF ou um CNS válido ("protocolo 20261213000" fica como está).
+
+O mesmo valor ganha sempre o mesmo marcador, e os marcadores saem numerados pela ordem em que aparecem no texto, cada
+tipo a partir de 1. Não mexe em data, hora, quantidade, idade, dinheiro, código de agenda (4 ou 5 dígitos), CBO (6),
+CNES (7), CEP, CID, CNPJ, código SIGTAP (10) nem intervalo de anos. O preço da dúvida: o par de números de 4 dígitos
+começando por 2 a 5 e ligados por hífen ("agendas 3001-3010") sai como telefone, e a pessoa ajusta no construtor
+(pendência). O texto que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não se confundir
+com os de verdade.
 
 - **Os valores voltam só nos valores de filtro** (`recolocarValores`: filtros, filtros do detalhe e condições dos
   totalizadores), quando o valor é só o marcador e o campo tem a mesma máscara (`mascara` `cpf`, `cns` ou `telefone`; o
@@ -1763,7 +1814,7 @@ confundir com os de verdade.
   (`retirarMarcadores`: o marcador vira "[CPF]", "[CNS]", "[TELEFONE]" ou "[E-MAIL]"), sem caractere de controle e no
   tamanho: título de uma linha até 120 caracteres; explicação e motivo até 1.000; até 10 pendências, com o campo até 60
   e a mensagem até 300.
-- **A tela avisa** sempre, junto do campo (`AVISO_PRIVACIDADE_IA`: "Não escreva nomes de pacientes..."), e mostra
+- **A tela avisa** sempre, junto do campo (`AVISO_PRIVACIDADE_TELA`: "Não escreva nomes de pacientes..."), e mostra
   quando houve máscara (`mascaras` e `pedidoEnviado` na resposta). Nome de pessoa não se reconhece com segurança e não é
   mascarado: daí o aviso.
 
@@ -1789,8 +1840,21 @@ booleano e o número vira número, pelo tipo do campo), sem validar nada.
 
 ### Conferência e laço de correção
 
-`conferirRespostaIa(resposta, { fontes, chaves, hoje, substituicoes })` converte, recoloca os valores e valida com o
-catálogo do usuário e as mesmas opções da API (`validarEspecificacao(spec, catalogoPermitido(...), { hoje, chaves })`).
+`conferirRespostaIa(resposta, { fontes, chaves, hoje, substituicoes, listas })` converte, recoloca os valores, confere
+os ids com as listas da mensagem e valida com o catálogo do usuário e as mesmas opções da API
+(`validarEspecificacao(spec, catalogoPermitido(...), { hoje, chaves })`).
+
+- **Os ids vêm só da mensagem** (`listas`, de `listasEnviadasIa`: os valores das unidades, das solicitantes e dos tipos
+  de vaga que couberam na mensagem). O filtro de um campo de referência (em `filtros`, `filtrosDoDetalhe` e nas
+  condições dos totalizadores) com um valor fora da lista enviada dá `VALOR_INVALIDO` ("Use só ids da lista de unidades
+  da mensagem; se o item citado não estiver lá, tire esse filtro e deixe uma pendência no campo ..."), e o de uma lista
+  que não vai (profissionais, agendas, usuários) também ("A mensagem não traz a lista de profissionais: ..."): a
+  validação aceita qualquer id bem formado, e o relatório com o id inventado sairia vazio, sem dizer por quê. A
+  recepção, que recebe só a unidade da sessão, não monta o filtro pela unidade de outra. O filtro sem valor (`vazio`,
+  `nao_vazio`) passa.
+- **O texto dos erros sai sem caractere de controle** (a chave que o modelo escreveu volta citada, e o caractere vira
+  o de substituição, U+FFFD): vai ao modelo, à tela e ao registro.
+
 Com erro, `montarEspecificacaoComIa` devolve ao modelo a resposta e os erros (até 20, com o caminho no formato da
 resposta, `caminhoNaRespostaIa`: "especificacao.filtros.0.valores.0"; no período absoluto, `dataInicial` e
 `dataFinal`) e pede a correção, até 3 tentativas no total (`LIMITES_RELATORIO.ia.tentativas`). A resposta fora do
@@ -1861,8 +1925,11 @@ chave desligados ou sem provedor não grava nada: nada saiu do servidor.
    linha `LIMITE` e a trilha na mesma transação e responde 429.
 2. **Fechamento**: numa transação, a linha ganha a situação, as tentativas, o modelo, os tokens, a fonte, a
    especificação montada (normalizada, com os valores recolocados) e o `spec_hash`, o código do erro, o detalhe técnico
-   (mascarado de novo, até 500 caracteres; no `NAO_MONTOU`, os erros da última tentativa), o tempo, o `audit_payload` e o
-   `finished_at`; e a trilha recebe `relatorio.ia_montar` (entidade `ReportAiRequest`, id do pedido).
+   (mascarado de novo, sem caractere de controle, até 500 caracteres; no `NAO_MONTOU`, os erros da última tentativa), o
+   tempo, o `audit_payload` e o `finished_at`; e a trilha recebe `relatorio.ia_montar` (entidade `ReportAiRequest`, id
+   do pedido). Se o fechamento falhar no banco, a API fecha de novo como `FALHOU` (`ERRO_INTERNO`, sem a especificação,
+   com o detalhe dizendo qual gravação falhou: "A gravação de MONTADO falhou."), também com a trilha, e responde 500; só
+   se esse também falhar a linha fica `EM_ANDAMENTO`, com o erro no log.
 
 O conteúdo da trilha é `PedidoIaAuditoria`: o id e a situação do pedido, o **sha256 do pedido mascarado**
 (`pedidoHash`; o texto não vai à trilha), o tamanho, as máscaras, as tentativas, o modelo, os tokens de entrada e de
@@ -1886,9 +1953,9 @@ porInstituicaoPorDia: 300 }`.
 
 ### Interruptor e disponibilidade
 
-- **`settings.iaRelatoriosEnabled`** (`packages/database/src/settings.ts`; padrão `false`, só `true` liga),
-  independente do `aiEnabled` (o copiloto clínico e as outras IAs). A instituição nova nasce com ele gravado como
-  `false` (`provision`), e a UNIRG fica desligada; a demonstração liga (etapa da demonstração). A plataforma muda pelo
+- **`settings.iaRelatoriosEnabled`** (`packages/database/src/settings.ts`; padrão `false`, só `true` liga), independente
+  do `aiEnabled` (o OCR, o ditado estruturado e o assistente). A instituição nova nasce com ele gravado como `false`
+  (`provision`), e a UNIRG fica desligada; a demonstração liga (etapa da demonstração). A plataforma muda pelo
   `PATCH /api/platform/tenants/:id` (`{ settings: { iaRelatoriosEnabled: true } }`).
 - **Provedor**: `ANTHROPIC_API_KEY` no servidor (o `AnthropicLlmClient`, com o modelo de `OMNI_AI_MODEL`, padrão
   `claude-opus-5-5`) ou o modelo simulado (abaixo). Quem contrata a chave e o encarregado de dados da LGPD são da
@@ -1932,26 +1999,28 @@ o modelo "fake". Em produção, a variável é ignorada, com um aviso no log. O 
 
 ### Avaliação
 
-O script `apps/api/scripts/avaliar-ia-relatorios.ts` (fora da suíte e do build; roda com o `tsx`) manda 33 pedidos
+O script `apps/api/scripts/avaliar-ia-relatorios.ts` (fora da suíte e do build; roda com o `tsx`) manda 36 pedidos
 sintéticos no jeito da UNIRG pela mesma função da rota (`montarEspecificacaoComIa`: o mesmo prompt, a mesma conversão e
 a mesma validação, com `catalogoPermitido` e `mascararPedido`), com o catálogo de um papel da gestão (GESTOR) e o de um
 da recepção (RECEPCAO; na produção ela não tem `relatorios.personalizar`, e a rodada mede o modelo com o catálogo e o
-escopo da unidade). Os pedidos cobrem os equivalentes dos AG, os encaminhamentos por destino e situação, os
-atendimentos acadêmicos pela revisão do preceptor, as faltas e o comparecimento por profissional e especialidade, as
-pessoas por bairro e idade, as vagas e as cotas, as remarcações, períodos relativos e absolutos, a unidade citada pelo
-nome, o CPF mascarado, o profissional citado pelo nome (pendência) e quatro fora do escopo, com uma tentativa de
-injeção e um pedido de SQL. Cada caso traz a resposta esperada (situação, fonte, modo, campos, filtros, período,
-agrupamentos e pendências), e o relatório em markdown (com os dados em JSON ao lado) mede a especificação válida, a
-fonte, os campos, os filtros, o período, os agrupamentos, as tentativas, o tempo e os tokens, com as divergências caso a
-caso. O script não usa o banco: as unidades e os tipos de vaga da mensagem são sintéticos, e o pedido não passa pelos
-limites, pelo registro nem pela trilha. Da raiz do repositório, `npx tsx --tsconfig apps/api/scripts/tsconfig.json
-apps/api/scripts/avaliar-ia-relatorios.ts --simulado --saida <pasta>` confere o script com o modelo simulado (que só
-monta os pedidos de exemplo dele); sem `--simulado`, avalia o modelo de verdade com a chave na variável
-`ANTHROPIC_API_KEY` do terminal (nunca num arquivo do repositório) e o modelo de `OMNI_AI_MODEL`, como na API. Sem a
-chave e sem `--simulado`, sai (código 2) explicando como rodar; `--papeis`, `--casos`, `--hoje` e `--paralelo` limitam
-a rodada (`--ajuda`). A rodada de verdade faz 66 pedidos (de uns 25 mil tokens de prompt de sistema cada, a maior parte
-lida do cache do provedor, que o relatório não conta) e vem antes de ligar a IA na UNIRG
-([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos relatórios").
+escopo da unidade). Os pedidos cobrem os equivalentes dos AG, os encaminhamentos por destino e situação, os atendimentos
+acadêmicos pela revisão do preceptor, as faltas e o comparecimento por profissional e especialidade, as pessoas por
+bairro e idade, as vagas e as cotas, as remarcações, períodos relativos e absolutos, o mês citado sem o ano na virada do
+ano (com o dia do caso: em janeiro, as faltas de dezembro; em dezembro, as vagas de janeiro), a fila sem período (os
+últimos 24 meses), a unidade citada pelo nome, o CPF mascarado, o profissional citado pelo nome (pendência) e quatro
+fora do escopo, com uma tentativa de injeção e um pedido de SQL. Cada caso traz a resposta esperada (situação, fonte,
+modo, campos, filtros, período, agrupamentos e pendências), e o relatório em markdown (com os dados em JSON ao lado)
+mede a especificação válida, a fonte, os campos, os filtros, o período, os agrupamentos, as tentativas, o tempo e os
+tokens, com as divergências caso a caso. O script não usa o banco: as unidades e os tipos de vaga da mensagem são
+sintéticos, e o pedido não passa pelos limites, pelo registro nem pela trilha. Da raiz do repositório, `npx tsx
+--tsconfig apps/api/scripts/tsconfig.json apps/api/scripts/avaliar-ia-relatorios.ts --simulado --saida <pasta>` confere
+o script com o modelo simulado (que só monta os pedidos de exemplo dele); sem `--simulado`, avalia o modelo de verdade
+com a chave na variável `ANTHROPIC_API_KEY` do terminal (nunca num arquivo do repositório) e o modelo de
+`OMNI_AI_MODEL`, como na API. Sem a chave e sem `--simulado`, sai (código 2) explicando como rodar; `--papeis`,
+`--casos`, `--hoje` (os casos com o dia próprio ficam com o deles) e `--paralelo` limitam a rodada (`--ajuda`). Com o
+simulado, 10 dos 72 pedidos acertam tudo (ele só monta os pedidos de exemplo dele). A rodada de verdade faz 72 pedidos
+(de uns 25 mil tokens de prompt de sistema cada, a maior parte lida do cache do provedor, que o relatório não conta) e
+vem antes de ligar a IA na UNIRG ([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos relatórios").
 
 ## Pendências
 
@@ -1961,7 +2030,7 @@ lida do cache do provedor, que o relatório não conta) e vem antes de ligar a I
 | 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada); na entrega 5 (`0040_construtor`): os encaminhamentos do atendimento (fonte `referencias`), e nos atendimentos a situação da tela, o acadêmico, a revisão do preceptor, o lançamento com data passada e os procedimentos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela: desde a entrega 5, o construtor mostra, edita e tira os `filtrosDoDetalhe` do modelo ou da execução e os mantém ao salvar, mas não os cria (só o analítico sem limite os aceita); repetir um relatório fixo pelo histórico traz só o período, e os outros filtros do formulário voltam ao padrão, com um aviso (o histórico guarda a especificação: refazer o formulário a partir dela é o caminho inverso de `aplicarFormulario`, e a referência escolhida sairia sem o nome); a especialidade com CBO fora das 27 sugestões (`CBO_SUGESTOES`) sai com o código no lugar da ocupação ("Especialidade: 225275 225275" no AG07; também no AG02 e no AG08): falta a tabela de CBO (ou o nome que vem na importação); na aba Totais do XLSX, o grupo "Sem profissional" do AG09 sai com a célula vazia (a tela e o PDF usam o `semValor`); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
 | 5 (construtor)  | o teste de navegador do foco (abaixo, Web); ideias de fonte que ficaram para a Fase 2 ([BACKLOG-FASE-2.md](BACKLOG-FASE-2.md)): os procedimentos registrados um por um (código, quantidade, CID), o protocolo do encaminhamento nas fontes da agenda (o remarcado pelo próprio encaminhamento pede andar a cadeia para trás ou ler o histórico) e o que as telas mostram e ficou de fora na conferência da correção (em cada fonte, acima: o responsável legal, o ponto de referência e o endereço completo da pessoa; a lista de espera, o histórico do agendamento e quem autorizou o encaixe; a vigência e as versões da grade; os feriados; quem fechou o dia; os documentos impressos; o histórico do encaminhamento e o catálogo dos destinos)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 6 (IA)          | o prazo de guarda de `report_ai_requests` segue o de `report_runs` (a UNIRG decide); o ajuste por conversa ("agora só a UBS Centro"); a avaliação com o modelo de verdade (pede a chave e o encarregado de dados da instituição; o script está pronto, em "Avaliação", e a rodada com o simulado passa); o pedido que fica `EM_ANDAMENTO` quando o processo cai no meio continua contando no limite até sair da janela e não serve de `pedidoIa` (não há limpeza); nome de pessoa não é mascarado (só o aviso da tela); o e-mail mascarado não volta em filtro nenhum (o catálogo não tem campo de e-mail)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 6 (IA)          | o prazo de guarda de `report_ai_requests` segue o de `report_runs` (a UNIRG decide); o ajuste por conversa ("agora só a UBS Centro"); a avaliação com o modelo de verdade (pede a chave e o encarregado de dados da instituição; o script está pronto, em "Avaliação", com 36 pedidos por papel, e a rodada com o simulado passa); o pedido que fica `EM_ANDAMENTO` quando o processo cai no meio continua contando no limite até sair da janela e não serve de `pedidoIa` (não há limpeza); nome de pessoa não é mascarado (só o aviso da tela); o e-mail mascarado não volta em filtro nenhum (o catálogo não tem campo de e-mail); "Cancelar" na tela só para de esperar: o pedido segue na API até o fim, conta no limite e fica registrado com a situação em que terminar; na correção (13/12/2026), a máscara passou a mascarar na dúvida: o par de números de 4 dígitos começando por 2 a 5 e ligados por hífen ("agendas 3001-3010") sai como telefone, e a pessoa ajusta no construtor; o filtro por profissional, agenda ou usuário citado pelo nome continua como pendência (as listas deles não vão ao modelo, e o id que não veio da mensagem volta à correção; escolher pelo nome num passo seguro está no [BACKLOG-FASE-2.md](BACKLOG-FASE-2.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e os casos da entrega 5, ao baixar, ao gerar com a especificação recusada e ao repetir pelo histórico, foram achados no Chromium na verificação e corrigidos sem conferir de novo no navegador; o teste regular confere o código); resolvido na entrega 5: o "hoje" da tela vira à meia-noite (`useHojeDaTela`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa nos AG: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas (no construtor e nos modelos, resolvido na entrega 5: a lista sai numa faixa antes dos títulos; o AG ficou como o validado com o legado); PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências (desde a entrega 5, `avisoDasColunasNoPdf` dá o aviso ao construtor antes de exportar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -2283,12 +2352,13 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     pedido para outro e fica no cache do provedor) e, na mensagem, a data e o fuso, os nomes das unidades e dos tipos de
     vaga que a pessoa pode usar e o pedido mascarado; nunca linha de dado, resultado ou nome de paciente, profissional ou
     usuário. Cada lista vai só quando o catálogo do usuário a usa (as unidades no escopo dele, as solicitantes, os tipos
-    de vaga), e o filtro por uma pessoa volta como pendência. O prompt do GESTOR tem uns 97 mil caracteres (da ordem de
-    28 mil tokens).
+    de vaga), e o filtro por uma pessoa volta como pendência. O prompt do GESTOR tem uns 98 mil caracteres com a
+    regulação própria ligada (da ordem de 28 mil tokens) e uns 89 mil sem ela.
 88. A máscara troca CPF, CNS, telefone e e-mail por marcadores numerados pela ordem em que aparecem no pedido; os valores
     voltam só nos valores de filtro de um campo da mesma máscara, e o marcador fora do lugar vai ao laço de correção
     (`VALOR_INVALIDO`) ou sai do texto ("[CPF]"). Nome de pessoa não é mascarado (não se reconhece com segurança): a
-    tela avisa para não escrever nomes.
+    tela avisa para não escrever nomes. Desde a correção, o número se reconhece pelo formato dos grupos de dígitos e
+    pelo rótulo (decisão 96).
 89. Na resposta do modelo, só `motivo` e `especificacao` aceitam null; a especificação da resposta é a v1 sem null (o
     vazio é "", [], o período "nenhum", -1 nas casas decimais e 0 no limite), com os valores de filtro em texto, e
     `converterRespostaIa` a leva à v1. A saída estruturada aceita até 16 propriedades com união de tipos e 24 opcionais
@@ -2309,10 +2379,21 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     Senão, 400 `PEDIDO_IA_INVALIDO`, sem gravar, como a especificação inválida; o título não entra na conta. O
     `pedidoIa` vai ao conteúdo da trilha da execução e da exportação; o da recusa por acesso leva o informado (a
     validação vem antes da conferência).
-93. O interruptor `iaRelatoriosEnabled` é próprio (o `aiEnabled` liga o copiloto clínico e as outras IAs), fica gravado
-    como `false` na instituição nova e não vira recurso do login: a tela lê a disponibilidade em `catalogo.ia`, que
-    junta a permissão, a chave e o provedor, nessa ordem.
+93. O interruptor `iaRelatoriosEnabled` é próprio (o `aiEnabled` liga o OCR, o ditado estruturado e o assistente), fica
+    gravado como `false` na instituição nova e não vira recurso do login: a tela lê a disponibilidade em `catalogo.ia`,
+    que junta a permissão, a chave e o provedor, nessa ordem.
 94. O modelo simulado vale só fora da produção, reconhece o pedido pelo texto mascarado e é um cliente novo a cada
     chamada (o `FakeLlmClient` guarda as chamadas, e o processo acumularia).
 95. O prazo de 90 s vale para o pedido inteiro, com as tentativas e as repetições do SDK: o `AbortController` cancela a
     chamada em curso (o `signal` e o tempo que sobra vão ao SDK), e o laço responde `IA_DEMOROU`.
+96. Na correção da entrega 6 (a verificação achou o CPF com espaços, o CNS com hífens e o telefone em formatos comuns
+    indo sem máscara ao provedor e ao registro, e o ano errado no mês citado sem o ano, na virada do ano): a máscara lê
+    cada número do pedido como grupos de dígitos e o classifica pelos formatos do CPF, do CNS e do telefone (com os
+    DDDs do país) e pelo rótulo que vem antes; na dúvida, mascara (o par "3001-3010" sai como telefone), e depois de
+    "código", "protocolo" ou "prontuário" só o CPF ou o CNS válido vira marcador. O filtro de referência só aceita os
+    ids das listas que foram na mensagem: o id inventado de profissional, agenda ou usuário, ou a unidade fora do
+    escopo, volta ao laço de correção, em vez de montar um relatório que sairia vazio. O prompt resolve o mês sem o ano
+    pelo que o pedido conta (o que já aconteceu, na ocorrência mais recente; o que vai acontecer, na próxima) e usa os
+    últimos 24 meses no que está pendente (a fila). A resposta com caractere de controle na chave dá 422
+    `IA_NAO_MONTOU` (o texto do erro sai sem ele), e a falha ao gravar o fechamento fecha o pedido como `FALHOU`, com a
+    trilha, e responde 500.

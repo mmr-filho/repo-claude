@@ -98,10 +98,10 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   const [salvar, setSalvar] = useState<'novo' | 'alterar' | null>(null);
   const [executado, setExecutado] = useState<Pronto | null>(null);
   const [aviso, setAviso] = useState('');
-  // A IA (entrega 6), só no relatório novo: o painel (some, ou fica desativado com o motivo, pela disponibilidade do
-  // catálogo), aberto no novo vazio e pelo "Montar com a IA", fechado na cópia e no histórico; o vínculo da especificação
-  // com o pedido que a montou (a origem IA) e as pendências da resposta.
-  const painel = abertura.modelo ? null : painelDaIa(catalogo.ia);
+  // A IA (entrega 6), só no relatório novo (some quando ele vira modelo, salvo no meio do caminho): o painel (some, ou
+  // fica desativado com o motivo, pela disponibilidade do catálogo), aberto no novo vazio e pelo "Montar com a IA",
+  // fechado na cópia e no histórico; o vínculo da especificação com o pedido que a montou (a origem IA) e as pendências.
+  const painel = modelo ? null : painelDaIa(catalogo.ia);
   const [iaAberta, setIaAberta] = useState(() => !!abertura.ia || !abertura.estado);
   const [vinculo, setVinculo] = useState<VinculoIa | null>(null);
   const [pendenciasIa, setPendenciasIa] = useState<PendenciaRespostaIa[]>([]);
@@ -325,8 +325,8 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
             {modelo ? `Alterar modelo: ${modelo.nome}` : 'Novo relatório'}
           </h2>
           <p className="text-sm text-slate-600">
-            {painel?.visivel ? 'Descreva o relatório para a IA montar, ou escolha a fonte, o período, as colunas e os filtros.' : 'Escolha a fonte, o período, as colunas e os filtros.'} Gere a prévia, baixe o arquivo ou
-            salve como modelo.
+            {painel?.visivel && painel.ativo ? 'Descreva o relatório para a IA montar, ou escolha a fonte, o período, as colunas e os filtros.' : 'Escolha a fonte, o período, as colunas e os filtros.'} Gere a prévia,
+            baixe o arquivo ou salve como modelo.
           </p>
           {modelo && alterado && (
             <Badge tone="amber" className="mt-1">
@@ -588,7 +588,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                   <ul className="mt-1 flex flex-col gap-2">
                     {filtrosPendentes.map((p) => (
                       <li key={p.chave} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <span className="min-w-0">{p.mensagem}</span>
+                        <span className="min-w-0 break-words">{p.mensagem}</span>
                         <Button
                           variant="secondary"
                           size="sm"

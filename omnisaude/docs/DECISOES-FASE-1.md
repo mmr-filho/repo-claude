@@ -674,7 +674,7 @@ contavam colunas diferentes):
 
 O pedido em português vira a especificação do construtor, conferida pela mesma validação, e nada mais sai do servidor
 além do esquema e do pedido mascarado. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
-especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 95), em
+especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 96), em
 "Decisões".
 
 Do orquestrador:
@@ -733,8 +733,8 @@ Da etapa do motor (execução):
 - Os marcadores saem numerados pela ordem em que aparecem no pedido; os valores voltam só no valor de filtro de um campo
   da mesma máscara, e o texto do modelo que volta à tela (título, explicação, pendências, motivo) sai sem eles ("[CPF]").
 - Na mensagem, cada lista vai só quando o catálogo do usuário a usa: as unidades no escopo dele, as solicitantes e os
-  tipos de vaga. O prompt de sistema do GESTOR tem uns 97 mil caracteres (da ordem de 28 mil tokens) e fica no cache do
-  provedor.
+  tipos de vaga. O prompt de sistema do GESTOR tem uns 98 mil caracteres com a regulação própria ligada (da ordem de 28
+  mil tokens) e uns 89 mil sem ela, como na UNIRG, e fica no cache do provedor.
 - O interruptor fica gravado como `false` na instituição nova e não vira recurso do login: a tela lê `catalogo.ia`, que
   junta a permissão, a chave e o provedor. A demonstração liga o interruptor (etapa da demonstração).
 - O modelo simulado é um cliente novo a cada chamada e reconhece os pedidos de exemplo pelo texto mascarado
@@ -760,3 +760,68 @@ Da etapa do BI, da demonstração e da avaliação (execução):
 - Na conferência, filtro ou grupo a mais (fora dos aceitos do caso) é erro e campo a mais não é; o período confere o
   tipo e as datas resolvidas com o mesmo "hoje"; o fora do escopo aceita também a recusa do modelo. Os tokens de entrada
   não contam o cache (o cliente não os devolve), e o relatório avisa.
+
+Da etapa da tela (execução):
+
+- As regras do painel ficam sem React (`ia-regras.ts`, testáveis sem navegador), e o painel (`painel-ia.tsx`) só as
+  liga ao construtor. O painel fica no relatório novo (o vazio, a cópia e o histórico): aberto no vazio e pelo botão
+  "Montar com a IA" da lista, fechado na cópia e no histórico; o modelo salvo que se altera não tem o painel.
+- A origem da execução sai da comparação: enquanto a especificação normalizada do construtor é a que a IA montou (a
+  ordem das chaves e os nulos não contam; o título fica fora), a prévia e o arquivo levam a da IA, sem transformar, com
+  a origem `IA` e o `pedidoIa`; depois de qualquer mudança, a do construtor, com `AVULSO`. Se a API recusa o `pedidoIa`
+  (`PEDIDO_IA_INVALIDO`), a tela repete como `AVULSO`, sem a pessoa perceber.
+- A resposta montada preenche o construtor direto quando ninguém mexeu nele; com mudanças que a pessoa fez, pergunta
+  antes de substituir ("Usar o que a IA montou substitui tudo o que está nele"). O fora do escopo e o esclarecer nunca
+  mexem no construtor.
+- As pendências ficam no lugar delas: no filtro do campo (resolvida quando ele ganha valor), como um filtro a
+  adicionar (o campo filtra, mas não há filtro dele) ou só na lista do painel.
+- Cada recusa da API tem o título, a mensagem e o que fazer: tentar de novo (o provedor fora, a demora, a rede, o
+  tempo esgotado na borda), montar à mão (desligada, sem provedor, o limite, não montou, com os erros da última
+  tentativa) ou reescrever (a recusa do modelo). A hora do limite sai no fuso da instituição.
+- "Cancelar" (e o Esc) só para de esperar: o pedido que já chegou à API segue, conta no limite e fica registrado, e o
+  construtor não muda. A região viva anuncia o começo, a espera aos 30 s, a resposta e o cancelamento; Ctrl+Enter monta.
+- O pedido vai sem os caracteres de controle (o texto colado de um PDF) e sem os espaços das pontas, e o aviso do que
+  vai trocado por marcador usa a mesma `mascararPedido` da API. Os exemplos do painel são só os das fontes do papel (até
+  quatro), e o modelo simulado monta todos.
+- O endereço antigo `/bi` leva a `/relatorios?aba=personalizados&ia=1` (sem a IA, só à aba), o item "BI
+  conversacional" saiu do menu e do Início, e a busca global acha Relatórios por "bi" e "inteligência artificial" ("ia"
+  saiu: casava com muitas telas e o corte de oito resultados tirava os Relatórios). O histórico mostra a origem
+  "Montado com a IA".
+
+Da correção (verificação em três frentes, segurança, tela no navegador e qualidade da IA; quatro graves):
+
+- A máscara do pedido foi refeita: em vez de uma lista de jeitos de escrever, cada número do pedido é lido como grupos
+  de dígitos (separados por espaço, ponto, hífen, barra ou parênteses, com o "+" do país) e classificado pelos formatos
+  do CPF, do CNS e do telefone (o celular e o fixo, com os DDDs do país, o +55 e o 0 da discagem) e pelo rótulo que vem
+  antes ("CPF", "cartão do SUS", "telefone fixo", "código"...). Na dúvida, mascara: 11 ou 15 dígitos em até 5 grupos são
+  CPF ou CNS, e o par "3001-3010" sai como telefone (aceito; pendência). Depois de "código", "protocolo" ou
+  "prontuário", só o CPF ou o CNS válido vira marcador (o código de 11 dígitos não se perde como `[CPF_1]`). O e-mail
+  com acento sai inteiro. Data, hora, quantidade, dinheiro, CBO, CNES, CEP, CNPJ, SIGTAP e intervalo de anos continuam
+  intactos (o teste confere uma lista deles, e os 69 textos de exemplo e da avaliação saíram sem falso positivo).
+- O filtro de referência só passa com um id das listas que foram na mensagem (`conferirListas`, com
+  `listasEnviadasIa`): o de profissional, agenda ou usuário (listas que não vão ao modelo) ou o de uma unidade fora da
+  lista volta ao laço de correção, com a instrução de tirar o filtro e deixar a pendência. Era um relatório montado que
+  sairia vazio (a validação aceita qualquer id bem formado), e a recepção montava o filtro pela unidade de outra.
+- A chave que o modelo escreve volta citada no erro (`FONTE_DESCONHECIDA`, `CAMPO_DESCONHECIDO`): com um caractere
+  nulo, a gravação do registro falhava (400, a linha ficava `EM_ANDAMENTO` e sem trilha). O texto dos erros sai sem
+  caractere de controle (no laço, na tela e no registro), e a falha ao gravar o fechamento tenta fechar como `FALHOU`
+  (com a trilha) antes de responder 500; só se essa também falhar a linha fica `EM_ANDAMENTO`, com o erro no log.
+- O prompt resolve o mês ou a data sem o ano pelo que o pedido conta: o que já aconteceu fica na ocorrência mais recente
+  que já começou, e o que vai acontecer (vagas, cotas e agendamentos para a frente), na próxima que ainda não terminou;
+  o ano vai na explicação. A regra antiga ("com o ano da data de hoje") errava nas duas viradas. No que está pendente ou
+  em aberto (a fila), sem período no pedido, os últimos 24 meses (o maior período em meses que cabe nos 732 dias), com
+  um exemplo no prompt (os encaminhamentos aguardando vaga por destino) no lugar do de encaminhamentos por destino e
+  situação nos últimos 30 dias. A avaliação ganhou o dia por caso e três casos (o mês sem o ano nas duas viradas e a
+  fila sem período): 36 por papel.
+- Na tela: "Tentar de novo" leva o foco ao pedido; o Esc cancela em qualquer ponto do painel; o painel some quando o
+  relatório novo vira modelo (a regra lia o modelo da abertura, e um pedido novo trocava o modelo salvo sem perguntar);
+  o subtítulo só fala da IA com o painel ativo; e o texto do modelo quebra a palavra comprida (no celular, a página
+  rolava 50 a 75 px de lado).
+- Nos documentos: os tamanhos do prompt (com e sem a regulação), o que o `aiEnabled` liga (o OCR, o ditado estruturado
+  e o assistente), as menções ao BI em README, STATUS, ROADMAP e PENDENCIAS, a seção da tela em
+  [`RELATORIOS.md`](RELATORIOS.md) e estas decisões da tela.
+- Ficam como estão: a especificação gravada em `report_ai_requests` leva o valor recolocado no filtro (o CPF), como a
+  de `report_runs` (o texto do pedido fica mascarado; o prazo de guarda dos dois é pendência da UNIRG); e o nome
+  digitado não é mascarado (a tela avisa). As provas da verificação viraram testes regulares (a máscara no shared e na API, a conferência das listas e o
+  caractere de controle no ai-engine e na API, as regras de período no ai-engine e a falha do fechamento na API), que
+  falham no código de antes.

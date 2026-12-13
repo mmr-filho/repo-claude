@@ -218,7 +218,16 @@ export function PainelIa({
   );
 
   return (
-    <Card className="min-w-0 border-violet-200">
+    <Card
+      className="min-w-0 border-violet-200"
+      onKeyDown={(e) => {
+        // Esc cancela a espera de qualquer ponto do painel (o pedido, os botões e o cabeçalho).
+        if (e.key === 'Escape' && enviando) {
+          e.preventDefault();
+          cancelar();
+        }
+      }}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
@@ -245,12 +254,6 @@ export function PainelIa({
             onSubmit={(e) => {
               e.preventDefault();
               void montar();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && enviando) {
-                e.preventDefault();
-                cancelar();
-              }
             }}
           >
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -343,11 +346,11 @@ export function PainelIa({
               <p id={ids.caixa} className="flex items-center gap-2 font-semibold">
                 <TriangleAlert className="h-4 w-4 shrink-0 text-red-700" aria-hidden /> {erro.titulo}
               </p>
-              <p className="mt-1">{erro.mensagem}</p>
+              <p className="mt-1 break-words">{erro.mensagem}</p>
               {erro.erros.length > 0 && (
                 <>
                   <p className="mt-2 font-medium">O que a conferência apontou na última tentativa:</p>
-                  <ul className="mt-1 list-disc pl-5">
+                  <ul className="mt-1 list-disc break-words pl-5">
                     {erro.erros.map((m) => (
                       <li key={m}>{m}</li>
                     ))}
@@ -357,7 +360,15 @@ export function PainelIa({
               {erro.acao && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {erro.acao === 'tentar' && (
-                    <Button variant="secondary" size="sm" onClick={() => void montar()}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        // O botão sai da tela com o erro: o foco vai antes ao pedido, para não se perder.
+                        campo.current?.focus();
+                        void montar();
+                      }}
+                    >
                       Tentar de novo
                     </Button>
                   )}
@@ -377,10 +388,10 @@ export function PainelIa({
                 </p>
                 {r.modelo === 'fake' && <Badge>Modelo simulado</Badge>}
               </div>
-              <p className="mt-1">
+              <p className="mt-1 break-words">
                 <span className="font-medium">Título sugerido:</span> {r.titulo}
               </p>
-              {r.explicacao && <p className="mt-1">{r.explicacao}</p>}
+              {r.explicacao && <p className="mt-1 break-words">{r.explicacao}</p>}
               <p className="mt-2 text-slate-700">A IA preencheu o construtor abaixo, mas quem decide é você: confira a fonte, o período, as colunas e os filtros antes de gerar a prévia.</p>
               {pendencias.length > 0 && (
                 <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
@@ -390,7 +401,7 @@ export function PainelIa({
                       const aberta = pendenciaAberta(p);
                       return (
                         <li key={p.chave} className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                          <p className="min-w-0">
+                          <p className="min-w-0 break-words">
                             {p.rotulo && <span className="font-semibold">{p.rotulo}: </span>}
                             {p.mensagem}
                             {!aberta && (
@@ -423,9 +434,9 @@ export function PainelIa({
               className={cn('rounded-lg border px-4 py-3 text-sm', estadoDaResposta === 'confirmar' ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-800', FOCO_NA_CAIXA)}
             >
               <p id={ids.caixa} className="flex items-center gap-2 font-semibold">
-                <Sparkles className="h-4 w-4 shrink-0 text-violet-700" aria-hidden /> A IA montou: {r.titulo}
+                <Sparkles className="h-4 w-4 shrink-0 text-violet-700" aria-hidden /> <span className="min-w-0 break-words">A IA montou: {r.titulo}</span>
               </p>
-              {r.explicacao && <p className="mt-1">{r.explicacao}</p>}
+              {r.explicacao && <p className="mt-1 break-words">{r.explicacao}</p>}
               {estadoDaResposta === 'confirmar' ? (
                 <>
                   <p className="mt-2 font-medium">O construtor tem mudanças que você fez. Usar o que a IA montou substitui tudo o que está nele.</p>
@@ -457,7 +468,7 @@ export function PainelIa({
               <p id={ids.caixa} className="flex items-center gap-2 font-semibold">
                 <TriangleAlert className="h-4 w-4 shrink-0 text-amber-700" aria-hidden /> Esse pedido não dá para montar
               </p>
-              {r.motivo && <p className="mt-1">{r.motivo}</p>}
+              {r.motivo && <p className="mt-1 break-words">{r.motivo}</p>}
               <p className="mt-1">O construtor não mudou.</p>
               <div className="mt-3">
                 <Button variant="secondary" size="sm" onClick={onManual}>
@@ -473,7 +484,7 @@ export function PainelIa({
               <p id={ids.caixa} className="flex items-center gap-2 font-semibold">
                 <CircleHelp className="h-4 w-4 shrink-0" aria-hidden /> A IA precisa de mais detalhes
               </p>
-              {r.motivo && <p className="mt-1">{r.motivo}</p>}
+              {r.motivo && <p className="mt-1 break-words">{r.motivo}</p>}
               <p className="mt-1">O construtor não mudou.</p>
               <div className="mt-3">
                 <Button variant="secondary" size="sm" onClick={noFimDoPedido}>

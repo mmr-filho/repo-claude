@@ -79,14 +79,20 @@ const ERRO_DA_SITUACAO: Partial<Record<SituacaoPedidoIa, string>> = {
   FALHOU: 'ERRO_INTERNO',
 };
 
+/** Caractere de controle (menos a quebra de linha e a tabulação): o text e o jsonb do Postgres não aceitam o NUL. */
+const CONTROLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+
 /** Texto do modelo que volta à tela: sem marcador (vira [CPF], [CNS]...), sem caractere de controle e no tamanho. */
 function textoDoModelo(texto: string | null | undefined, maximo: number, umaLinha = false): string {
-  const limpo = retirarMarcadores(texto ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
+  const limpo = retirarMarcadores(texto ?? '').replace(CONTROLE, '');
   return (umaLinha ? limpo.replace(/\s+/g, ' ') : limpo).trim().slice(0, maximo).trim();
 }
 
-/** O detalhe técnico do registro, com a máscara passada de novo (nenhum CPF, CNS, telefone ou e-mail fica nele). */
-const detalheTecnico = (texto: string | null) => (texto ? mascararPedido(texto).texto.slice(0, 500) : null);
+/**
+ * O detalhe técnico do registro (os erros da conferência, que citam a chave que o modelo escreveu, ou a mensagem do
+ * provedor): sem caractere de controle e com a máscara passada de novo (nenhum CPF, CNS, telefone ou e-mail fica nele).
+ */
+const detalheTecnico = (texto: string | null) => (texto ? mascararPedido(texto.replace(CONTROLE, ' ')).texto.slice(0, 500) : null);
 
 const hora = (d: Date, fuso: string) => {
   const p = zonedParts(d, fuso);
@@ -131,13 +137,21 @@ export class IaRelatoriosService {
     } catch (e) {
       // Erro nosso (não do modelo, que vira situação): o pedido fecha como FALHOU, e o erro segue (500).
       this.logger.error(`Pedido à IA ${pedido.id} falhou: ${e instanceof Error ? e.stack : String(e)}`);
-      await this.fechar(ctx, pedido, { situacao: 'FALHOU', tentativas: 0, modelo: null, tokens: null, spec: null, erro: ERRO_DA_SITUACAO.FALHOU!, detalhe: detalheTecnico(e instanceof Error ? e.message : String(e)) });
+      await this.fecharOuFalhar(ctx, pedido, {
+        situacao: 'FALHOU',
+        tentativas: 0,
+        modelo: null,
+        tokens: null,
+        spec: null,
+        erro: ERRO_DA_SITUACAO.FALHOU!,
+        detalhe: detalheTecnico(e instanceof Error ? e.message : String(e)),
+      });
       throw e;
     }
     if (r.erro && r.situacao !== 'NAO_MONTOU') this.logger.warn(`Pedido à IA ${pedido.id}: ${r.situacao} (${r.erro})`);
 
     const detalhe = r.situacao === 'NAO_MONTOU' ? r.erros.map((e) => `${e.caminho || 'resposta'} [${e.codigo}]: ${e.mensagem}`).join('; ') : r.erro;
-    await this.fechar(ctx, pedido, {
+    await this.fecharOuFalhar(ctx, pedido, {
       situacao: r.situacao,
       tentativas: r.tentativas,
       modelo: r.modelo,
@@ -292,6 +306,28 @@ export class IaRelatoriosService {
       });
       await this.audit.record(ctx, tx, { action: ACOES_AUDITORIA_RELATORIO.iaMontar, entityType: 'ReportAiRequest', entityId: pedido.id, payload });
     });
+  }
+
+  /**
+   * Fecha o pedido; se a gravação falhar (um texto que o banco recusa, a conexão), tenta fechar de novo como FALHOU, sem
+   * a especificação e sem o detalhe, para a linha não ficar EM_ANDAMENTO nem o pedido sem trilha. Com o fechamento que
+   * falhou, a resposta é 500 (erro interno), nunca o resultado sem registro.
+   */
+  private async fecharOuFalhar(ctx: RequestContext, pedido: Pedido, f: Fechamento): Promise<void> {
+    try {
+      await this.fechar(ctx, pedido, f);
+      return;
+    } catch (e) {
+      this.logger.error(`Pedido à IA ${pedido.id}: a gravação de ${f.situacao} falhou: ${e instanceof Error ? e.stack : String(e)}`);
+      if (f.situacao !== 'FALHOU' || f.detalhe !== null) {
+        try {
+          await this.fechar(ctx, pedido, { situacao: 'FALHOU', tentativas: f.tentativas, modelo: f.modelo, tokens: f.tokens, spec: null, erro: ERRO_DA_SITUACAO.FALHOU!, detalhe: `A gravação de ${f.situacao} falhou.` });
+        } catch (e2) {
+          this.logger.error(`Pedido à IA ${pedido.id}: o registro ficou EM_ANDAMENTO: ${e2 instanceof Error ? e2.stack : String(e2)}`);
+        }
+      }
+      throw new Error(`A gravação do pedido à IA ${pedido.id} falhou.`, { cause: e });
+    }
   }
 
   /** A resposta 200 (montado, fora do escopo ou esclarecer), com os textos do modelo limpos. */
