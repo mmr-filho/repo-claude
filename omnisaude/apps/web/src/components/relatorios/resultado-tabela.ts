@@ -44,7 +44,9 @@ export function tituloComUnidade(titulo: string, coluna: Formato | undefined): s
 
 /**
  * Texto das partes do layout: texto fixo, valor do campo (prefixo e sufixo só com valor; `formato: 'valor'` mostra o
- * código da enumeração) ou valor do totalizador. `nivel` como em `chaveDaParte`: null no detalhe, 1 a 4 no grupo.
+ * código da enumeração) ou valor do totalizador. O separador vai entre a parte e a seguinte: sai só quando alguma parte
+ * de campo ou totalizador depois dela tem valor (o fixo sem o celular, "(63) 3333-4444", sem o " / "). `nivel` como em
+ * `chaveDaParte`: null no detalhe, 1 a 4 no grupo. Igual ao do arquivo (apps/api, exportacao/apresentacao.ts).
  */
 export function textoDasPartes(
   partes: readonly ParteTexto[],
@@ -53,23 +55,45 @@ export function textoDasPartes(
   ler: (chave: string) => ValorCelula | undefined,
   formato: (chave: string) => Formato | undefined,
 ): { texto: string; temValor: boolean } {
-  let temValor = false;
-  const texto = partes
+  const vazio = { texto: '', separador: '', valor: false };
+  const pedacos = partes.map((p) => {
+    if ('texto' in p) return { ...vazio, texto: p.texto };
+    const chave = chaveDaParte(p, spec, nivel);
+    if (!chave) return vazio;
+    const valor = ler(chave);
+    if (valor === undefined || valor === null || valor === '') return vazio;
+    const col = formato(chave);
+    const comoValor = 'campo' in p && p.formato === 'valor';
+    const textoValor = 'totalizador' in p ? formatarCelula(valor, col) : formatarValor(valor, col ?? { tipo: 'texto' }, { comoValor });
+    if (!textoValor) return vazio;
+    return { texto: `${p.prefixo ?? ''}${textoValor}${p.sufixo ?? ''}`, separador: p.separador ?? '', valor: true };
+  });
+  const texto = pedacos.map((x, i) => (x.separador && pedacos.slice(i + 1).some((y) => y.valor) ? x.texto + x.separador : x.texto)).join('');
+  return { texto, temValor: pedacos.some((x) => x.valor) };
+}
+
+/** Pedaço de um texto do layout, para a tela: o rótulo ("Hora Agendamento:") e o valor ("08:00"); um dos dois pode faltar. */
+export interface Segmento {
+  rotulo: string;
+  valor: string;
+}
+
+/**
+ * Pedaços do texto do layout como o PDF imprime: os do legado separam as partes com dois espaços ou mais ("Hora
+ * Agendamento: 08:00   Código da Agenda: 45") e o "junto ao anterior" com "  ·  ". Cada pedaço se divide no primeiro
+ * ": " (o rótulo fica com os dois-pontos); sem ele, o pedaço é só valor. A tela quebra a linha entre os pedaços, e não
+ * no meio de um, e destaca o valor.
+ */
+export function segmentosDoTexto(texto: string): Segmento[] {
+  return texto
+    .split(/\s{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p && p !== '·')
     .map((p) => {
-      if ('texto' in p) return p.texto;
-      const chave = chaveDaParte(p, spec, nivel);
-      if (!chave) return '';
-      const valor = ler(chave);
-      if (valor === undefined || valor === null || valor === '') return '';
-      const col = formato(chave);
-      const comoValor = 'campo' in p && p.formato === 'valor';
-      const textoValor = 'totalizador' in p ? formatarCelula(valor, col) : formatarValor(valor, col ?? { tipo: 'texto' }, { comoValor });
-      if (!textoValor) return '';
-      temValor = true;
-      return `${p.prefixo ?? ''}${textoValor}${p.sufixo ?? ''}`;
-    })
-    .join('');
-  return { texto, temValor };
+      if (p.endsWith(':')) return { rotulo: p, valor: '' };
+      const i = p.indexOf(': ');
+      return i > 0 ? { rotulo: p.slice(0, i + 1), valor: p.slice(i + 2).trim() } : { rotulo: '', valor: p };
+    });
 }
 
 export type Alinhamento = 'esquerda' | 'centro' | 'direita';
@@ -84,16 +108,21 @@ export interface ItemTotal {
   chave: string;
   rotulo: string;
   valor: string;
+  /** Número abaixo de zero (a cota restante do AG04 pode ficar negativa): a tela destaca. */
+  negativo?: true;
 }
 
 export type LinhaTabela =
-  | { tipo: 'grupo'; chave: string; nivel: number; texto: string; continuacao: boolean }
+  /** `quebra`: o grupo começa página nova no PDF (`quebraPagina`); a tela marca a separação. */
+  | { tipo: 'grupo'; chave: string; nivel: number; texto: string; continuacao: boolean; quebra: boolean }
   | { tipo: 'detalhe'; chave: string; celulas: string[] }
   | { tipo: 'texto'; chave: string; linhas: string[] }
   | { tipo: 'subtotal'; chave: string; nivel: number; itens: ItemTotal[] };
 
 export interface TabelaRelatorio {
   cabecalhos: CabecalhoTabela[];
+  /** Pesos das larguras das colunas (os do layout, que o PDF usa), na ordem dos cabeçalhos; vazio sem colunas do layout. */
+  larguras: number[];
   linhas: LinhaTabela[];
   totalGeral: ItemTotal[];
 }
@@ -144,6 +173,14 @@ export function montarTabela(r: Pick<ResultadoRelatorio, 'especificacao' | 'layo
   const cabecalhos: CabecalhoTabela[] = colunasDaLinha
     ? colunasDaLinha.map((c) => ({ titulo: tituloDa(c, formato, spec, nivelDaLinha), alinhamento: alinhamentoDa(c, formato, spec, nivelDaLinha) }))
     : [{ titulo: 'Registro', alinhamento: 'esquerda' }];
+  const larguras = colunasDaLinha?.length && colunasDaLinha.every((c) => c.largura > 0) ? colunasDaLinha.map((c) => c.largura) : [];
+
+  const itemTotal = (t: { totalizador: string; rotulo: string }, valor: ValorCelula): ItemTotal => ({
+    chave: t.totalizador,
+    rotulo: t.rotulo,
+    valor: formatarTotal(valor, formato(t.totalizador)),
+    ...(typeof valor === 'number' && valor < 0 ? { negativo: true as const } : {}),
+  });
 
   const inicioPagina = (r.pagina - 1) * r.tamanhoPagina;
   const fimPagina = inicioPagina + r.linhas.length;
@@ -172,7 +209,7 @@ export function montarTabela(r: Pick<ResultadoRelatorio, 'especificacao' | 'layo
       tipo: 'subtotal',
       chave: `${topo.chave}-rodape`,
       nivel: grupo.nivel,
-      itens: rodape.map((t) => ({ chave: t.totalizador, rotulo: t.rotulo, valor: formatarTotal(grupo.totais[t.totalizador] ?? null, formato(t.totalizador)) })),
+      itens: rodape.map((t) => itemTotal(t, grupo.totais[t.totalizador] ?? null)),
     });
   };
   const abrir = (grupo: GrupoResultado, indice: number) => {
@@ -180,8 +217,9 @@ export function montarTabela(r: Pick<ResultadoRelatorio, 'especificacao' | 'layo
     const layout = r.layout.grupos[grupo.nivel - 1];
     let texto: string | null = null;
     if (layout?.cabecalho) {
+      // Como o PDF: o grupo sem valor com o texto do layout ("Profissional: Sem profissional") ou "Não informado".
       const partes = textoDasPartes(layout.cabecalho, spec, grupo.nivel, (k) => grupo.valores[k], formato);
-      texto = partes.temValor ? partes.texto : `${partes.texto}Não informado`;
+      texto = partes.temValor ? partes.texto : (layout.semValor ?? `${partes.texto}Não informado`);
     }
     const pai = pilha[pilha.length - 1];
     let linhaDoCabecalho = -1;
@@ -190,12 +228,14 @@ export function montarTabela(r: Pick<ResultadoRelatorio, 'especificacao' | 'layo
       // "Junto ao anterior": o cabeçalho sai na mesma linha do grupo de fora (na primeira vez, no lugar da linha dele).
       if (layout?.juntoAoAnterior && pai?.texto) {
         const combinado = `${pai.texto}  ·  ${texto}`;
+        let quebra = !!layout.quebraPagina;
         if (pai.linhaDoCabecalho >= 0 && pai.linhaDoCabecalho === linhas.length - 1) {
-          linhas.splice(pai.linhaDoCabecalho, 1);
+          const [dele] = linhas.splice(pai.linhaDoCabecalho, 1);
           pai.linhaDoCabecalho = -1;
+          quebra ||= dele?.tipo === 'grupo' && dele.quebra;
         }
-        linhas.push({ tipo: 'grupo', chave, nivel: grupo.nivel, texto: combinado, continuacao });
-      } else linhas.push({ tipo: 'grupo', chave, nivel: grupo.nivel, texto, continuacao });
+        linhas.push({ tipo: 'grupo', chave, nivel: grupo.nivel, texto: combinado, continuacao, quebra });
+      } else linhas.push({ tipo: 'grupo', chave, nivel: grupo.nivel, texto, continuacao, quebra: !!layout?.quebraPagina });
       linhaDoCabecalho = linhas.length - 1;
     }
     pilha.push({ grupo, chave, texto, linhaDoCabecalho });
@@ -209,6 +249,6 @@ export function montarTabela(r: Pick<ResultadoRelatorio, 'especificacao' | 'layo
   porLinhas(fimPagina);
   while (pilha.length) fechar();
 
-  const totalGeral = r.totalGeral ? r.layout.totaisGerais.map((t) => ({ chave: t.totalizador, rotulo: t.rotulo, valor: formatarTotal(r.totalGeral?.[t.totalizador] ?? null, formato(t.totalizador)) })) : [];
-  return { cabecalhos: colunasDaLinha && colunasDaLinha.length === 0 ? [] : cabecalhos, linhas, totalGeral };
+  const totalGeral = r.totalGeral ? r.layout.totaisGerais.map((t) => itemTotal(t, r.totalGeral?.[t.totalizador] ?? null)) : [];
+  return { cabecalhos: colunasDaLinha && colunasDaLinha.length === 0 ? [] : cabecalhos, larguras, linhas, totalGeral };
 }

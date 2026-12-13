@@ -31,7 +31,7 @@ entram onde a seção 8 indica, e o que depende do legado ou de uma decisão da 
 > `migracoes-publicadas.json`. A `0037_relatorios` foi publicada antes (a `0035` fica sem
 > uso); as duas não mexem nos mesmos objetos (a `0038` só acrescenta colunas e troca CHECK; as visões da `0037` não
 > travam isso). As visões dos relatórios (`bi.rel_*`) não mudam nesta entrega: o que muda na semântica está na seção 11,
-> para a entrega 4.
+> feito na entrega 4 (`0039_relatorios_ag`, 13/12/2026).
 
 ## 1. Conceitos
 
@@ -905,30 +905,27 @@ acompanhamento) vale (aviso `MUDOU_NO_OMNISAUDE`). **Conferência de totais**: a
 (e realizados), encaminhamentos por mês e destino, o arquivo contra o banco, e os números que o usuário digita do
 relatório do legado; os números reais não vão para o repositório.
 
-## 11. Impacto nos relatórios (para a entrega 4)
+## 11. Impacto nos relatórios (feito na entrega 4)
 
-A entrega 4 ajusta o catálogo e as visões dos relatórios com estas origens (a seção 13 de [`AGENDA.md`](AGENDA.md)
-continua valendo para o resto). Os relatórios estão nesta cópia: a `0037_relatorios` foi publicada em 10/12/2026, e a
-entrega 3 não mexe nas visões `bi.rel_*` nem no catálogo (a entrega 4 refaz as visões numa migração dela).
+A entrega 4 (13/12/2026) ajustou o catálogo e as visões dos relatórios com estas origens, na migração
+`0039_relatorios_ag` (só views; a seção 13 de [`AGENDA.md`](AGENDA.md) continua valendo para o resto; o desenho final de
+cada AG está em [`RELATORIOS.md`](RELATORIOS.md), "Os AG do legado"). A entrega 3 não mexeu nas visões `bi.rel_*` nem
+no catálogo.
 
-> **Até a entrega 4 refazer as visões** (risco conhecido, [`PENDENCIAS.md`](PENDENCIAS.md)): as visões da `0037`
-> (`bi.rel_agendamentos` e `bi.rel_conferencia`) contam como executado o atendimento **encerrado**
-> (`encounters.status = 'ENCERRADO'`), não o realizado. No construtor publicado, saem como executados o atendimento do
-> acadêmico encerrado que o preceptor ainda não validou, o encerrado sem registro e o "Não Atendido" importado do
-> legado (encerrado sem registro). E a coluna "Código do atendimento" continua indisponível com a mensagem "Previsto na
-> entrega 3" (`PENDENCIA.codigoAtendimento` de `packages/shared/src/relatorios.ts`), que a entrega 4 tira ao expor
-> `encounters.code`. A tela do atendimento, o fechamento do dia, a produção e os AG da entrega 4 já seguem o realizado.
-> A correção das visões deve ir para o ar antes de importar o histórico dos atendimentos ou de o primeiro acadêmico
-> atender.
+> **A `0039` foi para o ar em 13/12/2026**, antes da importação do histórico dos atendimentos e do primeiro acadêmico (a
+> UNIRG ainda não existia em produção). Até ela, as visões da `0037` (`bi.rel_agendamentos` e `bi.rel_conferencia`)
+> contavam como executado o atendimento **encerrado** (`encounters.status = 'ENCERRADO'`), não o realizado. A `0039`
+> passou ao realizado (`realized_at`), tirou o atendimento cancelado de toda contagem e expôs o código e o resultado do
+> atendimento no catálogo (sem campo pendente).
 
 | Conceito | Origem no modelo novo |
 |---|---|
 | Executados (AG07) | Agendamento com atendimento **realizado**: `encounters.appointment_id = appointments.id AND encounters.realized_at IS NOT NULL` (substitui o "atendimento encerrado" que a entrega 2 deixou pendente). O importado traz o realizado do legado |
-| Não Executados (AG07) | `appointments.status = 'FALTOU'` (a falta lançada pela baixa ou pelo fechamento do dia); a escolha entre repetir o zero do legado ou mostrar as faltas continua com a entrega 4 |
+| Não Executados (AG07) | `appointments.status = 'FALTOU'` (a falta lançada pela baixa ou pelo fechamento do dia); a entrega 4 mostra as faltas lançadas, sem repetir o zero do legado (que vinha de ninguém lançar a falta) |
 | A diferença no AG07 | Agendamento `ATENDIDO` cujo atendimento não é realizado (aberto, aguardando o preceptor, encerrado sem registro, evasão), o agendado sem chegada nem falta e o cancelado (que a "Qtde Agendamentos" conta, como o legado: resposta da rodada 6): nem executado nem não executado, como no legado |
 | Não Compareceram (AG09) | O agendado que não virou atendimento **realizado** (resposta da rodada 4, lida como o PDF do legado: "Total Não Compareceram" 24 = 19 "Não Atendido" + 5 sem atendimento): agendamento do dia, fora `CANCELADO` e `REMARCADO`, sem atendimento ligado com o realizado (`NOT EXISTS (SELECT 1 FROM encounters e WHERE e.appointment_id = a.id AND e.realized_at IS NOT NULL)`). Conta a falta lançada, o agendado sem baixa, a chegada desfeita (o vínculo vai para `former_appointment_id`) e o atendimento que existe e não foi realizado: o aberto, o do acadêmico aguardando o preceptor, o encerrado sem registro (também o "Não Atendido" importado) e a evasão |
 | Sem Agenda (AG09) | Atendimento sem agendamento (`appointment_id IS NULL`) no dia (`started_at` no fuso), na unidade e do profissional (`responsible_id`), de todo tipo, fora o `CANCELADO`; inclui o registro com data passada sem agendamento e o avulso. O sem responsável (a evasão que a recepção marca no avulso que ninguém assumiu) conta no grupo "Sem profissional" da unidade e do dia, para o total da unidade ser o de todo atendimento sem agendamento (o legado não tinha esse caso) |
-| Código do Atendimento (AG09) | `encounters.code` (no agendado sem atendimento, 0, como o legado) |
+| Código do Atendimento (AG09) | `encounters.code`; vazio no agendado sem atendimento (o legado imprimia 0; decisão 53 de [`RELATORIOS.md`](RELATORIOS.md)) |
 | Situação (AG09) | Como o legado: "Atendido" (atendimento realizado), "Não Atendido" (o atendimento existe e não foi realizado) ou em branco (sem atendimento). A tela do atendimento continua com `situacaoExibidaDoAtendimento` e os rótulos de `SITUACOES_EXIBIDAS_ATENDIMENTO` |
 | Cancelado | `encounters.status = 'CANCELADO'` (com `cancel_reason`): fica fora de toda contagem de atendimento e de comparecimento |
 | Evasão | `encounters.status = 'EVADIU'`: atendimento que existiu e não foi realizado |
@@ -940,8 +937,8 @@ entrega 3 não mexe nas visões `bi.rel_*` nem no catálogo (a entrega 4 refaz a
 | Fechamento do dia | `day_closings.summary` por unidade e dia (quem fechou, quantas vezes) |
 | Encaminhamentos | `referrals` e `referral_events`; a situação exibida do interno vem do agendamento no fim da cadeia das remarcações e do `realized_at` do atendimento dele |
 
-As visões de BI de hoje (`bi.atendimentos` da `0002`) não mostram as colunas novas: se o construtor ou os AG
-precisarem delas pela réplica, a entrega 4 refaz a visão numa migração dela.
+As visões de BI de hoje (`bi.atendimentos` da `0002`) não mostram as colunas novas; o construtor e os AG leem as
+visões `bi.rel_*` refeitas na `0039`, e a do BI ficou como está.
 
 ## 12. Decisões
 
@@ -1081,7 +1078,9 @@ Cada uma com o padrão que vale enquanto não há resposta.
    conduz; o preceptor mostra o que for preciso.
 4. **Quais situações o legado tem para o atendimento e o encaminhamento** (sem prints)? Padrão: o de-para da prévia
    da importação (seção 10).
-5. **O AG09 imprime "Atendido" para o realizado?** E o AG07 repete o zero de "Não Executados"? Com a entrega 4.
+5. **O AG09 imprime "Atendido" para o realizado?** E o AG07 repete o zero de "Não Executados"? _Decidido na entrega 4
+   (13/12/2026): a Situação do AG09 é "Atendido", "Não Atendido" ou em branco, como o legado; o AG07 mostra as faltas
+   lançadas, sem repetir o zero._
 6. **Que campos a guia de referência leva** para a regulação de Gurupi (SISREG ou central própria)? Padrão: os da
    seção 5.4; o modelo de guia do município, quando vier, entra no `guia.ts`.
 7. **Quem é preceptor na UNIRG** e com qual preceptor padrão cada acadêmico começa? Padrão: ninguém habilitado (a

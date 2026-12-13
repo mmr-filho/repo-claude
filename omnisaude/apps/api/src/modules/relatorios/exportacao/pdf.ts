@@ -12,7 +12,8 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
  * e o rodapé com o usuário. O cabeçalho tem altura limitada (os filtros em até duas linhas; a lista que passa disso sai
  * inteira uma vez, no corpo da primeira página), para sobrar página para as linhas. Os grupos vêm em pré-ordem e as
  * linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas `ParteTexto` (o `juntoAoAnterior` na mesma linha
- * do de fora; "(continuação)" quando o grupo passa de página, também na página que só recebe o rodapé dele),
+ * do de fora; o grupo sem valor com o `semValor` do layout ou "Não informado"; "(continuação)" quando o grupo passa de
+ * página, também na página que só recebe o rodapé dele),
  * `quebraPagina`, o rodapé com os subtotais, o grupo vazio com os totais 0, o detalhe em colunas (pesos, com a largura
  * mínima do valor de formato fixo, título em até duas linhas, número à direita, texto cortado com reticências) ou em
  * linhas de texto, a linha do sintético e o total geral no fim.
@@ -201,7 +202,7 @@ export class EscritorPdf implements EscritorArquivo {
     this.pilha.push(aberto);
     if (!layout?.cabecalho) return;
     const partes = textoDasPartes(layout.cabecalho, this.dados.spec, g.nivel, (k) => g.valores[k], this.formato_);
-    aberto.texto = partes.temValor ? partes.texto : `${partes.texto}Não informado`;
+    aberto.texto = partes.temValor ? partes.texto : (layout.semValor ?? `${partes.texto}Não informado`);
     if (layout.juntoAoAnterior && pai?.texto) {
       // Na mesma linha do grupo de fora: na primeira vez, no lugar da linha dele (que ainda não saiu).
       const ultimo = this.pendentes[this.pendentes.length - 1];

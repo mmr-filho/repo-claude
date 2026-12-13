@@ -5,9 +5,17 @@ import { describe, expect, it } from 'vitest';
 import { completeCpf, PERMISSIONS, ROLE_PERMISSIONS, type Permission } from '../src';
 import {
   ACOES_AUDITORIA_RELATORIO,
+  AG02,
+  AG03,
+  AG04,
+  AG05,
+  AG07,
+  AG08,
+  AG09,
   aplicarFormulario,
   ARIDADE_OPERADOR,
   CABECALHOS_EXPORTACAO,
+  campoDaFonte,
   camposDaDefinicao,
   CAMPOS_QUE_SAIRAM,
   camposUsados,
@@ -25,6 +33,7 @@ import {
   erroDaValidacao,
   ERROS_RELATORIO,
   especificacaoSchema,
+  fonteDoCatalogo,
   FONTES_RELATORIO,
   formatarData,
   formatarValor,
@@ -46,7 +55,9 @@ import {
   PAGINA_MAXIMA_RELATORIO,
   pendenciasDaDefinicao,
   podeUsarRota,
+  RELATORIOS_AG,
   RELATORIOS_FIXOS,
+  relatorioFixo,
   resolverPeriodo,
   resumoParaAuditoria,
   ROTAS_RELATORIOS,
@@ -102,6 +113,22 @@ function erros(entrada: unknown, fontes: readonly FontePermitida[] | typeof CATA
 
 const codigos = (lista: ErroEspecificacao[]) => lista.map((e) => `${e.codigo}@${e.caminho}`);
 
+/**
+ * Desde a entrega 4 nenhum campo do catálogo está pendente (o código do atendimento, o último, entrou nas views na
+ * 0039). O mecanismo continua, para o próximo dado que o contrato pedir antes do modelo: o teste marca o campo só
+ * enquanto roda (os catálogos por papel guardam os mesmos objetos de campo).
+ */
+const PENDENCIA_TESTE = { entrega: 5, motivo: 'O dado ainda não existe no modelo (teste).' };
+function comPendencia<T>(fonte: string, chave: string, fn: () => T): T {
+  const campo = CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.find((c) => c.chave === chave)!;
+  campo.pendencia = PENDENCIA_TESTE;
+  try {
+    return fn();
+  } finally {
+    delete campo.pendencia;
+  }
+}
+
 describe('catálogo', () => {
   it('tem as fontes da lista, cada uma com campos de chave única e no padrão', () => {
     expect(CATALOGO_RELATORIOS.map((f) => f.chave)).toEqual([...FONTES_RELATORIO]);
@@ -134,9 +161,10 @@ describe('catálogo', () => {
           expect(new Set(valores).size, nome).toBe(valores.length);
         }
         if (c.tipo === 'referencia') expect(c.lista, nome).toBeDefined();
-        if (c.pendencia) expect([2, 3], nome).toContain(c.pendencia.entrega);
       }
     }
+    // Nenhum pendente desde a entrega 4.
+    expect(CATALOGO_RELATORIOS.flatMap((f) => f.campos.filter((c) => c.pendencia).map((c) => `${f.chave}.${c.chave}`))).toEqual([]);
   });
 
   it('período e escopo apontam para campos que existem, do tipo certo', () => {
@@ -154,6 +182,26 @@ describe('catálogo', () => {
     expect(todos.filter((c) => c.sensibilidade === 'clinico').map((c) => c.chave)).toEqual(['desfecho', 'cid_principal', 'classificacao_risco', 'cid']);
     const chaves = todos.map((c) => c.chave);
     for (const proibido of ['resumo_clinico', 'justificativa', 'motivo_decisao', 'criterios', 'observacoes', 'notas', 'anotacoes']) expect(chaves).not.toContain(proibido);
+  });
+
+  it('o atendimento ligado (0039): código, resultado, executado e as duas leituras da falta, com os rótulos novos', () => {
+    const campo = (fonte: string, chave: string) => CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.find((c) => c.chave === chave);
+    for (const fonte of ['agendamentos', 'conferencia']) {
+      expect(campo(fonte, 'atendimento_codigo'), fonte).toMatchObject({ tipo: 'codigo', rotulo: 'Código do atendimento' });
+      expect(campo(fonte, 'resultado_atendimento'), fonte).toMatchObject({ tipo: 'enumeracao', rotulo: 'Resultado do atendimento' });
+      expect(campo(fonte, 'resultado_atendimento')!.valores).toEqual([
+        { valor: 'ATENDIDO', rotulo: 'Atendido' },
+        { valor: 'NAO_ATENDIDO', rotulo: 'Não Atendido' },
+      ]);
+      // A leitura do usuário ("agendado que não virou atendimento") é a "Não compareceu"; a falta lançada ficou com o nome dela.
+      expect(campo(fonte, 'nao_compareceu_sem_atendimento')!.rotulo, fonte).toBe('Não compareceu');
+      expect(campo(fonte, 'nao_compareceu')!.rotulo, fonte).toBe('Falta lançada');
+      expect(campo(fonte, 'executado')!.descricao, fonte).toMatch(/realizado/);
+    }
+    expect(campo('atendimentos', 'atendimento_codigo')).toMatchObject({ tipo: 'codigo' });
+    expect(campo('atendimentos', 'realizado')).toMatchObject({ tipo: 'booleano', rotulo: 'Realizado' });
+    expect(campo('conferencia', 'registro')!.valores!.map((v) => v.valor)).toEqual(['AGENDAMENTO', 'SEM_AGENDAMENTO', 'DIA_AGENDA']);
+    expect(formatarValor('NAO_ATENDIDO', campo('conferencia', 'resultado_atendimento')!)).toBe('Não Atendido');
   });
 
   it('as fontes seguem a permissão da tela equivalente', () => {
@@ -209,10 +257,14 @@ describe('permissões e catálogo do usuário', () => {
     expect(campos(GESTOR)).toContain('marcado_por_cpf');
     expect(campos(RECEPCAO)).not.toContain('marcado_por_cpf');
     expect(campos(RECEPCAO)).toContain('marcado_por');
-    // Desde a agenda da entrega 2, a unidade solicitante, a remarcação e os códigos existem; o código do atendimento, não.
-    expect(campos(RECEPCAO)).toEqual(expect.arrayContaining(['unidade_solicitante', 'prontuario', 'agendamento_codigo', 'agenda_codigo', 'profissional_codigo']));
-    expect(campos(GESTOR)).not.toContain('atendimento_codigo');
-    expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { incluirPendentes: true }))).toContain('atendimento_codigo');
+    // Desde a agenda da entrega 2, a unidade solicitante, a remarcação e os códigos existem; o código do atendimento e o
+    // resultado dele, desde a 0039 (entrega 4).
+    expect(campos(RECEPCAO)).toEqual(expect.arrayContaining(['unidade_solicitante', 'prontuario', 'agendamento_codigo', 'agenda_codigo', 'profissional_codigo', 'atendimento_codigo', 'resultado_atendimento']));
+    comPendencia('agendamentos', 'atendimento_codigo', () => {
+      expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR))).not.toContain('atendimento_codigo');
+      expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { incluirPendentes: true }))).toContain('atendimento_codigo');
+    });
+    expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR))).toContain('atendimento_codigo');
   });
 });
 
@@ -259,7 +311,7 @@ describe('operadores e totalizadores', () => {
       totalGeral: true,
     });
     const rotulos = totalizadoresDoResultado(spec).map((t) => t.rotulo);
-    expect(rotulos.slice(0, 5)).toEqual(['Quantidade', 'Quantidade (Não compareceu é Sim)', 'Quantidade (Não compareceu é Sim) em % de quantidade', 'Quantidade (2)', 'Quantidade (Profissional é o escolhido)']);
+    expect(rotulos.slice(0, 5)).toEqual(['Quantidade', 'Quantidade (Falta lançada é Sim)', 'Quantidade (Falta lançada é Sim) em % de quantidade', 'Quantidade (2)', 'Quantidade (Profissional é o escolhido)']);
     // O texto longo da condição não toma o título da coluna.
     expect(rotulos[5]).toMatch(/^Quantidade \(Paciente contém x+…\)$/);
     expect(rotulos[5]!.length).toBeLessThanOrEqual('Quantidade ()'.length + 60);
@@ -302,8 +354,10 @@ describe('esquema da especificação', () => {
       totalGeral: null,
       ordenacao: null,
       limite: null,
+      filtrosDoDetalhe: null,
     };
     const spec = valida(daIa);
+    expect(spec).not.toHaveProperty('filtrosDoDetalhe');
     expect(spec.totalizadores).toEqual([TOTALIZADOR_QUANTIDADE]);
     expect(spec.agrupamentos[0]).toEqual({ campo: 'sexo', granularidade: null, exibir: [], rotulo: null, incluirVazios: false });
   });
@@ -325,11 +379,13 @@ describe('validação contra o catálogo', () => {
   });
 
   it('distingue campo desconhecido, sem acesso e pendente, e junta todos os erros', () => {
-    const lista = erros(
-      base({
-        colunas: [{ campo: 'paciente' }, { campo: 'nome_do_gato' }, { campo: 'marcado_por_cpf' }, { campo: 'atendimento_codigo' }, { campo: 'paciente' }, { campo: 'remarcado_por' }],
-      }),
-      RECEPCAO,
+    const lista = comPendencia('agendamentos', 'atendimento_codigo', () =>
+      erros(
+        base({
+          colunas: [{ campo: 'paciente' }, { campo: 'nome_do_gato' }, { campo: 'marcado_por_cpf' }, { campo: 'atendimento_codigo' }, { campo: 'paciente' }, { campo: 'remarcado_por' }],
+        }),
+        RECEPCAO,
+      ),
     );
     expect(codigos(lista)).toEqual([
       'CAMPO_DESCONHECIDO@colunas.1.campo',
@@ -339,7 +395,7 @@ describe('validação contra o catálogo', () => {
       'CAMPO_DESCONHECIDO@colunas.5.campo',
     ]);
     expect(lista[0]?.mensagem).toBe('Campo desconhecido em Agendamentos: nome_do_gato.');
-    expect(lista[2]?.mensagem).toBe('Código do atendimento: ainda não disponível. Os atendimentos ainda não têm número (o do sistema anterior, nos migrados). Previsto na entrega 3.');
+    expect(lista[2]?.mensagem).toBe('Código do atendimento: ainda não disponível. O dado ainda não existe no modelo (teste). Previsto na entrega 5.');
     // O campo que saiu do catálogo (modelo salvo antes da agenda da entrega 2) diz o que usar no lugar.
     expect(lista[4]?.mensagem).toBe('Remarcado por saiu de Agendamentos: a remarcação tem fonte própria, Remarcações (com quem remarcou, o motivo e o canal).');
   });
@@ -535,6 +591,23 @@ describe('validação contra o catálogo', () => {
     ]);
   });
 
+  it('filtros do detalhe: só no analítico e sem limite, com as regras dos filtros, no limite de quantidade', () => {
+    const detalhe = [{ campo: 'situacao', operador: 'igual', valores: ['AGENDADO'] }];
+    const spec = valida(base({ filtrosDoDetalhe: detalhe }));
+    expect(spec.filtrosDoDetalhe).toEqual(detalhe);
+    expect(camposUsados(spec)).toEqual(['paciente', 'situacao', 'data_agendada']);
+    expect(codigos(erros(base({ modo: 'sintetico', agrupamentos: [{ campo: 'situacao' }], filtrosDoDetalhe: detalhe })))).toEqual(['DETALHE_INVALIDO@filtrosDoDetalhe']);
+    expect(codigos(erros(base({ limite: 10, filtrosDoDetalhe: detalhe })))).toEqual(['DETALHE_INVALIDO@filtrosDoDetalhe']);
+    expect(erros(base({ limite: 10, filtrosDoDetalhe: detalhe }))[0]?.mensagem).toBe('Os filtros do detalhe não combinam com o limite de linhas.');
+    expect(codigos(erros(base({ filtrosDoDetalhe: [{ campo: 'situacao', operador: 'igual', valores: ['NAO_EXISTE'] }] })))).toEqual(['VALOR_INVALIDO@filtrosDoDetalhe.0.valores.0']);
+    expect(codigos(erros(base({ filtrosDoDetalhe: [{ campo: 'marcado_por_cpf', operador: 'vazio' }] }), RECEPCAO))).toEqual(['CAMPO_NAO_PERMITIDO@filtrosDoDetalhe.0.campo']);
+    const muitos = Array.from({ length: LIMITES_RELATORIO.filtros + 1 }, () => ({ campo: 'paciente', operador: 'vazio' }));
+    expect(codigos(erros(base({ filtrosDoDetalhe: muitos })))[0]).toBe('QUANTIDADE_EXCEDIDA@filtrosDoDetalhe');
+    // Vazio ou nulo: some da especificação normalizada (o modelo salvo antes da entrega 4 continua com o mesmo hash).
+    expect(valida(base({ filtrosDoDetalhe: [] }))).not.toHaveProperty('filtrosDoDetalhe');
+    expect(valida(base({ filtrosDoDetalhe: null }))).toEqual(valida(base()));
+  });
+
   it('colunas, limite e rótulos', () => {
     expect(codigos(erros(base({ colunas: [] })))).toEqual(['SEM_COLUNAS@colunas']);
     expect(codigos(erros(base({ colunas: Array.from({ length: 41 }, () => ({ campo: 'paciente' })) })))[0]).toBe('QUANTIDADE_EXCEDIDA@colunas');
@@ -619,7 +692,7 @@ describe('layout', () => {
     );
     const layout = layoutPadrao(spec, 'Agendamentos do mês');
     expect(layout.orientacao).toBe('retrato');
-    expect(layout.grupos[0]?.cabecalho).toEqual([{ texto: 'Profissional: ' }, { campo: 'cbo', sufixo: '-' }, { campo: 'profissional' }, { campo: 'especialidade', prefixo: ' · ' }]);
+    expect(layout.grupos[0]?.cabecalho).toEqual([{ texto: 'Profissional: ' }, { campo: 'cbo', separador: '-' }, { campo: 'profissional' }, { campo: 'especialidade', prefixo: ' · ' }]);
     expect(layout.grupos[0]?.rodape).toEqual([{ rotulo: 'Agendamentos', totalizador: 'qtd' }]);
     expect(layout.detalhe.modo === 'colunas' && layout.detalhe.colunas.map((c) => [c.titulo, c.alinhamento ?? 'esquerda'])).toEqual([
       ['Paciente', 'esquerda'],
@@ -637,6 +710,14 @@ describe('layout', () => {
     expect(layout.detalhe).toEqual({ modo: 'nenhum' });
     expect(layout.grupos[1]?.linha?.map((c) => c.titulo)).toEqual(['Data agendada', 'Quantidade']);
     expect(validarLayout(layout, spec)).toEqual([]);
+  });
+
+  it('o texto do grupo sem valor substitui um cabeçalho e não fica vazio', () => {
+    const spec = valida(base({ agrupamentos: [{ campo: 'profissional' }, { campo: 'situacao' }] }));
+    const grupo = (extra: object) => ({ cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional' }], rodape: [], ...extra });
+    const layout = (g0: object, g1: object) => ({ ...layoutPadrao(spec, 'Agendamentos'), grupos: [grupo(g0), { cabecalho: [{ campo: 'situacao' }], rodape: [], ...g1 }] });
+    expect(validarLayout(layout({ semValor: 'Profissional: Sem profissional' }, {}), spec)).toEqual([]);
+    expect(codigos(validarLayout(layout({ semValor: '  ' }, { cabecalho: null, semValor: 'Sem situação' }), spec))).toEqual(['LAYOUT_INVALIDO@layout.grupos.0.semValor', 'LAYOUT_INVALIDO@layout.grupos.1.semValor']);
   });
 
   it('recusa layout que não bate com a especificação', () => {
@@ -669,10 +750,10 @@ describe('layout', () => {
   });
 });
 
-// ─── Rascunhos dos AG (entrega 4 confirma com a UNIRG e cadastra) ─────────────
-// Seguem a estrutura levantada dos PDFs do legado (só a estrutura; nada dos dados). Mostram que o contrato expressa
-// cada relatório sobre a agenda da entrega 2; o campo pendente (o código do atendimento, entrega 3) entra aqui pelo
-// catálogo inteiro. As larguras são as conferidas no PDF pelos testes da API (relatorios-fixos.test.ts).
+// ─── Os AG (entrega 4) ────────────────────────────────────────────────────────
+// As definições de packages/shared/src/relatorios-ag.ts, registradas em RELATORIOS_FIXOS (docs/RELATORIOS.md, "Os AG do
+// legado"): o que o usuário vê na lista, no formulário e no cabeçalho. Os números (tela, PDF, XLSX e CSV) estão nos
+// testes da API (relatorios-ag.test.ts). Os helpers abaixo montam as definições de teste dos outros blocos.
 
 const periodo = (campo: string, rotulo: string, padrao = 'este_mes'): CampoFormulario => ({ chave: 'periodo', rotulo, tipo: 'periodo', campo, obrigatorio: true, padrao });
 const colunas = (...campos: string[]) => campos.map((campo) => ({ campo }));
@@ -684,399 +765,239 @@ const fixo = (d: Omit<DefinicaoRelatorioFixo, 'descricao' | 'categoria' | 'palav
   permissoes: [],
   ...d,
 });
+const rodapes = (def: DefinicaoRelatorioFixo) => def.layout.grupos.map((g) => g.rodape.map((t) => `${t.rotulo}=${t.totalizador}`));
+const totaisGerais = (def: DefinicaoRelatorioFixo) => def.layout.totaisGerais.map((t) => `${t.rotulo}=${t.totalizador}`);
 
-const AG02 = fixo({
-  id: 'AG02',
-  titulo: 'Relatório de Agendamentos por Unidade - Analítico',
-  camposOpcionais: ['marcado_por_cpf'],
-  especificacao: {
-    v: 1,
-    fonte: 'agendamentos',
-    colunas: colunas(
-      'prontuario',
-      'hora_inicial',
-      'paciente_codigo',
-      'paciente',
-      'data_agendada',
-      'paciente_sexo',
-      'paciente_data_nascimento',
-      'paciente_telefone_fixo',
-      'paciente_telefone',
-      'paciente_municipio',
-      'paciente_uf',
-      'marcado_por_cpf',
-      'marcado_por',
-    ),
-    agrupamentos: [
-      { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] },
-      { campo: 'profissional', exibir: ['profissional_codigo', 'cbo', 'especialidade'] },
-      { campo: 'agenda', exibir: ['agenda_codigo'] },
-      { campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] },
-    ],
-    totalizadores: [{ id: 'agendamentos', funcao: 'contagem' }],
-    totalGeral: false,
-    ordenacao: [{ campo: 'hora_inicial' }],
-  },
-  formulario: [periodo('data_agendada', 'Data do agendamento', 'hoje'), { chave: 'digitacao', rotulo: 'Data de digitação', tipo: 'datas', campo: 'marcado_em', obrigatorio: false }],
-  layout: {
-    orientacao: 'paisagem',
-    titulo: 'Relatório de Agendamentos por Unidade - Analítico',
-    filtrosNoCabecalho: true,
-    grupos: [
-      {
-        cabecalho: [{ texto: 'Unidade Realizadora: ' }, { campo: 'unidade_realizadora_codigo', sufixo: '-' }, { campo: 'unidade_realizadora' }],
-        rodape: [{ rotulo: 'Total por Unidade Realizadora', totalizador: 'agendamentos' }],
-      },
-      {
-        cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional_codigo', sufixo: '-' }, { campo: 'profissional' }, { texto: '    Especialidade: ' }, { campo: 'cbo', sufixo: '-' }, { campo: 'especialidade' }],
-        rodape: [{ rotulo: 'Agendamentos por Profissional', totalizador: 'agendamentos' }],
-      },
-      { cabecalho: [{ texto: 'Agenda: ' }, { campo: 'agenda_codigo' }], rodape: [] },
-      { cabecalho: [{ texto: 'Unid. Solicitante: ' }, { campo: 'unidade_solicitante_codigo', sufixo: '-' }, { campo: 'unidade_solicitante' }], rodape: [] },
-    ],
-    detalhe: {
-      modo: 'colunas',
-      colunas: [
-        { titulo: 'Prontuário', partes: [{ campo: 'prontuario' }], largura: 1.3 },
-        { titulo: 'Horário', partes: [{ campo: 'hora_inicial' }], largura: 1 },
-        { titulo: 'Paciente', partes: [{ campo: 'paciente_codigo', sufixo: '-' }, { campo: 'paciente' }], largura: 3 },
-        { titulo: 'Dt. Agendada', partes: [{ campo: 'data_agendada' }], largura: 1.4 },
-        { titulo: 'Sexo', partes: [{ campo: 'paciente_sexo', formato: 'valor' }], largura: 0.6 },
-        { titulo: 'Dt. Nasc.', partes: [{ campo: 'paciente_data_nascimento' }], largura: 1.4 },
-        { titulo: 'Telefone/Cel', partes: [{ campo: 'paciente_telefone_fixo', sufixo: ' / ' }, { campo: 'paciente_telefone' }], largura: 3 },
-        { titulo: 'Município', partes: [{ campo: 'paciente_municipio' }, { campo: 'paciente_uf', prefixo: ' - ' }], largura: 1.9 },
-        { titulo: 'Usuário', partes: [{ campo: 'marcado_por_cpf', sufixo: '-' }, { campo: 'marcado_por' }], largura: 3.5 },
-      ],
-    },
-    totaisGerais: [],
-  },
-});
-
-const AG03 = fixo({
-  id: 'AG03',
-  titulo: 'Relatório de Agendamentos por Data - Analítico',
-  especificacao: {
-    v: 1,
-    fonte: 'agendamentos',
-    colunas: colunas('agendamento_codigo', 'unidade_solicitante', 'paciente_codigo', 'paciente', 'paciente_sexo', 'paciente_data_nascimento'),
-    agrupamentos: [{ campo: 'data_agendada' }, { campo: 'profissional', exibir: ['profissional_codigo'] }, { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] }],
-    totalizadores: [{ id: 'agendamentos', funcao: 'contagem' }],
-    totalGeral: false,
-    ordenacao: [{ campo: 'hora_inicial' }],
-  },
-  formulario: [periodo('data_agendada', 'Período')],
-  layout: {
-    orientacao: 'paisagem',
-    titulo: 'Relatório de Agendamentos por Data - Analítico',
-    filtrosNoCabecalho: true,
-    grupos: [
-      { cabecalho: [{ texto: 'Data: ' }, { campo: 'data_agendada' }], rodape: [{ rotulo: 'Total por Data', totalizador: 'agendamentos' }] },
-      { cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional_codigo', sufixo: '-' }, { campo: 'profissional' }], rodape: [] },
-      {
-        cabecalho: [{ texto: 'Unidade Realizadora: ' }, { campo: 'unidade_realizadora_codigo', sufixo: '-' }, { campo: 'unidade_realizadora' }],
-        rodape: [{ rotulo: 'Total por Unidade', totalizador: 'agendamentos' }],
-      },
-    ],
-    detalhe: {
-      modo: 'colunas',
-      colunas: [
-        { titulo: 'Agendamento', partes: [{ campo: 'agendamento_codigo' }], largura: 1 },
-        { titulo: 'Unidade Solicitante', partes: [{ campo: 'unidade_solicitante' }], largura: 3 },
-        { titulo: 'Paciente', partes: [{ campo: 'paciente_codigo', sufixo: '-' }, { campo: 'paciente' }], largura: 4 },
-        { titulo: 'Sexo', partes: [{ campo: 'paciente_sexo', formato: 'valor' }], largura: 0.6 },
-        { titulo: 'Data de Nascimento', partes: [{ campo: 'paciente_data_nascimento' }], largura: 1.5 },
-      ],
-    },
-    totaisGerais: [],
-  },
-});
-
-const AG04 = fixo({
-  id: 'AG04',
-  titulo: 'Relatório de Cotas para Agendamentos - Analítico',
-  especificacao: {
-    v: 1,
-    fonte: 'vagas',
-    modo: 'sintetico',
-    agrupamentos: [{ campo: 'unidade', exibir: ['unidade_codigo'] }, { campo: 'data' }, { campo: 'agenda', exibir: ['agenda_codigo', 'profissional_codigo', 'profissional', 'unidades_solicitantes'] }],
-    totalizadores: [
-      { id: 'total_cotas', funcao: 'soma', campo: 'cotas' },
-      { id: 'total_utilizadas', funcao: 'soma', campo: 'utilizadas' },
-      { id: 'total_restante', funcao: 'derivado', operacao: 'subtracao', operandos: ['total_cotas', 'total_utilizadas'] },
-    ],
-    totalGeral: false,
-  },
-  formulario: [periodo('data', 'Período Solicitado')],
-  layout: {
-    orientacao: 'retrato',
-    titulo: 'Relatório de Cotas para Agendamentos - Analítico',
-    filtrosNoCabecalho: true,
-    grupos: [
-      {
-        cabecalho: [{ texto: 'Unidade Realizadora  ' }, { campo: 'unidade_codigo', sufixo: ' - ' }, { campo: 'unidade' }],
-        rodape: [
-          { rotulo: 'Total Cotas', totalizador: 'total_cotas' },
-          { rotulo: 'Total Cotas Utilizadas', totalizador: 'total_utilizadas' },
-          { rotulo: 'Total por Unidade Restante', totalizador: 'total_restante' },
-        ],
-      },
-      { cabecalho: null, rodape: [{ rotulo: 'Total Diário Restante', totalizador: 'total_restante' }] },
-      {
-        cabecalho: null,
-        rodape: [],
-        linha: [
-          { titulo: 'Data', partes: [{ campo: 'data' }], largura: 1.2 },
-          { titulo: 'Agenda', partes: [{ campo: 'agenda_codigo' }], largura: 0.8 },
-          { titulo: 'Profissional', partes: [{ campo: 'profissional_codigo', sufixo: '-' }, { campo: 'profissional' }], largura: 3 },
-          { titulo: 'Cotas', partes: [{ totalizador: 'total_cotas' }], largura: 0.8, alinhamento: 'direita' },
-          { titulo: 'Utilizadas', partes: [{ totalizador: 'total_utilizadas' }], largura: 0.8, alinhamento: 'direita' },
-          { titulo: 'Unidades Solicitantes', partes: [{ campo: 'unidades_solicitantes' }], largura: 3 },
-        ],
-      },
-    ],
-    detalhe: { modo: 'nenhum' },
-    totaisGerais: [],
-  },
-});
-
-const AG05 = fixo({
-  id: 'AG05',
-  titulo: 'Relatório de Agendamentos por Data e Hora',
-  especificacao: {
-    v: 1,
-    fonte: 'agendamentos',
-    colunas: colunas('hora_inicial', 'hora_final', 'paciente_codigo', 'paciente', 'paciente_sexo', 'paciente_data_nascimento'),
-    agrupamentos: [{ campo: 'data_agendada' }, { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] }, { campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] }],
-    totalizadores: [{ id: 'agendamentos', funcao: 'contagem' }],
-    totalGeral: false,
-    ordenacao: [{ campo: 'hora_inicial' }],
-  },
-  formulario: [periodo('data_agendada', 'Período Solicitado')],
-  layout: {
-    orientacao: 'retrato',
-    titulo: 'Relatório de Agendamentos por Data e Hora',
-    filtrosNoCabecalho: true,
-    grupos: [
-      { cabecalho: [{ texto: 'Data: ' }, { campo: 'data_agendada' }], quebraPagina: true, rodape: [{ rotulo: 'Total por Data', totalizador: 'agendamentos' }] },
-      {
-        cabecalho: [{ texto: 'Unidade Realizadora: ' }, { campo: 'unidade_realizadora_codigo', sufixo: ' ' }, { campo: 'unidade_realizadora' }],
-        juntoAoAnterior: true,
-        rodape: [{ rotulo: 'Total por Realizadora', totalizador: 'agendamentos' }],
-      },
-      {
-        cabecalho: [{ texto: 'Unidade Solicitante: ' }, { campo: 'unidade_solicitante_codigo', sufixo: ' ' }, { campo: 'unidade_solicitante' }],
-        rodape: [{ rotulo: 'Total por Solicitante', totalizador: 'agendamentos' }],
-      },
-    ],
-    detalhe: {
-      modo: 'colunas',
-      colunas: [
-        { titulo: 'Hora Inicial', partes: [{ campo: 'hora_inicial' }], largura: 1 },
-        { titulo: 'Hora Final', partes: [{ campo: 'hora_final' }], largura: 1 },
-        { titulo: 'Paciente', partes: [{ campo: 'paciente_codigo', sufixo: ' ' }, { campo: 'paciente' }], largura: 5 },
-        { titulo: 'Sexo', partes: [{ campo: 'paciente_sexo', formato: 'valor' }], largura: 0.6 },
-        { titulo: 'Dt. Nasc.', partes: [{ campo: 'paciente_data_nascimento' }], largura: 1.5 },
-      ],
-    },
-    totaisGerais: [],
-  },
-});
-
-const AG07 = fixo({
-  id: 'AG07',
-  titulo: 'Relatório de Agendas Marcadas x Realizadas - Analítico',
-  especificacao: {
-    v: 1,
-    fonte: 'agendamentos',
-    modo: 'sintetico',
-    agrupamentos: [{ campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] }, { campo: 'especialidade', exibir: ['cbo'] }, { campo: 'data_agendada' }],
-    totalizadores: [
-      // Qtde Agendamentos: sem os cancelados e os remarcados (docs/AGENDA.md, seção 13; a confirmar com o PDF na entrega 4).
-      { id: 'agendamentos', funcao: 'contagem', condicoes: [{ campo: 'situacao', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] }] },
-      { id: 'nao_executados', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu', operador: 'igual', valores: [true] }] },
-      { id: 'executados', funcao: 'contagem', condicoes: [{ campo: 'executado', operador: 'igual', valores: [true] }] },
-    ],
-  },
-  formulario: [periodo('data_agendada', 'Período')],
-  layout: {
-    orientacao: 'retrato',
-    titulo: 'Relatório de Agendas Marcadas x Realizadas - Analítico',
-    filtrosNoCabecalho: true,
-    grupos: [
-      { cabecalho: [{ texto: 'Unidade Solicitante: ' }, { campo: 'unidade_solicitante_codigo', sufixo: ' ' }, { campo: 'unidade_solicitante' }], rodape: [] },
-      {
-        cabecalho: [{ texto: 'Especialidade: ' }, { campo: 'cbo', sufixo: ' ' }, { campo: 'especialidade' }],
-        rodape: [
-          { rotulo: 'Total de Agendamentos por Especialidade', totalizador: 'agendamentos' },
-          { rotulo: 'Total Não Executados', totalizador: 'nao_executados' },
-          { rotulo: 'Total Executados', totalizador: 'executados' },
-        ],
-      },
-      {
-        cabecalho: null,
-        rodape: [],
-        linha: [
-          { titulo: 'Data Agendada', partes: [{ campo: 'data_agendada' }], largura: 1 },
-          { titulo: 'Qtde Agendamentos', partes: [{ totalizador: 'agendamentos' }], largura: 1, alinhamento: 'direita' },
-          { titulo: 'Não Executados', partes: [{ totalizador: 'nao_executados' }], largura: 1, alinhamento: 'direita' },
-          { titulo: 'Executados', partes: [{ totalizador: 'executados' }], largura: 1, alinhamento: 'direita' },
-        ],
-      },
-    ],
-    detalhe: { modo: 'nenhum' },
-    totaisGerais: [
-      { rotulo: 'Total Geral por Especialidade', totalizador: 'agendamentos' },
-      { rotulo: 'Total Geral não Executados', totalizador: 'nao_executados' },
-      { rotulo: 'Total Geral Executados', totalizador: 'executados' },
-    ],
-  },
-});
-
-/**
- * Desenhado na etapa dos relatórios (o legado não tem dados de remarcação): o usuário liberou e ajusta com o sistema em
- * produção. Lê a fonte Remarcações (o histórico do agendamento: a remarcação e o remanejamento em lote).
- */
-const AG08 = fixo({
-  id: 'AG08',
-  titulo: 'Relatório de Reagendamento de Pacientes',
-  especificacao: {
-    v: 1,
-    fonte: 'remarcacoes',
-    colunas: colunas('remarcado_em', 'paciente_codigo', 'paciente', 'data_hora_anterior', 'nova_data_hora', 'tipo', 'motivo', 'canal', 'remarcado_por'),
-    agrupamentos: [
-      { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] },
-      { campo: 'profissional', exibir: ['profissional_codigo', 'especialidade'] },
-    ],
-    totalizadores: [{ id: 'reagendamentos', funcao: 'contagem' }],
-    ordenacao: [{ campo: 'remarcado_em' }],
-  },
-  formulario: [
-    periodo('remarcado_em', 'Data do reagendamento'),
-    { chave: 'unidade', rotulo: 'Unidade realizadora', tipo: 'lista', campo: 'unidade_realizadora', obrigatorio: false, multiplo: true },
-    { chave: 'profissional', rotulo: 'Profissional', tipo: 'lista', campo: 'profissional', obrigatorio: false, multiplo: true },
-    { chave: 'especialidade', rotulo: 'Especialidade', tipo: 'lista', campo: 'especialidade', obrigatorio: false, multiplo: true },
-  ],
-  layout: {
-    orientacao: 'paisagem',
-    titulo: 'Relatório de Reagendamento de Pacientes',
-    filtrosNoCabecalho: true,
-    grupos: [
-      { cabecalho: [{ texto: 'Unidade Realizadora: ' }, { campo: 'unidade_realizadora_codigo', sufixo: '-' }, { campo: 'unidade_realizadora' }], rodape: [] },
-      {
-        cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional_codigo', sufixo: '-' }, { campo: 'profissional' }, { campo: 'especialidade', prefixo: '    Especialidade: ' }],
-        rodape: [{ rotulo: 'Reagendamentos por Profissional', totalizador: 'reagendamentos' }],
-      },
-    ],
-    detalhe: {
-      modo: 'colunas',
-      colunas: [
-        { titulo: 'Data do reagendamento', partes: [{ campo: 'remarcado_em' }], largura: 2.4 },
-        { titulo: 'Paciente', partes: [{ campo: 'paciente_codigo', sufixo: '-' }, { campo: 'paciente' }], largura: 2.8 },
-        { titulo: 'Data e hora anteriores', partes: [{ campo: 'data_hora_anterior' }], largura: 2.4 },
-        { titulo: 'Nova data e hora', partes: [{ campo: 'nova_data_hora' }], largura: 2 },
-        { titulo: 'Tipo', partes: [{ campo: 'tipo' }], largura: 2.4 },
-        { titulo: 'Motivo', partes: [{ campo: 'motivo' }], largura: 3 },
-        { titulo: 'Canal', partes: [{ campo: 'canal' }], largura: 1.1 },
-        { titulo: 'Usuário', partes: [{ campo: 'remarcado_por' }], largura: 2.3 },
-      ],
-    },
-    totaisGerais: [{ rotulo: 'Total Geral', totalizador: 'reagendamentos' }],
-  },
-});
-
-const AG09 = fixo({
-  id: 'AG09',
-  titulo: 'Relatório de Conferência de Agendamentos e Atendimentos - Analítico',
-  especificacao: {
-    v: 1,
-    fonte: 'conferencia',
-    colunas: colunas('paciente_codigo', 'paciente', 'hora', 'agenda_codigo', 'atendimento_codigo', 'situacao_agendamento'),
-    agrupamentos: [
-      { campo: 'unidade', exibir: ['unidade_codigo'] },
-      { campo: 'profissional', exibir: ['profissional_codigo'] },
-      { campo: 'data', incluirVazios: true },
-    ],
-    totalizadores: [
-      { id: 'agendados', funcao: 'contagem', condicoes: [{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }] },
-      { id: 'nao_compareceram', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu', operador: 'igual', valores: [true] }] },
-      { id: 'sem_atendimento', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu_sem_atendimento', operador: 'igual', valores: [true] }] },
-      { id: 'sem_agenda', funcao: 'contagem', condicoes: [{ campo: 'registro', operador: 'igual', valores: ['SEM_AGENDAMENTO'] }] },
-    ],
-    totalGeral: false,
-    ordenacao: [{ campo: 'hora' }],
-  },
-  formulario: [periodo('data', 'Período')],
-  layout: {
-    orientacao: 'retrato',
-    titulo: 'Relatório de Conferência de Agendamentos e Atendimentos - Analítico',
-    filtrosNoCabecalho: true,
-    grupos: [
-      { cabecalho: [{ texto: 'Unidade Realizadora: ' }, { campo: 'unidade_codigo', sufixo: ' ' }, { campo: 'unidade' }], rodape: [] },
-      { cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional_codigo', sufixo: ' ' }, { campo: 'profissional' }], rodape: [] },
-      {
-        cabecalho: [{ texto: 'Data Agendamento: ' }, { campo: 'data' }],
-        quebraPagina: true,
-        rodape: [
-          { rotulo: 'Total de Agendados', totalizador: 'agendados' },
-          // As duas leituras de "Não Compareceram" (a entrega 4 escolhe com a UNIRG): a falta lançada e quem ficou sem atendimento.
-          { rotulo: 'Total Não Compareceram', totalizador: 'nao_compareceram' },
-          { rotulo: 'Total Sem Atendimento', totalizador: 'sem_atendimento' },
-          { rotulo: 'Total Sem Agenda', totalizador: 'sem_agenda' },
-        ],
-      },
-    ],
-    detalhe: {
-      modo: 'linhas',
-      linhas: [
-        [{ texto: 'Paciente: ' }, { campo: 'paciente_codigo', sufixo: ' ' }, { campo: 'paciente' }],
-        [
-          { campo: 'hora', prefixo: 'Hora Agendamento: ' },
-          { campo: 'agenda_codigo', prefixo: '   Código da Agenda: ' },
-          { campo: 'atendimento_codigo', prefixo: '   Código do Atendimento: ' },
-          { campo: 'situacao_agendamento', prefixo: '   Situação: ' },
-        ],
-      ],
-    },
-    totaisGerais: [],
-  },
-});
-
-const RASCUNHOS_AG = [AG02, AG03, AG04, AG05, AG07, AG08, AG09];
-
-describe('relatórios fixos: os sete AG cabem no contrato', () => {
-  it.each(RASCUNHOS_AG.map((d) => [d.id, d] as const))('%s: especificação, formulário e layout batem', (_id, def) => {
+describe('relatórios fixos: os sete AG', () => {
+  it.each(RELATORIOS_FIXOS.map((d) => [d.id, d] as const))('%s: especificação, formulário e layout batem', (_id, def) => {
     expect(validarDefinicaoFixa(def, HOJE)).toEqual([]);
   });
 
+  it('o registro tem os sete, com o código e o título do PDF do legado, a categoria e a orientação', () => {
+    expect(RELATORIOS_FIXOS).toBe(RELATORIOS_AG);
+    expect(RELATORIOS_FIXOS.map((d) => [d.id, d.codigo, d.titulo, d.layout.orientacao, d.categoria, d.especificacao.fonte, d.especificacao.modo ?? 'analitico'])).toEqual([
+      ['AG02', 'AG02', 'Relatório de Agendamentos por Unidade - Analítico', 'paisagem', 'Agenda', 'agendamentos', 'analitico'],
+      ['AG03', 'AG03', 'Relatório de Agendamentos por Data - Analítico', 'paisagem', 'Agenda', 'agendamentos', 'analitico'],
+      ['AG04', 'AG04', 'Relatório de Cotas para Agendamentos - Analítico', 'retrato', 'Agenda', 'vagas', 'sintetico'],
+      ['AG05', 'AG05', 'Relatório de Agendamentos por Data e Hora', 'retrato', 'Agenda', 'agendamentos', 'analitico'],
+      ['AG07', 'AG07', 'Relatório de Agendas Marcadas x Realizadas - Analítico', 'retrato', 'Agenda', 'agendamentos', 'sintetico'],
+      ['AG08', 'AG08', 'Relatório de Reagendamento de Pacientes', 'paisagem', 'Agenda', 'remarcacoes', 'analitico'],
+      ['AG09', 'AG09', 'Relatório de Conferência de Agendamentos e Atendimentos - Analítico', 'retrato', 'Agenda', 'conferencia', 'analitico'],
+    ]);
+    for (const def of RELATORIOS_FIXOS) {
+      // O título do PDF é o da lista; a descrição diz o que conta, sem passar do tamanho de um cartão.
+      expect(def.layout.titulo, def.id).toBe(def.titulo);
+      expect(def.descricao.length, def.id).toBeLessThanOrEqual(260);
+      expect(def.permissoes, def.id).toEqual([]);
+      expect(def.layout.filtrosNoCabecalho, def.id).toBe(true);
+      expect(relatorioFixo(def.id)).toBe(def);
+    }
+    expect(AG04.descricao).toMatch(/encaixe não ocupa cota/);
+    expect(AG09.descricao).toMatch(/Não Compareceram: o agendado que não virou atendimento realizado/);
+    expect(AG05.descricao).toMatch(/Conta o cancelado/);
+    expect(AG07.descricao).toMatch(/Não Executados: falta lançada; Executados: atendimento realizado/);
+    // Só o AG02 tem campo opcional: o CPF de quem marcou, que a recepção não vê.
+    expect(RELATORIOS_FIXOS.filter((d) => d.camposOpcionais?.length).map((d) => [d.id, d.camposOpcionais])).toEqual([['AG02', ['marcado_por_cpf']]]);
+  });
+
+  it('a busca da lista acha cada um pelo jeito que a recepção procura (sem acento e sem caixa)', () => {
+    const achados = (busca: string) => RELATORIOS_FIXOS.filter((d) => correspondeBusca([d.titulo, d.codigo, d.descricao, d.categoria, ...d.palavrasChave], busca)).map((d) => d.id);
+    expect(achados('cotas')).toEqual(['AG04']);
+    expect(achados('encaixe')).toEqual(['AG04']);
+    expect(achados('faltosos')).toEqual(['AG07', 'AG09']);
+    expect(achados('conferencia')).toEqual(['AG09']);
+    expect(achados('Conferência')).toEqual(['AG09']);
+    expect(achados('reagendamento')).toEqual(['AG08']);
+    expect(achados('remarcacao')).toEqual(['AG08']);
+    expect(achados('marcadas x realizadas')).toEqual(['AG07']);
+    expect(achados('pendentes')).toEqual(['AG02', 'AG03']);
+    expect(achados('ag05')).toEqual(['AG05']);
+    expect(achados('por unidade')).toContain('AG02');
+    expect(achados('por data')).toEqual(expect.arrayContaining(['AG03', 'AG05']));
+    expect(achados('não compareceram')).toEqual(['AG09']);
+  });
+
+  it('o formulário de cada um: os rótulos do PDF do legado, o tipo, o campo e o padrão', () => {
+    const formulario = (def: DefinicaoRelatorioFixo) => def.formulario.map((f) => [f.chave, f.rotulo, f.tipo, f.campo, f.obrigatorio, f.padrao ?? null, f.multiplo ?? false]);
+    const pendentes = ['situacao', 'Situação', 'lista', 'situacao', false, ['AGENDADO', 'CONFIRMADO'], true];
+    expect(formulario(AG02)).toEqual([['periodo', 'Dt. Agendamento', 'periodo', 'data_agendada', true, 'hoje', false], ['digitacao', 'Dt. Digitação', 'datas', 'marcado_em', false, null, false], pendentes]);
+    expect(formulario(AG03)).toEqual([['periodo', 'Período', 'periodo', 'data_agendada', true, 'este_mes', false], pendentes]);
+    expect(formulario(AG04)).toEqual([['periodo', 'Período Solicitado', 'periodo', 'data', true, 'este_mes', false]]);
+    expect(formulario(AG05)).toEqual([['periodo', 'Período Solicitado', 'periodo', 'data_agendada', true, 'este_mes', false]]);
+    expect(formulario(AG07)).toEqual([['periodo', 'Período', 'periodo', 'data_agendada', true, 'este_mes', false]]);
+    expect(formulario(AG08)).toEqual([
+      ['periodo', 'Período', 'periodo', 'remarcado_em', true, 'este_mes', false],
+      ['unidade', 'Unidade Realizadora', 'lista', 'unidade_realizadora', false, null, true],
+      ['profissional', 'Profissional', 'lista', 'profissional', false, null, true],
+      ['especialidade', 'Especialidade', 'lista', 'especialidade', false, null, true],
+    ]);
+    expect(formulario(AG09)).toEqual([['periodo', 'Período', 'periodo', 'data', true, 'este_mes', false]]);
+    // O período do AG08 é a data do reagendamento (a ajuda diz); a situação explica o padrão.
+    expect(AG08.formulario[0]?.ajuda).toBe('Data em que o reagendamento foi feito.');
+    expect(AG02.formulario[2]?.ajuda).toMatch(/^Abre com os pendentes/);
+    expect(RELATORIOS_FIXOS.every((d) => d.formulario.every((f) => f.noCabecalho !== false))).toBe(true);
+  });
+
+  it('os valores iniciais e o cabeçalho: o período padrão, a situação "pendentes" e o filtro que fica vazio', () => {
+    const iniciais = Object.fromEntries(RELATORIOS_FIXOS.map((d) => [d.id, valoresIniciaisFormulario(d, HOJE)]));
+    const mes = { de: '2026-12-01', ate: '2026-12-31' };
+    expect(iniciais).toEqual({
+      AG02: { periodo: { de: HOJE, ate: HOJE }, digitacao: { de: null, ate: null }, situacao: ['AGENDADO', 'CONFIRMADO'] },
+      AG03: { periodo: mes, situacao: ['AGENDADO', 'CONFIRMADO'] },
+      AG04: { periodo: mes },
+      AG05: { periodo: mes },
+      AG07: { periodo: mes },
+      AG08: { periodo: mes, unidade: [], profissional: [], especialidade: [] },
+      AG09: { periodo: mes },
+    });
+    for (const def of RELATORIOS_FIXOS) expect(validarFormulario(def, iniciais[def.id]!), def.id).toEqual({});
+    const cabecalho = (def: DefinicaoRelatorioFixo, valores = iniciais[def.id]!) => descreverFormulario(def, valores, { hoje: HOJE });
+    expect(cabecalho(AG02)).toEqual(['Dt. Agendamento: 08/12/2026', 'Situação: Agendado ou Confirmado']);
+    expect(cabecalho(AG03)).toEqual(['Período: 01/12/2026 a 31/12/2026', 'Situação: Agendado ou Confirmado']);
+    expect(cabecalho(AG04)).toEqual(['Período Solicitado: 01/12/2026 a 31/12/2026']);
+    expect(cabecalho(AG05)).toEqual(['Período Solicitado: 01/12/2026 a 31/12/2026']);
+    expect(cabecalho(AG07)).toEqual(['Período: 01/12/2026 a 31/12/2026']);
+    expect(cabecalho(AG08)).toEqual(['Período: 01/12/2026 a 31/12/2026']);
+    expect(cabecalho(AG09)).toEqual(['Período: 01/12/2026 a 31/12/2026']);
+    // A digitação (só a data inicial) e a troca da situação; sem situação, vêm todas (nenhum filtro, nada no cabeçalho).
+    const outras = { ...iniciais.AG02!, digitacao: { de: '2026-12-01', ate: null }, situacao: ['ATENDIDO', 'FALTOU', 'CANCELADO', 'REMARCADO'] };
+    expect(cabecalho(AG02, outras)).toEqual(['Dt. Agendamento: 08/12/2026', 'Dt. Digitação: a partir de 01/12/2026', 'Situação: Chegou, Faltou, Cancelado ou Remarcado']);
+    expect(aplicarFormulario(AG02, outras).filtros).toEqual([
+      { campo: 'marcado_em', operador: 'maior_igual', valores: ['2026-12-01'] },
+      { campo: 'situacao', operador: 'igual', valores: ['ATENDIDO', 'FALTOU', 'CANCELADO', 'REMARCADO'] },
+    ]);
+    const todas = { ...iniciais.AG03!, situacao: [] };
+    expect(aplicarFormulario(AG03, todas).filtros).toEqual([]);
+    expect(cabecalho(AG03, todas)).toEqual(['Período: 01/12/2026 a 31/12/2026']);
+    for (const def of [AG02, AG03]) expect(aplicarFormulario(def, iniciais[def.id]!).filtros).toContainEqual({ campo: 'situacao', operador: 'igual', valores: ['AGENDADO', 'CONFIRMADO'] });
+    // A situação recusa valor que não existe; o AG08 filtra pelos escolhidos.
+    expect(validarFormulario(AG02, { ...iniciais.AG02!, situacao: ['PENDENTE'] })).toEqual({ situacao: expect.stringMatching(/PENDENTE/) });
+    expect(aplicarFormulario(AG08, { ...iniciais.AG08!, especialidade: ['225125'] }).filtros).toEqual([{ campo: 'especialidade', operador: 'igual', valores: ['225125'] }]);
+  });
+
+  it('as regras de contagem ficam na definição: o remarcado só na data nova, o cancelado no AG05 e no AG07, fora do AG09', () => {
+    const filtros = (def: DefinicaoRelatorioFixo) => aplicarFormulario(def, valoresIniciaisFormulario(def, HOJE)).filtros;
+    const semRemarcado = { campo: 'situacao', operador: 'diferente', valores: ['REMARCADO'] };
+    // O AG05 e o AG07 só tiram o remarcado: o cancelado conta, como o legado.
+    expect(filtros(AG05)).toEqual([semRemarcado]);
+    expect(filtros(AG07)).toEqual([semRemarcado]);
+    // O AG09 tira o cancelado e o remarcado e pede o dia de agenda (que a conferência só traz a pedido); o detalhe só
+    // lista os agendados.
+    expect(filtros(AG09)).toEqual([
+      { campo: 'situacao_agendamento', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] },
+      { campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO', 'SEM_AGENDAMENTO', 'DIA_AGENDA'] },
+    ]);
+    expect(AG09.especificacao.filtrosDoDetalhe).toEqual([{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }]);
+    // O AG04 lê as utilizadas da fonte (sem cancelado, remarcado e encaixe), só nos dias de agenda (a agenda guarda uma
+    // linha para todo dia); o AG08, o histórico (sem filtro fixo).
+    expect(filtros(AG04)).toEqual([{ campo: 'dia_de_agenda', operador: 'igual', valores: [true] }]);
+    expect(filtros(AG08)).toEqual([]);
+    expect(campoDaFonte(fonteDoCatalogo('vagas'), 'utilizadas')?.descricao).toMatch(/o encaixe não ocupa cota/);
+    // Os totalizadores condicionais: a falta lançada e o realizado (AG07); o agendado, quem não veio e o sem agenda (AG09).
+    expect(AG07.especificacao.totalizadores?.map((t) => [t.id, t.funcao, t.condicoes ?? []])).toEqual([
+      ['agendamentos', 'contagem', []],
+      ['nao_executados', 'contagem', [{ campo: 'nao_compareceu', operador: 'igual', valores: [true] }]],
+      ['executados', 'contagem', [{ campo: 'executado', operador: 'igual', valores: [true] }]],
+    ]);
+    expect(AG09.especificacao.totalizadores?.map((t) => [t.id, t.condicoes?.[0]?.campo, t.condicoes?.[0]?.valores])).toEqual([
+      ['agendados', 'registro', ['AGENDAMENTO']],
+      ['nao_compareceram', 'nao_compareceu_sem_atendimento', [true]],
+      ['sem_agenda', 'registro', ['SEM_AGENDAMENTO']],
+    ]);
+    expect(AG04.especificacao.totalizadores?.find((t) => t.id === 'total_restante')).toEqual({
+      id: 'total_restante',
+      funcao: 'derivado',
+      operacao: 'subtracao',
+      operandos: ['total_cotas', 'total_utilizadas'],
+      rotulo: 'Restante',
+    });
+  });
+
+  it('os grupos, os rodapés com os rótulos do legado (na ordem), as quebras de página e a ordem das linhas', () => {
+    const grupos = (def: DefinicaoRelatorioFixo) => (def.especificacao.agrupamentos ?? []).map((g) => [g.campo, ...(g.exibir ?? [])].join('+'));
+    expect(grupos(AG02)).toEqual(['unidade_realizadora+unidade_realizadora_codigo', 'profissional+profissional_codigo+cbo+especialidade', 'agenda+agenda_codigo', 'unidade_solicitante+unidade_solicitante_codigo']);
+    expect(rodapes(AG02)).toEqual([['Total por Unidade Realizadora=agendamentos'], ['Agendamentos por Profissional=agendamentos'], [], []]);
+    expect(grupos(AG03)).toEqual(['data_agendada', 'profissional+profissional_codigo', 'unidade_realizadora+unidade_realizadora_codigo']);
+    expect(rodapes(AG03)).toEqual([['Total por Data=agendamentos'], [], ['Total por Unidade=agendamentos']]);
+    expect(grupos(AG04)).toEqual(['unidade+unidade_codigo', 'data', 'agenda+agenda_codigo+profissional_codigo+profissional+unidades_solicitantes']);
+    expect(rodapes(AG04)).toEqual([['Total Cotas=total_cotas', 'Total Cotas Utilizadas=total_utilizadas', 'Total por Unidade Restante=total_restante'], ['Total Diário Restante=total_restante'], []]);
+    expect(grupos(AG05)).toEqual(['data_agendada', 'unidade_realizadora+unidade_realizadora_codigo', 'unidade_solicitante+unidade_solicitante_codigo']);
+    expect(rodapes(AG05)).toEqual([['Total por Data=agendamentos'], ['Total por Realizadora=agendamentos'], ['Total por Solicitante=agendamentos']]);
+    expect(grupos(AG07)).toEqual(['unidade_solicitante+unidade_solicitante_codigo', 'especialidade+cbo', 'data_agendada']);
+    expect(rodapes(AG07)).toEqual([[], ['Total de Agendamentos por Especialidade=agendamentos', 'Total Não Executados=nao_executados', 'Total Executados=executados'], []]);
+    expect(totaisGerais(AG07)).toEqual(['Total Geral por Especialidade=agendamentos', 'Total Geral não Executados=nao_executados', 'Total Geral Executados=executados']);
+    expect(grupos(AG08)).toEqual(['unidade_realizadora+unidade_realizadora_codigo', 'profissional+profissional_codigo+especialidade']);
+    expect(rodapes(AG08)).toEqual([[], ['Reagendamentos por Profissional=reagendamentos']]);
+    expect(totaisGerais(AG08)).toEqual(['Total Geral=reagendamentos']);
+    expect(grupos(AG09)).toEqual(['unidade+unidade_codigo', 'profissional+profissional_codigo', 'data']);
+    expect(rodapes(AG09)).toEqual([[], [], ['Total de Agendados=agendados', 'Total Não Compareceram=nao_compareceram', 'Total Sem Agenda=sem_agenda']]);
+    // Sem total geral nos outros (o legado não tem); o AG07 e o AG08 têm.
+    expect(RELATORIOS_FIXOS.filter((d) => d.layout.totaisGerais.length).map((d) => d.id)).toEqual(['AG07', 'AG08']);
+    expect(RELATORIOS_FIXOS.filter((d) => d.especificacao.totalGeral !== false).map((d) => d.id)).toEqual(['AG07', 'AG08']);
+    // Quebra de página: o dia do AG05 (com a realizadora na mesma linha) e o profissional e o dia do AG09.
+    const quebras = Object.fromEntries(RELATORIOS_FIXOS.map((d) => [d.id, d.layout.grupos.flatMap((g, i) => (g.quebraPagina ? [i + 1] : []))]));
+    expect(quebras).toEqual({ AG02: [], AG03: [], AG04: [], AG05: [1], AG07: [], AG08: [], AG09: [2, 3] });
+    expect(RELATORIOS_FIXOS.flatMap((d) => d.layout.grupos.flatMap((g, i) => (g.juntoAoAnterior ? [`${d.id}.${i + 1}`] : [])))).toEqual(['AG05.2']);
+    expect(AG09.layout.grupos[1]?.semValor).toBe('Profissional: Sem profissional');
+    expect(RELATORIOS_FIXOS.filter((d) => d.layout.grupos.some((g) => g.semValor)).map((d) => d.id)).toEqual(['AG09']);
+    // A ordem no grupo: a data e a hora (AG02), a hora (AG03, AG09), a agenda e a hora (AG05), a remarcação (AG08).
+    const ordem = Object.fromEntries(RELATORIOS_FIXOS.map((d) => [d.id, (d.especificacao.ordenacao ?? []).map((o) => o.campo)]));
+    expect(ordem).toEqual({ AG02: ['data_agendada', 'hora_inicial'], AG03: ['hora_inicial'], AG04: [], AG05: ['agenda_codigo', 'hora_inicial'], AG07: [], AG08: ['remarcado_em'], AG09: ['hora'] });
+  });
+
+  it('as colunas do detalhe (ou da linha do sintético) com os títulos do legado', () => {
+    const titulos = (def: DefinicaoRelatorioFixo) => (def.layout.detalhe.modo === 'colunas' ? def.layout.detalhe.colunas.map((c) => c.titulo) : (def.layout.grupos.at(-1)?.linha ?? []).map((c) => c.titulo));
+    expect(titulos(AG02)).toEqual(['Prontuário', 'Horário', 'Paciente', 'Dt. Agendada', 'Sexo', 'Dt. Nasc.', 'Telefone/Cel', 'Município', 'Usuário']);
+    expect(titulos(AG03)).toEqual(['Agendamento', 'Unidade Solicitante', 'Paciente', 'Sexo', 'Data de Nascimento']);
+    expect(titulos(AG04)).toEqual(['Data', 'Agenda', 'Profissional', 'Cotas', 'Utilizadas', 'Unidades Solicitantes']);
+    expect(titulos(AG05)).toEqual(['Hora Inicial', 'Hora Final', 'Paciente', 'Sexo', 'Dt. Nasc.']);
+    expect(titulos(AG07)).toEqual(['Data Agendada', 'Qtde Agendamentos', 'Não Executados', 'Executados']);
+    expect(titulos(AG08)).toEqual(['Data do reagendamento', 'Paciente', 'Data e hora anteriores', 'Nova data e hora', 'Tipo', 'Motivo', 'Canal', 'Usuário']);
+    // O AG09 em duas linhas por agendado.
+    expect(AG09.layout.detalhe.modo).toBe('linhas');
+    const linhas = AG09.layout.detalhe.modo === 'linhas' ? AG09.layout.detalhe.linhas : [];
+    expect(linhas.map((l) => l.map((p) => ('texto' in p ? p.texto : 'campo' in p ? `${p.prefixo ?? ''}<${p.campo}>${p.sufixo ?? ''}${p.separador ?? ''}` : '')).join(''))).toEqual([
+      'Paciente: <paciente_codigo> <paciente>',
+      'Hora Agendamento: <hora>   Código da Agenda: <agenda_codigo>   Código do Atendimento: <atendimento_codigo>   Situação: <resultado_atendimento>',
+    ]);
+    // O sexo sai como "M"/"F", como o legado.
+    for (const def of [AG02, AG03, AG05])
+      expect(def.layout.detalhe.modo === 'colunas' && def.layout.detalhe.colunas.find((c) => c.titulo === 'Sexo')?.partes, def.id).toEqual([{ campo: 'paciente_sexo', formato: 'valor' }]);
+  });
+
   it('cobrem o que o motor precisa oferecer', () => {
-    const specs = RASCUNHOS_AG.map((d) => d.especificacao);
-    const layouts = RASCUNHOS_AG.map((d) => d.layout);
+    const specs = RELATORIOS_FIXOS.map((d) => d.especificacao);
+    const layouts = RELATORIOS_FIXOS.map((d) => d.layout);
     expect(Math.max(...specs.map((s) => s.agrupamentos?.length ?? 0))).toBe(LIMITES_RELATORIO.niveisGrupo);
-    expect(layouts.some((l) => l.grupos.some((g) => g.juntoAoAnterior))).toBe(true);
-    expect(layouts.some((l) => l.grupos.some((g) => g.quebraPagina))).toBe(true);
-    expect(specs.some((s) => s.agrupamentos?.some((g) => g.incluirVazios))).toBe(true);
+    // O grupo do AG09 sem nenhum agendado vem do dia de agenda (fonte), não dos grupos vazios (que dariam todo dia do período).
+    expect(specs.some((s) => s.agrupamentos?.some((g) => g.incluirVazios))).toBe(false);
+    expect(specs.filter((s) => s.filtrosDoDetalhe?.length).length).toBe(1);
     expect(specs.some((s) => s.totalizadores?.some((t) => t.funcao === 'derivado'))).toBe(true);
     expect(specs.filter((s) => s.totalizadores?.some((t) => t.condicoes?.length)).length).toBe(2);
     expect(layouts.some((l) => l.detalhe.modo === 'linhas')).toBe(true);
     expect(new Set(layouts.map((l) => l.orientacao))).toEqual(new Set(['retrato', 'paisagem']));
-    expect(AG02.formulario.map((f) => f.campo)).toEqual(['data_agendada', 'marcado_em']);
   });
 
-  it('com a agenda da entrega 2, a única pendência é o código do atendimento (entrega 3), no AG09', () => {
-    const pendencias = Object.fromEntries(
-      RASCUNHOS_AG.map((d) => [
-        d.id,
-        pendenciasDaDefinicao(d)
-          .map((p) => p.campo)
-          .sort(),
-      ]),
-    );
-    expect(pendencias).toEqual({ AG02: [], AG03: [], AG04: [], AG05: [], AG07: [], AG08: [], AG09: ['atendimento_codigo'] });
-    const entregas = new Set(RASCUNHOS_AG.flatMap((d) => pendenciasDaDefinicao(d).map((p) => p.pendencia.entrega)));
-    expect(entregas).toEqual(new Set([3]));
+  it('desde a entrega 4 nenhum AG tem pendência; o campo pendente (o mecanismo continua) deixa o AG indisponível', () => {
+    const pendencias = () =>
+      Object.fromEntries(
+        RELATORIOS_FIXOS.map((d) => [
+          d.id,
+          pendenciasDaDefinicao(d)
+            .map((p) => p.campo)
+            .sort(),
+        ]),
+      );
+    expect(pendencias()).toEqual({ AG02: [], AG03: [], AG04: [], AG05: [], AG07: [], AG08: [], AG09: [] });
+    comPendencia('conferencia', 'atendimento_codigo', () => {
+      expect(pendencias()).toEqual({ AG02: [], AG03: [], AG04: [], AG05: [], AG07: [], AG08: [], AG09: ['atendimento_codigo'] });
+      expect(new Set(RELATORIOS_FIXOS.flatMap((d) => pendenciasDaDefinicao(d).map((p) => p.pendencia.entrega)))).toEqual(new Set([5]));
+      // A definição continua válida (a conferência das definições usa o catálogo inteiro, com os pendentes).
+      expect(validarDefinicaoFixa(AG09, HOJE)).toEqual([]);
+    });
   });
 
-  it('o campo do formulário também conta: o filtro pelo código do atendimento deixa o AG03 pendente', () => {
+  it('o campo do formulário também conta: o filtro por um campo pendente deixa o AG03 pendente', () => {
     const comAtendimento: DefinicaoRelatorioFixo = {
       ...AG03,
       formulario: [...AG03.formulario, { chave: 'atendimento', rotulo: 'Código do atendimento', tipo: 'texto', campo: 'atendimento_codigo', obrigatorio: false }],
@@ -1085,15 +1006,34 @@ describe('relatórios fixos: os sete AG cabem no contrato', () => {
     expect(campos[campos.length - 1]).toBe('atendimento_codigo');
     expect(new Set(campos).size).toBe(campos.length);
     expect(validarDefinicaoFixa(comAtendimento, HOJE)).toEqual([]);
-    expect(pendenciasDaDefinicao(comAtendimento).map((p) => p.campo)).toEqual(['atendimento_codigo']);
-    expect(pendenciasDaDefinicao(AG03)).toEqual([]);
+    expect(pendenciasDaDefinicao(comAtendimento)).toEqual([]);
+    comPendencia('agendamentos', 'atendimento_codigo', () => {
+      expect(pendenciasDaDefinicao(comAtendimento).map((p) => p.campo)).toEqual(['atendimento_codigo']);
+      expect(pendenciasDaDefinicao(AG03)).toEqual([]);
+    });
   });
 
-  it('situação para cada papel: quem vê, e por que ainda não roda', () => {
+  it('quem vê: a recepção e a gestão veem e rodam os sete (a recepção sem o CPF de quem marcou); os outros papéis, nenhum', () => {
+    const { RECEPCAO: recepcao, GESTOR: gestor, MEDICO: medico, ENFERMAGEM: enfermagem, FATURAMENTO: faturamento } = ROLE_PERMISSIONS;
+    for (const def of RELATORIOS_FIXOS) {
+      expect(situacaoDoFixo(def, recepcao), def.id).toEqual({ visivel: true, disponivel: true, motivos: [] });
+      expect(situacaoDoFixo(def, gestor), def.id).toEqual({ visivel: true, disponivel: true, motivos: [] });
+      for (const outro of [medico, enfermagem, faturamento]) expect(situacaoDoFixo(def, outro), def.id).toEqual({ visivel: false });
+    }
+    // O AG02 sem o campo opcional: a recepção perderia o relatório inteiro por causa do CPF de quem marcou.
+    expect(situacaoDoFixo({ ...AG02, camposOpcionais: [] }, recepcao)).toEqual({ visivel: true, disponivel: false, motivos: ['Seu papel não tem acesso ao campo CPF de quem marcou.'] });
+    const especificacao = (permissoes: readonly Permission[]) => {
+      const fonte = catalogoPermitido(permissoes).find((f) => f.chave === 'agendamentos')!;
+      return semCamposOpcionais(aplicarFormulario(AG02, valoresIniciaisFormulario(AG02, HOJE)), fonte, AG02.camposOpcionais);
+    };
+    expect(especificacao(recepcao).colunas?.map((c) => c.campo)).not.toContain('marcado_por_cpf');
+    expect(especificacao(gestor).colunas?.map((c) => c.campo)).toContain('marcado_por_cpf');
+    expect(valida(especificacao(recepcao), RECEPCAO).colunas.map((c) => c.campo)).toContain('marcado_por');
+  });
+
+  it('situação para cada papel com definição mexida: a permissão a mais, o campo que o papel não vê e o pendente', () => {
     const { RECEPCAO: recepcao, GESTOR: gestor, MEDICO: medico } = ROLE_PERMISSIONS;
-    expect(situacaoDoFixo(AG09, recepcao)).toEqual({ visivel: true, disponivel: false, motivos: ['Código do atendimento: previsto na entrega 3.'] });
-    expect(situacaoDoFixo(AG05, recepcao)).toEqual({ visivel: true, disponivel: true, motivos: [] });
-    expect(situacaoDoFixo(AG08, recepcao)).toEqual({ visivel: true, disponivel: true, motivos: [] });
+    comPendencia('conferencia', 'atendimento_codigo', () => expect(situacaoDoFixo(AG09, recepcao)).toEqual({ visivel: true, disponivel: false, motivos: ['Código do atendimento: previsto na entrega 5.'] }));
     expect(situacaoDoFixo(AG05, medico)).toEqual({ visivel: false });
     expect(situacaoDoFixo({ ...AG05, permissoes: ['regulacao.regular'] }, recepcao)).toEqual({ visivel: false });
     expect(situacaoDoFixo({ ...AG05, permissoes: ['regulacao.regular'] }, gestor)).toMatchObject({ visivel: true });
@@ -1102,13 +1042,6 @@ describe('relatórios fixos: os sete AG cabem no contrato', () => {
     const comCpf: DefinicaoRelatorioFixo = { ...semPendencia, especificacao: { ...semPendencia.especificacao, colunas: colunas('paciente', 'marcado_por_cpf') } };
     expect(situacaoDoFixo(comCpf, recepcao)).toEqual({ visivel: true, disponivel: false, motivos: ['Seu papel não tem acesso ao campo CPF de quem marcou.'] });
     expect(situacaoDoFixo({ ...comCpf, camposOpcionais: ['marcado_por_cpf'] }, recepcao)).toEqual({ visivel: true, disponivel: true, motivos: [] });
-    // O AG02 tem o CPF de quem marcou como opcional: roda para a recepção (sem a coluna).
-    expect(situacaoDoFixo(AG02, recepcao)).toEqual({ visivel: true, disponivel: true, motivos: [] });
-  });
-
-  it('o registro ainda está vazio (entrega 4) e o que entrar nele precisa validar', () => {
-    expect(RELATORIOS_FIXOS).toEqual([]);
-    for (const def of RELATORIOS_FIXOS) expect(validarDefinicaoFixa(def, HOJE), def.id).toEqual([]);
   });
 
   it('recusa definição com formulário fora do catálogo ou campo opcional em filtro', () => {
@@ -1168,7 +1101,7 @@ describe('chaves e colunas do resultado', () => {
   });
 
   it('toda parte dos sete AG lê uma coluna do resultado ou um totalizador', () => {
-    for (const def of RASCUNHOS_AG) {
+    for (const def of RELATORIOS_FIXOS) {
       const spec = comFormulario(def);
       const chaves = new Set([...colunasDoResultado(spec).map((c) => c.chave), ...spec.totalizadores.map((t) => t.id)]);
       const partes = [
@@ -1242,6 +1175,36 @@ describe('formulário dos relatórios fixos', () => {
       nome: null,
       regulacao: null,
     });
+  });
+
+  it('a lista abre com um valor ou com vários (o padrão "pendentes" da situação), e a definição confere o padrão', () => {
+    const comPadrao = (padrao: CampoFormulario['padrao'], multiplo = true): DefinicaoRelatorioFixo => ({
+      ...fixo({
+        id: 'TESTE_PADRAO',
+        titulo: 'Padrão da lista',
+        especificacao: { v: 1, fonte: 'agendamentos', colunas: colunas('paciente') },
+        formulario: [periodo('data_agendada', 'Período'), { chave: 'situacao', rotulo: 'Situação', tipo: 'lista', campo: 'situacao', obrigatorio: false, multiplo, padrao }],
+        layout: {
+          orientacao: 'retrato',
+          titulo: 'Padrão da lista',
+          filtrosNoCabecalho: true,
+          grupos: [],
+          detalhe: { modo: 'colunas', colunas: [{ titulo: 'Paciente', partes: [{ campo: 'paciente' }], largura: 1 }] },
+          totaisGerais: [],
+        },
+      }),
+    });
+    expect(valoresIniciaisFormulario(comPadrao(['AGENDADO', 'CONFIRMADO']), HOJE).situacao).toEqual(['AGENDADO', 'CONFIRMADO']);
+    expect(valoresIniciaisFormulario(comPadrao('AGENDADO', false), HOJE).situacao).toEqual(['AGENDADO']);
+    expect(validarDefinicaoFixa(comPadrao(['AGENDADO', 'CONFIRMADO']), HOJE)).toEqual([]);
+    const erro = (padrao: CampoFormulario['padrao'], multiplo = true) => validarDefinicaoFixa(comPadrao(padrao, multiplo), HOJE).map((e) => `${e.caminho}: ${e.mensagem}`);
+    expect(erro(['AGENDADO', 'CONFIRMADO'], false)).toEqual(['formulario.1.padrao: A lista de um valor só abre com um valor.']);
+    expect(erro(['AGENDADO', 'AGENDADO'])).toEqual(['formulario.1.padrao: Padrão com valor repetido ou com valores demais.']);
+    expect(erro([])).toEqual(['formulario.1.padrao: O padrão da lista é um valor ou uma lista de valores.']);
+    expect(erro(true)).toEqual(['formulario.1.padrao: O padrão da lista é um valor ou uma lista de valores.']);
+    expect(erro(['NAO_EXISTE'])[0]).toMatch(/^formulario\.1\.padrao: Padrão inválido: /);
+    const periodoComLista: DefinicaoRelatorioFixo = { ...comPadrao(null), formulario: [{ ...periodo('data_agendada', 'Período'), padrao: ['hoje'] }] };
+    expect(validarDefinicaoFixa(periodoComLista, HOJE).map((e) => e.caminho)).toContain('formulario.0.padrao');
   });
 
   it('mensagens por campo, para a validação em tempo real', () => {
@@ -1328,12 +1291,17 @@ describe('formulário dos relatórios fixos', () => {
     };
     const opcionais = ['atendimento_codigo', 'marcado_por_cpf'];
     const agendamentos = (cat: FontePermitida[]) => cat.find((f) => f.chave === 'agendamentos')!;
-    const naRecepcao = semCamposOpcionais(espec, agendamentos(RECEPCAO), opcionais);
-    expect(naRecepcao.colunas).toEqual(colunas('paciente', 'marcado_por'));
-    expect(naRecepcao.agrupamentos?.[0]?.exibir).toEqual(['cbo']);
-    expect(valida(naRecepcao, RECEPCAO).colunas.map((c) => c.campo)).toEqual(['paciente', 'marcado_por']);
-    expect(semCamposOpcionais(espec, agendamentos(GESTOR), opcionais).colunas).toEqual(colunas('paciente', 'marcado_por_cpf', 'marcado_por'));
-    expect(codigos(erros(espec, RECEPCAO))).toEqual(['CAMPO_INDISPONIVEL@colunas.1.campo', 'CAMPO_NAO_PERMITIDO@colunas.2.campo', 'CAMPO_INDISPONIVEL@agrupamentos.0.exibir.0']);
+    comPendencia('agendamentos', 'atendimento_codigo', () => {
+      const recepcao = catalogoPermitido(ROLE_PERMISSIONS.RECEPCAO);
+      const naRecepcao = semCamposOpcionais(espec, agendamentos(recepcao), opcionais);
+      expect(naRecepcao.colunas).toEqual(colunas('paciente', 'marcado_por'));
+      expect(naRecepcao.agrupamentos?.[0]?.exibir).toEqual(['cbo']);
+      expect(valida(naRecepcao, recepcao).colunas.map((c) => c.campo)).toEqual(['paciente', 'marcado_por']);
+      expect(semCamposOpcionais(espec, agendamentos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR)), opcionais).colunas).toEqual(colunas('paciente', 'marcado_por_cpf', 'marcado_por'));
+      expect(codigos(erros(espec, recepcao))).toEqual(['CAMPO_INDISPONIVEL@colunas.1.campo', 'CAMPO_NAO_PERMITIDO@colunas.2.campo', 'CAMPO_INDISPONIVEL@agrupamentos.0.exibir.0']);
+    });
+    // Sem a pendência, o código do atendimento fica para todos; o CPF de quem marcou continua saindo na recepção.
+    expect(semCamposOpcionais(espec, agendamentos(RECEPCAO), opcionais).colunas).toEqual(colunas('paciente', 'atendimento_codigo', 'marcado_por'));
   });
 });
 
@@ -1378,6 +1346,18 @@ describe('valores, filtros descritos, arquivo e busca', () => {
       'Idade maior ou igual a 60',
       'É remarcação é Não',
     ]);
+  });
+
+  it('os filtros do detalhe saem descritos depois dos outros, com "No detalhe:"', () => {
+    const spec = valida({
+      v: 1,
+      fonte: 'conferencia',
+      colunas: [{ campo: 'paciente' }],
+      periodo: { tipo: 'absoluto', de: '2026-03-01', ate: '2026-03-31' },
+      filtros: [{ campo: 'situacao_agendamento', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] }],
+      filtrosDoDetalhe: [{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }],
+    });
+    expect(descreverFiltros(spec, { hoje: HOJE })).toEqual(['Data: 01/03/2026 a 31/03/2026', 'Situação do agendamento não é Cancelado ou Remarcado', 'No detalhe: Registro é Agendamento']);
   });
 
   it('o tipo de vaga da instituição (fora da enumeração do catálogo) sai pelo nome do cadastro, quando ele veio', () => {

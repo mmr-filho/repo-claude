@@ -49,6 +49,8 @@ export const AGENDAMENTOS_SQL: FonteSql = {
     remarcado_de: { valor: 'remarcado_de', data: 'instante' },
     chegada_registrada: { valor: 'chegada_registrada' },
     atendimento_situacao: { valor: 'atendimento_situacao' },
+    atendimento_codigo: { valor: 'atendimento_codigo', ordem: ['atendimento_numero'] },
+    resultado_atendimento: { valor: 'resultado_atendimento' },
     executado: { valor: 'executado' },
     nao_compareceu: { valor: 'nao_compareceu' },
     nao_compareceu_sem_atendimento: { valor: 'nao_compareceu_sem_atendimento' },

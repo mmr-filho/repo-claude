@@ -423,3 +423,142 @@ Das etapas (desenho, revisão, API, telas, importação, verificação e correç
   antigas em Leitos e na central de leitos (iguais às do código já publicado, num módulo hospitalar que a UNIRG não
   usa). Pelo escopo congelado da fase, ficaram em [`PENDENCIAS.md`](PENDENCIAS.md) sem correção agora, e a entrega 3 não
   espera por elas.
+
+### Entrega 4, relatórios fixos: o modelo e o motor (13/12/2026)
+
+As respostas do usuário estão acima (entrega 3: "Para a entrega 4"). A especificação final de cada AG está em
+[`RELATORIOS.md`](RELATORIOS.md) ("Os AG do legado"), e a lista numerada (decisões 50 a 60), em "Decisões".
+
+Do orquestrador (desenho dos AG):
+
+- AG02 e AG03: a situação é uma lista de vários valores, que abre nos pendentes (Agendado e Confirmado sem chegada); o
+  valor escolhido sai no cabeçalho.
+- AG04: as "Utilizadas" ficam sem o cancelado, o remarcado e o encaixe (o encaixe não ocupa cota, e a descrição do campo
+  diz isso); o "Restante" é cotas menos utilizadas e pode ser negativo; as "Unidades Solicitantes" vão na linha da
+  agenda.
+- AG05: conta todos, com o cancelado; o remarcado só na data nova; as linhas pela agenda e depois pela hora inicial.
+- AG07: a "Qtde Agendamentos" conta o cancelado, e o remarcado só na data nova; "Não Executados" é a falta lançada;
+  "Executados" é o atendimento realizado.
+- AG08: a remarcação depois da falta entra.
+- AG09: o detalhe lista só os agendados (sem o cancelado e o remarcado); o atendimento sem agendamento não é linha e
+  conta só no "Total Sem Agenda" (de todo tipo, fora o cancelado); a "Situação" é "Atendido", "Não Atendido" ou vazia, e
+  o "Código do Atendimento" fica vazio sem atendimento; o "Total Não Compareceram" é o agendado sem atendimento
+  realizado; o rodapé, nesta ordem: "Total de Agendados", "Total Não Compareceram", "Total Sem Agenda"; o grupo do
+  profissional no dia aparece quando havia agenda dele no dia (mesmo com os totais 0), agendado ou atendimento sem
+  agenda; quebra de página por profissional e por data; as linhas pela hora.
+- Regras gerais: o atendimento cancelado não conta em nada; a chegada desfeita devolve o agendamento; o remarcado conta
+  só na data nova (sai a situação Remarcado).
+- Aceite: os filtros e rótulos, grupos, colunas, totais, quebras de página e ordem do legado; AG02, AG03 e AG08 em
+  paisagem e os outros em retrato; cabeçalho com a instituição, o título, o período, a data e a hora da emissão e
+  "Página X de Y", e rodapé com o usuário; os números iguais na tela, no PDF, no XLSX e no CSV; a recepção vê o AG02 sem
+  o CPF de quem marcou; desempenho no volume da UNIRG sem estourar a memória.
+
+Da etapa do modelo e do motor (execução):
+
+- As views passam ao atendimento da entrega 3 numa migração só de views, a `0039_relatorios_ag` (`CREATE OR REPLACE`, as
+  colunas novas no fim, o GRANT de novo, nenhum dado mudado); ela entra em `migracoes-publicadas.json` só na
+  publicação. Nenhum índice novo: medido com `EXPLAIN ANALYZE` num volume sintético da UNIRG (números em
+  `RELATORIOS.md`).
+- "Não compareceu" ficou com uma leitura só, a do usuário, sem trocar chave: `nao_compareceu_sem_atendimento` ("Não
+  compareceu") é o agendado sem atendimento realizado, e `nao_compareceu` continua a falta lançada, com o rótulo "Falta
+  lançada". Os modelos salvos continuam valendo e rodam sem ajuste, com a regra nova.
+- O dia de agenda entra na conferência (registro `DIA_AGENDA`) só com vaga oferecida: o dia fechado aparece no AG09 só
+  com agendado ou atendimento sem agenda. A situação Cancelado continua nas listas (sem linha), para o modelo salvo que
+  a usa não quebrar. _Na correção da entrega 4, o dia de agenda passou a entrar só a pedido (o filtro do registro, que
+  o AG09 tem): a especificação gravada antes da `0039` não muda de sentido._
+- O motor ganhou o que os AG pediam, no padrão do que existe: os filtros do detalhe (a linha conta nos totais e não
+  aparece), o texto do grupo sem valor ("Profissional: Sem profissional"), o padrão de lista com vários valores e a data
+  da linha sem horário no período e no grupo.
+- A etapa das definições escreve os sete AG pelo desenho de `RELATORIOS.md`; a tela ainda não usa o texto do grupo sem
+  valor nem lê os filtros do detalhe no construtor (pendência da etapa da web, em `RELATORIOS.md`). _A etapa da tela
+  passou a usar o texto do grupo sem valor e a avisar quando as linhas só estão escondidas; o construtor ainda não lê os
+  filtros do detalhe (pendência em [`PENDENCIAS.md`](PENDENCIAS.md), entrega 4)._
+
+### Entrega 4, Relatórios fixos (AG) (13/12/2026)
+
+Os sete AG (AG02, AG03, AG04, AG05, AG07, AG08 e AG09) estão em `packages/shared/src/relatorios-ag.ts`, no registro dos
+relatórios fixos (aba "Relatórios" de `/relatorios`, com busca). O desenho de cada um está em
+[`RELATORIOS.md`](RELATORIOS.md) ("Os AG do legado"), e a lista numerada desta etapa (decisões 61 a 66), em "Decisões".
+
+Do usuário (entrega 3, "Para a entrega 4"):
+
+- AG02 e AG03: "Filtro de situação, padrão pendentes": abrem com Agendado e Confirmado (sem chegada), e a Situação troca
+  para ver os que chegaram, os cancelados, as faltas e os remarcados.
+- AG09: o "Não Compareceram" é o "Agendado que não virou atendimento".
+- O AG05 e a "Qtde Agendamentos" do AG07 contam o cancelado ("Sim, como o legado"); as "Utilizadas" do AG04 e o AG09, não.
+- AG08: o legado não tinha dado, e o desenho é desta fase ("pode usar a criatividade para fazer o relatório, podemos
+  organizar depois com o sistema em produção, de acordo com a preferência do usuário").
+
+Do orquestrador: o desenho dos AG da seção anterior (a situação de vários valores com a escolha no cabeçalho; as
+Utilizadas sem cancelado, remarcado e encaixe, e o restante que pode ficar negativo; o remarcado só na data nova;
+Executados é o atendimento realizado e Não Executados, a falta lançada; a remarcação depois da falta no AG08; no AG09, só
+os agendados no detalhe, os três totais na ordem do legado e o grupo do dia de agenda), seguido nas definições sem
+mudança.
+
+Da etapa das definições (execução):
+
+- Os rótulos do formulário são os dos filtros do PDF do legado ("Dt. Agendamento", "Dt. Digitação", "Período",
+  "Período Solicitado"), com uma ajuda curta onde o rótulo não diz tudo. O AG08 usa "Período" (o filtro do PDF dele, que
+  veio vazio), com a ajuda "Data em que o reagendamento foi feito.", e os filtros do desenho proposto: "Unidade
+  Realizadora", "Profissional" e "Especialidade".
+- AG02: as linhas de cada grupo pela data e pela hora (o período pode ter mais de um dia).
+- Os sete na categoria "Agenda", sem permissão a mais: veem a recepção (a unidade da sessão; o AG02 sem o CPF de quem
+  marcou) e a gestão (a rede). A descrição de cada um diz as regras de contagem, e a busca acha pelos nomes que a
+  recepção usa ("pendentes", "faltosos", "cotas", "reagendamento", "conferência").
+- O motor, o catálogo e as views não mudaram. Os cinco relatórios de teste no desenho dos AG saíram dos testes: os AG de
+  verdade conferem os mesmos números na tela, no PDF, no XLSX e no CSV. _Na correção, mudaram: a linha do dia da agenda
+  ganhou o dia de agenda (AG04) e o compilador, as linhas a pedido (a seção seguinte)._
+- Desempenho no volume da UNIRG (uma unidade, um ano), pela API: a tela em até 0,2 s; o PDF mais pesado (o AG02 do ano
+  com todas as situações, 204 páginas) em 2,2 s e o do AG09 (1.661 páginas) em 1,9 s; nada perto dos tetos de linhas.
+  O PDF guarda o documento na memória (uns 20 KB por linha): no teto de 30.000 linhas seriam de 0,5 a 0,7 GB, a conferir
+  no servidor de produção (pendência em `RELATORIOS.md`). _Na correção: com a linha de todo dia do horizonte, como a
+  agenda grava, o AG04 de um ano de 36 agendas passava do teto da tela; com só os dias de agenda, fica abaixo dele._
+
+### Correção da entrega 4 (13/12/2026)
+
+Verificação em três frentes (dados, telas e paridade com o legado), com os cenários de cada uma em testes de
+verificação, e correção no mesmo dia. A lista numerada (decisões 67 a 72) está em [`RELATORIOS.md`](RELATORIOS.md)
+("Decisões"); o que ficou, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 4).
+
+Graves, os três corrigidos, cada um com teste regular que falha no código de antes e passa no de agora:
+
+- **AG09 na tela sem grupos**: o grupo sem linha visível dentro de outro sem linha (o "Sem profissional", com só o dia
+  de agenda ou o atendimento sem agenda) caía numa página e o de fora noutra, e a tela não mostrava nenhum dos dois (na
+  semana da recepção, um profissional e um dia sumiam; a aba Totais do XLSX tinha um grupo a mais). A tela passa a pôr
+  o grupo vazio na página do grupo de fora (`gruposDaPagina`), e o teste de cada AG confere que a aba Totais tem os
+  grupos da tela.
+- **AG04 com todo dia do horizonte**: a agenda grava a linha do dia para todo dia (capacidade 0 no fim de semana e fora
+  do turno), e o AG04 listava esses dias com 0 cotas; um ano de 36 agendas dava 13.140 linhas, acima do teto da tela,
+  contra cerca de 900 do legado. A `0039` refaz também `bi.rel_agenda_dias`, com `dia_de_agenda`, e o AG04 filtra por
+  ele. Os totais não mudam.
+- **A especificação gravada mudava de sentido com a `0039`**: o modelo salvo e o histórico da conferência passavam a
+  contar o dia de agenda (linhas, total geral, grupo pelo registro). O dia de agenda passa a entrar só quando um filtro
+  `igual` do registro o pede (`FonteSql.sobPedido`), como o AG09 faz; os números da especificação v1 voltam aos de
+  antes.
+
+Decisões de execução (baixo impacto, reversíveis):
+
+- Dia de agenda (AG04) = o dia com turno na grade (`capacity > 0`, mesmo que tenha fechado depois: continua, com 0
+  cotas e os agendados que ficaram) ou com agendado que ocupa vaga (o que ficou de uma grade antiga, para o restante
+  negativo aparecer). Só o filtro da definição muda o AG04; a fonte Vagas continua com todas as linhas para o
+  construtor.
+- A linha a pedido entra só por `filtros` com `igual` (o filtro do detalhe e a condição do totalizador não pedem): o
+  pedido fica explícito na especificação, e nenhuma gravada antes o tem.
+- Nos AG, o rótulo de cada totalizador é o título do legado, que vira o título da coluna no XLSX e no CSV; a data do
+  AG07 também ("Data Agendada"). A parte do texto ganhou o separador, que só sai entre dois valores (o telefone fixo sem
+  o celular, sem a barra; o código sem o nome, sem o traço); o sufixo continua só com o valor (a unidade, como "30
+  anos").
+- Na aba Relatórios, o foco vai ao título do formulário ao abrir um AG e volta ao botão Abrir dele; repetir um AG pelo
+  histórico abre com o período da execução e avisa que os outros filtros estão no padrão (o histórico guarda a
+  especificação, não os valores do formulário: refazer o formulário inteiro ficou pendente).
+- A tabela da conferência da importação do legado conta o "Agendamentos (AG07)" como o AG07 entregue (com os
+  cancelados, sem os remarcados); antes, sem os cancelados, e a comparação com o legado acusaria diferença.
+- Os documentos com a regra antiga foram acertados: a seção 13 e as perguntas da seção 15 de
+  [`AGENDA.md`](AGENDA.md), a seção 11 e a pergunta 5 de [`ATENDIMENTO.md`](ATENDIMENTO.md), a conferência em
+  [`MIGRACAO.md`](MIGRACAO.md) e as perguntas respondidas em [`PENDENCIAS.md`](PENDENCIAS.md).
+
+Ficaram para depois (pendências da entrega 4): repetir um AG pelo histórico com todos os filtros; o nome da
+especialidade com CBO fora das 27 sugestões (sai o código no lugar do nome); o "Sem profissional" na aba Totais do XLSX;
+os filtros do detalhe no construtor; a memória do PDF grande no servidor de produção; e as perguntas que os AG não
+precisaram responder (o código de quem não veio do legado, o escopo da unidade que pede o agendamento e a conferência do
+AG08 com quem usa).

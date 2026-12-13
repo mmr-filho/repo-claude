@@ -26,6 +26,7 @@ export const VAGAS_SQL: FonteSql = {
     encaixes: { valor: 'encaixes' },
     restante: { valor: 'restante' },
     dia_fechado: { valor: 'dia_fechado' },
+    dia_de_agenda: { valor: 'dia_de_agenda' },
     motivo_fechamento: { valor: 'motivo_fechamento' },
     unidades_solicitantes: { valor: 'unidades_solicitantes' },
     vagas_reservadas: { valor: 'vagas_reservadas' },

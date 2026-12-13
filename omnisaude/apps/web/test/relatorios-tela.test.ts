@@ -166,19 +166,21 @@ describe('buscas das abas', () => {
   });
 
   it('relatórios prontos pelo título e código na tela, pelas palavras-chave na API, por categoria', () => {
+    // Sem as palavras de busca do registro (os AG de verdade têm o teste em relatorios-fixos.test.ts).
+    const semPalavras = () => undefined;
     const fixos = [
       { id: 'AG10', codigo: 'AG10', titulo: 'Remarcações', descricao: 'Remarcados no período', categoria: 'Agenda' },
       { id: 'AG02', codigo: 'AG02', titulo: 'Agendamentos por unidade', descricao: 'Por unidade realizadora', categoria: 'Agenda' },
       { id: 'RG01', codigo: 'RG01', titulo: 'Encaminhamentos', descricao: 'Pedidos da regulação', categoria: 'Regulação' },
     ];
-    expect(filtrarFixos(fixos, 'ag02').map((f) => f.id)).toEqual(['AG02']);
-    expect(filtrarFixos(fixos, 'regulacao').map((f) => f.id)).toEqual(['RG01']);
-    expect(filtrarFixos(fixos, 'sisreg').map((f) => f.id)).toEqual([]);
-    expect(filtrarFixos(fixos, 'sisreg', new Set(['RG01'])).map((f) => f.id)).toEqual(['RG01']);
+    expect(filtrarFixos(fixos, 'ag02', null, semPalavras).map((f) => f.id)).toEqual(['AG02']);
+    expect(filtrarFixos(fixos, 'regulacao', null, semPalavras).map((f) => f.id)).toEqual(['RG01']);
+    expect(filtrarFixos(fixos, 'sisreg', null, semPalavras).map((f) => f.id)).toEqual([]);
+    expect(filtrarFixos(fixos, 'sisreg', new Set(['RG01']), semPalavras).map((f) => f.id)).toEqual(['RG01']);
     // A resposta da API vale só para o termo que a pediu: a do termo anterior e a que falhou não entram na lista.
     const daApi = { termo: 'sisreg', ids: new Set(['RG01']) };
     expect(idsDaBuscaNaApi(daApi, 'sisreg')).toEqual({ ids: daApi.ids, falhou: false });
-    expect(filtrarFixos(fixos, 'pediatria', idsDaBuscaNaApi(daApi, 'pediatria').ids).map((f) => f.id)).toEqual([]);
+    expect(filtrarFixos(fixos, 'pediatria', idsDaBuscaNaApi(daApi, 'pediatria').ids, semPalavras).map((f) => f.id)).toEqual([]);
     expect(idsDaBuscaNaApi({ termo: 'pediatria', ids: null }, 'pediatria')).toEqual({ ids: null, falhou: true });
     expect(idsDaBuscaNaApi({ termo: 'pediatria', ids: null }, 'outra')).toEqual({ ids: null, falhou: false });
     expect(idsDaBuscaNaApi(daApi, '')).toEqual({ ids: null, falhou: false });
@@ -316,7 +318,7 @@ describe('histórico', () => {
 });
 
 describe('formulário do relatório pronto', () => {
-  // Definição inventada, só para o teste (os AG02 a AG09 entram na entrega 4).
+  // Definição inventada, só para o teste (os AG02 a AG09 do registro têm o teste em relatorios-fixos.test.ts).
   const formulario: CampoFormulario[] = [
     { chave: 'periodo', rotulo: 'Data do agendamento', tipo: 'periodo', campo: 'data_agendada', obrigatorio: true, padrao: 'mes_passado' },
     { chave: 'digitacao', rotulo: 'Data de digitação', tipo: 'datas', campo: 'marcado_em', obrigatorio: false },
@@ -348,12 +350,16 @@ describe('formulário do relatório pronto', () => {
 });
 
 describe('listas na tela', () => {
-  it('sem relatório pronto cadastrado, explica que os do sistema anterior chegam com os modelos do legado', () => {
+  it('sem relatório pronto para o papel, explica de que acesso eles dependem (e não que o legado chega depois)', () => {
     dados['/relatorios/fixos'] = { itens: [] } satisfies ListaRelatoriosFixos;
     const html = renderToStaticMarkup(createElement(ListaDeFixos, { podePersonalizar: false, onAbrir: () => undefined }));
-    expect(html).toContain('Os relatórios do sistema anterior ainda não chegaram');
-    expect(html).toContain('chegam com os modelos do legado');
+    expect(html).toContain('Nenhum relatório pronto para o seu papel');
+    expect(html).toContain('os da agenda (agendamentos, cotas, reagendamentos e conferência) pedem acesso à agenda');
+    expect(html).toContain('Veja também os modelos compartilhados em &quot;Relatórios Personalizados&quot;.');
+    expect(html).not.toContain('ainda não chegaram');
     expect(html).toContain('for="fixos-busca"');
+    const gestor = renderToStaticMarkup(createElement(ListaDeFixos, { podePersonalizar: true, onAbrir: () => undefined }));
+    expect(gestor).toContain('Você também pode montar o seu em &quot;Relatórios Personalizados&quot;.');
   });
 
   it('o relatório pronto indisponível aparece travado, com o motivo', () => {

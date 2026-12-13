@@ -195,15 +195,20 @@ function inserirVazios(spec: EspecificacaoNormalizada, raiz: No, niveis: number,
 
 /**
  * Grupos que tocam a página [de, ate) (pré-ordem): o grupo com linhas, se alguma delas está na página; o vazio, na página
- * da linha seguinte, ou na da anterior quando ele fecha o grupo de fora (o rodapé do de fora sai junto). Sem linha
- * nenhuma, todos (página 1).
+ * da linha seguinte, ou na da anterior quando ele fecha o grupo de fora (o rodapé do de fora sai junto); dentro de um
+ * grupo também vazio, na página dele (os grupos que só têm linhas escondidas no detalhe, como o "Sem profissional" do
+ * AG09 no fim do relatório, com o dia e o "Total Sem Agenda"). Sem linha nenhuma, todos (página 1).
  */
 export function gruposDaPagina(grupos: readonly GrupoMontado[], de: number, ate: number, totalLinhas: number): GrupoResultado[] {
+  // A linha de referência de cada grupo vazio, por nível: a pré-ordem põe o grupo de fora antes dos de dentro.
+  const ancoras: number[] = [];
   return grupos
     .filter((g) => {
       if (totalLinhas === 0) return true;
       if (g.linhas > 0) return g.inicio < ate && g.inicio + g.linhas > de;
-      const ancora = g.inicio === g.pai.fim && g.inicio > g.pai.inicio ? g.inicio - 1 : g.inicio;
+      const dentroDeVazio = g.nivel > 1 && g.pai.inicio === g.pai.fim && ancoras[g.nivel - 1] !== undefined;
+      const ancora = dentroDeVazio ? ancoras[g.nivel - 1]! : g.inicio === g.pai.fim && g.inicio > g.pai.inicio ? g.inicio - 1 : g.inicio;
+      ancoras[g.nivel] = ancora;
       return ancora >= de && ancora < ate;
     })
     .map(({ nivel, valores, inicio, linhas, totais }) => ({ nivel, valores, inicio, linhas, totais }));

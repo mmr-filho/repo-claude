@@ -193,8 +193,10 @@ describe.runIf(enabled)('Migração 0037: os relatórios sobre a instituição q
         remarcacao: false,
         remarcado_de: null,
         marcado_por_nome: 'Ana Teste Recepção',
+        // A chegada abriu o atendimento, que não foi realizado (aberto): não executado e, desde a 0039, "não compareceu"
+        // (o agendado que não virou atendimento realizado).
         executado: false,
-        nao_compareceu_sem_atendimento: false,
+        nao_compareceu_sem_atendimento: true,
       },
       {
         codigo: '3',
@@ -318,12 +320,16 @@ describe.runIf(enabled)('Migração 0037: os relatórios sobre a instituição q
       },
     ]);
     const conferencia = await db.query(`SELECT registro, agendamento_codigo, situacao_agendamento FROM bi.rel_conferencia ORDER BY registro, agendamento_numero NULLS LAST`);
+    // Desde a 0039, também os dias de agenda (as linhas do dia com vaga oferecida: 14, 15 e 16).
     expect(conferencia.rows.map((x) => `${x.registro} ${x.agendamento_codigo ?? '-'} ${x.situacao_agendamento ?? '-'}`)).toEqual([
       'AGENDAMENTO 1 AGENDADO',
       'AGENDAMENTO 2 ATENDIDO',
       'AGENDAMENTO 3 REMARCADO',
       'AGENDAMENTO 4 AGENDADO',
       'AGENDAMENTO 5 AGENDADO',
+      'DIA_AGENDA - -',
+      'DIA_AGENDA - -',
+      'DIA_AGENDA - -',
       'SEM_AGENDAMENTO - -',
     ]);
     // O bloqueio convertido (de agenda) aparece sem o motivo digitado.

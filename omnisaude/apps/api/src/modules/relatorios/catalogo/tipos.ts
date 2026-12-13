@@ -35,6 +35,12 @@ export interface CampoSql {
   data?: 'instante' | 'civil';
   /** Na data civil: o instante da mesma linha, que desempata a ordem padrão (a data agendada e, no dia, a hora). */
   instante?: string;
+  /**
+   * Na data pelo instante: as linhas sem instante (o dia de agenda da conferência) têm só a data civil. `dia` é a coluna
+   * dessa data e `marcador` a coluna booleana que separa essas linhas (constante em cada parte da view: o período de
+   * cada parte fica com o índice dela, o do instante ou o da data).
+   */
+  semHorario?: { dia: string; marcador: string };
   derivado?: DerivadoSql;
 }
 
@@ -57,6 +63,12 @@ export interface FonteSql {
   id: readonly string[];
   /** Um item por campo não pendente da fonte. */
   campos: Readonly<Record<string, CampoSql>>;
+  /**
+   * Linhas que a view ganhou depois e que só entram quando a especificação pede: um filtro `igual` do campo com o valor.
+   * A especificação salva antes não tinha como pedir (o valor não existia), e a v: 1 nunca muda de sentido. A
+   * conferência: o dia de agenda (0039), que o AG09 pede.
+   */
+  sobPedido?: { campo: string; valores: readonly string[] };
 }
 
 /** Os campos do paciente, iguais nas fontes de agenda, atendimento e encaminhamento (a idade na data do registro). */
@@ -96,5 +108,5 @@ export function camposAgendaSql(): Record<string, CampoSql> {
 export function colunasDoCampo(c: CampoSql): string[] {
   const d = c.derivado;
   const derivadas = !d ? [] : d.tipo === 'dia_semana' ? [d.instante] : d.tipo === 'dias_entre' ? [d.de, d.ate] : [d.nascimento, ...(d.referencia ? [d.referencia] : [])];
-  return [...new Set([c.valor, c.id, ...(c.chave ?? []), ...(c.ordem ?? []), c.distinto, c.instante, ...derivadas].filter((x): x is string => !!x))];
+  return [...new Set([c.valor, c.id, ...(c.chave ?? []), ...(c.ordem ?? []), c.distinto, c.instante, c.semHorario?.dia, c.semHorario?.marcador, ...derivadas].filter((x): x is string => !!x))];
 }

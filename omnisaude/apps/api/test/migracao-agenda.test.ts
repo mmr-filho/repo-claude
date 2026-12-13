@@ -621,7 +621,9 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
     expect(c.quebras[2]!.linhas.find((l) => l.categoria === id.ubs)).toMatchObject({ rotulo: 'UBS Centro', destino: 17 });
 
     const porMes = c.tabelas!.find((tab) => tab.chave === 'AGENDAMENTOS_POR_MES')!;
-    expect(['AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU', 'CANCELADO', 'REMARCADO', 'TOTAL', 'AG07'].map((k) => total(porMes, k))).toEqual([7, 1, 6, 1, 1, 1, 17, 15]);
+    // O "Agendamentos (AG07)" conta o cancelado, como o AG07 (entrega 4); o remarcado conta só na data nova.
+    expect(['AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU', 'CANCELADO', 'REMARCADO', 'TOTAL', 'AG07'].map((k) => total(porMes, k))).toEqual([7, 1, 6, 1, 1, 1, 17, 16]);
+    expect(porMes.colunas.find((col) => col.chave === 'AG07')).toEqual({ chave: 'AG07', rotulo: 'Agendamentos (AG07)', dica: 'Com os cancelados, sem os remarcados (como o AG07)' });
     const meses = [...new Set([d.pA, d.pB, d.f1, d.f2, d.antigo2].map((x) => x.slice(0, 7)))].sort();
     expect(porMes.linhas.map((l) => l.chave)).toEqual(meses);
     const cotas = c.tabelas!.find((tab) => tab.chave === 'COTAS_POR_MES')!;

@@ -215,7 +215,8 @@ const DICA_DA_SITUACAO: Partial<Record<keyof typeof SITUACOES_AGENDAMENTO, strin
 
 /**
  * Os agendamentos desta importação no OmniSaúde por mês (da data agendada) e situação, com o total e o "Qtde
- * Agendamentos" do AG07 (sem os cancelados e os remarcados; a confirmar com o PDF na entrega 4).
+ * Agendamentos" do AG07: com os cancelados, como o legado (resposta do usuário na entrega 4), e sem os remarcados, que
+ * contam só na data nova (a definição do AG07 tira a situação Remarcado).
  */
 export async function tabelaAgendamentosPorMes(db: Db, a: { importacao: string; sistema: string }): Promise<TabelaConferencia> {
   const rows = await db.$queryRaw<{ mes: string; situacao: string; n: number }[]>`
@@ -225,7 +226,7 @@ export async function tabelaAgendamentosPorMes(db: Db, a: { importacao: string; 
      GROUP BY 1, 2`;
   const meses = [...new Set(rows.map((r) => r.mes))].sort();
   const valor = (mes: string | null, situacao: string | null) => rows.filter((r) => (mes === null || r.mes === mes) && (situacao === null || r.situacao === situacao)).reduce((t, r) => t + r.n, 0);
-  const ag07 = (mes: string | null) => valor(mes, null) - valor(mes, 'CANCELADO') - valor(mes, 'REMARCADO');
+  const ag07 = (mes: string | null) => valor(mes, null) - valor(mes, 'REMARCADO');
   const linha = (mes: string | null) => [...ORDEM_SITUACOES.map((s) => valor(mes, s)), valor(mes, null), ag07(mes)];
   return {
     chave: 'AGENDAMENTOS_POR_MES',
@@ -235,7 +236,7 @@ export async function tabelaAgendamentosPorMes(db: Db, a: { importacao: string; 
     colunas: [
       ...ORDEM_SITUACOES.map((s) => ({ chave: s, rotulo: SITUACOES_AGENDAMENTO[s], ...(DICA_DA_SITUACAO[s] ? { dica: DICA_DA_SITUACAO[s] } : {}) })),
       { chave: 'TOTAL', rotulo: 'Total' },
-      { chave: 'AG07', rotulo: 'Agendamentos (AG07)', dica: 'Sem os cancelados e os remarcados' },
+      { chave: 'AG07', rotulo: 'Agendamentos (AG07)', dica: 'Com os cancelados, sem os remarcados (como o AG07)' },
     ],
     linhas: meses.map((m) => ({ chave: m, rotulo: rotuloDoMes(m), valores: linha(m) })),
     total: linha(null),
