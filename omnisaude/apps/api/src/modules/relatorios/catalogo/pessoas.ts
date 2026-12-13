@@ -27,9 +27,11 @@ export const PESSOAS_SQL: FonteSql = {
     municipio_ibge: { valor: 'municipio_ibge' },
     bairro: { valor: 'bairro', chave: ['bairro_chave'] },
     situacao_cadastro: { valor: 'situacao_cadastro' },
+    situacao_alterada_em: { valor: 'situacao_alterada_em', data: 'instante' },
     falecido: { valor: 'falecido' },
     // O óbito é gravado à 00:00 UTC: a view entrega a data civil, sem fuso.
     data_obito: { valor: 'data_obito', data: 'civil' },
+    fonte_obito: { valor: 'fonte_obito' },
     bolsa_familia: { valor: 'bolsa_familia' },
     sistema_origem: { valor: 'sistema_origem' },
     cadastrado_em: { valor: 'cadastrado_em', data: 'instante' },
