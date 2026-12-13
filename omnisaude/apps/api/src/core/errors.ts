@@ -54,11 +54,16 @@ function sqlstates(e: unknown): string[] {
   return [x.meta?.driverAdapterError?.cause?.originalCode, x.meta?.code, x.cause?.originalCode, x.code].filter((c): c is string => typeof c === 'string');
 }
 
-/** Impasse ou falha de serialização: P2034 do Prisma, o 'TransactionWriteConflict' do adaptador ou o SQLSTATE. */
+/**
+ * Impasse ou falha de serialização: P2034 do Prisma, o 'TransactionWriteConflict' do adaptador ou o SQLSTATE. Também a
+ * transação interativa que venceu esperando a vez numa trava (P2028, "query cannot be executed on an expired
+ * transaction", que o Prisma acusa no comando seguinte, quando a trava sai), como em endemias/erros-banco.ts
+ * (ehConflitoPassageiro): a transação foi desfeita, e repetir resolve.
+ */
 export function operacaoSimultanea(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
   const x = e as ErroDoBanco;
-  if (x.code === 'P2034' || x.meta?.driverAdapterError?.cause?.kind === 'TransactionWriteConflict' || x.cause?.kind === 'TransactionWriteConflict') return true;
+  if (x.code === 'P2034' || x.code === 'P2028' || x.meta?.driverAdapterError?.cause?.kind === 'TransactionWriteConflict' || x.cause?.kind === 'TransactionWriteConflict') return true;
   return sqlstates(e).some((c) => SQLSTATE_SIMULTANEA.has(c));
 }
 

@@ -1,10 +1,10 @@
 import { demoFixtures, type TenantClient } from '@omnisaude/database';
 import { cnsFromBase, completeCpf, type PainelAtendimento } from '@omnisaude/shared';
-import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
 import { RealtimeService } from '../src/core/realtime.service';
 import { pgAvailable, startTestApp, TEST_PG, type TestApp } from './harness';
+import { travasDoBanco, type TravasDoBanco } from './helpers/travas';
 
 const enabled = await pgAvailable();
 const endereco = { cep: '77405090', street: 'Rua dos Leitos', number: '25', district: 'Setor Central', city: 'Gurupi', uf: 'TO', ibgeCode: '1709500' };
@@ -13,7 +13,7 @@ type Resposta = Awaited<ReturnType<ReturnType<TestApp['http']>['get']>>;
 describe.runIf(enabled)('leitos e NIR', () => {
   let t: TestApp;
   let db: TenantClient;
-  let urlDoTenant = '';
+  let travas: TravasDoBanco;
   let nir: string;
   let medica: string;
   let recepcao: string;
@@ -30,7 +30,7 @@ describe.runIf(enabled)('leitos e NIR', () => {
     db = await tenants.client(tenant.id);
     const url = new URL(TEST_PG);
     url.pathname = `/${tenant.db.name}`;
-    urlDoTenant = url.toString();
+    travas = await travasDoBanco(url.toString());
     for (const k of ['nir', 'medica'] as const) {
       const u = await db.user.findUniqueOrThrow({ where: { cpf: demoFixtures.STAFF.find((s) => s.key === k)!.cpf } });
       [id[k], nome[k]] = [u.id, u.name];
@@ -42,7 +42,11 @@ describe.runIf(enabled)('leitos e NIR', () => {
     recepcaoUpa = await t.login('recepcao', 'UPA 24h Norte', 'RECEPCAO');
   });
   afterAll(async () => {
+    await travas?.fechar();
     await t?.close();
+  });
+  afterEach(async () => {
+    await travas?.soltarTodas();
   });
 
   it('mostra o censo com ocupante, totais e taxa de ocupação', async () => {
@@ -167,9 +171,9 @@ describe.runIf(enabled)('leitos e NIR', () => {
     return r.body.id as string;
   }
 
-  /** Pessoa sintética internada pelo NIR num leito vago do hospital, com a evolução assinada da médica. */
-  async function internada(nomeDaPessoa: string) {
-    const leito = await leitoVago();
+  /** Pessoa sintética internada pelo NIR num leito vago do hospital (ou no dado), com a evolução assinada da médica. */
+  async function internada(nomeDaPessoa: string, leitoId?: string) {
+    const leito = leitoId ? { id: leitoId } : await leitoVago();
     const internou = await post('/api/admissions', nir, { patientId: await pessoa(nomeDaPessoa), bedId: leito.id, mainCid: 'J189' });
     expect(internou.status, JSON.stringify(internou.body)).toBe(201);
     const ev = await post(`/api/clinical/encounters/${internou.body.encounterId}/notes`, medica, { kind: 'EVOLUCAO', subjective: 'Primeiro dia de internação: estável e afebril.' });
@@ -187,42 +191,27 @@ describe.runIf(enabled)('leitos e NIR', () => {
     return { situacao: p.situacao, desfecho: p.desfecho, encerradoEm: p.encerradoEm, encerradoPor: p.encerradoPor?.nome ?? null, realizadoEm: p.realizadoEm };
   }
 
-  /** Espera até `quantos` pedidos da API estarem parados numa trava do banco do teste (pg_stat_activity). */
-  async function esperandoTrava(c: Client, quantos: number) {
-    let n = 0;
-    for (let i = 0; i < 500 && n < quantos; i++) {
-      await new Promise((r) => setTimeout(r, 20));
-      const q = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`);
-      n = q.rows[0]!.n;
-    }
-    return n;
-  }
-
   /**
    * Outra conexão trava o atendimento (a trava do encerramento, FOR NO KEY UPDATE), o pedido sai e fica esperando; com
-   * ele parado, a conexão grava o que o encerramento grava e libera a trava. Devolve a resposta do pedido.
+   * ele parado (contado pelo monitor, fora da transação: helpers/travas.ts), a conexão grava o que o encerramento grava
+   * e libera a trava. Devolve a resposta do pedido.
    */
   async function comEncerramentoNoMeio(atendimentoId: string, gravacao: { status: string; outcome: string; endedBy: string }, pedido: () => PromiseLike<Resposta>) {
-    const c = new Client({ connectionString: urlDoTenant });
-    await c.connect();
-    let enviado: Promise<Resposta> | undefined;
+    const trava = await travas.travaExterna('SELECT id FROM encounters WHERE id = $1::uuid FOR NO KEY UPDATE', [atendimentoId]);
+    const enviado = Promise.resolve(pedido());
     try {
-      await c.query('BEGIN');
-      expect((await c.query('SELECT id FROM encounters WHERE id = $1::uuid FOR NO KEY UPDATE', [atendimentoId])).rowCount).toBe(1);
-      enviado = Promise.resolve(pedido());
-      expect(await esperandoTrava(c, 1)).toBeGreaterThanOrEqual(1);
-      await c.query(`UPDATE encounters SET status = $2::"EncounterStatus", outcome = $3::"EncounterOutcome", ended_at = now(), ended_by = $4::uuid WHERE id = $1::uuid`, [
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      await trava.conexao.query(`UPDATE encounters SET status = $2::"EncounterStatus", outcome = $3::"EncounterOutcome", ended_at = now(), ended_by = $4::uuid WHERE id = $1::uuid`, [
         atendimentoId,
         gravacao.status,
         gravacao.outcome,
         gravacao.endedBy,
       ]);
-      await c.query('COMMIT');
+      await trava.soltar();
       return await enviado;
     } finally {
-      await c.query('ROLLBACK').catch(() => undefined);
-      await c.end();
-      if (enviado) await enviado.catch(() => undefined);
+      await travas.soltarTodas();
+      await enviado.catch(() => undefined);
     }
   }
 
@@ -295,5 +284,178 @@ describe.runIf(enabled)('leitos e NIR', () => {
     expect((await db.bed.findUniqueOrThrow({ where: { id: leito.id } })).status).toBe('VAGO');
     expect(await db.admission.count({ where: { patientId: pessoaId } })).toBe(0);
     expect(await db.encounter.count({ where: { patientId: pessoaId } })).toBe(1);
+  });
+
+  // Verificação da alta (atv4): a alta lia a internação fora da transação e usava o leito lido antes da trava, e a
+  // transferência não travava nem relia nada. Alta e transferência ao mesmo tempo davam 200 as duas, e a internação
+  // encerrada ficava com o leito de destino, OCUPADO sem internação e preso (o PATCH recusa com LEITO_OCUPADO). Duas
+  // internações da mesma pessoa sem atendimento de origem passavam as duas pela conferência "já está internado", feita
+  // fora da transação. Agora as quatro seguem a seção 5.8: a internação trava a pessoa e depois a origem; a alta e a
+  // transferência travam o atendimento da internação, depois a internação (relida) e depois os leitos.
+  describe('concorrência: alta, transferência e internação (seção 5.8)', () => {
+    const transferir = (admissaoId: string, leitoId: string) => post(`/api/admissions/${admissaoId}/transfer`, nir, { bedId: leitoId, reason: 'Teste de concorrência' });
+    const internar = (corpo: object) => post('/api/admissions', nir, { mainCid: 'J189', ...corpo });
+    const resp = (r: Resposta) => [r.status, r.status >= 400 ? (r.body?.code ?? null) : null];
+    const travaDoAtendimento = (atendimentoId: string) => travas.travaExterna('SELECT id FROM encounters WHERE id = $1::uuid FOR NO KEY UPDATE', [atendimentoId]);
+    // A trilha de auditoria é o último passo de cada uma: segurá-la para quem já gravou o resto e ainda não confirmou.
+    const travaDaTrilha = () => travas.travaExterna(`SELECT pg_advisory_xact_lock(hashtext('omnisaude_audit_chain'))`);
+    async function leitosVagos(n: number) {
+      const l = await db.bed.findMany({ where: { status: 'VAGO', isolation: 'NENHUM', ward: { unitId: id.hosp, kind: { in: ['CLINICA_MEDICA', 'CIRURGICA'] } } }, orderBy: { code: 'asc' }, take: n });
+      expect(l).toHaveLength(n);
+      return l.map((b) => b.id);
+    }
+    /** A internação e os leitos depois da corrida: a situação e quantas internações ativas cada leito tem. */
+    async function estado(admissaoId: string, leitos: Record<string, string>) {
+      const adm = await db.admission.findUniqueOrThrow({ where: { id: admissaoId } });
+      const nomes = Object.fromEntries(Object.entries(leitos).map(([k, v]) => [v, k]));
+      const out: Record<string, unknown> = { internacao: { encerrada: adm.dischargedAt !== null, leito: adm.bedId ? (nomes[adm.bedId] ?? adm.bedId) : null } };
+      for (const [k, v] of Object.entries(leitos)) {
+        const b = await db.bed.findUniqueOrThrow({ where: { id: v }, include: { admissions: { where: { dischargedAt: null } } } });
+        out[k] = { situacao: b.status, ocupantes: b.admissions.length };
+      }
+      return out;
+    }
+
+    // Os leitos da alta e da transferência vão para a higienização: os do hospital sem internação ativa voltam a VAGO.
+    beforeEach(async () => {
+      await db.bed.updateMany({ where: { status: 'HIGIENIZACAO', ward: { unitId: id.hosp }, admissions: { none: { dischargedAt: null } } }, data: { status: 'VAGO' } });
+    });
+
+    it('a transferência pedida enquanto a alta espera a trava do atendimento espera a alta e recebe 422: o leito de destino fica vago', async () => {
+      const [l1, l2] = await leitosVagos(2);
+      const i = await internada('Helena Transfere Teste', l1);
+      const trava = await travaDoAtendimento(i.atendimento);
+      const a = Promise.resolve(alta(i.admissao, nir));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      let transferiu = false;
+      const b = Promise.resolve(transferir(i.admissao, l2!)).finally(() => (transferiu = true));
+      await travas.esperandoTrava(2, () => transferiu);
+      await trava.soltar();
+      const [ra, rb] = await Promise.all([a, b]);
+      expect({ alta: resp(ra), transferencia: resp(rb), ...(await estado(i.admissao, { l1: l1!, l2: l2! })) }).toEqual({
+        alta: [200, null],
+        transferencia: [422, 'INTERNACAO_ENCERRADA'],
+        internacao: { encerrada: true, leito: 'l1' },
+        l1: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+        l2: { situacao: 'VAGO', ocupantes: 0 },
+      });
+    });
+
+    it('a transferência que chega com a alta já segurando a internação espera a alta e recebe 422 (a alta parada no leito)', async () => {
+      const [l1, l2] = await leitosVagos(2);
+      const i = await internada('Iara Transfere Teste', l1);
+      const trava = await travas.travaExterna('SELECT id FROM beds WHERE id = $1::uuid FOR UPDATE', [l1]);
+      const a = Promise.resolve(alta(i.admissao, nir));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      const b = Promise.resolve(transferir(i.admissao, l2!));
+      expect(await travas.esperandoTrava(2)).toBeGreaterThanOrEqual(2);
+      await trava.soltar();
+      const [ra, rb] = await Promise.all([a, b]);
+      expect({ alta: resp(ra), transferencia: resp(rb), ...(await estado(i.admissao, { l1: l1!, l2: l2! })) }).toEqual({
+        alta: [200, null],
+        transferencia: [422, 'INTERNACAO_ENCERRADA'],
+        internacao: { encerrada: true, leito: 'l1' },
+        l1: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+        l2: { situacao: 'VAGO', ocupantes: 0 },
+      });
+    });
+
+    it('a alta pedida com a transferência em curso espera a transferência e encerra a internação no leito novo (relido)', async () => {
+      const [l1, l2] = await leitosVagos(2);
+      const i = await internada('Kelly Transfere Teste', l1);
+      const altasNoLeitoNovo = await db.bedEvent.count({ where: { bedId: l2, reason: { startsWith: 'Alta' } } });
+      const trava = await travaDaTrilha();
+      const b = Promise.resolve(transferir(i.admissao, l2!));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      const a = Promise.resolve(alta(i.admissao, nir));
+      expect(await travas.esperandoTrava(2)).toBeGreaterThanOrEqual(2);
+      await trava.soltar();
+      const [rb, ra] = await Promise.all([b, a]);
+      expect({ transferencia: resp(rb), alta: resp(ra), leitoDaAlta: ra.body?.bedId === l2 ? 'l2' : ra.body?.bedId, ...(await estado(i.admissao, { l1: l1!, l2: l2! })) }).toEqual({
+        transferencia: [200, null],
+        alta: [200, null],
+        leitoDaAlta: 'l2',
+        internacao: { encerrada: true, leito: 'l2' },
+        l1: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+        l2: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+      });
+      // O evento da alta é do leito novo, e o atendimento se encerra com a alta.
+      expect(await db.bedEvent.count({ where: { bedId: l2, reason: { startsWith: 'Alta' } } })).toBe(altasNoLeitoNovo + 1);
+      expect(await db.encounter.findUniqueOrThrow({ where: { id: i.atendimento } })).toMatchObject({ status: 'ENCERRADO', outcome: 'ALTA', endedBy: id.nir });
+    });
+
+    it('sem impasse: com a internação travada por fora, a transferência espera a alta (na trava do atendimento) e recebe 422', async () => {
+      const [l1, l2] = await leitosVagos(2);
+      const i = await internada('Joana Impasse Teste', l1);
+      const trava = await travas.travaExterna('SELECT id FROM admissions WHERE id = $1::uuid FOR UPDATE', [i.admissao]);
+      const a = Promise.resolve(alta(i.admissao, nir));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      const b = Promise.resolve(transferir(i.admissao, l2!));
+      expect(await travas.esperandoTrava(2)).toBeGreaterThanOrEqual(2);
+      await trava.soltar();
+      const [ra, rb] = await Promise.all([a, b]);
+      expect({ alta: resp(ra), transferencia: resp(rb), ...(await estado(i.admissao, { l1: l1!, l2: l2! })) }).toEqual({
+        alta: [200, null],
+        transferencia: [422, 'INTERNACAO_ENCERRADA'],
+        internacao: { encerrada: true, leito: 'l1' },
+        l1: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+        l2: { situacao: 'VAGO', ocupantes: 0 },
+      });
+    });
+
+    it('duas transferências da mesma internação ao mesmo tempo: a segunda espera e parte do leito da primeira, sem leito preso', async () => {
+      const [l1, l2, l3] = await leitosVagos(3);
+      const i = await internada('Lia Transfere Duas Teste', l1);
+      const trava = await travaDaTrilha();
+      const a = Promise.resolve(transferir(i.admissao, l2!));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      const b = Promise.resolve(transferir(i.admissao, l3!));
+      expect(await travas.esperandoTrava(2)).toBeGreaterThanOrEqual(2);
+      await trava.soltar();
+      const [ra, rb] = await Promise.all([a, b]);
+      expect({ respostas: [resp(ra), resp(rb)], anteriorDaSegunda: rb.body?.previousBedId === l2 ? 'l2' : rb.body?.previousBedId, ...(await estado(i.admissao, { l1: l1!, l2: l2!, l3: l3! })) }).toEqual({
+        respostas: [
+          [200, null],
+          [200, null],
+        ],
+        anteriorDaSegunda: 'l2',
+        internacao: { encerrada: false, leito: 'l3' },
+        l1: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+        l2: { situacao: 'HIGIENIZACAO', ocupantes: 0 },
+        l3: { situacao: 'OCUPADO', ocupantes: 1 },
+      });
+      // A alta depois libera o leito em que a pessoa está.
+      const r = await alta(i.admissao, nir);
+      expect([r.status, r.body?.bedId === l3]).toEqual([200, true]);
+    });
+
+    it('duas internações da mesma pessoa sem atendimento de origem ao mesmo tempo: a segunda espera a trava da pessoa e recebe 409', async () => {
+      const p = await pessoa('Olga Sem Origem Teste');
+      const [l1, l2] = await leitosVagos(2);
+      const trava = await travaDaTrilha();
+      const a = Promise.resolve(internar({ patientId: p, bedId: l1 }));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      const b = Promise.resolve(internar({ patientId: p, bedId: l2 }));
+      expect(await travas.esperandoTrava(2)).toBeGreaterThanOrEqual(2);
+      await trava.soltar();
+      const [ra, rb] = await Promise.all([a, b]);
+      expect([resp(ra), resp(rb), rb.body?.message]).toEqual([[201, null], [409, 'CONFLITO'], 'Paciente já está internado']);
+      expect(await db.admission.count({ where: { patientId: p, dischargedAt: null } })).toBe(1);
+      expect(await db.encounter.count({ where: { patientId: p } })).toBe(1);
+      expect((await db.bed.findMany({ where: { id: { in: [l1!, l2!] } }, orderBy: { code: 'asc' } })).map((b) => b.status)).toEqual(['OCUPADO', 'VAGO']);
+    });
+
+    it('a alta que espera a trava do atendimento além dos 5 s padrão do Prisma termina (as opções de transação do projeto)', async () => {
+      const [l1] = await leitosVagos(1);
+      const i = await internada('Vera Espera Teste', l1);
+      const trava = await travaDoAtendimento(i.atendimento);
+      const a = Promise.resolve(alta(i.admissao, nir));
+      expect(await travas.esperandoTrava(1)).toBeGreaterThanOrEqual(1);
+      await new Promise((r) => setTimeout(r, 5_500));
+      await trava.soltar();
+      const r = await a;
+      expect(resp(r), JSON.stringify(r.body)).toEqual([200, null]);
+      expect((await db.bed.findUniqueOrThrow({ where: { id: l1 } })).status).toBe('HIGIENIZACAO');
+    }, 20_000);
   });
 });

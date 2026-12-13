@@ -217,10 +217,10 @@ export class VagasService {
 
   /**
    * A trava da pessoa de quem abre, liga ou cancela atendimento (a chegada, a chegada tardia, o acolhimento, o registro
-   * com data passada, cancelar e desfazer a chegada): FOR NO KEY UPDATE, para que dois pedidos da mesma pessoa não leiam
-   * os atendimentos abertos ao mesmo tempo (docs/ATENDIMENTO.md, seção 5.8). Com `dia` (quem abre ou liga), relê a
-   * unificação (409 PACIENTE_UNIFICADO) e o óbito: a pessoa falecida só tem atendimento antes do dia do óbito (422
-   * PACIENTE_FALECIDO). Sem `dia` (o cancelamento), só trava.
+   * com data passada, cancelar e desfazer a chegada, a internação): FOR NO KEY UPDATE, para que dois pedidos da mesma
+   * pessoa não leiam os atendimentos abertos (ou as internações ativas) ao mesmo tempo (docs/ATENDIMENTO.md, seção 5.8).
+   * Com `dia` (quem abre ou liga), relê a unificação (409 PACIENTE_UNIFICADO) e o óbito: a pessoa falecida só tem
+   * atendimento antes do dia do óbito (422 PACIENTE_FALECIDO). Sem `dia` (o cancelamento e a internação), só trava.
    */
   async travarPessoaDoAtendimento(tx: Db, pacienteId: string, dia: string | null): Promise<void> {
     const [p] = await tx.$queryRaw<{ deceased_at: Date | null; merged_into_id: string | null }[]>`

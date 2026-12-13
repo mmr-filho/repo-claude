@@ -13,7 +13,8 @@ import { pgAvailable, startTestApp, TEST_PG, type TestApp } from './harness';
  * erro são as do Prisma 7 com o adaptador do pg (P2010 na consulta crua, P2034 e P2039 na do modelo, com o código do
  * Postgres em meta.driverAdapterError.cause.originalCode), as do Prisma com o motor antigo (P2010 com meta.code) e a do
  * pg puro (code). A parte com banco provoca cada erro de verdade e passa o erro ao filtro; e, pela API, o impasse da
- * desativação da unidade e a busca de profissionais com NUL.
+ * desativação da unidade e a busca de profissionais com NUL. Entrega 3 (verificação da alta, atv4): a transação
+ * interativa que vence esperando a vez numa trava (P2028) também responde 409 OPERACAO_SIMULTANEA, e não 500.
  */
 const enabled = await pgAvailable();
 
@@ -79,6 +80,7 @@ describe('filtro global de erros: impasse, serialização e caractere inválido'
       ['erro do adaptador sem o código original', doPrisma('P2010', { driverAdapterError: erroDoAdaptador({ kind: 'TransactionWriteConflict' }) })],
       ['pg puro, 40P01', doPg('40P01', 'deadlock detected')],
       ['pg puro, 40001', doPg('40001', 'could not serialize access due to concurrent update')],
+      ['P2028 (a transação interativa que venceu esperando a vez)', doPrisma('P2028', { modelName: 'Unit', operation: 'query', timeout: 5000, timeTaken: 6200 })],
     ];
     for (const [nome, e] of casos) expect([nome, responder(e)]).toEqual([nome, { status: 409, corpo: { statusCode: 409, code: 'OPERACAO_SIMULTANEA', message: MSG_SIMULTANEA } }]);
   });
@@ -230,6 +232,40 @@ describe.runIf(enabled)('filtro global de erros: os erros de verdade do Prisma 7
     const modelo = await serializacao((tx) => tx.unit.update({ where: { id: u.id }, data: { phone: '(11) 3000-2222' } }), u.id);
     console.log('R5NEG-FORMA serializacao modelo', JSON.stringify(forma(modelo)));
     expect(responder(modelo)).toEqual({ status: 409, corpo: { statusCode: 409, code: 'OPERACAO_SIMULTANEA', message: MSG_SIMULTANEA } });
+  });
+
+  it('a transação interativa que vence esperando uma trava (P2028, acusado quando a trava sai): 409', async () => {
+    const u = await db.unit.findFirstOrThrow({ orderBy: { cnes: 'asc' }, select: { id: true } });
+    // Quem conta os parados fica fora de transação: dentro de uma, o Postgres congela a lista de pg_stat_activity.
+    const monitor = await outraConexao();
+    const c = await outraConexao();
+    try {
+      await c.query('BEGIN');
+      await c.query('SELECT id FROM units WHERE id = $1::uuid FOR UPDATE', [u.id]);
+      const vencida = db
+        .$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT id FROM units WHERE id = ${u.id}::uuid FOR NO KEY UPDATE`;
+            await tx.unit.findUniqueOrThrow({ where: { id: u.id } });
+          },
+          { timeout: 500 },
+        )
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      await esperarTravas(monitor, 1);
+      await esperar(1_000);
+      await c.query('COMMIT');
+      const e = await vencida;
+      console.log('R5NEG-FORMA transacao vencida', JSON.stringify(forma(e)));
+      expect((e as { code?: string }).code).toBe('P2028');
+      expect(responder(e)).toEqual({ status: 409, corpo: { statusCode: 409, code: 'OPERACAO_SIMULTANEA', message: MSG_SIMULTANEA } });
+    } finally {
+      await c.query('ROLLBACK').catch(() => {});
+      await c.end();
+      await monitor.end();
+    }
   });
 
   it('NUL no texto (22021) na consulta crua e na do modelo, e num jsonb (22P05): 400', async () => {

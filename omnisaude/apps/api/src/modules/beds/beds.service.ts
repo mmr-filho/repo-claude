@@ -7,6 +7,8 @@ import type { RequestContext } from '../../core/context';
 import { conflict, DomainError, notFound } from '../../core/errors';
 import { OutboxService } from '../../core/outbox.service';
 import { RealtimeService } from '../../core/realtime.service';
+import { OPCOES_TX } from '../agenda/agendas.service';
+import { VagasService } from '../agenda/vagas.service';
 import { aberto, travarAtendimento } from '../atendimento/travas';
 import { NotificacaoService } from '../vigilancia/notificacao.service';
 import type { admissionSchema, bedUpdateSchema, dischargeSchema, transferBedSchema } from './beds.schemas';
@@ -24,6 +26,7 @@ export class BedsService {
     private readonly outbox: OutboxService,
     private readonly realtime: RealtimeService,
     private readonly vigilancia: NotificacaoService,
+    private readonly vagas: VagasService,
   ) {}
 
   /** Censo diário: leitos por setor, ocupante, totais por situação e taxa de ocupação. */
@@ -166,9 +169,11 @@ export class BedsService {
   /**
    * Internação a partir de um atendimento (ou do paciente). Quando o atendimento é de outra unidade
    * (ex.: UPA → hospital), abre-se um atendimento de internação na unidade do leito, e o de origem se encerra com o
-   * desfecho internação, em nome de quem internou (ended_by). O atendimento de origem é travado e relido antes do
-   * leito (a trava do encerramento, docs/ATENDIMENTO.md, seção 5.8): o encerrado no meio recusa a internação (422
-   * ATENDIMENTO_ENCERRADO), sem ocupar o leito.
+   * desfecho internação, em nome de quem internou (ended_by). As travas seguem docs/ATENDIMENTO.md, seção 5.8: a pessoa
+   * (FOR NO KEY UPDATE, a de quem abre atendimento), depois o atendimento de origem (a trava do encerramento) e só então
+   * o leito. Depois delas a origem e a internação ativa são lidas de novo: o encerrado no meio recusa a internação (422
+   * ATENDIMENTO_ENCERRADO), e a segunda internação da mesma pessoa ao mesmo tempo (dois operadores do NIR, a central de
+   * leitos) espera a primeira e recebe o 409 de "já está internado", sem ocupar o leito.
    * O código de regulação (SISREG) é apenas registrado: não há API pública do SISREG integrada aqui.
    */
   async admit(ctx: RequestContext, input: z.infer<typeof admissionSchema>) {
@@ -195,7 +200,10 @@ export class BedsService {
     if (!patient) throw notFound('Paciente');
 
     const result = await ctx.db.$transaction(async (tx) => {
+      await this.vagas.travarPessoaDoAtendimento(tx, patientId, null);
       if (origin && !aberto((await travarAtendimento(tx, origin.id, origin.unitId)).status)) throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento já encerrado');
+      const ativa = await tx.admission.findFirst({ where: { patientId, dischargedAt: null }, select: { id: true } });
+      if (ativa) throw conflict('Paciente já está internado', { admissionId: ativa.id });
       const { count } = await tx.bed.updateMany({ where: { id: bed.id, status: { in: request ? ['VAGO', 'RESERVADO'] : ['VAGO'] } }, data: { status: 'OCUPADO', isolation } });
       if (count !== 1) throw new DomainError('LEITO_INDISPONIVEL', 'O leito acabou de ser ocupado');
       let encounterId: string;
@@ -228,7 +236,7 @@ export class BedsService {
         payload: { bedId: bed.id, patientId, encounterId, mainCid: input.mainCid, regulationCode: input.regulationCode },
       });
       return admission;
-    });
+    }, OPCOES_TX);
     this.emit(ctx, bed.ward.unitId, { bedId: bed.id, code: bed.code, status: 'OCUPADO', admissionId: result.id });
     if (request) this.realtime.emitToUnit(ctx.tenant.id, request.originUnitId, 'leitos_rede.atualizado', { id: request.id, protocol: request.protocol, status: 'INTERNADA' });
     // Notificação compulsória (VIG-1a): o CID da internação, com prazo contado do conhecimento.
@@ -266,25 +274,43 @@ export class BedsService {
     return adm;
   }
 
-  /** Transferência de leito: o leito anterior vai para higienização. */
+  /**
+   * A internação da alta e da transferência, travada e lida de novo dentro da transação (docs/ATENDIMENTO.md, seção 5.8):
+   * primeiro o atendimento dela (a trava do encerramento, da prescrição e do gatilho do realizado), depois a internação
+   * (FOR NO KEY UPDATE, a trava que a própria gravação pede, sem barrar quem só a referencia) e só então os leitos. A
+   * alta e a transferência ao mesmo tempo esperam uma pela outra, e a que chega depois vê o que a primeira gravou: a
+   * internação encerrada (422 INTERNACAO_ENCERRADA) ou o leito novo.
+   */
+  private async travarInternacao(tx: Tx, lida: { id: string; encounterId: string; encounter: { unitId: string } }) {
+    const atendimento = await travarAtendimento(tx, lida.encounterId, lida.encounter.unitId);
+    await tx.$queryRaw`SELECT id FROM admissions WHERE id = ${lida.id}::uuid FOR NO KEY UPDATE`;
+    const adm = await tx.admission.findUnique({ where: { id: lida.id }, include: { bed: { include: { ward: true } } } });
+    if (!adm) throw notFound('Internação');
+    if (adm.dischargedAt) throw new DomainError('INTERNACAO_ENCERRADA', 'Internação já encerrada');
+    return { atendimento, adm };
+  }
+
+  /** Transferência de leito: o leito anterior vai para higienização. Trava e relê a internação (travarInternacao). */
   async transfer(ctx: RequestContext, admissionId: string, input: z.infer<typeof transferBedSchema>) {
-    const adm = await this.activeAdmission(ctx, admissionId);
-    if (adm.bedId === input.bedId) throw new DomainError('MESMO_LEITO', 'O paciente já está neste leito');
+    const lida = await this.activeAdmission(ctx, admissionId);
+    if (lida.bedId === input.bedId) throw new DomainError('MESMO_LEITO', 'O paciente já está neste leito');
     const target = await this.bedWithUnit(ctx, input.bedId);
     if (target.status !== 'VAGO' || target.admissions.length) throw new DomainError('LEITO_INDISPONIVEL', `Leito ${target.code} não está vago (${target.status})`);
-    const need = (adm.bed?.isolation ?? 'NENHUM') as Isolation;
-    const isolation = this.isolationFor(target, need);
-    await ctx.db.$transaction(async (tx) => {
+    const adm = await ctx.db.$transaction(async (tx) => {
+      const { adm } = await this.travarInternacao(tx, lida);
+      if (adm.bedId === target.id) throw new DomainError('MESMO_LEITO', 'O paciente já está neste leito');
+      const isolation = this.isolationFor(target, (adm.bed?.isolation ?? 'NENHUM') as Isolation);
       const { count } = await tx.bed.updateMany({ where: { id: target.id, status: 'VAGO' }, data: { status: 'OCUPADO', isolation } });
       if (count !== 1) throw new DomainError('LEITO_INDISPONIVEL', 'O leito acabou de ser ocupado');
       if (adm.bedId) {
-        await tx.bed.update({ where: { id: adm.bedId }, data: { status: 'HIGIENIZACAO' } });
-        await this.event(tx, ctx, adm.bedId, 'HIGIENIZACAO', (adm.bed?.isolation ?? 'NENHUM') as Isolation, `Transferência para ${target.code}`);
+        const anterior = await tx.bed.update({ where: { id: adm.bedId }, data: { status: 'HIGIENIZACAO' } });
+        await this.event(tx, ctx, adm.bedId, 'HIGIENIZACAO', anterior.isolation as Isolation, `Transferência para ${target.code}`);
       }
       await tx.admission.update({ where: { id: adm.id }, data: { bedId: target.id } });
       await this.event(tx, ctx, target.id, 'OCUPADO', isolation, input.reason ?? `Transferência de ${adm.bed?.code ?? 'sem leito'}`);
       await this.audit.record(ctx, tx, { action: 'internacao.transferir_leito', entityType: 'Admission', entityId: adm.id, payload: { from: adm.bedId, to: target.id, reason: input.reason } });
-    });
+      return adm;
+    }, OPCOES_TX);
     this.emit(ctx, target.ward.unitId, { admissionId: adm.id, from: adm.bed?.code, to: target.code });
     return { admissionId: adm.id, bedId: target.id, previousBedId: adm.bedId };
   }
@@ -294,16 +320,16 @@ export class BedsService {
    * (outbox) e devolve as doses unitárias pendentes no posto para a logística reversa. O atendimento ainda aberto se
    * encerra com o desfecho da alta, em nome de quem a deu (ended_by); o que o médico já encerrou ou de que marcou a
    * evasão pelo atendimento (pergunta 13 do docs/ATENDIMENTO.md) fica como está: situação, desfecho, hora, quem
-   * encerrou e o realizado. O atendimento é travado e relido antes de tudo (a trava do encerramento, seção 5.8): o
-   * encerramento gravado no meio fica, e a segunda alta ao mesmo tempo recusa (INTERNACAO_ENCERRADA).
+   * encerrou e o realizado. O atendimento e a internação são travados e relidos antes de tudo (travarInternacao, seção
+   * 5.8): o encerramento gravado no meio fica, a segunda alta ao mesmo tempo recusa (INTERNACAO_ENCERRADA), e o leito
+   * liberado é o da internação relida (a transferência que terminou no meio levou a pessoa para outro leito).
    */
   async discharge(ctx: RequestContext, admissionId: string, input: z.infer<typeof dischargeSchema>) {
-    const adm = await this.activeAdmission(ctx, admissionId);
+    const lida = await this.activeAdmission(ctx, admissionId);
     const now = new Date();
-    await ctx.db.$transaction(async (tx) => {
-      const e = await travarAtendimento(tx, adm.encounterId, adm.encounter.unitId);
-      const { count } = await tx.admission.updateMany({ where: { id: adm.id, dischargedAt: null }, data: { dischargedAt: now } });
-      if (count !== 1) throw new DomainError('INTERNACAO_ENCERRADA', 'Internação já encerrada');
+    const adm = await ctx.db.$transaction(async (tx) => {
+      const { atendimento: e, adm } = await this.travarInternacao(tx, lida);
+      await tx.admission.update({ where: { id: adm.id }, data: { dischargedAt: now } });
       if (aberto(e.status)) {
         await tx.encounter.update({
           where: { id: adm.encounterId },
@@ -311,8 +337,8 @@ export class BedsService {
         });
       }
       if (adm.bedId) {
-        await tx.bed.update({ where: { id: adm.bedId }, data: { status: 'HIGIENIZACAO' } });
-        await this.event(tx, ctx, adm.bedId, 'HIGIENIZACAO', (adm.bed?.isolation ?? 'NENHUM') as Isolation, `Alta (${input.outcome})`);
+        const leito = await tx.bed.update({ where: { id: adm.bedId }, data: { status: 'HIGIENIZACAO' } });
+        await this.event(tx, ctx, adm.bedId, 'HIGIENIZACAO', leito.isolation as Isolation, `Alta (${input.outcome})`);
       }
       await tx.prescription.updateMany({ where: { encounterId: adm.encounterId, status: 'ATIVA' }, data: { status: 'ENCERRADA' } });
       await this.outbox.enqueue(tx, 'RNDS_SUMARIO_ALTA', adm.id, {
@@ -325,9 +351,10 @@ export class BedsService {
         dischargedAt: now.toISOString(),
       });
       await this.audit.record(ctx, tx, { action: 'internacao.alta', entityType: 'Admission', entityId: adm.id, payload: input });
-    });
+      return adm;
+    }, OPCOES_TX);
     if (adm.bed) this.emit(ctx, adm.bed.ward.unitId, { bedId: adm.bedId, code: adm.bed.code, status: 'HIGIENIZACAO', admissionId: adm.id });
-    return { admissionId: adm.id, dischargedAt: now, bedId: adm.bedId, pendingUnitDoses: await this.pendingDoses(ctx, adm.encounterId, adm.encounter.unitId) };
+    return { admissionId: adm.id, dischargedAt: now, bedId: adm.bedId, pendingUnitDoses: await this.pendingDoses(ctx, adm.encounterId, lida.encounter.unitId) };
   }
 
   /**
