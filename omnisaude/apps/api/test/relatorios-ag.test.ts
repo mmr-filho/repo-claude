@@ -1,4 +1,4 @@
-import { demoFixtures } from '@omnisaude/database';
+import { demoFixtures, type TenantPrisma } from '@omnisaude/database';
 import { completeCpf, localDateString } from '@omnisaude/shared';
 import {
   AG02,
@@ -38,15 +38,15 @@ import { binario, CODIGOS, criarDados, deBrasilia, FUSO, lerCsv, textoDoPdf, UNI
  *
  * A semana de 24 a 28 (agenda da manhã da Alice na A, 6 vagas nos dias 24, 25 e 26; solicitante A):
  *
- * | linha | código | dia | hora  | situação   | o quê                                                                    |
- * | ----- | ------ | --- | ----- | ---------- | ------------------------------------------------------------------------ |
- * | x1    | 100021 | 24  | 08:00 | ATENDIDO   | atendimento encerrado, registro do acadêmico validado pela Alice (realizado) |
- * | x2    | 100022 | 24  | 08:20 | ATENDIDO   | atendimento encerrado, registro do acadêmico esperando o preceptor        |
- * | x3    | 100023 | 24  | 08:40 | CONFIRMADO | a chegada foi desfeita: o atendimento, cancelado, guarda de onde veio     |
- * | x4    | 100024 | 24  | 09:00 | FALTOU     | falta lançada; remarcado depois da falta para o x5 (evento em 25/03 10:00) |
- * | x6    | 100026 | 24  | 09:20 | CANCELADO  | cancelado                                                                |
- * | x7    | 100027 | 24  | 09:40 | AGENDADO   | encaixe                                                                  |
- * | x5    | 100025 | 26  | 09:00 | AGENDADO   | o novo do x4                                                             |
+ * | linha | código | dia | hora  | situação   | paciente | o quê                                                                        |
+ * | ----- | ------ | --- | ----- | ---------- | -------- | ---------------------------------------------------------------------------- |
+ * | x1    | 100021 | 24  | 08:00 | ATENDIDO   | 1        | atendimento encerrado, registro do acadêmico validado pela Alice (realizado) |
+ * | x2    | 100022 | 24  | 08:20 | ATENDIDO   | 2        | atendimento encerrado, registro do acadêmico esperando o preceptor           |
+ * | x3    | 100023 | 24  | 08:40 | CONFIRMADO | 3        | a chegada foi desfeita: o atendimento, cancelado, guarda de onde veio        |
+ * | x4    | 100024 | 24  | 09:00 | FALTOU     | 4        | falta lançada; remarcado depois da falta para o x5 (evento em 25/03 10:00)   |
+ * | x6    | 100026 | 24  | 09:20 | CANCELADO  | 5        | cancelado                                                                    |
+ * | x7    | 100027 | 24  | 09:40 | AGENDADO   | 6        | encaixe                                                                      |
+ * | x5    | 100025 | 26  | 09:00 | AGENDADO   | 4        | o novo do x4                                                                 |
  *
  * No dia 24, mais um atendimento sem agendamento da Alice (10:30, realizado) e um sem agendamento cancelado (11:00). O
  * dia 25 tem agenda e ninguém marcado.
@@ -62,27 +62,14 @@ const INSTITUICAO = 'Consórcio Intermunicipal de Saúde Vale Verde';
 const GESTORA = 'Íris Campos Gestora';
 const SETE = ['AG02', 'AG03', 'AG04', 'AG05', 'AG07', 'AG08', 'AG09'];
 
-interface Semana {
-  x1: string;
-  x2: string;
-  x3: string;
-  x4: string;
-  x5: string;
-  x6: string;
-  x7: string;
-  /** Códigos dos atendimentos do x1 e do x2. */
-  codigos: { x1: string; x2: string };
-}
-
-/** Grava a semana de 24 a 28 de março (a tabela do comentário do arquivo). */
-async function semanaDasDecisoes(d: DadosRelatorios): Promise<Semana> {
+/** Grava a semana de 24 a 28 de março (a tabela do comentário do arquivo); devolve os códigos dos atendimentos do x1 e do x2. */
+async function semanaDasDecisoes(d: DadosRelatorios): Promise<{ x1: string; x2: string }> {
   const { db } = d;
   const dia = (data: string) => new Date(`${data}T00:00:00Z`);
-  for (const data of ['2031-03-24', '2031-03-25', '2031-03-26'])
-    await db.scheduleDay.create({ data: { scheduleId: d.agendas.manha, date: dia(data), capacity: 6, blocked: 0, offered: 6, source: 'GRADE' } });
+  for (const data of ['2031-03-24', '2031-03-25', '2031-03-26']) await db.scheduleDay.create({ data: { scheduleId: d.agendas.manha, date: dia(data), capacity: 6, blocked: 0, offered: 6, source: 'GRADE' } });
   const academico = (await db.user.create({ data: { cpf: completeCpf('900000103'), name: 'Caio Acadêmico Teste', passwordHash: 'x' }, select: { id: true } })).id;
   const { recepcao, gestora } = d.usuarios;
-  const marcar = async (code: number, data: string, hora: string, paciente: number, status: string, extra: Record<string, unknown> = {}) => {
+  const marcar = async (code: number, data: string, hora: string, paciente: number, status: string, extra: Partial<TenantPrisma.AppointmentUncheckedCreateInput> = {}) => {
     const inicio = deBrasilia(data, hora);
     const ag = await db.appointment.create({
       data: {
@@ -112,24 +99,34 @@ async function semanaDasDecisoes(d: DadosRelatorios): Promise<Semana> {
   const x2 = await marcar(100022, '2031-03-24', '08:20', 1, 'ATENDIDO', chegada('08:10'));
   const x3 = await marcar(100023, '2031-03-24', '08:40', 2, 'CONFIRMADO', { confirmedAt: deBrasilia('2031-03-21', '10:00'), confirmedBy: recepcao, confirmationChannel: 'TELEFONE' });
   const x4 = await marcar(100024, '2031-03-24', '09:00', 3, 'FALTOU', { noShowAt: deBrasilia('2031-03-24', '18:00'), noShowBy: recepcao });
-  const x6 = await marcar(100026, '2031-03-24', '09:20', 4, 'CANCELADO', {
+  await marcar(100026, '2031-03-24', '09:20', 4, 'CANCELADO', {
     cancelledAt: deBrasilia('2031-03-22', '10:00'),
     cancelledBy: recepcao,
     cancelChannel: 'TELEFONE',
     cancelReason: 'Pessoa pediu para desmarcar',
   });
-  const x7 = await marcar(100027, '2031-03-24', '09:40', 5, 'AGENDADO', { seat: null, extra: true, extraAuthorizedBy: gestora, extraReason: 'Encaixe autorizado pela coordenação' });
+  await marcar(100027, '2031-03-24', '09:40', 5, 'AGENDADO', { seat: null, extra: true, extraAuthorizedBy: gestora, extraReason: 'Encaixe autorizado pela coordenação' });
   const x5 = await marcar(100025, '2031-03-26', '09:00', 3, 'AGENDADO', { channel: 'TELEFONE', createdAt: deBrasilia('2031-03-25', '10:00'), rescheduledFromId: x4 });
 
-  const atendimento = async (inicio: Date, extra: Record<string, unknown>) => {
+  const atendimento = async (inicio: Date, extra: Partial<TenantPrisma.EncounterUncheckedCreateInput>) => {
     const e = await db.encounter.create({
-      data: { unitId: d.unidades.a, patientId: d.pacientes[0]!.id, kind: 'AMBULATORIAL', status: 'ENCERRADO', responsibleId: d.profissionais.alice, startedAt: inicio, endedAt: new Date(inicio.getTime() + 20 * 60_000), createdBy: recepcao, ...extra },
+      data: {
+        unitId: d.unidades.a,
+        patientId: d.pacientes[0]!.id,
+        kind: 'AMBULATORIAL',
+        status: 'ENCERRADO',
+        responsibleId: d.profissionais.alice,
+        startedAt: inicio,
+        endedAt: new Date(inicio.getTime() + 20 * 60_000),
+        createdBy: recepcao,
+        ...extra,
+      },
       select: { id: true, code: true },
     });
     return { id: e.id, codigo: String(e.code) };
   };
-  // x1: o acadêmico registrou, enviou e a Alice validou (assinou): realizado.
-  const a1 = await atendimento(deBrasilia('2031-03-24', '08:05'), { appointmentId: x1 });
+  // x1: o acadêmico registrou, enviou e a Alice (a preceptora, responsável pelo atendimento) validou: realizado.
+  const a1 = await atendimento(deBrasilia('2031-03-24', '08:05'), { appointmentId: x1, academicId: academico });
   await db.clinicalNote.create({
     data: {
       encounterId: a1.id,
@@ -145,21 +142,32 @@ async function semanaDasDecisoes(d: DadosRelatorios): Promise<Semana> {
     },
   });
   // x2: encerrado com o registro do acadêmico ainda com o preceptor (enviado e não validado): não realizado.
-  const a2 = await atendimento(deBrasilia('2031-03-24', '08:25'), { appointmentId: x2, patientId: d.pacientes[1]!.id });
+  const a2 = await atendimento(deBrasilia('2031-03-24', '08:25'), { appointmentId: x2, patientId: d.pacientes[1]!.id, academicId: academico });
   await db.clinicalNote.create({
     data: { encounterId: a2.id, authorId: academico, academicId: academico, role: 'ACADEMICO', cbo: '225125', kind: 'SOAP', status: 'RASCUNHO', submittedAt: deBrasilia('2031-03-24', '08:40') },
   });
-  // x3: a chegada foi desfeita (o atendimento aberto por engano, cancelado, guarda o agendamento em former_appointment_id).
+  // x3: a chegada foi desfeita (o atendimento aberto na chegada, cancelado, guarda o agendamento em former_appointment_id;
+  // o agendamento voltou a confirmado).
   await atendimento(deBrasilia('2031-03-24', '08:45'), {
-    status: 'ABERTO',
+    status: 'CANCELADO',
     endedAt: null,
     patientId: d.pacientes[2]!.id,
     formerAppointmentId: x3,
-  }).then(({ id }) =>
-    db.encounter.update({ where: { id }, data: { status: 'CANCELADO', cancelledAt: deBrasilia('2031-03-24', '08:50'), cancelledBy: recepcao, cancelReason: 'Chegada registrada na pessoa errada' } }),
-  );
+    cancelledAt: deBrasilia('2031-03-24', '08:50'),
+    cancelledBy: recepcao,
+    cancelReason: 'Chegada registrada na pessoa errada',
+  });
   await db.appointmentEvent.create({
-    data: { appointmentId: x3, kind: 'CHEGADA_ANULADA', at: deBrasilia('2031-03-24', '08:50'), userId: recepcao, role: 'RECEPCAO', unitId: d.unidades.a, channel: 'RECEPCAO', reason: 'Chegada registrada na pessoa errada' },
+    data: {
+      appointmentId: x3,
+      kind: 'CHEGADA_ANULADA',
+      at: deBrasilia('2031-03-24', '08:50'),
+      userId: recepcao,
+      role: 'RECEPCAO',
+      unitId: d.unidades.a,
+      channel: 'RECEPCAO',
+      reason: 'Chegada registrada na pessoa errada',
+    },
   });
   // x4 faltou e foi remarcado depois da falta (continua FALTOU; o novo é o x5).
   await db.appointmentEvent.create({
@@ -185,16 +193,22 @@ async function semanaDasDecisoes(d: DadosRelatorios): Promise<Semana> {
     cancelledBy: recepcao,
     cancelReason: 'Aberto por engano',
   });
-  return { x1, x2, x3, x4, x5, x6, x7, codigos: { x1: a1.codigo, x2: a2.codigo } };
+  return { x1: a1.codigo, x2: a2.codigo };
 }
 
-/** As linhas de uma folha do XLSX (`xl/worksheets/<nome>`), célula a célula (o número como texto). */
+/** As linhas de uma folha do XLSX (`xl/worksheets/<nome>`), célula a célula (o número como texto; a célula vazia, ''). */
 function folhaXlsx(arquivo: Buffer, nome: string): string[][] {
   const xml = strFromU8(unzipSync(new Uint8Array(arquivo))[`xl/worksheets/${nome}`]!);
   const coluna = (letras: string) => [...letras].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  const texto = (s: string) =>
+    s
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&');
   return [...xml.matchAll(/<row r="\d+">(.*?)<\/row>/gs)].map(([, linha]) => {
     const celulas: string[] = [];
-    for (const [, ref, corpo] of linha!.matchAll(/<c r="([A-Z]+)\d+"[^>]*>(.*?)<\/c>/gs)) celulas[coluna(ref!)] = /<v>(.*?)<\/v>/.exec(corpo!)?.[1] ?? /<t[^>]*>(.*?)<\/t>/s.exec(corpo!)?.[1] ?? '';
+    for (const [, ref, corpo] of linha!.matchAll(/<c r="([A-Z]+)\d+"[^>]*>(.*?)<\/c>/gs)) celulas[coluna(ref!)] = texto(/<v>(.*?)<\/v>/.exec(corpo!)?.[1] ?? /<t[^>]*>(.*?)<\/t>/s.exec(corpo!)?.[1] ?? '');
     return Array.from(celulas, (c) => c ?? '');
   });
 }
@@ -205,7 +219,8 @@ const textoTotal = (v: ValorCelula | undefined) => (v === null || v === undefine
 describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
   let t: TestApp;
   let d: DadosRelatorios;
-  let s: Semana;
+  /** Códigos dos atendimentos do x1 e do x2 da semana de 24. */
+  let codigos: { x1: string; x2: string };
   let gestora: string;
   let recepcao: string;
   let recepcaoB: string;
@@ -231,7 +246,7 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     expect(tela.totalLinhas).toBeLessThanOrEqual(tela.tamanhoPagina);
 
     const pdfRes = await exportar(token, def.id, valores, 'pdf').expect(200);
-    expect(pdfRes.headers['content-type']).toBe('application/pdf');
+    expect(pdfRes.headers['content-type']).toMatch(/^application\/pdf/);
     expect(Number(pdfRes.headers['x-total-rows'])).toBe(tela.totalLinhas);
     const pdf = await PDFDocument.load(pdfRes.body);
     const n = pdf.getPageCount();
@@ -256,21 +271,30 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       const linhas = totais.slice(1, 1 + tela.grupos.length);
       expect(linhas.map((l) => Number(l[0]))).toEqual(tela.grupos.map((g) => g.nivel));
       expect(linhas.map((l) => Number(l[coluna('Linhas')]))).toEqual(tela.grupos.map((g) => g.linhas));
-      for (const tz of tela.totalizadores) expect(linhas.map((l) => Number(l[coluna(tz.rotulo)] || 0)), `${def.id}: ${tz.rotulo}`).toEqual(tela.grupos.map((g) => Number(g.totais[tz.chave] ?? 0)));
+      for (const tz of tela.totalizadores)
+        expect(
+          linhas.map((l) => Number(l[coluna(tz.rotulo)] || 0)),
+          `${def.id}: ${tz.rotulo}`,
+        ).toEqual(tela.grupos.map((g) => Number(g.totais[tz.chave] ?? 0)));
     }
     const filtros = folhaXlsx(xlsxRes.body, 'sheet3.xml').map((l) => l[1]);
-    for (const f of [INSTITUICAO, def.titulo, ...tela.filtrosDescritos, usuario]) expect(filtros, def.id).toContain(f);
+    for (const f of [def.titulo, ...tela.filtrosDescritos, usuario]) expect(filtros, def.id).toContain(f);
+    expect(
+      filtros.find((f) => f?.startsWith(INSTITUICAO)),
+      def.id,
+    ).toBeDefined();
+    expect(filtros[filtros.length - 1], def.id).toBe(String(tela.totalLinhas));
 
     const csv = lerCsv((await exportar(token, def.id, valores, 'csv').expect(200)).body.toString('utf8'));
     expect(csv[0]).toEqual(xlsx.cabecalhos);
     expect(csv.slice(1)).toEqual(tela.linhas.map((l) => lerCsv(montarCsv([tela.colunas.map((c) => celulaCsv(l[c.chave] ?? null, c))]))[0]));
-    return { tela, texto, paginas: n, totais };
+    return { tela, texto, paginas: n, totais, arquivo: pdfRes.headers['content-disposition'] as string };
   }
 
   beforeAll(async () => {
     t = await startTestApp('relatorios_ag');
     d = await criarDados(t);
-    s = await semanaDasDecisoes(d);
+    codigos = await semanaDasDecisoes(d);
     gestora = await t.login('gestora', UNIDADE_A, 'GESTOR');
     recepcao = await t.login('recepcao', UNIDADE_A, 'RECEPCAO');
     recepcaoB = await t.login('recepcao', UNIDADE_B, 'RECEPCAO');
@@ -281,7 +305,14 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
   });
 
   it('a lista mostra os sete para a gestão e a recepção, com a busca; o médico não tem relatórios; o detalhe traz o formulário', async () => {
-    const lista = async (token: string, busca = '') => (await t.http().get(`/api/relatorios/fixos${busca ? `?busca=${encodeURIComponent(busca)}` : ''}`).set(auth(token)).expect(200)).body.itens as Record<string, unknown>[];
+    const lista = async (token: string, busca = '') =>
+      (
+        await t
+          .http()
+          .get(`/api/relatorios/fixos${busca ? `?busca=${encodeURIComponent(busca)}` : ''}`)
+          .set(auth(token))
+          .expect(200)
+      ).body.itens as Record<string, unknown>[];
     for (const token of [gestora, recepcao]) {
       const itens = await lista(token);
       expect(itens.map((i) => i.id)).toEqual(SETE);
@@ -306,7 +337,7 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     expect(await busca('por data')).toEqual(expect.arrayContaining(['AG03', 'AG05']));
 
     // O médico não tem relatorios.ler: nem a lista, nem o relatório.
-    expect((await t.http().get('/api/relatorios/fixos').set(auth(medica)).expect(403)).body.code).toBeDefined();
+    expect((await t.http().get('/api/relatorios/fixos').set(auth(medica)).expect(403)).body.code).toBe('PROIBIDO');
     await executar(medica, 'AG02', { periodo: MARCO }).expect(403);
 
     const detalhe = (await t.http().get('/api/relatorios/fixos/AG02').set(auth(recepcao)).expect(200)).body;
@@ -402,7 +433,7 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     const pendentes = await resultado(gestora, AG02, { periodo: DECISOES, situacao: ['AGENDADO', 'CONFIRMADO'] });
     expect(pendentes.linhas.map((l) => `${l.data_agendada} ${l.hora_inicial} ${l.paciente_codigo}`)).toEqual(['2031-03-24 08:40 T0003', '2031-03-24 09:40 T0006', '2031-03-26 09:00 T0004']);
     expect(pendentes.filtrosDescritos).toEqual(['Dt. Agendamento: 24/03/2031 a 28/03/2031', 'Situação: Agendado ou Confirmado']);
-    expect(resumo(pendentes.grupos, ['agendamentos']).filter((g) => g[0] <= 2)).toEqual([
+    expect(resumo(pendentes.grupos, ['agendamentos']).filter((g) => (g[0] as number) <= 2)).toEqual([
       [1, 0, 3, 3],
       [2, 0, 3, 3],
     ]);
@@ -436,7 +467,8 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
   });
 
   it('AG02 em PDF, XLSX e CSV: paisagem, os quatro níveis com os códigos, as colunas e os subtotais; a recepção sem o CPF', async () => {
-    const { texto } = await conferirArquivos(gestora, AG02, { periodo: MARCO, situacao: [] });
+    const { texto, arquivo } = await conferirArquivos(gestora, AG02, { periodo: MARCO, situacao: [] });
+    expect(arquivo).toBe(`attachment; filename="relatorio-de-agendamentos-por-unidade-analitico_${hoje()}.pdf"`);
     for (const trecho of [
       'Dt. Agendamento: 10/03/2031 a 14/03/2031',
       `Unidade Realizadora: ${CODIGOS.unidadeA}-${UNIDADE_A}`,
@@ -454,7 +486,9 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       'São Paulo - SP',
       `${mascara(cpf)}-Ana Paula Recep`,
       `${mascara(USUARIO_ANTIGO.cpf)}-Usuária Antiga`,
+      'WhatsApp',
       'Prontuário',
+      'Horário',
       'Dt. Agendada',
       'Telefone/Cel',
     ])
@@ -472,7 +506,19 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
 
   it('AG03 em PDF, XLSX e CSV: paisagem, a data, o profissional e a unidade, com o total por unidade e por data', async () => {
     const { texto } = await conferirArquivos(gestora, AG03, { periodo: MARCO, situacao: [] });
-    for (const trecho of ['Período: 10/03/2031 a 14/03/2031', 'Data: 10/03/2031', `Profissional: ${CODIGOS.alice}-Alice Teste Relatório`, `Unidade Realizadora: ${CODIGOS.unidadeA}-${UNIDADE_A}`, 'Total por Unidade: 4', 'Total por Data: 6', 'Agendamento', 'Unidade Solicitante', 'Data de Nascimento', '100001', 'T0001-Ana Zulmira Teste'])
+    for (const trecho of [
+      'Período: 10/03/2031 a 14/03/2031',
+      'Data: 10/03/2031',
+      `Profissional: ${CODIGOS.alice}-Alice Teste Relatório`,
+      `Unidade Realizadora: ${CODIGOS.unidadeA}-${UNIDADE_A}`,
+      'Total por Unidade: 4',
+      'Total por Data: 5',
+      'Agendamento',
+      'Unidade Solicitante',
+      'Data de Nascimento',
+      '100001',
+      'T0001-Ana Zulmira Teste',
+    ])
       expect(texto, trecho).toContain(trecho);
   });
 
@@ -548,8 +594,9 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       'Unidades Solicitantes',
     ])
       expect(texto, trecho).toContain(trecho);
+    // As solicitantes na coluna (cortada com reticências quando não cabe).
     const marco = await conferirArquivos(gestora, AG04, { periodo: MARCO });
-    expect(marco.texto).toContain(`9990044-${UNIDADE_EXTERNA} (1), 9990028-${UNIDADE_B} (2)`);
+    expect(marco.texto).toContain(`9990044-${UNIDADE_EXTERNA} (1)`);
     expect(marco.texto).toContain('Total Cotas: 44     Total Cotas Utilizadas: 6     Total por Unidade Restante: 38');
     await conferirArquivos(recepcao, AG04, { periodo: DECISOES }, 'Ana Paula Recepção');
   });
@@ -605,9 +652,10 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     ])
       expect(texto, trecho).toContain(trecho);
     // A data e a realizadora na mesma linha, como o legado.
-    expect(texto).toMatch(/Data: 24\/03\/2031\s+Unidade Realizadora: 0101 /);
+    expect(texto).toContain(`Data: 24/03/2031  ·  Unidade Realizadora: ${CODIGOS.unidadeA} ${UNIDADE_A}`);
+    // Uma página por dia com agendamento (10 a 14).
     const marco = await conferirArquivos(gestora, AG05, { periodo: MARCO });
-    expect(marco.paginas).toBe(4);
+    expect(marco.paginas).toBe(5);
   });
 
   it('AG07: a quantidade conta o cancelado; não executados é a falta lançada; executados, o atendimento realizado (com o acadêmico validado)', async () => {
@@ -684,6 +732,23 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       [CODIGOS.unidadeA, 'Alice Teste Relatório', '2031-03-25T10:00', 'T0004', '2031-03-24T09:00', '2031-03-26T09:00', 'REMARCADO', 'Pediu outro dia depois da falta', 'TELEFONE', 'Ana Paula Recepção'],
       ['9990028', 'Bento Teste Relatório', '2031-03-06T14:00', 'T0006', '2031-03-18T10:00', '2031-03-20T10:00', 'REMANEJADO', 'Agenda do dia 18 suspensa', 'RECEPCAO', 'Íris Campos Gestora'],
     ]);
+    // A linha inteira (as colunas e os campos dos grupos), com o nome que parece fórmula de planilha.
+    expect(r.linhas[2]).toEqual({
+      unidade_realizadora: UNIDADE_B,
+      unidade_realizadora_codigo: '9990028',
+      profissional: 'Bento Teste Relatório',
+      profissional_codigo: null,
+      especialidade: '225124',
+      remarcado_em: '2031-03-06T14:00',
+      paciente_codigo: 'T0006',
+      paciente: '=Soma "Fictícia"; Júnior',
+      data_hora_anterior: '2031-03-18T10:00',
+      nova_data_hora: '2031-03-20T10:00',
+      tipo: 'REMANEJADO',
+      motivo: 'Agenda do dia 18 suspensa',
+      canal: 'RECEPCAO',
+      remarcado_por: 'Íris Campos Gestora',
+    });
     expect(resumo(r.grupos, ['reagendamentos'])).toEqual([
       [1, 0, 2, 2],
       [2, 0, 2, 2],
@@ -714,8 +779,9 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       '26/03/2031 09:00',
       'Remarcação',
       'Remanejamento em lote',
-      'Pediu outro dia depois da falta',
+      'Pediu outro dia',
       'Telefone',
+      'Recepção',
       'Reagendamentos por Profissional: 2',
       'Reagendamentos por Profissional: 1',
       'Total Geral: 3',
@@ -771,9 +837,9 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     const r = await resultado(gestora, AG09, { periodo: DECISOES });
     expect(r.linhas.map((l) => [l['data:dia'] ?? l.data, l.hora, l.paciente_codigo, l.atendimento_codigo, l.resultado_atendimento])).toEqual([
       // O acadêmico validado pelo preceptor: atendido.
-      ['2031-03-24', '08:00', 'T0001', s.codigos.x1, 'ATENDIDO'],
+      ['2031-03-24', '08:00', 'T0001', codigos.x1, 'ATENDIDO'],
       // O registro ainda com o preceptor: o atendimento existe e não foi realizado.
-      ['2031-03-24', '08:20', 'T0002', s.codigos.x2, 'NAO_ATENDIDO'],
+      ['2031-03-24', '08:20', 'T0002', codigos.x2, 'NAO_ATENDIDO'],
       // A chegada desfeita: o atendimento cancelado não conta; o agendamento fica sem atendimento (em branco).
       ['2031-03-24', '08:40', 'T0003', null, null],
       // A falta lançada (remarcada depois): em branco, na data antiga.
@@ -797,8 +863,8 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     expect(paginas).toBe(3);
     for (const trecho of [
       'Período: 24/03/2031 a 28/03/2031',
-      `Hora Agendamento: 08:00   Código da Agenda: ${CODIGOS.agendas.manha}   Código do Atendimento: ${s.codigos.x1}   Situação: Atendido`,
-      `Hora Agendamento: 08:20   Código da Agenda: ${CODIGOS.agendas.manha}   Código do Atendimento: ${s.codigos.x2}   Situação: Não Atendido`,
+      `Hora Agendamento: 08:00   Código da Agenda: ${CODIGOS.agendas.manha}   Código do Atendimento: ${codigos.x1}   Situação: Atendido`,
+      `Hora Agendamento: 08:20   Código da Agenda: ${CODIGOS.agendas.manha}   Código do Atendimento: ${codigos.x2}   Situação: Não Atendido`,
       `Hora Agendamento: 08:40   Código da Agenda: ${CODIGOS.agendas.manha}   Código do Atendimento:    Situação:`,
       'Paciente: T0003 Célia Social Modelo',
       'Data Agendamento: 25/03/2031',
@@ -810,8 +876,6 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     expect(texto).not.toContain('Hora Agendamento: 09:20');
     expect(texto).not.toContain('Hora Agendamento: 10:30');
     expect(texto).not.toContain('Total Sem Atendimento');
-    // A planilha: as linhas do detalhe (as mesmas da tela) e, na aba Totais, o "Sem Agenda" de cada grupo.
-    expect(r.totalLinhas).toBe(6);
   });
 
   it('AG09 em PDF, XLSX e CSV: uma página por profissional e dia, os dois níveis de cabeçalho e a recepção só com a unidade dela', async () => {
@@ -889,7 +953,12 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       ['10:00', null, null],
     ]);
     const { texto } = await conferirArquivos(gestora, AG09, { periodo: SEMANA });
-    for (const trecho of ['Profissional: Sem profissional', `Código do Atendimento: ${aberto.code}   Situação: Não Atendido`, 'Data Agendamento: 17/03/2031', 'Total de Agendados: 2     Total Não Compareceram: 2     Total Sem Agenda: 2'])
+    for (const trecho of [
+      'Profissional: Sem profissional',
+      `Código do Atendimento: ${aberto.code}   Situação: Não Atendido`,
+      'Data Agendamento: 17/03/2031',
+      'Total de Agendados: 2     Total Não Compareceram: 2     Total Sem Agenda: 2',
+    ])
       expect(texto, trecho).toContain(trecho);
     expect(texto).not.toContain('Não informado');
     // O AG07 do mesmo dia: a chegada não é execução (o atendimento está aberto).

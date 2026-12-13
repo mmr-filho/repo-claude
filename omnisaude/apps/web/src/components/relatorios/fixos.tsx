@@ -256,7 +256,10 @@ export function FormularioFixo({
     if (qtdErros) {
       setMostrarTodos(true);
       const primeiro = d.formulario.find((f) => erros[f.chave]);
-      if (primeiro) setTimeout(() => (document.getElementById(`fixo-${primeiro.chave}-de`) ?? document.getElementById(`fixo-${primeiro.chave}`))?.focus(), 0);
+      // Nas datas, o foco vai para a que mostra o erro: a inicial quando falta, senão a final (como em IntervaloDeDatas).
+      const v = primeiro && valores[primeiro.chave];
+      const lado = ehIntervalo(v) && v.de ? 'ate' : 'de';
+      if (primeiro) setTimeout(() => (document.getElementById(`fixo-${primeiro.chave}-${lado}`) ?? document.getElementById(`fixo-${primeiro.chave}`))?.focus(), 0);
       return false;
     }
     return true;

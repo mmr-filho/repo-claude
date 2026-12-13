@@ -2,7 +2,7 @@
 
 import { FORMATOS_EXPORTACAO, formatarNumero, TETO_LINHAS_RELATORIO, type FormatoExportacao, type ResultadoRelatorio } from '@omnisaude/shared/relatorios';
 import { Download, FileSearch } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { Button } from '@/components/ui/button';
 import { Card, EmptyState } from '@/components/ui/card';
@@ -157,14 +157,14 @@ function Segmentos({ itens, classeRotulo, classeValor }: { itens: readonly Segme
   return (
     <>
       {itens.map((s, i) => (
-        <span key={i}>
+        <Fragment key={i}>
           {i > 0 && ' '}
           <span className="mr-4 inline-block last:mr-0">
             {s.rotulo && <span className={classeRotulo}>{s.rotulo}</span>}
             {s.rotulo && s.valor ? ' ' : null}
             {s.valor && <span className={classeValor}>{s.valor}</span>}
           </span>
-        </span>
+        </Fragment>
       ))}
     </>
   );
@@ -172,6 +172,11 @@ function Segmentos({ itens, classeRotulo, classeValor }: { itens: readonly Segme
 
 /** Largura mínima da tabela pelos pesos das colunas (os do PDF): no celular ela rola dentro da moldura, sem espremer as colunas. */
 const REM_POR_PESO = 3.5;
+/**
+ * Cabeçalho de grupo e rodapé na tabela larga: presos à esquerda e com a largura visível da moldura (100cqw, a moldura é o
+ * container), para ficarem inteiros na tela do celular enquanto só as colunas do detalhe rolam para o lado.
+ */
+const FIXO_A_ESQUERDA = 'sticky left-0 max-w-[100cqw] py-2 pr-3';
 
 /**
  * O resultado como o PDF desenha: título, escopo, filtros usados, a tabela com os cabeçalhos de grupo e os subtotais,
@@ -249,9 +254,7 @@ export function ResultadoRelatorioView({
           )}
           {semLinhas && !vazio && r.grupos.length > 0 && (
             <Alert tone="info">
-              {soOsTotais
-                ? 'Nada para listar no período e nos filtros escolhidos: os grupos aparecem só com os totais.'
-                : 'Nenhum registro no período e nos filtros escolhidos: os grupos aparecem com os totais zerados.'}
+              {soOsTotais ? 'Nada para listar no período e nos filtros escolhidos: os grupos aparecem só com os totais.' : 'Nenhum registro no período e nos filtros escolhidos: os grupos aparecem com os totais zerados.'}
             </Alert>
           )}
           {vazio ? (
@@ -262,7 +265,7 @@ export function ResultadoRelatorioView({
                 role="region"
                 aria-label="Tabela do relatório"
                 tabIndex={0}
-                className={cn('relative min-w-0 overflow-x-auto rounded-lg border border-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600', carregando && 'opacity-60')}
+                className={cn('@container relative min-w-0 overflow-x-auto rounded-lg border border-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600', carregando && 'opacity-60')}
               >
                 <table className="w-full border-collapse text-sm" style={larguraMinima ? { minWidth: larguraMinima } : undefined}>
                   <caption className="sr-only">
@@ -291,21 +294,21 @@ export function ResultadoRelatorioView({
                       if (l.tipo === 'grupo')
                         return (
                           <tr key={l.chave} className="bg-slate-50">
-                            <td
-                              colSpan={colunas}
-                              className={cn('px-3 py-2 font-semibold text-slate-900', l.quebra && indice > 0 && 'border-t-2 border-slate-300')}
-                              style={{ paddingLeft: `${0.75 + (l.nivel - 1)}rem` }}
-                            >
-                              <Segmentos itens={segmentosDoTexto(l.texto)} classeRotulo="font-normal text-slate-600" />
-                              {l.continuacao && <span className="font-normal text-slate-600"> (continuação)</span>}
+                            <td colSpan={colunas} className={cn('p-0', l.quebra && indice > 0 && 'border-t-2 border-slate-300')}>
+                              <div className={FIXO_A_ESQUERDA} style={{ paddingLeft: `${0.75 + (l.nivel - 1)}rem` }}>
+                                <span className="font-semibold text-slate-900">
+                                  <Segmentos itens={segmentosDoTexto(l.texto)} classeRotulo="font-normal text-slate-600" />
+                                </span>
+                                {l.continuacao && <span className="text-slate-600"> (continuação)</span>}
+                              </div>
                             </td>
                           </tr>
                         );
                       if (l.tipo === 'subtotal')
                         return (
                           <tr key={l.chave} className="border-t border-slate-300">
-                            <td colSpan={colunas} className="px-3 py-2" style={{ paddingLeft: `${0.75 + (l.nivel - 1)}rem` }}>
-                              <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                            <td colSpan={colunas} className="p-0">
+                              <ul className={cn(FIXO_A_ESQUERDA, 'flex flex-wrap gap-x-6 gap-y-1 text-sm')} style={{ paddingLeft: `${0.75 + (l.nivel - 1)}rem` }}>
                                 {l.itens.map((i) => (
                                   <li key={i.chave}>
                                     <span className="text-slate-700">{i.rotulo}:</span> <strong className={cn('tabular-nums', i.negativo ? 'text-red-700' : 'text-slate-900')}>{i.valor}</strong>

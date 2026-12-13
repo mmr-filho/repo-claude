@@ -274,7 +274,10 @@ export const juntarComOu = (itens: readonly string[]): string => (itens.length <
  * ("Agendado ou Confirmado") e qualquer valor (nenhum marcado: o filtro sai). Null quando a lista não tem padrão ou é
  * obrigatória (aí "qualquer" não vale).
  */
-export function atalhosDaLista(f: Pick<CampoFormulario, 'tipo' | 'multiplo' | 'obrigatorio' | 'padrao' | 'rotulo'>, rotuloDe: (valor: string) => string): { padrao: string[]; rotuloPadrao: string; rotuloQualquer: string } | null {
+export function atalhosDaLista(
+  f: Pick<CampoFormulario, 'tipo' | 'multiplo' | 'obrigatorio' | 'padrao' | 'rotulo'>,
+  rotuloDe: (valor: string) => string,
+): { padrao: string[]; rotuloPadrao: string; rotuloQualquer: string } | null {
   if (f.tipo !== 'lista' || !f.multiplo || f.obrigatorio || !Array.isArray(f.padrao) || f.padrao.length === 0) return null;
   const padrao = [...(f.padrao as readonly string[])];
   return { padrao, rotuloPadrao: `Padrão: ${juntarComOu(padrao.map(rotuloDe))}`, rotuloQualquer: `Qualquer ${f.rotulo.toLowerCase()}` };

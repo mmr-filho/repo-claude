@@ -3,9 +3,9 @@ import { localDateString } from '@omnisaude/shared';
 import { RELATORIOS_FIXOS, validarDefinicaoFixa, type DefinicaoRelatorioFixo } from '@omnisaude/shared/relatorios';
 
 /**
- * Registro dos relatórios fixos (docs/RELATORIOS.md, "Relatórios fixos"): começa com `RELATORIOS_FIXOS` (vazio nesta
- * etapa; os AG entram na entrega 4, depois de confirmados com a UNIRG). `registrar` acrescenta uma definição conferida
- * por `validarDefinicaoFixa`: é por ele que os testes montam os relatórios de teste (com dados sintéticos).
+ * Registro dos relatórios fixos (docs/RELATORIOS.md, "Relatórios fixos"): começa com `RELATORIOS_FIXOS` (os sete AG
+ * da entrega 4, de packages/shared/src/relatorios-ag.ts). `registrar` acrescenta uma definição conferida por
+ * `validarDefinicaoFixa`: é por ele que os testes montam os relatórios de teste (com dados sintéticos).
  */
 @Injectable()
 export class RegistroRelatoriosFixos {

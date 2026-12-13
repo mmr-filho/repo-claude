@@ -22,18 +22,18 @@ comportamento.
 > trechos deles. As seções dos AG abaixo descrevem só a estrutura. Os testes usam dados sintéticos (CPF com dígitos
 > calculados, nomes e ids inventados).
 
-| Parte                                                                                                                      | Onde                                                                              | Etapa     |
-| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------- |
-| Contrato: especificação, catálogo, validação, layout, fixos, formatação, CSV, erros, rotas, tipos das respostas, auditoria | `packages/shared/src/relatorios.ts` (exportado em `packages/shared/src/index.ts`) | contrato  |
-| Permissões `relatorios.*`                                                                                                  | `packages/shared/src/roles.ts`                                                    | contrato  |
-| Testes do contrato e rascunhos dos AG                                                                                      | `packages/shared/test/relatorios.test.ts`                                         | contrato  |
-| Banco: tabelas `report_models` e `report_runs`, views `bi.rel_*`, grants e índices                                         | migração `0037_relatorios` e `schema.prisma`                                      | API       |
-| Banco: as views de agendamentos, atendimentos e conferência sobre o atendimento da entrega 3                               | migração `0039_relatorios_ag`                                                     | entrega 4 |
-| API: catálogo SQL, compilador, execução, exportação, modelos, histórico                                                    | `apps/api/src/modules/relatorios`                                                 | API       |
-| Testes da API (segurança, permissões, escopo, totais, fuso, exportações, modelos, fixos de teste, motor)                   | `apps/api/test/relatorios-*.test.ts` e `apps/api/test/helpers/relatorios.ts`      | API       |
-| Tela: abas Relatórios e Relatórios Personalizados (com busca), construtor, resultado, histórico                            | `apps/web/src/app/(app)/relatorios` e `apps/web/src/components/relatorios`        | web       |
-| Definições dos AG02 a AG09                                                                                                 | `RELATORIOS_FIXOS` (hoje vazio)                                                   | entrega 4 |
-| IA que monta a especificação                                                                                               | `apps/api/src/modules/relatorios` + `packages/ai-engine`                          | entrega 6 |
+| Parte                                                                                                                      | Onde                                                                                            | Etapa     |
+| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------- |
+| Contrato: especificação, catálogo, validação, layout, fixos, formatação, CSV, erros, rotas, tipos das respostas, auditoria | `packages/shared/src/relatorios.ts` (subcaminho `@omnisaude/shared/relatorios`, fora do barril) | contrato  |
+| Permissões `relatorios.*`                                                                                                  | `packages/shared/src/roles.ts`                                                                  | contrato  |
+| Testes do contrato e dos sete AG                                                                                           | `packages/shared/test/relatorios.test.ts`                                                       | contrato  |
+| Banco: tabelas `report_models` e `report_runs`, views `bi.rel_*`, grants e índices                                         | migração `0037_relatorios` e `schema.prisma`                                                    | API       |
+| Banco: as views de agendamentos, atendimentos e conferência sobre o atendimento da entrega 3                               | migração `0039_relatorios_ag`                                                                   | entrega 4 |
+| API: catálogo SQL, compilador, execução, exportação, modelos, histórico                                                    | `apps/api/src/modules/relatorios`                                                               | API       |
+| Testes da API (segurança, permissões, escopo, totais, fuso, exportações, modelos, registro dos fixos, os sete AG, motor)   | `apps/api/test/relatorios-*.test.ts` e `apps/api/test/helpers/relatorios.ts`                    | API       |
+| Tela: abas Relatórios e Relatórios Personalizados (com busca), construtor, resultado, histórico                            | `apps/web/src/app/(app)/relatorios` e `apps/web/src/components/relatorios`                      | web       |
+| Definições dos AG02 a AG09                                                                                                 | `packages/shared/src/relatorios-ag.ts`, em `RELATORIOS_FIXOS`                                   | entrega 4 |
+| IA que monta a especificação                                                                                               | `apps/api/src/modules/relatorios` + `packages/ai-engine`                                        | entrega 6 |
 
 ## Visão geral
 
@@ -688,8 +688,8 @@ dd/mm/aaaa hh:mm no fuso, enumeração pelo rótulo, booleano "Sim"/"Não", más
 
 ## Relatórios fixos
 
-Definição em código (`DefinicaoRelatorioFixo`), registrada em `RELATORIOS_FIXOS` (vazio nesta etapa; os AG entram na
-entrega 4, em um arquivo próprio, por exemplo `packages/shared/src/relatorios-ag.ts`, juntado ao registro):
+Definição em código (`DefinicaoRelatorioFixo`), registrada em `RELATORIOS_FIXOS`, que desde a entrega 4 tem os sete AG
+(`packages/shared/src/relatorios-ag.ts`; o desenho de cada um está em "Os AG do legado"):
 
 - `id` estável (rota, histórico e auditoria, como `AG02`), `codigo` mostrado, título, descrição, categoria, palavras de
   busca e permissões a mais;
@@ -716,25 +716,24 @@ chave; confere também os valores da lista e do texto como nos filtros: enumera�
 `aplicarFormulario` → `semCamposOpcionais` (com a fonte do catálogo do usuário) → `validarEspecificacao` (catálogo do
 usuário; o indisponível responde 400 `ESPECIFICACAO_INVALIDA` com os `CAMPO_INDISPONIVEL`, ou 403 `CAMPO_NAO_PERMITIDO`)
 → compilador, com o layout da definição. Os `filtrosDescritos` do resultado (e do cabeçalho do PDF) são os de
-`descreverFormulario(def, valores, { hoje, nomes })`: os rótulos do formulário com os valores escolhidos ("Data do
-agendamento: 01/03/2026", "Data de digitação: a partir de 01/02/2026"), sem os filtros fixos da definição.
+`descreverFormulario(def, valores, { hoje, nomes })`: os rótulos do formulário com os valores escolhidos (no AG02,
+"Dt. Agendamento: 01/03/2026", "Dt. Digitação: a partir de 01/02/2026" e "Situação: Agendado ou Confirmado"), sem os
+filtros fixos da definição.
 `validarDefinicaoFixa(def, hoje)` confere a definição inteira (formulário, especificação com o formulário inicial e
 layout) com o catálogo completo; o teste do registro roda em todas.
 
 Na API, `RegistroRelatoriosFixos` (`fixos.ts`) começa com `RELATORIOS_FIXOS` e tem `registrar(def)`, que só aceita a
-definição que passa por `validarDefinicaoFixa`. É por ele que `apps/api/test/relatorios-fixos.test.ts` monta, só no
-teste e com dados sintéticos sobre o modelo da `0036` e o atendimento da `0038` (o encerrado com registro assinado é o
-realizado), cinco relatórios no desenho dos AG: `TESTE_AG02` (quatro níveis com cabeçalho e exibidos, com os códigos e
-a solicitante no 4º, o prontuário, paisagem, detalhe em colunas, subtotais com rótulos próprios, sem total geral, o
-formulário no cabeçalho, com a situação que abre nos pendentes), `TESTE_AG04` (as cotas do dia por agenda, as
-utilizadas sem cancelado, remarcado e encaixe, e o restante por dia e unidade), `TESTE_AG07` (sintético pela unidade
-solicitante, com o cancelado na quantidade e o remarcado só na data nova, contagens condicionais, uma linha por dia,
-rodapés e totais gerais com rótulos), `TESTE_AG08` (a remarcação e o remanejamento do histórico, com a data anterior e
-a nova, o motivo, o canal e quem fez) e `TESTE_AG09` (conferência no desenho da entrega 4: só os agendados no detalhe,
-o atendimento sem agendamento só no "Total Sem Agenda", o grupo do dia de agenda sem ninguém com os totais 0,
-"Profissional: Sem profissional", a situação "Atendido" ou "Não Atendido" com o código do atendimento, uma página por
-profissional e dia, detalhe em duas linhas e o cabeçalho repetido com "(continuação)"), conferidos na tela, no PDF e no
-XLSX. Os AG de verdade entram na entrega 4, pela etapa das definições.
+definição que passa por `validarDefinicaoFixa`. Os sete AG são conferidos em `apps/api/test/relatorios-ag.test.ts`, com
+dados sintéticos sobre o modelo da `0036` e o atendimento da `0038` (os de `apps/api/test/helpers/relatorios.ts` e uma
+semana montada para as decisões da entrega 4: o atendimento do acadêmico com e sem a validação do preceptor, a chegada
+desfeita, a falta remarcada, o cancelado, o encaixe, o atendimento sem agendamento e o cancelado por engano): os grupos,
+as linhas e os totais na tela, e os mesmos números no PDF (orientação de cada página, instituição, título, filtros,
+"Página X de Y", "Usuário: ...", os rodapés com os rótulos do legado, as quebras), no XLSX (abas Dados, Totais e
+Filtros) e no CSV, com a gestão e com a recepção de cada unidade (o AG02 sem o CPF de quem marcou).
+`apps/api/test/relatorios-fixos.test.ts` confere o registro (os sete, a recusa da definição inválida, a lista com a
+busca, o detalhe, o 404 e o `FORMULARIO_INVALIDO`) e registra, só no teste, `TESTE_REGULACAO` (a permissão a mais) e
+`TESTE_PENDENTE` (o campo pendente deixa o fixo indisponível). Os cinco `TESTE_AG*` da integração saíram: os AG de
+verdade conferem o que eles conferiam.
 
 ## Modelos salvos
 
@@ -1095,8 +1094,9 @@ sintéticos); para refazer, carregar um volume parecido e rodar `EXPLAIN (ANALYZ
 
 Os sete relatórios da agenda do "Gestão da Saúde" que a UNIRG usa. Cada um vira uma `DefinicaoRelatorioFixo`,
 registrada em `RELATORIOS_FIXOS` pela etapa das definições da entrega 4. Abaixo está a especificação final de cada um,
-com as respostas do usuário e as decisões da entrega 4; os rascunhos em `packages/shared/test/relatorios.test.ts`
-(`AG02` ... `AG09`) já seguem este desenho e passam por `validarDefinicaoFixa`. Do usuário: AG02 e AG03 com "Filtro de
+com as respostas do usuário e as decisões da entrega 4. As definições estão em `packages/shared/src/relatorios-ag.ts`
+(`AG02` ... `AG09`), conferidas em `packages/shared/test/relatorios.test.ts` (o desenho, com `validarDefinicaoFixa`) e
+em `apps/api/test/relatorios-ag.test.ts` (os números na tela e nos arquivos). Do usuário: AG02 e AG03 com "Filtro de
 situação, padrão pendentes"; o "Não Compareceram" do AG09 é o "Agendado que não virou atendimento"; os totais do AG05 e a
 "Qtde Agendamentos" do AG07 contam o cancelado ("Sim, como o legado"; as "Utilizadas" do AG04 e o AG09, não); o AG08 é
 desenhado aqui ("pode usar a criatividade para fazer o relatório, podemos organizar depois com o sistema em produção, de
@@ -1118,6 +1118,9 @@ Comum a todos:
   como falta); executado é o agendamento com atendimento realizado (`realized_at`), nunca a chegada (`ATENDIDO` é
   gravado na chegada).
 - **Orientação**: AG02, AG03 e AG08 em paisagem; AG04, AG05, AG07 e AG09 em retrato.
+- **Na lista**: categoria "Agenda"; a descrição diz as regras de contagem de cada um, e a busca acha pelo código, pelo
+  título e pelo jeito que a recepção procura ("pendentes", "faltosos", "cotas", "marcadas x realizadas",
+  "reagendamento", "conferência").
 
 O que os AG pedem do motor e onde está no contrato:
 
@@ -1152,7 +1155,7 @@ O que os AG pedem do motor e onde está no contrato:
   Telefone/Cel (`<fixo> / <celular>`) | Município (`<cidade> - <UF>`) | Usuário (`<CPF>-<nome>` de quem marcou).
 - **Totais** (contagem): no fim de cada profissional, "Agendamentos por Profissional: N"; no fim de cada unidade, "Total
   por Unidade Realizadora: N". Sem rodapé da agenda e da solicitante; sem total geral.
-- **Ordem**: os grupos (pelo nome) e, no grupo, a hora inicial.
+- **Ordem**: os grupos (pelo nome) e, no grupo, a data e a hora inicial (o período pode ter mais de um dia).
 - **Quem vê**: GESTOR e RECEPCAO; o CPF de quem marcou é campo opcional da definição: para a recepção, a coluna Usuário
   sai só com o nome.
 
@@ -1223,8 +1226,9 @@ produção).
 - **Fonte**: `remarcacoes`, analítico: uma linha por remarcação ou remanejamento em lote do histórico do agendamento,
   inclusive a remarcação de remarcação, a **remarcação depois da falta** (a falta fica na data antiga, e o evento da
   remarcação entra), a importada e a reconstruída pela `0036`. Paisagem, sem quebra de página.
-- **Filtros**: "Data do reagendamento" (período em `remarcado_em`, obrigatório, padrão este mês); "Unidade realizadora",
-  "Profissional" e "Especialidade" (listas de vários valores, opcionais).
+- **Filtros**: "Período" (o filtro do PDF do legado: período em `remarcado_em`, a data em que o reagendamento foi feito,
+  como diz a ajuda; obrigatório, padrão este mês); "Unidade Realizadora", "Profissional" e "Especialidade" (listas de
+  vários valores, opcionais; sem escolha, ficam fora do cabeçalho).
 - **Grupos**: (1) `unidade_realizadora` + código: `Unidade Realizadora: <código>-<nome>`; (2) `profissional` + código e
   especialidade: `Profissional: <código>-<nome>    Especialidade: <ocupação>`.
 - **Colunas**: Data do reagendamento | Paciente (`<código>-<nome>`) | Data e hora anteriores | Nova data e hora | Tipo
@@ -1333,14 +1337,14 @@ A IA gera uma especificação estruturada (fonte, colunas, filtros, agrupamento)
 
 ## Pendências
 
-| Entrega         | Pendência                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2 (agenda)      | resolvidas na integração com a agenda (09/12/2026): unidade solicitante, códigos de exibição, prontuário, remarcação com motivo, canal e autor (fonte Remarcações; a remarcação pelo WhatsApp fica sem usuário, com o canal), cotas do dia e reservas por unidade solicitante (fonte Vagas, da linha do dia), teto no motivo do cancelamento (500 caracteres na agenda, 300 no aplicativo do cidadão, 2.000 na regulação); a unidade solicitante não vê o que pediu a outra unidade (decisão: como a lista da agenda)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 4 (relatórios)  | registrar os sete AG em `RELATORIOS_FIXOS` pelo desenho de "Os AG do legado" (etapa das definições) e medir o PDF do AG05 e do AG09 de um ano no volume da UNIRG (tempo e memória; o SQL já foi medido: "Migração 0039"); na tela (etapa da web): o construtor ainda não lê `filtrosDoDetalhe` (abrir nele um modelo com esses filtros os perderia; o construtor não os cria), a tabela do resultado mostra "Não informado" no grupo sem valor em vez do `semValor` (o PDF já usa), e o aviso "os grupos aparecem com os totais zerados" (sem linha no detalhe) não vale quando as linhas só estão escondidas (o AG09 com só o "Sem Agenda" no período); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
-| Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e o teste regular confere o código); o "hoje" do catálogo é o da abertura da tela (com a tela aberta depois da meia-noite, vale o de ontem até recarregar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas; PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências, sem aviso no construtor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Entrega         | Pendência                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 (agenda)      | resolvidas na integração com a agenda (09/12/2026): unidade solicitante, códigos de exibição, prontuário, remarcação com motivo, canal e autor (fonte Remarcações; a remarcação pelo WhatsApp fica sem usuário, com o canal), cotas do dia e reservas por unidade solicitante (fonte Vagas, da linha do dia), teto no motivo do cancelamento (500 caracteres na agenda, 300 no aplicativo do cidadão, 2.000 na regulação); a unidade solicitante não vê o que pediu a outra unidade (decisão: como a lista da agenda)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela (etapa da web): o construtor ainda não lê `filtrosDoDetalhe` (abrir nele um modelo com esses filtros os perderia; o construtor não os cria), a tabela do resultado mostra "Não informado" no grupo sem valor em vez do `semValor` (o PDF já usa), e o aviso "os grupos aparecem com os totais zerados" (sem linha no detalhe) não vale quando as linhas só estão escondidas (o AG09 com só o "Sem Agenda" no período); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
+| Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e o teste regular confere o código); o "hoje" do catálogo é o da abertura da tela (com a tela aberta depois da meia-noite, vale o de ontem até recarregar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas; PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências, sem aviso no construtor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Decisões
 
@@ -1363,7 +1367,7 @@ A IA gera uma especificação estruturada (fonte, colunas, filtros, agrupamento)
 9. Totais de todas as linhas, mesmo com a tela truncada; o arquivo nunca é cortado (acima do teto, recusa).
 10. XLSX com fflate e PDF com pdf-lib, sem dependência nova; CSV com BOM, `;`, CRLF e proteção contra fórmula.
 11. Os AG são definições em código (especificação + formulário + layout), registradas na entrega 4; esta etapa prova
-    com os rascunhos que o contrato expressa os sete.
+    com os rascunhos que o contrato expressa os sete. _Registrados na entrega 4 (61)._
 12. As chaves do resultado são do shared (`chaveDoGrupo`, `colunasDoResultado`, `totalizadoresDoResultado`,
     `chaveDaParte`), para a API, a tela, o XLSX e o PDF lerem igual; o grupo por data tem chave própria
     (`campo:granularidade`), que não colide com a coluna do mesmo campo.
@@ -1401,7 +1405,7 @@ Decisões da etapa da API:
     da unidade com o período em agendamentos e atendimentos). _Mudou na integração (40): três._
 25. Os relatórios de teste no desenho dos AG (`TESTE_AG02`, `TESTE_AG07`, `TESTE_AG09`) ficam só nos testes, com dados
     sintéticos; o registro de produção continua vazio até a entrega 4. _Na integração entraram `TESTE_AG04` e
-    `TESTE_AG08`, e os cinco passaram ao modelo da `0036`._
+    `TESTE_AG08`, e os cinco passaram ao modelo da `0036`. Saíram na entrega 4 (65), com os sete AG no registro._
 
 Decisões da correção (09/12/2026, achados da verificação):
 
@@ -1509,3 +1513,26 @@ REPLACE`, as colunas novas no fim, o GRANT de novo; nenhuma tabela, índice ou l
     do AG04 e o AG09, não. Substitui a decisão 47.
 60. Índices: nenhum novo. No volume da UNIRG (um ano da unidade), o AG09 leva menos de 80 ms por consulta e exporta as
     5.835 linhas em 78 ms ("Migração `0039_relatorios_ag`").
+
+Decisões da entrega 4 (13/12/2026, as definições dos AG):
+
+61. As definições dos sete ficam em `packages/shared/src/relatorios-ag.ts`, que só importa tipos de `relatorios.ts`
+    (sem ciclo em tempo de execução): `RELATORIOS_FIXOS` passa a ser `RELATORIOS_AG`, e `relatorios.ts` reexporta
+    `AG02` ... `AG09`, no subcaminho `@omnisaude/shared/relatorios` (fora do barril). O motor, o catálogo e as views
+    não mudaram nesta etapa.
+62. Os sete ficam na categoria "Agenda", sem permissão a mais (`permissoes: []`: bastam `relatorios.ler` e o acesso à
+    fonte, `agenda.ler`), com a descrição dizendo as regras de contagem e palavras de busca do jeito que a recepção
+    procura.
+63. Os rótulos do formulário são os dos filtros do PDF do legado ("Dt. Agendamento", "Dt. Digitação", "Período",
+    "Período Solicitado"), com ajuda onde o rótulo não diz tudo (a Situação, a Dt. Digitação e o período do AG08). O
+    AG08 usa "Período" (o filtro do PDF dele, que veio vazio), com a ajuda "Data em que o reagendamento foi feito.", e
+    os filtros do desenho proposto: "Unidade Realizadora", "Profissional" e "Especialidade".
+64. AG02: no grupo, a data e a hora inicial (o período pode ter mais de um dia; só a hora misturaria os dias).
+65. Os cinco `TESTE_AG*` saem de `relatorios-fixos.test.ts`: os AG de verdade (`relatorios-ag.test.ts`) conferem o que
+    eles conferiam, com os mesmos números na tela, no PDF, no XLSX e no CSV. Ficam `TESTE_REGULACAO` (a permissão a
+    mais) e `TESTE_PENDENTE` (o campo pendente deixa o fixo indisponível), que os AG não cobrem.
+66. Desempenho no volume da UNIRG (uma unidade, um ano: 6.864 agendamentos, 5.020 atendimentos, 900 dias de agenda, 36
+    profissionais), pela API: a tela responde em até 0,2 s; o PDF mais pesado, o AG02 do ano com todas as situações
+    (6.864 linhas, 204 páginas), em 2,2 s; o do AG09 (1.661 páginas) em 1,9 s e o do AG05 (364) em 1,1 s; o XLSX e o
+    CSV, em menos de 0,7 s. O maior caso fica abaixo do teto da tela (10.000 linhas). Nenhum ajuste nas definições. O
+    PDF guarda o documento inteiro na memória (de 16 a 22 KB por linha): fica nas pendências.

@@ -935,8 +935,7 @@ describe('relatórios fixos: os sete AG', () => {
   });
 
   it('as colunas do detalhe (ou da linha do sintético) com os títulos do legado', () => {
-    const titulos = (def: DefinicaoRelatorioFixo) =>
-      def.layout.detalhe.modo === 'colunas' ? def.layout.detalhe.colunas.map((c) => c.titulo) : (def.layout.grupos.at(-1)?.linha ?? []).map((c) => c.titulo);
+    const titulos = (def: DefinicaoRelatorioFixo) => (def.layout.detalhe.modo === 'colunas' ? def.layout.detalhe.colunas.map((c) => c.titulo) : (def.layout.grupos.at(-1)?.linha ?? []).map((c) => c.titulo));
     expect(titulos(AG02)).toEqual(['Prontuário', 'Horário', 'Paciente', 'Dt. Agendada', 'Sexo', 'Dt. Nasc.', 'Telefone/Cel', 'Município', 'Usuário']);
     expect(titulos(AG03)).toEqual(['Agendamento', 'Unidade Solicitante', 'Paciente', 'Sexo', 'Data de Nascimento']);
     expect(titulos(AG04)).toEqual(['Data', 'Agenda', 'Profissional', 'Cotas', 'Utilizadas', 'Unidades Solicitantes']);
@@ -951,7 +950,8 @@ describe('relatórios fixos: os sete AG', () => {
       'Hora Agendamento: <hora>   Código da Agenda: <agenda_codigo>   Código do Atendimento: <atendimento_codigo>   Situação: <resultado_atendimento>',
     ]);
     // O sexo sai como "M"/"F", como o legado.
-    for (const def of [AG02, AG03, AG05]) expect(def.layout.detalhe.modo === 'colunas' && def.layout.detalhe.colunas.find((c) => c.titulo === 'Sexo')?.partes, def.id).toEqual([{ campo: 'paciente_sexo', formato: 'valor' }]);
+    for (const def of [AG02, AG03, AG05])
+      expect(def.layout.detalhe.modo === 'colunas' && def.layout.detalhe.colunas.find((c) => c.titulo === 'Sexo')?.partes, def.id).toEqual([{ campo: 'paciente_sexo', formato: 'valor' }]);
   });
 
   it('cobrem o que o motor precisa oferecer', () => {

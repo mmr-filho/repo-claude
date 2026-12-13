@@ -239,8 +239,7 @@ export const AG05: DefinicaoRelatorioFixo = {
   id: 'AG05',
   codigo: 'AG05',
   titulo: 'Relatório de Agendamentos por Data e Hora',
-  descricao:
-    'Todos os agendamentos de cada dia por unidade realizadora e solicitante, agenda por agenda, com a hora inicial e a final. Conta o cancelado, como o sistema anterior; o remarcado conta só na data nova.',
+  descricao: 'Todos os agendamentos de cada dia por unidade realizadora e solicitante, agenda por agenda, com a hora inicial e a final. Conta o cancelado, como o sistema anterior; o remarcado conta só na data nova.',
   categoria: AGENDA,
   palavrasChave: ['por data', 'por hora', 'data e hora', 'horários', 'agenda do dia', 'cancelados'],
   permissoes: [],
@@ -347,8 +346,7 @@ export const AG08: DefinicaoRelatorioFixo = {
   id: 'AG08',
   codigo: 'AG08',
   titulo: 'Relatório de Reagendamento de Pacientes',
-  descricao:
-    'Remarcações e remanejamentos em lote feitos no período, por unidade realizadora e profissional: data e hora anteriores e novas, motivo, canal e quem reagendou. Inclui a remarcação depois da falta.',
+  descricao: 'Remarcações e remanejamentos em lote feitos no período, por unidade realizadora e profissional: data e hora anteriores e novas, motivo, canal e quem reagendou. Inclui a remarcação depois da falta.',
   categoria: AGENDA,
   palavrasChave: ['reagendamento', 'reagendados', 'remarcação', 'remarcados', 'remanejamento', 'motivo'],
   permissoes: [],

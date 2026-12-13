@@ -470,3 +470,41 @@ Da etapa do modelo e do motor (execução):
   da linha sem horário no período e no grupo.
 - A etapa das definições escreve os sete AG pelo desenho de `RELATORIOS.md`; a tela ainda não usa o texto do grupo sem
   valor nem lê os filtros do detalhe no construtor (pendência da etapa da web, em `RELATORIOS.md`).
+
+### Entrega 4, Relatórios fixos (AG) (13/12/2026)
+
+Os sete AG (AG02, AG03, AG04, AG05, AG07, AG08 e AG09) estão em `packages/shared/src/relatorios-ag.ts`, no registro dos
+relatórios fixos (aba "Relatórios" de `/relatorios`, com busca). O desenho de cada um está em
+[`RELATORIOS.md`](RELATORIOS.md) ("Os AG do legado"), e a lista numerada desta etapa (decisões 61 a 66), em "Decisões".
+
+Do usuário (entrega 3, "Para a entrega 4"):
+
+- AG02 e AG03: "Filtro de situação, padrão pendentes": abrem com Agendado e Confirmado (sem chegada), e a Situação troca
+  para ver os que chegaram, os cancelados, as faltas e os remarcados.
+- AG09: o "Não Compareceram" é o "Agendado que não virou atendimento".
+- O AG05 e a "Qtde Agendamentos" do AG07 contam o cancelado ("Sim, como o legado"); as "Utilizadas" do AG04 e o AG09, não.
+- AG08: o legado não tinha dado, e o desenho é desta fase ("pode usar a criatividade para fazer o relatório, podemos
+  organizar depois com o sistema em produção, de acordo com a preferência do usuário").
+
+Do orquestrador: o desenho dos AG da seção anterior (a situação de vários valores com a escolha no cabeçalho; as
+Utilizadas sem cancelado, remarcado e encaixe, e o restante que pode ficar negativo; o remarcado só na data nova;
+Executados é o atendimento realizado e Não Executados, a falta lançada; a remarcação depois da falta no AG08; no AG09, só
+os agendados no detalhe, os três totais na ordem do legado e o grupo do dia de agenda), seguido nas definições sem
+mudança.
+
+Da etapa das definições (execução):
+
+- Os rótulos do formulário são os dos filtros do PDF do legado ("Dt. Agendamento", "Dt. Digitação", "Período",
+  "Período Solicitado"), com uma ajuda curta onde o rótulo não diz tudo. O AG08 usa "Período" (o filtro do PDF dele, que
+  veio vazio), com a ajuda "Data em que o reagendamento foi feito.", e os filtros do desenho proposto: "Unidade
+  Realizadora", "Profissional" e "Especialidade".
+- AG02: as linhas de cada grupo pela data e pela hora (o período pode ter mais de um dia).
+- Os sete na categoria "Agenda", sem permissão a mais: veem a recepção (a unidade da sessão; o AG02 sem o CPF de quem
+  marcou) e a gestão (a rede). A descrição de cada um diz as regras de contagem, e a busca acha pelos nomes que a
+  recepção usa ("pendentes", "faltosos", "cotas", "reagendamento", "conferência").
+- O motor, o catálogo e as views não mudaram. Os cinco relatórios de teste no desenho dos AG saíram dos testes: os AG de
+  verdade conferem os mesmos números na tela, no PDF, no XLSX e no CSV.
+- Desempenho no volume da UNIRG (uma unidade, um ano), pela API: a tela em até 0,2 s; o PDF mais pesado (o AG02 do ano
+  com todas as situações, 204 páginas) em 2,2 s e o do AG09 (1.661 páginas) em 1,9 s; nada perto dos tetos de linhas.
+  O PDF guarda o documento na memória (uns 20 KB por linha): no teto de 30.000 linhas seriam de 0,5 a 0,7 GB, a conferir
+  no servidor de produção (pendência em `RELATORIOS.md`).
