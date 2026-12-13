@@ -17,6 +17,10 @@ export interface StructuredRequest<S extends z.ZodType> {
   effort?: LlmEffort;
   /** Rótulo da tarefa, para logs e trilha de auditoria (ex.: "text-to-sql"). */
   task?: string;
+  /** Cancela o pedido (o prazo de quem chama): o cliente desiste da chamada e das repetições. */
+  signal?: AbortSignal;
+  /** Prazo desta chamada no provedor, em ms (padrão: o do cliente). */
+  timeoutMs?: number;
 }
 
 export interface StructuredResponse<T> {

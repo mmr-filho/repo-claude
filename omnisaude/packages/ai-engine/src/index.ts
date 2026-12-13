@@ -15,3 +15,5 @@ export * from './stt';
 export * from './voice-commands';
 export { wordsToNumbers } from './text';
 export * from './assistant';
+export * from './relatorios-ia';
+export * from './relatorios-ia-simulado';
