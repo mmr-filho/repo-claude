@@ -123,6 +123,78 @@ describe('máscara do pedido (mascararPedido)', () => {
     expect(marcadoresDoTexto(r.texto)).toEqual(['[CPF_1]', '[CNS_1]', '[TELEFONE_1]', '[EMAIL_1]']);
   });
 
+  it('CPF, CNS e telefone escritos de qualquer jeito (espaço, ponto, hífen, barra, nono dígito separado, DDD, +55, 0 da discagem, fixo) viram marcador', () => {
+    // As formas que passavam sem máscara (verificação de segurança e de qualidade da entrega 6).
+    const casos: [texto: string, tipo: 'cpf' | 'cns' | 'telefone', valores: string[]][] = [
+      [`CPF ${CPF.slice(0, 3)} ${CPF.slice(3, 6)} ${CPF.slice(6, 9)} ${CPF.slice(9)}`, 'cpf', [CPF]],
+      [`paciente ${CPF.slice(0, 3)}.${CPF.slice(3, 6)}.${CPF.slice(6, 9)}.${CPF.slice(9)}`, 'cpf', [CPF]],
+      [`paciente ${CPF.slice(0, 3)}-${CPF.slice(3, 6)}-${CPF.slice(6, 9)}-${CPF.slice(9)}`, 'cpf', [CPF]],
+      [`paciente ${CPF.slice(0, 3)}.${CPF.slice(3, 6)}.${CPF.slice(6, 9)}/${CPF.slice(9)}`, 'cpf', [CPF]],
+      [`paciente ${CPF.slice(0, 3)}.${CPF.slice(3, 6)}.${CPF.slice(6)}`, 'cpf', [CPF]],
+      [`cartão ${CNS.slice(0, 3)}-${CNS.slice(3, 7)}-${CNS.slice(7, 11)}-${CNS.slice(11)}`, 'cns', [CNS]],
+      [`cartão ${CNS.slice(0, 4)} ${CNS.slice(4, 8)} ${CNS.slice(8, 12)} ${CNS.slice(12)}`, 'cns', [CNS]],
+      [`carteirinha ${CNS.slice(0, 5)} ${CNS.slice(5, 10)} ${CNS.slice(10)}`, 'cns', [CNS]],
+      [`paciente ${CNS.slice(0, 4)} ${CNS.slice(4, 8)} ${CNS.slice(8, 12)} ${CNS.slice(12)}`, 'cns', [CNS]],
+      ['atende no 63 9 8765-4321', 'telefone', ['63987654321']],
+      ['número 63-98765-4321 ou 63.98765.4321', 'telefone', ['63987654321']],
+      ['número 9 8765-4321, 98765 4321 ou 987654321', 'telefone', ['987654321']],
+      ['número 063987654321', 'telefone', ['63987654321']],
+      ['fixo 63 3212-3456, 6332123456 ou +55 63 3212-3456', 'telefone', ['6332123456']],
+      ['fixo 3212-3456', 'telefone', ['32123456']],
+      ['tel: 3212-3456 - 3212-3457', 'telefone', ['32123456', '32123457']],
+      ['Agendamentos do paciente com telefone fixo 63 3312-0000 neste ano', 'telefone', ['6333120000']],
+      ['Telefone residencial 63 3312-0000 e telefone de recado 63 3312-0000', 'telefone', ['6333120000']],
+      ['Remarcações deste mês do paciente 63 3312-0000', 'telefone', ['6333120000']],
+      ['Agendamentos do paciente 6333120000 neste mês', 'telefone', ['6333120000']],
+      ['Agendamentos deste mês do número 63 9 9123-4567', 'telefone', ['63991234567']],
+      ['Agendamentos do paciente 9 9123-4567 neste ano', 'telefone', ['991234567']],
+      ['Agendamentos do paciente de celular reserva 99123 4567', 'telefone', ['991234567']],
+    ];
+    for (const [texto, tipo, valores] of casos) {
+      const r = mascararPedido(texto);
+      expect(
+        r.substituicoes.map((s) => [s.tipo, s.valor]),
+        texto,
+      ).toEqual(valores.map((v) => [tipo, v]));
+      // Nenhum pedaço do número fica no texto (os dígitos que sobram são os dos marcadores).
+      expect(r.texto.replace(/\[(?:CPF|CNS|TELEFONE)_\d+\]/g, ''), texto).not.toMatch(/\d{2}/);
+    }
+    // O CPF seguido do ano: o CPF vira marcador, o ano fica.
+    expect(mascararPedido(`CPF ${CPF.slice(0, 3)} ${CPF.slice(3, 6)} ${CPF.slice(6, 9)} ${CPF.slice(9)} 2026`).texto).toBe('CPF [CPF_1] 2026');
+  });
+
+  it('o código de 11 dígitos depois de "código", "protocolo" ou "prontuário" fica como veio (só o CPF ou o CNS válido vira marcador)', () => {
+    for (const t of ['encaminhamentos com código externo 20261234567', 'agendamentos do código 12345678901 do sistema anterior', 'protocolo 20261213000', 'prontuário nº 12345678901']) {
+      const r = mascararPedido(t);
+      expect(r.texto, t).toBe(t);
+      expect(r.substituicoes, t).toEqual([]);
+    }
+    expect(mascararPedido(`código ${CPF}`).texto).toBe('código [CPF_1]');
+    expect(mascararPedido(`código ${CNS}`).texto).toBe('código [CNS_1]');
+    // Sem o rótulo, os 11 dígitos continuam saindo como CPF (na dúvida, mascara).
+    expect(mascararPedido('o 20261234567 do sistema anterior').texto).toBe('o [CPF_1] do sistema anterior');
+  });
+
+  it('o e-mail com acento sai inteiro', () => {
+    const r = mascararPedido('pacientes com o e-mail maria.joão@exemplo.com');
+    expect(r.texto).toBe('pacientes com o e-mail [EMAIL_1]');
+    expect(r.substituicoes).toEqual([{ marcador: '[EMAIL_1]', tipo: 'email', valor: 'maria.joão@exemplo.com' }]);
+  });
+
+  it('número separado por espaço, ponto ou barra que não é documento nem telefone continua como veio', () => {
+    const textos = [
+      'agendas 101 102 103 104, 11 12 13 14 15 16 e 1 2 3 4 5 6 7 8 9 10 11',
+      'em 13.12.2026 às 08:30, de 13/12/2026 08:30 a 31/12/2026 23:59, em 2026.12.13',
+      'anos 2025 2026 e 1990-2000, de 15 a 20 dias, 30 60 90 dias, 1 000 000 de reais',
+      'agenda 9001 9010, CNS 1234, CPF 123, telefone 12, código 0301010072, protocolo ENC-2026-000123',
+    ];
+    for (const t of textos) {
+      const r = mascararPedido(t);
+      expect(r.texto, t).toBe(t);
+      expect(r.substituicoes, t).toEqual([]);
+    }
+  });
+
   it('retirarMarcadores troca o marcador pelo nome do dado, sem o valor', () => {
     expect(retirarMarcadores('Agendamentos do [CPF_1], [CNS_2], [TELEFONE_1] e [EMAIL_3]')).toBe('Agendamentos do [CPF], [CNS], [TELEFONE] e [E-MAIL]');
     expect(retirarMarcadores('sem marcador')).toBe('sem marcador');
