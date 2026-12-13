@@ -1,5 +1,16 @@
 import { completeCpf, ROLE_PERMISSIONS } from '@omnisaude/shared';
-import { ACOES_AUDITORIA_RELATORIO, fontesDesligadas, ROTULOS_SITUACAO_ENCAMINHAMENTO } from '@omnisaude/shared/relatorios';
+import {
+  ACOES_AUDITORIA_RELATORIO,
+  avisoDasColunasNoPdf,
+  colunasNoPdf,
+  cortarTextoPdf,
+  fontesDesligadas,
+  medirTextoPdf,
+  PAGINA_PDF,
+  ROTULOS_SITUACAO_AGENDAMENTO,
+  ROTULOS_SITUACAO_ENCAMINHAMENTO,
+  type OpcaoLista,
+} from '@omnisaude/shared/relatorios';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
@@ -511,5 +522,72 @@ describe.runIf(enabled)('relatórios: o construtor da entrega 5 (encaminhamentos
     expect((await catalogo(gestora)).body).toMatchObject({ chaves: { regulacao: true }, fontesDesligadas: [] });
     expect((await t.http().get(`/api/relatorios/modelos/${modelo.body.id}`).set(auth(gestora)).expect(200)).body).toMatchObject({ disponivel: true, motivo: null });
     await executar(gestora, REGULACAO).expect(200);
+  });
+
+  it('os tipos de vaga da instituição no PDF: o construtor lê a lista de opções e avisa o que o PDF da API imprime (a reverificação 2)', async () => {
+    // Tipos inventados de começo igual, cadastrados pela agenda, nos quatro agendamentos de 10/03 da unidade A (#1 a #4).
+    // Antes, o PDF media a coluna do tipo com eles e o aviso do construtor só com os do sistema: a tela dizia que cabia, e
+    // o PDF saía com a página inteira estreita ("Agend…") e os quatro tipos em dois textos ("Fisiote…", "Consul…").
+    const tipos = [
+      { codigo: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação' },
+      { codigo: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão' },
+      { codigo: 'ENF_CONSULTA', rotulo: 'Consulta de enfermagem' },
+      { codigo: 'ENF_PUERICULTURA', rotulo: 'Consulta de enfermagem - puericultura' },
+      { codigo: 'ENF_PRE_NATAL', rotulo: 'Consulta de enfermagem - pré-natal' },
+    ];
+    for (const tipo of tipos) await t.http().post('/api/agenda/tipos-vaga').set(auth(gestora)).send(tipo).expect(201);
+    const usados = ['FISIO_AVALIACAO', 'FISIO_SESSAO', 'ENF_PUERICULTURA', 'ENF_PRE_NATAL'];
+    for (const [i, kind] of usados.entries()) await d.db.appointment.update({ where: { id: d.agendamentos[i]! }, data: { kind } });
+    // O que o construtor lê: a lista de opções dos tipos de vaga (a mesma rota dos filtros).
+    const itens: OpcaoLista[] = (await t.http().get('/api/relatorios/opcoes/tipos_vaga?limite=200').set(auth(gestora)).expect(200)).body.itens;
+    expect(itens.map((o) => o.rotulo)).toEqual(expect.arrayContaining(tipos.map((x) => x.rotulo)));
+    const cadastro = { tipos_vaga: itens };
+    const nomeDoTipo = new Map(itens.map((o) => [o.valor, o.rotulo]));
+    const medir = (texto: string) => medirTextoPdf(texto, 'regular', PAGINA_PDF.corpo);
+
+    const listas = [
+      ['data_agendada', 'hora_inicial', 'situacao', 'unidade_realizadora', 'profissional', 'paciente', 'tipo', 'canal_cancelamento', 'atendimento_situacao', 'protocolo_regulacao', 'hora_final'],
+      ['data_agendada', 'hora_inicial', 'situacao', 'unidade_realizadora', 'profissional', 'paciente', 'tipo', 'cbo', 'ficha', 'chegada_em', 'hora_final', 'protocolo_regulacao'],
+    ];
+    const extras = [
+      ['posicao', 'falta_em', 'paciente_faixa_etaria', 'paciente_idade', 'data_hora_agendada'],
+      ['unidade_solicitante_cnes', 'paciente_uf', 'remarcacao', 'canal', 'atendimento_codigo'],
+    ];
+    for (const [i, lista] of listas.entries()) {
+      const campos = [...lista, ...extras[i]!];
+      const nome = `${campos.length} colunas`;
+      const especificacao = {
+        v: 1,
+        fonte: 'agendamentos',
+        periodo: { tipo: 'absoluto', campo: 'data_agendada', de: '2031-03-01', ate: '2031-03-31' },
+        colunas: campos.map((campo) => ({ campo })),
+        filtros: [{ campo: 'tipo', operador: 'igual', valores: usados }],
+        ordenacao: [{ campo: 'data_agendada' }, { campo: 'hora_inicial' }],
+      };
+      const r = await executar(gestora, especificacao).expect(200);
+      expect(r.body.totalLinhas, nome).toBe(4);
+      // O aviso do construtor (avisoDoPdf: colunasNoPdf com o cadastro), na especificação normalizada.
+      const tela = colunasNoPdf(r.body.especificacao, { cadastro })!;
+      expect(avisoDasColunasNoPdf(tela), nome).toBe('No PDF, o texto de Tipo de vaga sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.');
+      // O PDF imprime o que a tela previu: cada célula cortada na largura que a tela calculou. Os quatro tipos saem em dois
+      // textos (o aviso é verdadeiro); as situações, legíveis.
+      const pdf = textoDoPdf((await exportar(gestora, especificacao, 'pdf').expect(200)).body)
+        .replace(/\x85/g, '…')
+        .split('\n');
+      const maximo = (chave: string) => tela.colunas.find((c) => c.chave === chave)!.largura - 2 * PAGINA_PDF.espacoCelula;
+      const nomes = r.body.linhas.map((l: Linha) => nomeDoTipo.get(l.tipo as string)!);
+      const previstos: string[] = nomes.map((n: string) => cortarTextoPdf(n, maximo('tipo'), medir));
+      expect(new Set(previstos).size, nome).toBe(2);
+      expect(
+        pdf.filter((x) => previstos.includes(x)),
+        nome,
+      ).toHaveLength(4);
+      const situacoes = r.body.linhas.map((l: Linha) => ROTULOS_SITUACAO_AGENDAMENTO[l.situacao as keyof typeof ROTULOS_SITUACAO_AGENDAMENTO]);
+      for (const s of situacoes) expect(pdf, nome).toContain(cortarTextoPdf(s, maximo('situacao'), medir));
+      expect(tela.colunas.find((c) => c.chave === 'situacao')!.espremida, nome).toBe(false);
+      // A tela e o CSV têm os nomes inteiros.
+      const csv = (await exportar(gestora, especificacao, 'csv').expect(200)).body.toString('utf8');
+      for (const n of nomes) expect(csv, nome).toContain(n);
+    }
   });
 });

@@ -515,7 +515,55 @@ describe('aviso das colunas no PDF', () => {
       'No PDF, Destino fica estreita: o texto sai cortado em poucas letras. As colunas são as do modelo: baixe em XLSX ou CSV.',
     );
     expect(avisoDoPdf(comColunas(30), { mudaColunas: true })).toEqual(avisoDoPdf(comColunas(30)));
-    expect(arquivo('components/relatorios/modelos.tsx')).toContain('avisoDoPdf(m.especificacao, { mudaColunas: a.alterar || a.duplicar })');
+    expect(arquivo('components/relatorios/modelos.tsx')).toContain('avisoDoPdf(m.especificacao, { mudaColunas: a.alterar || a.duplicar, cadastro })');
+  });
+
+  it('com os tipos de vaga da instituição, o aviso conta os nomes do cadastro, como o PDF da API (a reverificação 2)', () => {
+    // A reverificação 2 da entrega 5: o PDF da API mede a coluna do tipo de vaga com os tipos que a instituição cadastrou
+    // (saem pelo nome), e o aviso contava só os do sistema. Com tipos de começo igual, o PDF saía com tipos diferentes
+    // iguais e a tela não avisava. Tipos inventados, como a lista de opções `tipos_vaga` traz.
+    const tipos = ['Fisioterapia - avaliação', 'Fisioterapia - sessão', 'Consulta de enfermagem', 'Consulta de enfermagem - puericultura', 'Consulta de enfermagem - pré-natal'].map((rotulo, i) => ({
+      valor: `TIPO_TESTE_${i + 1}`,
+      rotulo,
+      detalhe: null,
+    }));
+    const campos = [
+      'data_agendada',
+      'hora_inicial',
+      'situacao',
+      'unidade_realizadora',
+      'profissional',
+      'paciente',
+      'tipo',
+      'canal_cancelamento',
+      'atendimento_situacao',
+      'protocolo_regulacao',
+      'hora_final',
+      'posicao',
+      'falta_em',
+      'paciente_faixa_etaria',
+      'paciente_idade',
+      'data_hora_agendada',
+    ];
+    const spec = normalizar({ v: 1, fonte: 'agendamentos', modo: 'analitico', colunas: campos.map((campo) => ({ campo })), periodo: ESTE_MES('data_agendada') });
+    // Só com os tipos do sistema, cabe; com os da instituição, a coluna do tipo sai cortada, e só ela (o resto da página não muda).
+    expect(avisoDoPdf(spec)).toBeNull();
+    expect(avisoDoPdf(spec, { cadastro: { tipos_vaga: tipos } })).toEqual({
+      situacao: 'valores_iguais',
+      texto: 'No PDF, o texto de Tipo de vaga sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.',
+      curto: 'No PDF, o texto de uma coluna sai cortado.',
+    });
+    expect(avisoDoPdf(spec, { cadastro: { tipos_vaga: tipos }, mudaColunas: false })?.texto).toBe(
+      'No PDF, o texto de Tipo de vaga sai cortado, e valores diferentes podem sair iguais. As colunas são as do modelo: baixe em XLSX ou CSV.',
+    );
+    // O construtor e o modelo leem o cadastro da lista de opções (a mesma rota dos filtros) e o passam ao aviso.
+    const resultado = arquivo('components/relatorios/resultado.tsx');
+    expect(resultado).toContain('export function useCadastroDoPdf(');
+    expect(resultado).toContain("'/relatorios/opcoes/tipos_vaga?limite=200'");
+    const construtor = arquivo('components/relatorios/construtor.tsx');
+    expect(construtor).toContain('const cadastro = useCadastroDoPdf(comPdf ? conf?.normalizada : null);');
+    expect(construtor).toContain('avisoDoPdf(conf?.normalizada, { cadastro })');
+    expect(arquivo('components/relatorios/modelos.tsx')).toContain("const cadastro = useCadastroDoPdf(pode.exportar && catalogo.formatos.includes('pdf') ? m?.especificacao : null);");
   });
 
   it('uma coluna ou várias: os textos no singular e no plural', () => {

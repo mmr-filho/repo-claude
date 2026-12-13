@@ -15,6 +15,7 @@ import {
   relatorioFixo,
   resolverPeriodo,
   ROTULOS_MODO_RELATORIO,
+  type CadastroDasListas,
   type CampoFormulario,
   type DefinicaoRelatorioFixo,
   type ErroEspecificacao,
@@ -467,12 +468,13 @@ const SO_OUTRO_FORMATO = 'As colunas são as do modelo: baixe em XLSX ou CSV.';
  * O aviso das colunas no PDF, antes de exportar: a conta do PDF da API (`colunasNoPdf`, com o layout padrão do construtor)
  * e o texto do contrato (`avisoDasColunasNoPdf`); nos títulos cortados, a tela soma o que fazer. Não impede baixar. Null
  * quando as colunas cabem ou o relatório não sai em colunas no PDF. `mudaColunas: false`: a pessoa não muda as colunas
- * (o modelo que ela só roda).
+ * (o modelo que ela só roda). `cadastro`: o da instituição nas listas (os tipos de vaga que ela cadastrou, da lista de
+ * opções: `useCadastroDoPdf`), que o PDF da API mede pelo nome; sem ele, a conta usa só os valores do catálogo.
  */
-export function avisoDoPdf(spec: EspecificacaoNormalizada | null | undefined, opcoes: { mudaColunas?: boolean } = {}): AvisoDoPdf | null {
+export function avisoDoPdf(spec: EspecificacaoNormalizada | null | undefined, opcoes: { mudaColunas?: boolean; cadastro?: CadastroDasListas } = {}): AvisoDoPdf | null {
   if (!spec) return null;
   try {
-    return avisoDasColunas(colunasNoPdf(spec), opcoes);
+    return avisoDasColunas(colunasNoPdf(spec, { cadastro: opcoes.cadastro }), opcoes);
   } catch {
     return null;
   }

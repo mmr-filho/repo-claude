@@ -52,7 +52,7 @@ import { EscolherColunas, LinhaColuna, LinhaGrupo, LinhaOrdem, LinhaTotal } from
 import { AtalhosDePeriodo, IntervaloDeDatas } from './controles';
 import { LinhaFiltro, type ErroNoCampo } from './filtro';
 import { avisoDoPdf, chaveDoRelativo, erroDoRelatorio, intervaloDoAtalho } from './relatorios-regras';
-import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useExecucao, useExportacao } from './resultado';
+import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useCadastroDoPdf, useExecucao, useExportacao } from './resultado';
 import { DialogoSalvarModelo } from './salvar-modelo';
 
 /** Como o construtor abre: vazio (escolher a fonte), com um modelo para alterar ou com uma especificação do histórico. */
@@ -109,8 +109,11 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   // mensagem do contrato, e o construtor só deixa escolher outra fonte.
   const foraDoCatalogo = !!estado?.fonte && !fonte;
   const motivoDaFonte = foraDoCatalogo ? (conf?.erros.find((e) => e.caminho === 'fonte')?.mensagem ?? 'A fonte deste relatório não está no seu catálogo.') : null;
-  // O aviso das colunas no PDF (a conta do PDF da API), antes de baixar; não impede o download.
-  const pdf = useMemo(() => (pode.exportar && catalogo.formatos.includes('pdf') ? avisoDoPdf(conf?.normalizada) : null), [pode.exportar, catalogo.formatos, conf]);
+  // O aviso das colunas no PDF (a conta do PDF da API, com os tipos de vaga que a instituição cadastrou), antes de baixar;
+  // não impede o download.
+  const comPdf = pode.exportar && catalogo.formatos.includes('pdf');
+  const cadastro = useCadastroDoPdf(comPdf ? conf?.normalizada : null);
+  const pdf = useMemo(() => (comPdf ? avisoDoPdf(conf?.normalizada, { cadastro }) : null), [comPdf, conf, cadastro]);
   const verAvisoDoPdf = () => {
     const alvo = document.getElementById('construtor-aviso-pdf');
     alvo?.scrollIntoView({ block: 'center' });

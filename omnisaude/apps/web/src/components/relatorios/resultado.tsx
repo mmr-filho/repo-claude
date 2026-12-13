@@ -1,6 +1,16 @@
 'use client';
 
-import { FORMATOS_EXPORTACAO, formatarNumero, TETO_LINHAS_RELATORIO, type FormatoExportacao, type ResultadoRelatorio } from '@omnisaude/shared/relatorios';
+import {
+  FORMATOS_EXPORTACAO,
+  formatarNumero,
+  listasDoCadastro,
+  TETO_LINHAS_RELATORIO,
+  type CadastroDasListas,
+  type EspecificacaoNormalizada,
+  type FormatoExportacao,
+  type RespostaOpcoes,
+  type ResultadoRelatorio,
+} from '@omnisaude/shared/relatorios';
 import { AlertTriangle, Download, FileSearch, Loader2 } from 'lucide-react';
 import { forwardRef, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
@@ -13,6 +23,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, saveBlob } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fmtDateTimeTz } from '@/lib/format';
+import { useApi } from '@/lib/hooks';
 import { anuncioDoResultado, erroDoRelatorio, faixaDasLinhas, nomeDoArquivo, type ErroRelatorio } from './relatorios-regras';
 import { montarTabela, segmentosDoTexto, type Alinhamento, type Segmento } from './resultado-tabela';
 
@@ -85,6 +96,19 @@ export function useExportacao(hoje: string) {
     [hoje, toast],
   );
   return { baixando, erro, baixar, limparErro: () => setErro(null) };
+}
+
+/**
+ * O cadastro da instituição que o PDF da API mede pelo nome (os tipos de vaga que ela cadastrou), para o aviso das colunas
+ * no PDF (`avisoDoPdf`) contar o mesmo que o PDF: a lista de opções dos tipos de vaga (a mesma rota dos filtros), só
+ * quando o relatório tem a coluna ou o grupo do tipo (`listasDoCadastro`). Enquanto a lista não chega, ou se não vier, o
+ * aviso conta só os valores do catálogo. `spec` null: não lê (sem PDF para avisar).
+ */
+export function useCadastroDoPdf(spec: EspecificacaoNormalizada | null | undefined): CadastroDasListas {
+  const tipos = !!spec && listasDoCadastro(spec).includes('tipos_vaga');
+  const lista = useApi<RespostaOpcoes>(tipos ? '/relatorios/opcoes/tipos_vaga?limite=200' : null);
+  const itens = tipos ? lista.data?.itens : undefined;
+  return useMemo(() => (itens ? { tipos_vaga: itens } : {}), [itens]);
 }
 
 /**

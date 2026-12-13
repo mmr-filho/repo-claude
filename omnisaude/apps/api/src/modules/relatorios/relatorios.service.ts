@@ -320,15 +320,12 @@ export class RelatoriosService {
     };
   }
 
-  /** As colunas do resultado, com os tipos de vaga da instituição na enumeração aberta que lê o cadastro (a célula e o grupo saem pelo nome). */
+  /**
+   * As colunas do resultado, com os tipos de vaga da instituição na enumeração aberta que lê o cadastro (a célula e o
+   * grupo saem pelo nome). O construtor junta os mesmos (da lista de opções) para o aviso das colunas no PDF.
+   */
   private colunas(p: Preparada): ColunaResultado[] {
-    const colunas = colunasDoResultado(p.spec);
-    if (!p.tiposDaInstituicao.length) return colunas;
-    return colunas.map((c) => {
-      if (c.tipo !== 'enumeracao' || p.fonte.campos.find((f) => f.chave === c.chave)?.lista !== 'tipos_vaga') return c;
-      const doCatalogo = new Set((c.valores ?? []).map((v) => v.valor));
-      return { ...c, valores: [...(c.valores ?? []), ...p.tiposDaInstituicao.filter((t) => !doCatalogo.has(t.valor))] };
-    });
+    return colunasDoResultado(p.spec, { tipos_vaga: p.tiposDaInstituicao });
   }
 
   private entrada(ctx: RequestContext, p: Preparada): EntradaMotor {

@@ -2,6 +2,7 @@ import {
   aplicarFormulario,
   avisoDasColunasNoPdf,
   CATALOGO_RELATORIOS,
+  colunasDoResultado,
   colunasNoPdf,
   cortarTextoPdf,
   larguraSemColisaoPdf,
@@ -176,17 +177,36 @@ describe('colunasNoPdf: a conta das colunas do PDF', () => {
     const quinze = primeiras(15);
     expect(quinze).toMatchObject({ situacao: 'titulos_cortados', minimas: 'do_valor' });
     expect(quinze.colunas.some((c) => c.espremida || c.valoresIguais)).toBe(false);
-    // 18 colunas: nem os valores legíveis cabem, e os textos livres ficam estreitos (as enumerações curtas, como a via, não).
-    const dezoito = primeiras(18);
-    expect(dezoito.situacao).toBe('espremidas');
-    const estreitas = dezoito.colunas.filter((c) => c.espremida);
+    // 17 e 18 colunas: o valor sem colisão de todas as colunas não cabe, e cedem só as que pedem mais largura para ele (a
+    // especialidade e, com 18, também o protocolo): o texto delas sai cortado e pode sair igual, e os outros textos ficam
+    // legíveis. Antes da reverificação 2, a página inteira caía na divisão só com os títulos, e onze colunas ficavam
+    // estreitas.
+    for (const [n, cederam] of [
+      [17, ['especialidade']],
+      [18, ['protocolo', 'especialidade']],
+    ] as const) {
+      const r = primeiras(n);
+      expect(r, `${n} colunas`).toMatchObject({ situacao: 'valores_iguais', minimas: 'do_valor' });
+      expect(
+        r.colunas.filter((c) => c.valoresIguais).map((c) => c.chave),
+        `${n} colunas`,
+      ).toEqual(cederam);
+      expect(
+        r.colunas.some((c) => c.espremida),
+        `${n} colunas`,
+      ).toBe(false);
+    }
+    // 19 colunas: nem os valores legíveis cabem, e os textos livres ficam estreitos (as enumerações curtas, como a via, não).
+    const dezenove = primeiras(19);
+    expect(dezenove.situacao).toBe('espremidas');
+    const estreitas = dezenove.colunas.filter((c) => c.espremida);
     expect(estreitas.length).toBeGreaterThan(0);
     expect(estreitas.every((c) => c.textoLivre)).toBe(true);
-    expect(dezoito.colunas.find((c) => c.chave === 'via')!.espremida).toBe(false);
-    expect(avisoDasColunasNoPdf(dezoito)).toMatch(
+    expect(dezenove.colunas.find((c) => c.chave === 'via')!.espremida).toBe(false);
+    expect(avisoDasColunasNoPdf(dezenove)).toMatch(
       /^No PDF, .+ (fica estreita|ficam estreitas): o texto sai cortado em poucas letras\.( O de .+ também sai cortado, e valores diferentes podem sair iguais\.)? Tire colunas ou exporte em XLSX ou CSV\.$/,
     );
-    if (estreitas.length > 4) expect(avisoDasColunasNoPdf(dezoito)).toContain(`e mais ${estreitas.length - 4}`);
+    if (estreitas.length > 4) expect(avisoDasColunasNoPdf(dezenove)).toContain(`e mais ${estreitas.length - 4}`);
 
     // 40 colunas: nem as mínimas dos valores cabem.
     const quarenta = colunasNoPdf(
@@ -396,5 +416,127 @@ describe('o valor de texto no PDF do construtor: inteiro quando cabe, nunca igua
     );
     expect(larguraSemColisaoPdf(['Brasileira'])).toBe(0);
     expect(larguraSemColisaoPdf(['Sim', 'Sim'])).toBe(0);
+  });
+});
+
+describe('os tipos de vaga da instituição no PDF do construtor (a reverificação 2 da entrega 5)', () => {
+  /** O texto da célula como o PDF da API imprime (`cortarTextoPdf` com a medida do pdf-lib). */
+  const naCelula = (texto: string, largura: number) => cortarTextoPdf(texto, largura - 2 * PAGINA_PDF.espacoCelula, (t) => pdfLib(t, 'regular', PAGINA_PDF.corpo));
+  // Tipos inventados de começo igual, como uma instituição cadastra pela agenda.
+  const CONJUNTOS: Record<string, string[]> = {
+    enfermagem: ['Fisioterapia - avaliação', 'Fisioterapia - sessão', 'Consulta de enfermagem', 'Consulta de enfermagem - puericultura', 'Consulta de enfermagem - pré-natal'],
+    odontologia: ['Atendimento odontológico - urgência', 'Atendimento odontológico - eletivo'],
+    retorno: ['Retorno pós-operatório - cirurgia geral', 'Retorno pós-operatório - ortopedia'],
+    fisioterapia: ['Fisioterapia - avaliação', 'Fisioterapia - sessão'],
+  };
+  /** Os itens da lista de opções `tipos_vaga` (o que o construtor lê da API), com códigos inventados. */
+  const opcoes = (rotulos: readonly string[]) => rotulos.map((rotulo, i) => ({ valor: `TIPO_TESTE_${i + 1}`, rotulo, detalhe: null }));
+  /** As colunas do PDF da API: os tipos da instituição juntados aos valores da coluna do tipo de vaga (relatorios.service.ts). */
+  const daApi = (spec: EspecificacaoNormalizada, tipos: readonly { valor: string; rotulo: string }[]) =>
+    colunasDoResultado(spec).map((c) => (c.chave === 'tipo' ? { ...c, valores: [...(c.valores ?? []), ...tipos.map(({ valor, rotulo }) => ({ valor, rotulo }))] } : c));
+  // As listas da reverificação 2: no construtor, sem os tipos da instituição, cabem (16) ou só cortam títulos (17).
+  const DEZESSEIS = [
+    'data_agendada',
+    'hora_inicial',
+    'situacao',
+    'unidade_realizadora',
+    'profissional',
+    'paciente',
+    'tipo',
+    'canal_cancelamento',
+    'atendimento_situacao',
+    'protocolo_regulacao',
+    'hora_final',
+    'posicao',
+    'falta_em',
+    'paciente_faixa_etaria',
+    'paciente_idade',
+    'data_hora_agendada',
+  ];
+  const DEZESSETE = [
+    'data_agendada',
+    'hora_inicial',
+    'situacao',
+    'unidade_realizadora',
+    'profissional',
+    'paciente',
+    'tipo',
+    'cbo',
+    'ficha',
+    'chegada_em',
+    'hora_final',
+    'protocolo_regulacao',
+    'unidade_solicitante_cnes',
+    'paciente_uf',
+    'remarcacao',
+    'canal',
+    'atendimento_codigo',
+  ];
+
+  it('Agendamentos com 16 e 17 colunas: a tela, com a lista de opções, conta o que o PDF da API conta, e só a coluna do tipo cede', () => {
+    const tipos = opcoes(CONJUNTOS.enfermagem!);
+    for (const campos of [DEZESSEIS, DEZESSETE]) {
+      const spec = especificacao('agendamentos', campos);
+      const nome = `${campos.length} colunas`;
+      const api = colunasNoPdf(spec, { colunas: daApi(spec, tipos), medir: pdfLib })!;
+      const tela = colunasNoPdf(spec, { cadastro: { tipos_vaga: tipos } })!;
+      expect(tela, nome).toEqual(api);
+      expect(api.situacao, nome).toBe('valores_iguais');
+      expect(
+        api.colunas.filter((c) => c.valoresIguais).map((c) => c.chave),
+        nome,
+      ).toEqual(['tipo']);
+      expect(
+        api.colunas.some((c) => c.espremida),
+        nome,
+      ).toBe(false);
+      // A conta diz o que o PDF imprime: dois tipos diferentes saem iguais; o protocolo da regulação sai inteiro.
+      const tipo = api.colunas.find((c) => c.chave === 'tipo')!;
+      expect(new Set(tipos.map((t) => naCelula(t.rotulo, tipo.largura))).size, nome).toBeLessThan(tipos.length);
+      expect(naCelula('REG-2026-000123', api.colunas.find((c) => c.chave === 'protocolo_regulacao')!.largura), nome).toBe('REG-2026-000123');
+      expect(avisoDasColunasNoPdf(tela), nome).toBe('No PDF, o texto de Tipo de vaga sai cortado, e valores diferentes podem sair iguais. Tire colunas ou exporte em XLSX ou CSV.');
+    }
+    // A coluna do tipo cede sozinha: com 16 colunas, a página fica como sem os tipos da instituição.
+    const spec = especificacao('agendamentos', DEZESSEIS);
+    expect(colunasNoPdf(spec, { cadastro: { tipos_vaga: tipos } })!.colunas.map((c) => c.largura)).toEqual(colunasNoPdf(spec)!.colunas.map((c) => c.largura));
+  });
+
+  it('em especificações sorteadas de Agendamentos com o tipo de vaga: a tela conta o mesmo que o PDF da API, e o tipo que sai igual a outro sempre tem aviso', () => {
+    const f = CATALOGO_RELATORIOS.find((x) => x.chave === 'agendamentos')!;
+    const padrao = f.campos.filter((c) => c.padrao).map((c) => c.chave);
+    const outros = f.campos.map((c) => c.chave).filter((c) => !padrao.includes(c) && c !== 'tipo');
+    const doCatalogo = f.campos.find((c) => c.chave === 'tipo')!.valores!.map((v) => v.rotulo);
+    let semente = 2026;
+    const sorteio = () => (semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const embaralhar = (xs: readonly string[]) => {
+      const a = [...xs];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(sorteio() * (i + 1));
+        [a[i], a[j]] = [a[j]!, a[i]!];
+      }
+      return a;
+    };
+    let iguais = 0;
+    for (const rotulos of Object.values(CONJUNTOS)) {
+      const tipos = opcoes(rotulos);
+      for (let k = 0; k < 60; k++) {
+        const campos = [...padrao, 'tipo', ...embaralhar(outros).slice(0, Math.floor(sorteio() * 15))];
+        const spec = especificacao('agendamentos', campos);
+        const nome = `${rotulos[0]} (${campos.length} colunas): ${campos.join(', ')}`;
+        const api = colunasNoPdf(spec, { colunas: daApi(spec, tipos), medir: pdfLib })!;
+        const tela = colunasNoPdf(spec, { cadastro: { tipos_vaga: tipos } })!;
+        expect(tela, nome).toEqual(api);
+        const tipo = api.colunas.find((c) => c.chave === 'tipo')!;
+        const todos = [...doCatalogo, ...rotulos];
+        const saemIguais = new Set(todos.map((r) => naCelula(r, tipo.largura))).size < new Set(todos).size;
+        expect(tipo.valoresIguais, nome).toBe(saemIguais);
+        if (saemIguais) {
+          iguais++;
+          expect(avisoDasColunasNoPdf(tela), nome).not.toBeNull();
+          expect(['valores_iguais', 'espremidas', 'colunas_demais'], nome).toContain(tela.situacao);
+        }
+      }
+    }
+    expect(iguais).toBeGreaterThan(20);
   });
 });

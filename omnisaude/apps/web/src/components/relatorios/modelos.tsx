@@ -43,7 +43,7 @@ import {
   type EscopoModelos,
   type PodeRelatorios,
 } from './relatorios-regras';
-import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useExecucao, useExportacao } from './resultado';
+import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useCadastroDoPdf, useExecucao, useExportacao } from './resultado';
 import { erroDoNomeDoModelo } from './salvar-modelo';
 
 /** "Analítico" ou "Sintético" (sem a explicação do rótulo longo). */
@@ -475,6 +475,8 @@ export function ExecucaoDeModelo({
     const msg = erroDoCaminho(mapaDeErros(r.erros), 'periodo');
     return msg ? mensagemNoCampo(msg) : undefined;
   }, [m, outro, catalogo.fontes, catalogo.chaves, hoje]);
+  // Os tipos de vaga que a instituição cadastrou, para o aviso das colunas no PDF contar o que o PDF da API conta.
+  const cadastro = useCadastroDoPdf(pode.exportar && catalogo.formatos.includes('pdf') ? m?.especificacao : null);
 
   if (consulta.loading && !m) return <Spinner label="Abrindo o modelo…" />;
   if (!m)
@@ -497,7 +499,7 @@ export function ExecucaoDeModelo({
   const aviso = avisoDoModelo(m, a.alterar, desligada);
   // As colunas no PDF não dependem do período: o aviso vale para qualquer execução do modelo. Quem não altera nem abre
   // uma cópia não tira colunas: o que fazer é baixar em outro formato.
-  const pdf = a.exportar && catalogo.formatos.includes('pdf') ? avisoDoPdf(m.especificacao, { mudaColunas: a.alterar || a.duplicar }) : null;
+  const pdf = a.exportar && catalogo.formatos.includes('pdf') ? avisoDoPdf(m.especificacao, { mudaColunas: a.alterar || a.duplicar, cadastro }) : null;
   const efetivo: PeriodoRelatorio | null = outro ?? m.especificacao.periodo;
   const ativo = !outro ? 'modelo' : outro.tipo === 'absoluto' ? 'intervalo' : chaveDoRelativo(outro);
   let descricao = 'Sem período: todos os registros que os filtros do modelo pegarem.';

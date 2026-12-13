@@ -40,6 +40,7 @@ import {
   formatarData,
   formatarValor,
   FUNCOES_POR_TIPO,
+  largurasDasColunasPdf,
   layoutPadrao,
   LIMITES_RELATORIO,
   mensagemDaFonteDesligada,
@@ -1312,6 +1313,65 @@ describe('chaves e colunas do resultado', () => {
     ]);
     expect(colunasDoResultado(spec).map((c) => c.chave)).toEqual(['unidade', 'qtd', 'pacientes', 'tempo', 'tempo_medio', 'primeiro', 'por_paciente', 'pct']);
     expect(formatarValor('2026-11-03T07:05', totalizadoresDoResultado(spec)[4]!)).toBe('03/11/2026 07:05');
+  });
+
+  it('com o cadastro da instituição, a enumeração aberta que lê a lista leva os valores dele (o tipo de vaga pelo nome), como a API monta o resultado', () => {
+    // Tipos inventados (o PRIMEIRA_CONSULTA do cadastro é o do sistema: fica o rótulo do catálogo).
+    const tipos = [
+      { valor: 'PRIMEIRA_CONSULTA', rotulo: 'Primeira consulta (cadastro)', detalhe: null },
+      { valor: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação', detalhe: null },
+      { valor: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão', detalhe: 'inativo' },
+    ];
+    const doCatalogo = campoDaFonte(fonteDoCatalogo('agendamentos'), 'tipo')!.valores!;
+    const analitico = valida(base({ colunas: colunas('data_agendada', 'tipo', 'situacao', 'tipo_nome') }));
+    const comCadastro = colunasDoResultado(analitico, { tipos_vaga: tipos });
+    expect(comCadastro.find((c) => c.chave === 'tipo')?.valores).toEqual([
+      ...doCatalogo,
+      { valor: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação' },
+      { valor: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão' },
+    ]);
+    // As outras colunas (a situação é enumeração sem lista; o nome do tipo é texto) não mudam; sem cadastro, como antes.
+    expect(comCadastro.filter((c) => c.chave !== 'tipo')).toEqual(colunasDoResultado(analitico).filter((c) => c.chave !== 'tipo'));
+    expect(colunasDoResultado(analitico, {})).toEqual(colunasDoResultado(analitico));
+    expect(colunasDoResultado(analitico, { tipos_vaga: [] })).toEqual(colunasDoResultado(analitico));
+    // O grupo pelo tipo (no sintético, a linha do último nível) também.
+    const sintetico = valida(base({ modo: 'sintetico', colunas: [], agrupamentos: [{ campo: 'tipo' }], totalizadores: [{ id: 'qtd', funcao: 'contagem' }] }));
+    expect(colunasDoResultado(sintetico, { tipos_vaga: tipos }).find((c) => c.chave === 'tipo')?.valores).toHaveLength(doCatalogo.length + 2);
+  });
+});
+
+describe('a divisão da página do PDF entre as colunas', () => {
+  // Quatro colunas inventadas: uma de formato fixo, duas enumerações (uma pede muito para o valor sem colisão) e um texto.
+  const colunasDoTeste = (tituloDaData = 40) => [
+    { peso: 1, minimas: { doValor: 40, comTitulo: tituloDaData } },
+    { peso: 1, minimas: { doValor: 20, comTitulo: 30 }, texto: { inteiro: 120, distinto: 110, legivel: 40 } },
+    { peso: 0.5, minimas: { doValor: 20, comTitulo: 30 }, texto: { inteiro: 60, distinto: 50, legivel: 40 } },
+    { peso: 3, minimas: { doValor: 20, comTitulo: 30 }, texto: { inteiro: 40, distinto: 40, legivel: 40 } },
+  ];
+
+  it('quando o valor sem colisão de uma coluna não cabe, só ela cede (fica legível) e as outras ficam com a largura delas', () => {
+    // Sem a enumeração cara, tudo caberia com o valor sem colisão; com ela, não. Antes, a página inteira caía na divisão
+    // só com os títulos, e a outra enumeração ficava com 30 (abaixo dos 50 sem colisão) e o texto, pelo peso.
+    const r = largurasDasColunasPdf(colunasDoTeste(), 200);
+    expect(r.minimas).toBe('com_titulo');
+    expect(r.larguras).toEqual([40, 40, 50, 70]);
+  });
+
+  it('com o mesmo número de colunas cedendo, o título antes do valor; ceder mais uma coluna vem depois de cortar os títulos', () => {
+    // Em 180: com uma coluna cedendo, os títulos (60 na data) não cabem, e o valor sem colisão das outras cabe; cortar o
+    // título vem antes de a segunda enumeração também sair com valores iguais.
+    const r = largurasDasColunasPdf(colunasDoTeste(60), 180);
+    expect(r.minimas).toBe('do_valor');
+    expect(r.larguras[2]).toBeGreaterThanOrEqual(50);
+    expect(r.larguras[1]).toBeLessThan(110);
+    expect(r.larguras.reduce((s, l) => s + l, 0)).toBeCloseTo(180, 9);
+  });
+
+  it('sem as mínimas do valor de texto (o layout dos AG), a divisão é a de antes: o título e, sem espaço, só o valor de formato fixo', () => {
+    const semTexto = colunasDoTeste().map(({ peso, minimas }) => ({ peso, minimas }));
+    expect(largurasDasColunasPdf(semTexto, 200)).toEqual({ larguras: [40, 32.5, 30, 97.5], minimas: 'com_titulo' });
+    expect(largurasDasColunasPdf(semTexto, 100).minimas).toBe('do_valor');
+    expect(largurasDasColunasPdf(semTexto, 50).minimas).toBe('nenhuma');
   });
 });
 

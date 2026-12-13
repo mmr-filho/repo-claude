@@ -286,20 +286,23 @@ export type MinimasUsadasPdf = 'com_titulo' | 'do_valor' | 'nenhuma';
  * As mínimas de uma coluna para o valor de texto não sair cortado (só no layout do construtor, `LayoutColuna.valorInteiro`):
  * `inteiro`, com o valor inteiro (a enumeração com o maior rótulo, até um teto; o código de formato conhecido, como o
  * protocolo; o texto livre com umas 8 letras); `distinto`, com o valor cortado, mas nunca igual a outro (a enumeração
- * sem dois rótulos iguais). 0 (ou ausentes): sem mínima pelo valor de texto.
+ * sem dois rótulos iguais); `legivel`, com o texto legível (umas 8 letras, ou o maior texto da enumeração, se menor), a
+ * mínima da coluna que cede quando o valor sem colisão dela não cabe. 0 (ou ausentes): sem mínima pelo valor de texto.
  */
 export interface MinimasDoTextoPdf {
   inteiro?: number;
   distinto?: number;
+  legivel?: number;
 }
 
 /**
  * As mínimas que valem, da melhor divisão da página à pior (a primeira que cabe): o título inteiro em duas linhas e o
- * valor de texto inteiro; o título e o valor de texto sem colisão; o valor de texto sem colisão (o título corta); só o
- * título; e só o valor de formato fixo. O valor sem colisão vem antes do título: o título cortado sai uma vez, no
- * cabeçalho, e o valor igual a outro, em toda linha. Sem as mínimas do texto (o relatório fixo), a primeira, a segunda e
- * a quarta são a mesma (só o título), e a terceira e a quinta também (só o valor de formato fixo): a divisão é a de
- * antes, a validada com o legado.
+ * valor de texto inteiro; o título e o valor de texto sem colisão; o valor de texto sem colisão (o título corta); depois,
+ * coluna a coluna, as que cedem o valor sem colisão (`largurasDasColunasPdf`); só o título; e só o valor de formato fixo.
+ * O valor sem colisão vem antes do título: o título cortado sai uma vez, no cabeçalho, e o valor igual a outro, em toda
+ * linha. Sem as mínimas do texto (o relatório fixo), a primeira, a segunda e a quarta são a mesma (só o título), a
+ * terceira e a quinta também (só o valor de formato fixo), e nenhuma coluna cede: a divisão é a de antes, a validada
+ * com o legado.
  */
 const NIVEIS_DAS_MINIMAS: readonly { comTitulo: boolean; texto?: keyof MinimasDoTextoPdf }[] = [
   { comTitulo: true, texto: 'inteiro' },
@@ -314,18 +317,22 @@ const NIVEIS_DAS_MINIMAS: readonly { comTitulo: boolean; texto?: keyof MinimasDo
  * pelo peso fica abaixo da mínima fica na mínima, e o resto se divide pelos pesos entre as outras. As mínimas, da melhor
  * divisão à pior, até uma caber em `util` (NIVEIS_DAS_MINIMAS): com o título e o valor de texto inteiros (`texto`, só no
  * construtor); com o título e o valor de texto sem colisão; com o valor de texto sem colisão (o título corta com
- * reticências na segunda linha); com o título; só as do valor de formato fixo; e, se nem essas cabem (colunas demais),
- * só os pesos. As larguras somam `util`.
+ * reticências na segunda linha); coluna a coluna, quando o valor sem colisão de todas não cabe: a coluna que pede mais
+ * largura para ele além da legível cede primeiro (fica com a `legivel`, e o texto dela pode sair igual a outro), as
+ * outras ficam com a delas, e a cada coluna que cede vale o título e, sem espaço, o valor (uma enumeração de nomes longos
+ * de começo igual, como os tipos de vaga que a instituição cadastra, não leva a página inteira para a divisão sem as
+ * mínimas do texto); com o título; só as do valor de formato fixo; e, se nem essas cabem (colunas demais), só os pesos.
+ * As larguras somam `util`.
  */
 export function largurasDasColunasPdf(
   colunas: readonly { peso: number; minimas: Pick<MinimasColunaPdf, 'doValor' | 'comTitulo'>; texto?: MinimasDoTextoPdf }[],
   util: number,
 ): { larguras: number[]; minimas: MinimasUsadasPdf } {
   const pesos = colunas.map((c) => Math.max(0.1, c.peso));
-  for (const nivel of NIVEIS_DAS_MINIMAS) {
-    const comTitulo = nivel.comTitulo;
-    const minimas = colunas.map((c) => Math.max(comTitulo ? c.minimas.comTitulo : c.minimas.doValor, nivel.texto ? (c.texto?.[nivel.texto] ?? 0) : 0));
-    if (minimas.reduce((s, m) => s + m, 0) > util) continue;
+  /** A divisão com a mínima de cada coluna (null quando as mínimas não cabem). */
+  const dividir = (comTitulo: boolean, texto: (i: number) => number): { larguras: number[]; minimas: MinimasUsadasPdf } | null => {
+    const minimas = colunas.map((c, i) => Math.max(comTitulo ? c.minimas.comTitulo : c.minimas.doValor, texto(i)));
+    if (minimas.reduce((s, m) => s + m, 0) > util) return null;
     const fixas = new Set<number>();
     for (;;) {
       const livre = util - [...fixas].reduce((s, i) => s + minimas[i]!, 0);
@@ -334,6 +341,28 @@ export function largurasDasColunasPdf(
       if (!abaixo.length) return { larguras: pesos.map((p, i) => (fixas.has(i) ? minimas[i]! : (livre * p) / soma)), minimas: comTitulo ? 'com_titulo' : 'do_valor' };
       for (const i of abaixo) fixas.add(i);
     }
+  };
+  const doTexto = (i: number, nivel: keyof MinimasDoTextoPdf | undefined) => (nivel ? (colunas[i]!.texto?.[nivel] ?? 0) : 0);
+  for (const nivel of NIVEIS_DAS_MINIMAS.slice(0, 3)) {
+    const r = dividir(nivel.comTitulo, (i) => doTexto(i, nivel.texto));
+    if (r) return r;
+  }
+  // Coluna a coluna: cede primeiro a que pede mais largura para o valor sem colisão além da legível.
+  const cedem = colunas
+    .map((_, i) => ({ i, alem: doTexto(i, 'distinto') - doTexto(i, 'legivel') }))
+    .filter((c) => c.alem > 0)
+    .sort((a, b) => b.alem - a.alem || a.i - b.i)
+    .map((c) => c.i);
+  for (let n = 1; n <= cedem.length; n++) {
+    const cederam = new Set(cedem.slice(0, n));
+    for (const comTitulo of [true, false]) {
+      const r = dividir(comTitulo, (i) => doTexto(i, cederam.has(i) ? 'legivel' : 'distinto'));
+      if (r) return r;
+    }
+  }
+  for (const nivel of NIVEIS_DAS_MINIMAS.slice(3)) {
+    const r = dividir(nivel.comTitulo, (i) => doTexto(i, nivel.texto));
+    if (r) return r;
   }
   const soma = pesos.reduce((s, p) => s + p, 0);
   return { larguras: pesos.map((p) => (util * p) / soma), minimas: 'nenhuma' };

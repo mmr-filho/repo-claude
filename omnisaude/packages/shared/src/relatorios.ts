@@ -2103,13 +2103,50 @@ export function totalizadoresDoResultado(spec: EspecificacaoNormalizada): Coluna
 }
 
 /**
+ * O cadastro da instituição nas listas de opções (`RespostaOpcoes.itens` de cada lista): os tipos de vaga que ela
+ * cadastrou, que a enumeração aberta do tipo de vaga mostra pelo nome.
+ */
+export type CadastroDasListas = Partial<Record<ListaOpcoes, readonly ValorEnumeracao[]>>;
+
+/** A lista de opções cujo cadastro entra nos valores da coluna: a da enumeração aberta que lê a lista (o tipo de vaga). */
+const listaDoCadastro = (coluna: ColunaResultado, fonte: FonteCatalogo | undefined): ListaOpcoes | undefined =>
+  coluna.tipo === 'enumeracao' && coluna.origem !== 'totalizador' ? campoDaFonte(fonte, coluna.chave)?.lista : undefined;
+
+/**
  * Colunas do resultado, na ordem da tabela da tela, do XLSX e do CSV: primeiro as dos grupos, nível a nível (o campo do
  * grupo, com a chave de `chaveDoGrupo`, e os exibidos), sem repetir as que já são colunas do detalhe; depois as colunas
  * do detalhe (analítico) ou os totalizadores (sintético). Cada linha traz o valor de todas (as de grupo repetem o grupo
  * da linha, para o arquivo abrir como tabela). A data agrupada por mês ou ano, a data e hora agrupada por dia e a data
  * que também é coluna do detalhe levam a granularidade no rótulo: "Data agendada (mês)".
+ *
+ * `cadastro`: o da instituição nas listas (`listasDoCadastro`), que entra nos valores da enumeração aberta que lê a lista,
+ * depois dos do catálogo (o tipo de vaga cadastrado sai pelo nome na célula, no grupo e nos arquivos). A API monta o
+ * resultado e os arquivos com ele, e o construtor, para o aviso das colunas no PDF medir os mesmos nomes (`colunasNoPdf`).
  */
-export function colunasDoResultado(spec: EspecificacaoNormalizada): ColunaResultado[] {
+export function colunasDoResultado(spec: EspecificacaoNormalizada, cadastro: CadastroDasListas = {}): ColunaResultado[] {
+  const colunas = colunasSemCadastro(spec);
+  if (!Object.values(cadastro).some((itens) => itens?.length)) return colunas;
+  const fonte = fonteDoCatalogo(spec.fonte);
+  return colunas.map((c) => {
+    const lista = listaDoCadastro(c, fonte);
+    const doCadastro = lista ? cadastro[lista] : undefined;
+    if (!doCadastro?.length) return c;
+    const doCatalogo = new Set((c.valores ?? []).map((v) => v.valor));
+    return { ...c, valores: [...(c.valores ?? []), ...doCadastro.filter((v) => !doCatalogo.has(v.valor)).map(({ valor, rotulo }) => ({ valor, rotulo }))] };
+  });
+}
+
+/**
+ * As listas de opções cujo cadastro entra nas colunas do resultado (`colunasDoResultado`): a do tipo de vaga quando o
+ * relatório tem a coluna ou o grupo dele. O construtor lê só essas, para o aviso das colunas no PDF.
+ */
+export function listasDoCadastro(spec: EspecificacaoNormalizada): ListaOpcoes[] {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  return [...new Set(colunasSemCadastro(spec).flatMap((c) => listaDoCadastro(c, fonte) ?? []))];
+}
+
+/** As colunas do resultado com os valores das enumerações só do catálogo (`colunasDoResultado` sem o cadastro). */
+function colunasSemCadastro(spec: EspecificacaoNormalizada): ColunaResultado[] {
   const fonte = fonteDoCatalogo(spec.fonte);
   const detalhe = new Set(spec.modo === 'analitico' ? spec.colunas.map((c) => c.campo) : []);
   const colunas: ColunaResultado[] = [];
@@ -2247,17 +2284,19 @@ const TETO_DO_ROTULO = 0.25;
  * linhas de texto ou o sintético sem grupo).
  *
  * `layout`: o do relatório (padrão: `layoutPadrao`, o do construtor). `colunas` e `totalizadores`: as do resultado, para
- * os formatos (padrão: `colunasDoResultado` e `totalizadoresDoResultado`). `medir`: a medida do texto (padrão:
+ * os formatos (padrão: `colunasDoResultado`, com o `cadastro`, e `totalizadoresDoResultado`; o PDF da API passa as do
+ * resultado, que já têm o cadastro da instituição). `cadastro`: o da instituição nas listas (os tipos de vaga que ela
+ * cadastrou, que o PDF mede pelo nome); o construtor lê da lista de opções. `medir`: a medida do texto (padrão:
  * `medirTextoPdf`, a do pdf-lib sem o pdf-lib; o PDF da API passa a do próprio pdf-lib, que dá o mesmo número).
  */
 export function colunasNoPdf(
   spec: EspecificacaoNormalizada,
-  opcoes: { layout?: LayoutRelatorio; colunas?: readonly ColunaResultado[]; totalizadores?: readonly ColunaResultado[]; medir?: MedidaTextoPdf } = {},
+  opcoes: { layout?: LayoutRelatorio; colunas?: readonly ColunaResultado[]; totalizadores?: readonly ColunaResultado[]; cadastro?: CadastroDasListas; medir?: MedidaTextoPdf } = {},
 ): ColunasNoPdf | null {
   const layout = opcoes.layout ?? layoutPadrao(spec, '');
   const medir = opcoes.medir ?? medirTextoPdf;
   const fonte = fonteDoCatalogo(spec.fonte);
-  const resultado = opcoes.colunas ?? colunasDoResultado(spec);
+  const resultado = opcoes.colunas ?? colunasDoResultado(spec, opcoes.cadastro);
   const formatos = new Map<string, ColunaResultado>([...resultado, ...(opcoes.totalizadores ?? totalizadoresDoResultado(spec))].map((c) => [c.chave, c]));
   const niveis = spec.agrupamentos.length;
   const sintetico = spec.modo === 'sintetico';
@@ -2287,13 +2326,15 @@ export function colunasNoPdf(
     // A enumeração não fica espremida enquanto couber o maior texto dela.
     const precisa = rotulos ? Math.min(legivel, maiorRotulo) : legivel;
     // Com `valorInteiro`, as mínimas do valor de texto: a enumeração sem dois rótulos iguais e, se a página deixa, com o
-    // maior rótulo (até o teto); o código de formato conhecido inteiro; o texto livre legível.
+    // maior rótulo (até o teto); o código de formato conhecido inteiro; o texto livre legível. A legível é a da coluna que
+    // cede quando o valor sem colisão dela não cabe (`largurasDasColunasPdf`).
     const texto: MinimasDoTextoPdf = {};
     if (c.valorInteiro && minimas.valor === 0) {
       if (rotulos) {
         texto.distinto = Math.max(precisa, larguraSemColisaoPdf(rotulos, medir) + 2 * espacoCelula + folgaAmostra);
         texto.inteiro = Math.max(texto.distinto, Math.min(maiorRotulo + folgaAmostra, util * TETO_DO_ROTULO));
       } else texto.inteiro = texto.distinto = maiorValor ? Math.max(precisa, larguraNoCorpo(maiorValor) + 2 * espacoCelula + folgaAmostra) : precisa;
+      texto.legivel = precisa;
     }
     return { c, chave, titulo, minimas, precisa, rotulos, maiorValor, texto };
   });
