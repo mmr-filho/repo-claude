@@ -37,15 +37,18 @@ export class AnthropicLlmClient implements LlmClient {
   async generateStructured<S extends z.ZodType>(request: StructuredRequest<S>): Promise<StructuredResponse<z.infer<S>>> {
     let response;
     try {
-      response = await this.client.beta.messages.parse({
-        model: this.model,
-        max_tokens: request.maxTokens ?? 16000,
-        // O prompt de sistema é estável por tarefa/tenant: marcá-lo para cache reduz custo e latência.
-        system: [{ type: 'text', text: request.system, cache_control: { type: 'ephemeral' } }],
-        messages: [{ role: 'user', content: toBlocks(request.content) }],
-        output_config: { effort: request.effort ?? 'medium', format: betaZodOutputFormat(request.schema) },
-        ...(this.serverSideFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
-      }, requestOptions(request));
+      response = await this.client.beta.messages.parse(
+        {
+          model: this.model,
+          max_tokens: request.maxTokens ?? 16000,
+          // O prompt de sistema é estável por tarefa/tenant: marcá-lo para cache reduz custo e latência.
+          system: [{ type: 'text', text: request.system, cache_control: { type: 'ephemeral' } }],
+          messages: [{ role: 'user', content: toBlocks(request.content) }],
+          output_config: { effort: request.effort ?? 'medium', format: betaZodOutputFormat(request.schema) },
+          ...(this.serverSideFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+        },
+        requestOptions(request),
+      );
     } catch (error) {
       throw translateError(error);
     }
@@ -110,8 +113,8 @@ function translateError(error: unknown): Error {
     return new LlmUnavailableError(`Erro no provedor de IA (${error.status ?? 'sem status'}).`, retryable, { cause: error });
   }
   // O SDK confere a saída com o esquema zod depois de recebê-la (o enum e os limites não vão ao provedor): a falha é
-  // AnthropicError sem status, e a resposta veio fora do formato.
-  if (error instanceof Anthropic.AnthropicError) {
+  // AnthropicError sem status ("Failed to parse structured output"), e a resposta veio fora do formato.
+  if (error instanceof Anthropic.AnthropicError && /parse structured output/i.test(error.message)) {
     return new LlmOutputError('A resposta do modelo não seguiu o formato esperado.', { cause: error });
   }
   return error instanceof Error ? error : new Error(String(error));

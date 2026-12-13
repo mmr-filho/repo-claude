@@ -2,7 +2,7 @@ import { modulosAtivos, type Modulo, type RegraSurto, type RiskColor, type Role 
 
 /** Preferências institucionais guardadas em tenants.settings (master_auth_db). */
 export interface TenantSettings {
-  /** Recursos que enviam dados a provedores de IA (OCR, ditado, copiloto com LLM, BI conversacional). */
+  /** Recursos que enviam dados a provedores de IA (OCR, ditado, copiloto com LLM); a IA dos relatórios tem chave própria. */
   aiEnabled: boolean;
   whatsappEnabled: boolean;
   rndsEnabled: boolean;
@@ -51,6 +51,13 @@ export interface TenantSettings {
    * gravado = ligada (a demonstração e as instituições de antes não mudam); a UNIRG desliga na publicação da entrega 3.
    */
   regulacaoEnabled: boolean;
+  /**
+   * IA que monta a especificação do construtor de relatórios (entrega 6: POST /relatorios/ia/montar, painel "Montar com
+   * a IA"). Independente de `aiEnabled`: o pedido mascarado e o catálogo vão ao provedor, que a instituição contrata
+   * (com o encarregado de dados da LGPD). Também precisa da chave do provedor no servidor (ANTHROPIC_API_KEY).
+   * Desligada nas instituições novas e na UNIRG; ligada na demonstração. Ausente no que está gravado = desligada.
+   */
+  iaRelatoriosEnabled: boolean;
 }
 
 export interface EndemiasSettings {
@@ -160,6 +167,7 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   simulador: false,
   ditadoEnabled: false,
   regulacaoEnabled: true,
+  iaRelatoriosEnabled: false,
 };
 
 /**
@@ -204,5 +212,6 @@ export function tenantSettings(raw: unknown): TenantSettings {
     simulador: value.simulador === true,
     ditadoEnabled: value.ditadoEnabled === true,
     regulacaoEnabled: value.regulacaoEnabled !== false,
+    iaRelatoriosEnabled: value.iaRelatoriosEnabled === true,
   };
 }

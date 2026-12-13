@@ -24,7 +24,7 @@ import {
   type RespostaIa,
   type SubstituicaoIa,
 } from '@omnisaude/shared/relatorios';
-import { LlmOutputError, LlmRefusalError, LlmUnavailableError } from './errors';
+import { LlmOutputError, LlmRefusalError } from './errors';
 import type { LlmClient, LlmEffort, StructuredResponse } from './llm/types';
 
 /**
@@ -568,7 +568,7 @@ export async function montarEspecificacaoComIa(entrada: EntradaMontarIa): Promis
           conteudo = montarMensagemCorrecaoIa(mensagem, ultima);
           continue;
         }
-        if (e instanceof LlmUnavailableError) return fim('INDISPONIVEL', { erro: descreverErro(e) });
+        // Provedor fora, no limite ou erro inesperado do cliente (LlmUnavailableError e o resto): indisponível.
         return fim('INDISPONIVEL', { erro: descreverErro(e) });
       }
       modelo = r.model;

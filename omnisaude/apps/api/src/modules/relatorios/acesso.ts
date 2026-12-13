@@ -61,6 +61,8 @@ export interface QuemPede {
   origem: OrigemExecucao;
   relatorioId: string | null;
   modeloId: string | null;
+  /** Na origem IA: o pedido à IA que montou a especificação (conferido em `conferirPedidoIa`). Ausente nas outras. */
+  pedidoIa?: string;
 }
 
 const ERROS_DE_ACESSO = new Set(['FONTE_NAO_PERMITIDA', 'CAMPO_NAO_PERMITIDO']);

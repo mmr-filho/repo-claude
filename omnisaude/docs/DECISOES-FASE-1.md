@@ -669,3 +669,73 @@ contavam colunas diferentes):
   do tipo de vaga quando o relatório tem a coluna, e o contrato junta o cadastro às colunas, como a API); e, quando os
   valores sem colisão não cabem juntos, as colunas abrem mão deles uma a uma, a que pede mais largura primeiro, e só
   essa sai cortada, com o aviso. O PDF dos AG não muda (sem a marca do layout do construtor, nenhuma coluna cede).
+
+### Entrega 6, IA para saída de dados (13/12/2026)
+
+O pedido em português vira a especificação do construtor, conferida pela mesma validação, e nada mais sai do servidor
+além do esquema e do pedido mascarado. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
+especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 95), em
+"Decisões".
+
+Do orquestrador:
+
+- Na aba Relatórios Personalizados, o campo "Descreva o relatório" e o botão "Montar com a IA". A IA devolve só a
+  especificação, um título e uma explicação curta, e a pessoa revisa antes da prévia, do arquivo e do modelo; a IA nunca
+  executa nada nem vê linha de dado. A execução é a de sempre (`POST /relatorios/executar` e `/relatorios/exportar`), com
+  a origem `IA` enquanto a especificação não muda e `AVULSO` depois de qualquer mudança. O ajuste por conversa vai para o
+  backlog.
+- A rota `POST /relatorios/ia/montar` (`relatorios.personalizar`, módulo `relatorios`) usa o catálogo de quem pede
+  (`catalogoPermitido` com as permissões do papel e as chaves da instituição); a especificação só sai montada se passar
+  por `validarEspecificacao` com esse catálogo e as opções da API (hoje e chaves), e a execução valida de novo.
+- Interruptor próprio, `settings.iaRelatoriosEnabled`, independente do `aiEnabled`: desligado nas instituições novas e
+  na UNIRG, ligado na demonstração; e a chave `ANTHROPIC_API_KEY` no servidor. O catálogo diz a disponibilidade e o
+  motivo: desligada ou sem `relatorios.personalizar`, o painel some; sem provedor, aparece desativado, com a mensagem. Na
+  rota, desligada dá 403 `IA_DESATIVADA` e sem chave, 503 `IA_INDISPONIVEL`.
+- Ao modelo vão o prompt de sistema estável, com o catálogo do usuário em JSON determinístico, e a mensagem com a data de
+  hoje e o fuso, os nomes das unidades e dos tipos de vaga e o pedido mascarado. Nunca linhas, resultados nem nomes de
+  pacientes, profissionais ou usuários: o filtro por uma pessoa volta como pendência.
+- CPF, CNS, telefone e e-mail viram `[CPF_1]`, `[CNS_1]`, `[TELEFONE_1]` e `[EMAIL_1]`; os valores voltam só nos valores
+  de filtro, e o marcador em outro lugar vai ao laço de correção ou sai. A tela avisa para não escrever nomes e mostra
+  quando houve máscara.
+- A resposta do modelo é um objeto sem recursão, com todas as propriedades presentes e `additionalProperties: false`
+  (situação montado, fora do escopo ou esclarecer; título, explicação, pendências, motivo e especificação). Com erro, os
+  erros da validação voltam ao modelo, até 3 tentativas; sem nenhuma válida, 422 `IA_NAO_MONTOU`.
+- Migração `0041_relatorios_ia` (a tabela `report_ai_requests`, só tabela e índices novos) e a trilha encadeada
+  `relatorio.ia_montar` na mesma transação, com o sha256 do pedido, e não o texto; toda situação fica registrada. A
+  execução e a exportação levam a origem `IA` e o `pedidoIa`, conferido (o mesmo usuário e montado) e incluído no
+  conteúdo da trilha. Limites: 20 pedidos por usuário por hora e 300 por instituição por dia (429 `LIMITE_IA`); pedido de
+  5 a 1.000 caracteres; a guarda segue a do histórico (pendência da UNIRG).
+- O módulo `bi` e o `TextToSqlEngine` saem (outra etapa); o `sql-guard` fica.
+- Modelo `claude-opus-5-5` pelo `AnthropicLlmClient`, esforço medium (`OMNI_AI_MODEL` troca); prazo de 90 s no pedido
+  inteiro (503 `IA_DEMOROU`); recusa, 422 `IA_RECUSOU`; provedor fora, 503 `IA_INDISPONIVEL`.
+- O script de avaliação é de outra etapa e reaproveita as funções do motor.
+- Com `OMNI_AI_SIMULADO=1` e fora da produção, a API usa um modelo simulado (`FakeLlmClient` roteirizado); em produção
+  a variável é ignorada, com um aviso no log.
+
+Da etapa do motor (execução):
+
+- Na resposta, só `motivo` e `especificacao` aceitam null: a saída estruturada aceita até 16 propriedades com união de
+  tipos e 24 opcionais por pedido, e a especificação v1 com os opcionais em null passaria disso. A especificação da
+  resposta é a v1 sem null (o vazio é "", [], o período "nenhum", -1 nas casas decimais e 0 no limite) e com os valores
+  de filtro em texto; `converterRespostaIa` a leva à v1.
+- O SDK leva as enumerações e os limites do esquema para a descrição e confere a resposta com o zod no cliente: essa
+  falha vira `LlmOutputError` e vai ao laço de correção (só ela: os outros erros do SDK seguem como eram).
+- O pedido grava em duas fases, sob a trava da tabela: a reserva `EM_ANDAMENTO`, que já conta no limite, e o
+  fechamento, com a linha e uma única entrada da trilha na mesma transação. A trilha guarda só o hash do conteúdo, então
+  o conteúdo fica na coluna `audit_payload` (como em `report_runs`). O pedido barrado pelo limite também grava (linha e
+  trilha), e o erro interno inesperado fecha como `FALHOU` e responde 500; o pedido inválido, sem permissão, com a chave
+  desligada ou sem provedor não grava, porque nada saiu do servidor.
+- O limite do usuário é uma janela móvel de uma hora; o da instituição, o dia no fuso dela. A linha barrada não conta, a
+  em andamento conta, e com os dois limites vale o que libera mais tarde (a mensagem diz a hora, ou "amanhã").
+- A conferência do `pedidoIa` também compara o sha256 da especificação normalizada com o da montada: a especificação
+  mudada com o `pedidoIa` dá 400 `PEDIDO_IA_INVALIDO`, sem gravar. O esquema exige a origem `IA` com o `pedidoIa` e o
+  `pedidoIa` só com ela.
+- Os marcadores saem numerados pela ordem em que aparecem no pedido; os valores voltam só no valor de filtro de um campo
+  da mesma máscara, e o texto do modelo que volta à tela (título, explicação, pendências, motivo) sai sem eles ("[CPF]").
+- Na mensagem, cada lista vai só quando o catálogo do usuário a usa: as unidades no escopo dele, as solicitantes e os
+  tipos de vaga. O prompt de sistema do GESTOR tem uns 97 mil caracteres (da ordem de 28 mil tokens) e fica no cache do
+  provedor.
+- O interruptor fica gravado como `false` na instituição nova e não vira recurso do login: a tela lê `catalogo.ia`, que
+  junta a permissão, a chave e o provedor. A demonstração liga o interruptor (etapa da demonstração).
+- O modelo simulado é um cliente novo a cada chamada e reconhece os pedidos de exemplo pelo texto mascarado
+  (`PEDIDOS_SIMULADOS_IA`, com o que cada um devolve, em [`RELATORIOS.md`](RELATORIOS.md)).

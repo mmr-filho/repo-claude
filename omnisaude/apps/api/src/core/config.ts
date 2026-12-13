@@ -42,6 +42,11 @@ const schema = z.object({
   // IA
   ANTHROPIC_API_KEY: z.string().optional(),
   OMNI_AI_MODEL: z.string().optional(),
+  /**
+   * Modelo simulado da IA de relatórios (respostas roteirizadas para pedidos conhecidos, sem provedor): só fora da
+   * produção; com NODE_ENV=production é ignorado, com aviso no log (docs/RELATORIOS.md, "Modelo simulado").
+   */
+  OMNI_AI_SIMULADO: bool,
   WHISPER_ASR_URL: z.string().optional(),
   // Integrações padrão (podem ser sobrescritas por tenant em tenant_integrations)
   /**

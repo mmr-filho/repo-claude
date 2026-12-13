@@ -6,7 +6,6 @@ import { AdminModule } from './modules/admin/admin.module';
 import { AgendaModule } from './modules/agenda/agenda.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BedsModule } from './modules/beds/beds.module';
-import { BiModule } from './modules/bi/bi.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { ClinicalModule } from './modules/clinical/clinical.module';
 import { EsusModule } from './modules/esus/esus.module';
@@ -70,7 +69,6 @@ import { EncaminhamentosModule } from './modules/encaminhamentos/encaminhamentos
     BedsModule,
     PopsModule,
     BillingModule,
-    BiModule,
     ManagementModule,
     SocialModule,
     AccessibilityModule,

@@ -1083,13 +1083,23 @@ export async function seedDemo(opts: SeedOptions) {
     replicaHost: opts.replicaHost,
     replicaPort: opts.replicaPort,
     // A demonstração tem todos os módulos (sem a lista), usa o simulador do container (RNDS e CADSUS, WhatsApp, PEC, SEFAZ)
-    // e mostra o ditado clínico.
-    settings: { aiEnabled: true, whatsappEnabled: true, rndsEnabled: true, assistantEnabled: true, assistantName: 'Vida', simulador: true, ditadoEnabled: true, ...opts.settings },
+    // e mostra o ditado clínico e a IA dos relatórios (sem a chave do provedor no servidor, a tela diz que está indisponível).
+    settings: {
+      aiEnabled: true,
+      whatsappEnabled: true,
+      rndsEnabled: true,
+      assistantEnabled: true,
+      assistantName: 'Vida',
+      simulador: true,
+      ditadoEnabled: true,
+      iaRelatoriosEnabled: true,
+      ...opts.settings,
+    },
   });
-  // A demonstração criada antes do indicador do simulador ou da chave do ditado (sem a chave) passa a tê-los ligados; o
-  // valor gravado (inclusive o desligado pela plataforma) fica como está.
-  await opts.master
-    .$executeRaw`UPDATE tenants SET settings = '{"simulador": true, "ditadoEnabled": true}'::jsonb || settings WHERE id = ${tenantId}::uuid AND (settings -> 'simulador' IS NULL OR settings -> 'ditadoEnabled' IS NULL)`;
+  // A demonstração criada antes do indicador do simulador, da chave do ditado ou da chave da IA dos relatórios (sem a
+  // chave) passa a tê-los ligados; o valor gravado (inclusive o desligado pela plataforma) fica como está.
+  await opts.master.$executeRaw`UPDATE tenants SET settings = '{"simulador": true, "ditadoEnabled": true, "iaRelatoriosEnabled": true}'::jsonb || settings
+    WHERE id = ${tenantId}::uuid AND (settings -> 'simulador' IS NULL OR settings -> 'ditadoEnabled' IS NULL OR settings -> 'iaRelatoriosEnabled' IS NULL)`;
 
   await opts.master.license.deleteMany({ where: { tenantId } });
   await opts.master.license.create({

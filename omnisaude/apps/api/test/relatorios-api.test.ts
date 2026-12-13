@@ -396,7 +396,7 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
     expect(await d.db.appointment.count({ where: { unitId: d.unidades.a } })).toBe(11);
   });
 
-  it('o BI (SQL vindo do navegador) continua sem alcançar as views dos relatórios, que têm CPF, telefone e endereço', async () => {
+  it('nenhuma rota recebe SQL do navegador: as do BI saíram (decisão 8) e respondem 404, sem chegar às views dos relatórios, que têm CPF, telefone e endereço', async () => {
     expect(RELACOES_RELATORIOS).toContain('bi.rel_pessoas');
     for (const relacao of RELACOES_RELATORIOS) {
       for (const rota of ['/api/bi/run', '/api/bi/export']) {
@@ -405,12 +405,10 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
           .post(rota)
           .set(auth(gestora))
           .send({ sql: `select * from ${relacao}` })
-          .expect(422);
-        expect(res.body.code, `${rota} ${relacao}`).toBe('SQL_RECUSADO');
+          .expect(404);
+        expect(res.body.code, `${rota} ${relacao}`).toBeUndefined();
       }
     }
-    // A política do BI segue a mesma: as views dele continuam abertas.
-    await t.http().post('/api/bi/run').set(auth(gestora)).send({ sql: 'SELECT nome FROM bi.unidades' }).expect(200);
   });
 
   // ─── Totais, fuso e paginação ───────────────────────────────────────────────

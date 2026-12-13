@@ -32,11 +32,18 @@ describe('criação da instituição: unidade inicial e primeiro gestor', () => 
     ]);
   });
 
-  it('a instituição nova nasce com o simulador, a IA e o ditado desligados e, se pedidos, só os módulos escolhidos', () => {
-    expect(preferenciasDaInstituicaoNova()).toEqual({ aiEnabled: false, assistantEnabled: false, simulador: false, ditadoEnabled: false });
-    expect(preferenciasDaInstituicaoNova(['bi', 'agenda', 'outro'])).toEqual({ aiEnabled: false, assistantEnabled: false, simulador: false, ditadoEnabled: false, modulos: ['agenda', 'bi'] });
+  it('a instituição nova nasce com o simulador, a IA, a IA de relatórios e o ditado desligados e, se pedidos, só os módulos escolhidos', () => {
+    expect(preferenciasDaInstituicaoNova()).toEqual({ aiEnabled: false, assistantEnabled: false, simulador: false, ditadoEnabled: false, iaRelatoriosEnabled: false });
+    expect(preferenciasDaInstituicaoNova(['bi', 'agenda', 'outro'])).toEqual({
+      aiEnabled: false,
+      assistantEnabled: false,
+      simulador: false,
+      ditadoEnabled: false,
+      iaRelatoriosEnabled: false,
+      modulos: ['agenda', 'bi'],
+    });
     const s = tenantSettings(preferenciasDaInstituicaoNova(MODULOS_FASE_1));
-    expect(s).toMatchObject({ aiEnabled: false, assistantEnabled: false, whatsappEnabled: false, rndsEnabled: false, simulador: false, ditadoEnabled: false, modulos: [...MODULOS_FASE_1] });
+    expect(s).toMatchObject({ aiEnabled: false, assistantEnabled: false, whatsappEnabled: false, rndsEnabled: false, simulador: false, ditadoEnabled: false, iaRelatoriosEnabled: false, modulos: [...MODULOS_FASE_1] });
   });
 
   it('lê a lista de módulos do tenant:create, com o atalho da Fase 1', () => {

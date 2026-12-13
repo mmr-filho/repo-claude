@@ -60,11 +60,7 @@ export const PEDIDOS_SIMULADOS_IA: readonly PedidoSimuladoIa[] = [
   { exemplo: 'qualquer outro pedido', reconhece: 'o resto', devolve: 'fora_do_escopo: diz que o modelo simulado só monta os pedidos de exemplo' },
 ];
 
-const normalizar = (t: string) =>
-  t
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
+const normalizar = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /** O pedido mascarado, de dentro de <pedido>...</pedido> (a primeira ocorrência, que é a da mensagem original). */
 function pedidoDaMensagem(conteudo: unknown): string {

@@ -1,9 +1,9 @@
 import { loadModule, parseSync } from 'libpg-query';
 
 /**
- * Camada de segurança do Text-to-SQL. O SQL gerado pela IA é analisado pelo parser real do
- * PostgreSQL (libpg-query) e só passa se for exatamente um SELECT que lê relações da lista
- * permitida (as visões do schema `bi`), usando apenas funções, operadores e tipos conhecidos.
+ * Guarda do SQL de leitura: a segunda barreira do SQL que o compilador dos relatórios gera. O SQL é analisado pelo
+ * parser real do PostgreSQL (libpg-query) e só passa se for exatamente um SELECT que lê relações da lista
+ * permitida (as views do schema `bi`), usando apenas funções, operadores e tipos conhecidos.
  * A árvore inteira é percorrida e qualquer tipo de nó fora da lista é recusado: o que o
  * validador não conhece, não executa. A execução ainda deve ocorrer na réplica de leitura,
  * com papel somente-leitura, search_path = bi e statement_timeout (defesa em profundidade).
@@ -23,8 +23,8 @@ export interface SqlGuardPolicy {
   /** Nós da árvore que o validador percorre antes de desistir. Padrão: 5.000 (o SQL do compilador dos relatórios usa mais). */
   maxNodes?: number;
   /**
-   * Aceita parâmetros posicionais ($1, $2...). Padrão: não (o SQL da IA no BI nunca traz parâmetro). Só o compilador
-   * dos relatórios liga: o SQL dele é texto fixo e os valores da especificação vão sempre como parâmetros.
+   * Aceita parâmetros posicionais ($1, $2...). Padrão: não. O compilador dos relatórios liga: o SQL dele é texto fixo
+   * e os valores da especificação vão sempre como parâmetros.
    */
   allowParams?: boolean;
 }
@@ -461,7 +461,7 @@ export function paginate(sql: string, page: { limit: number; offset: number }): 
   return `SELECT * FROM (\n${sql}\n) AS q LIMIT ${page.limit} OFFSET ${page.offset}`;
 }
 
-/** Valida a consulta gerada pela IA e devolve a versão paginada pronta para execução na réplica. */
+/** Valida a consulta (o SQL do compilador dos relatórios; nenhum SQL vem da IA) e devolve a versão paginada pronta para execução na réplica. */
 export async function validateBiQuery(sql: string, policy: SqlGuardPolicy, page: PageRequest = {}): Promise<SqlGuardResult> {
   await initSqlGuard();
   const first = analyze(sql, policy);

@@ -3344,6 +3344,8 @@ export interface RecusaAuditoriaRelatorio {
   origem: OrigemExecucao;
   relatorioId: string | null;
   modeloId: string | null;
+  /** Na origem IA: o pedido à IA (report_ai_requests). Ausente nas outras origens. */
+  pedidoIa?: string;
   fonte: FonteRelatorio;
   erros: ErroEspecificacao[];
 }

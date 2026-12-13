@@ -61,7 +61,9 @@ const filtroIaSchema = z.strictObject({
   operador: z.enum(OPERADORES_IA),
   valores: z
     .array(z.string())
-    .describe('Valores como texto, conforme o operador: vários (OU) em igual, diferente, contem, nao_contem e comeca_com; um em maior, maior_igual, menor e menor_igual; dois (inicial e final) em entre; nenhum em vazio e nao_vazio.'),
+    .describe(
+      'Valores como texto, conforme o operador: vários (OU) em igual, diferente, contem, nao_contem e comeca_com; um em maior, maior_igual, menor e menor_igual; dois (inicial e final) em entre; nenhum em vazio e nao_vazio.',
+    ),
 });
 
 const periodoIaSchema = z.strictObject({
@@ -227,9 +229,24 @@ export function mascararPedido(entrada: string): PedidoMascarado {
     if ((m.length === 12 || m.length === 13) && m.startsWith('55')) return marcar('telefone', semPais(m));
     return m;
   });
-  const mascaras: MascarasIa = { cpf: 0, cns: 0, telefone: 0, email: 0 };
-  for (const s of substituicoes) mascaras[s.tipo] += 1;
-  return { texto, substituicoes, mascaras };
+  // Os marcadores saem numerados pela ordem em que aparecem no texto (cada tipo conta a partir de 1), não pela ordem das
+  // trocas acima: o primeiro telefone do pedido é sempre o [TELEFONE_1].
+  const porMarcador = new Map(substituicoes.map((s) => [s.marcador, s]));
+  const renumerado = new Map<string, string>();
+  const contagem: MascarasIa = { cpf: 0, cns: 0, telefone: 0, email: 0 };
+  texto = texto.replace(novoMarcador(), (m) => {
+    const s = porMarcador.get(m);
+    if (!s) return m;
+    let novo = renumerado.get(m);
+    if (!novo) {
+      novo = `[${PREFIXO_MARCADOR[s.tipo]}_${++contagem[s.tipo]}]`;
+      renumerado.set(m, novo);
+    }
+    return novo;
+  });
+  const ordem = [...renumerado.keys()];
+  const finais = ordem.map((m) => ({ ...porMarcador.get(m)!, marcador: renumerado.get(m)! }));
+  return { texto, substituicoes: finais, mascaras: contagem };
 }
 
 /** Os marcadores que aparecem no texto, na ordem e sem repetir. */
@@ -289,8 +306,7 @@ export function recolocarValores(especificacao: EspecificacaoRelatorio, substitu
     } else return s.valor;
     return v;
   };
-  const filtros = (lista: readonly FiltroRelatorio[] | null | undefined, base: string) =>
-    lista?.map((f, i) => ({ ...f, valores: f.valores?.map((v, j) => valor(f.campo, v, `${base}.${i}.valores.${j}`)) ?? f.valores }));
+  const filtros = (lista: readonly FiltroRelatorio[] | null | undefined, base: string) => lista?.map((f, i) => ({ ...f, valores: f.valores?.map((v, j) => valor(f.campo, v, `${base}.${i}.valores.${j}`)) ?? f.valores }));
   const rotulo = (r: string | null | undefined) => (typeof r === 'string' ? retirarMarcadores(r) : r);
   const e = especificacao;
   const saida: EspecificacaoRelatorio = {
@@ -299,9 +315,7 @@ export function recolocarValores(especificacao: EspecificacaoRelatorio, substitu
     ...(e.filtros ? { filtros: filtros(e.filtros, 'filtros') } : {}),
     ...(e.filtrosDoDetalhe ? { filtrosDoDetalhe: filtros(e.filtrosDoDetalhe, 'filtrosDoDetalhe') } : {}),
     ...(e.agrupamentos ? { agrupamentos: e.agrupamentos.map((g) => ({ ...g, rotulo: rotulo(g.rotulo) })) } : {}),
-    ...(e.totalizadores
-      ? { totalizadores: e.totalizadores.map((t, i) => ({ ...t, rotulo: rotulo(t.rotulo), ...(t.condicoes ? { condicoes: filtros(t.condicoes, `totalizadores.${i}.condicoes`) } : {}) })) }
-      : {}),
+    ...(e.totalizadores ? { totalizadores: e.totalizadores.map((t, i) => ({ ...t, rotulo: rotulo(t.rotulo), ...(t.condicoes ? { condicoes: filtros(t.condicoes, `totalizadores.${i}.condicoes`) } : {}) })) } : {}),
   };
   return { especificacao: saida, erros };
 }
@@ -469,5 +483,4 @@ export const MENSAGENS_IA_INDISPONIVEL: Record<MotivoIaIndisponivel, string> = {
 };
 
 /** Aviso que a tela mostra sempre junto do campo do pedido. */
-export const AVISO_PRIVACIDADE_IA =
-  'Não escreva nomes de pacientes. A IA recebe só o seu pedido e a lista de campos dos relatórios, nunca os dados; CPF, CNS, telefone e e-mail são mascarados antes de sair do servidor.';
+export const AVISO_PRIVACIDADE_IA = 'Não escreva nomes de pacientes. A IA recebe só o seu pedido e a lista de campos dos relatórios, nunca os dados; CPF, CNS, telefone e e-mail são mascarados antes de sair do servidor.';

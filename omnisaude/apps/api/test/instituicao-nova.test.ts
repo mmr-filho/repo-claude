@@ -14,8 +14,9 @@ import { startMocks } from './mocks';
 /*
  * Entrega 0 da Fase 1 (base para uso real): a instituição criada pela plataforma já nasce com a unidade inicial e o
  * primeiro gestor (senha provisória com troca obrigatória), com a IA e o simulador desligados e só os módulos pedidos.
- * O BI conversacional recusa as rotas com o módulo desligado, e as integrações sem simulador e sem configuração real
- * dizem que não estão configuradas, sem chamar o simulador, que segue valendo para a demonstração.
+ * Os relatórios recusam as rotas com o módulo desligado (o BI conversacional, que fazia o mesmo, saiu da API na entrega
+ * 6), e as integrações sem simulador e sem configuração real dizem que não estão configuradas, sem chamar o simulador,
+ * que segue valendo para a demonstração.
  */
 
 const enabled = await pgAvailable();
@@ -109,8 +110,8 @@ describe.runIf(enabled)('instituição nova já utilizável (entrega 0 da Fase 1
     const lista = await t.http().get('/api/platform/tenants').set(plat).expect(200);
     const a = lista.body.find((x: { slug: string }) => x.slug === SLUG_A);
     expect(a.status).toBe('ATIVO');
-    // IA (OCR, ditado estruturado, BI conversacional, assistente), ditado clínico por voz, WhatsApp, RNDS e simulador
-    // desligados; os módulos da Fase 1.
+    // IA (OCR, ditado estruturado, assistente), ditado clínico por voz, WhatsApp, RNDS e simulador desligados; os
+    // módulos da Fase 1.
     expect(a.settings).toMatchObject({ aiEnabled: false, assistantEnabled: false, ditadoEnabled: false, whatsappEnabled: false, rndsEnabled: false, simulador: false, modulos: [...MODULOS_FASE_1] });
     expect(JSON.stringify(lista.body)).not.toContain(res.body.senhaProvisoria);
     // A demonstração (a carga) segue com o simulador, o ditado e todos os módulos.
@@ -145,15 +146,23 @@ describe.runIf(enabled)('instituição nova já utilizável (entrega 0 da Fase 1
     expect((await t.http().get('/api/auth/me').set(auth(gestoraDemo)).expect(200)).body.modulos).toEqual([...MODULOS]);
   });
 
-  it('BI: com o módulo desligado, todas as rotas respondem 403 MODULO_DESLIGADO; ligado pela plataforma, respondem', async () => {
-    const rotas: [string, string, object?][] = [
+  it('módulo desligado: as rotas dos relatórios respondem 403 MODULO_DESLIGADO; a chave "bi" segue aceita, sem efeito, e as rotas do BI não existem mais (404)', async () => {
+    const semRelatorios = MODULOS_FASE_1.filter((m) => m !== 'relatorios');
+    const desligado = await mudar(tenantA, { settings: { modulos: [...semRelatorios, 'bi', 'bi'] } });
+    expect(desligado.body.settings.modulos).toEqual([...semRelatorios, 'bi']);
+    for (const rota of ['/api/relatorios/catalogo', '/api/relatorios/modelos', '/api/relatorios/historico']) {
+      const res = await t.http().get(rota).set(auth(tokenGestor)).expect(403);
+      expect(res.body, rota).toMatchObject({ code: 'MODULO_DESLIGADO', message: 'O módulo Relatórios está desligado para esta instituição', details: { modulo: 'relatorios' } });
+    }
+    // O BI conversacional saiu da API (decisão 8 da entrega 6): com a chave "bi" na lista, as rotas dele não existem.
+    const rotasBi: [string, string, object?][] = [
       ['get', '/api/bi/catalog'],
       ['get', '/api/bi/history'],
       ['post', '/api/bi/ask', { question: 'Quantos pacientes há?' }],
       ['post', '/api/bi/run', { sql: 'SELECT 1 AS um FROM pacientes' }],
       ['post', '/api/bi/export', { sql: 'SELECT 1 AS um FROM pacientes' }],
     ];
-    for (const [metodo, rota, corpo] of rotas) {
+    for (const [metodo, rota, corpo] of rotasBi) {
       const req =
         metodo === 'get'
           ? t.http().get(rota)
@@ -161,20 +170,15 @@ describe.runIf(enabled)('instituição nova já utilizável (entrega 0 da Fase 1
               .http()
               .post(rota)
               .send(corpo ?? {});
-      const res = await req.set(auth(tokenGestor)).expect(403);
-      expect(res.body, rota).toMatchObject({ code: 'MODULO_DESLIGADO', message: 'O módulo BI conversacional está desligado para esta instituição', details: { modulo: 'bi' } });
+      await req.set(auth(tokenGestor)).expect(404);
     }
-    const gestoraDemo = await t.login('gestora', 'UBS Centro', 'GESTOR');
-    await t.http().get('/api/bi/catalog').set(auth(gestoraDemo)).expect(200);
 
-    const ligado = await mudar(tenantA, { settings: { modulos: [...MODULOS_FASE_1, 'bi', 'bi'] } });
-    expect(ligado.body.settings.modulos).toEqual([...MODULOS_FASE_1, 'bi']);
-    await t.http().get('/api/bi/catalog').set(auth(tokenGestor)).expect(200);
-    // null volta a "todos"; depois, de novo o conjunto da Fase 1.
+    // null volta a "todos"; depois, de novo o conjunto da Fase 1, com os relatórios respondendo.
     await mudar(tenantA, { settings: { modulos: null } });
     expect((await t.http().get('/api/auth/me').set(auth(tokenGestor)).expect(200)).body.modulos).toEqual([...MODULOS]);
+    await t.http().get('/api/bi/catalog').set(auth(tokenGestor)).expect(404);
     await mudar(tenantA, { settings: { modulos: [...MODULOS_FASE_1] } });
-    await t.http().get('/api/bi/catalog').set(auth(tokenGestor)).expect(403);
+    await t.http().get('/api/relatorios/catalogo').set(auth(tokenGestor)).expect(200);
     await t
       .http()
       .patch(`/api/platform/tenants/${tenantA}`)
