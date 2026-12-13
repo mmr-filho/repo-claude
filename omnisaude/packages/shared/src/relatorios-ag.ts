@@ -1,7 +1,8 @@
 /**
  * Os relatórios fixos da agenda que a UNIRG usa no "Gestão da Saúde" (Fase 1, entrega 4): AG02, AG03, AG04, AG05, AG07,
  * AG08 e AG09, com os filtros (os rótulos do PDF do legado), os grupos, as colunas, os totais (os rótulos e a ordem do
- * legado), a orientação, as quebras de página e a ordem de docs/RELATORIOS.md ("Os AG do legado"). Entram em
+ * legado; o rótulo do totalizador é o título da coluna no XLSX e no CSV), a orientação, as quebras de página e a ordem
+ * de docs/RELATORIOS.md ("Os AG do legado"). Entram em
  * `RELATORIOS_FIXOS` (relatorios.ts) e ficam no subcaminho '@omnisaude/shared/relatorios', fora do barril.
  *
  * Regras de contagem (decisões da entrega 4, docs/DECISOES-FASE-1.md): o remarcado conta só na data nova (remarcar cria
@@ -88,7 +89,7 @@ export const AG02: DefinicaoRelatorioFixo = {
       { campo: 'agenda', exibir: ['agenda_codigo'] },
       { campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] },
     ],
-    totalizadores: [{ id: 'agendamentos', funcao: 'contagem' }],
+    totalizadores: [{ id: 'agendamentos', funcao: 'contagem', rotulo: 'Agendamentos' }],
     totalGeral: false,
     // No grupo, a data e a hora (o período pode ter mais de um dia).
     ordenacao: [{ campo: 'data_agendada' }, { campo: 'hora_inicial' }],
@@ -146,7 +147,7 @@ export const AG03: DefinicaoRelatorioFixo = {
     fonte: 'agendamentos',
     colunas: colunas('agendamento_codigo', 'unidade_solicitante', 'paciente_codigo', 'paciente', 'paciente_sexo', 'paciente_data_nascimento'),
     agrupamentos: [{ campo: 'data_agendada' }, { campo: 'profissional', exibir: ['profissional_codigo'] }, { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] }],
-    totalizadores: [{ id: 'agendamentos', funcao: 'contagem' }],
+    totalizadores: [{ id: 'agendamentos', funcao: 'contagem', rotulo: 'Agendamentos' }],
     totalGeral: false,
     ordenacao: [{ campo: 'hora_inicial' }],
   },
@@ -181,14 +182,15 @@ export const AG03: DefinicaoRelatorioFixo = {
  * Cotas: as vagas oferecidas no dia (a grade menos as fechadas). Utilizadas: os agendamentos que ocupam vaga (agendado,
  * confirmado, chegou e faltou), sem o cancelado e o remarcado; o encaixe não ocupa cota e não entra (sem coluna nova:
  * as colunas são as do legado, e a descrição diz). Restante = cotas − utilizadas, que fica negativo no dia que fechou
- * com agendados.
+ * com agendados. Só os dias de agenda (turno na grade, mesmo fechado, ou agendado que ocupa vaga): a agenda guarda uma
+ * linha para todo dia, e o legado não lista o fim de semana nem o dia fora da grade.
  */
 export const AG04: DefinicaoRelatorioFixo = {
   id: 'AG04',
   codigo: 'AG04',
   titulo: 'Relatório de Cotas para Agendamentos - Analítico',
   descricao:
-    'Cotas (vagas oferecidas) de cada agenda por dia, utilizadas e restante. Utilizadas: os agendamentos que ocupam vaga, sem cancelado e remarcado; o encaixe não ocupa cota e não entra. O restante pode ficar negativo (dia fechado com agendados).',
+    'Cotas (vagas oferecidas) de cada agenda por dia de agenda (sem o fim de semana e o dia fora da grade), utilizadas e restante. Utilizadas: os agendamentos que ocupam vaga, sem cancelado e remarcado; o encaixe não ocupa cota. O restante pode ficar negativo.',
   categoria: AGENDA,
   palavrasChave: ['cotas', 'vagas', 'utilizadas', 'restante', 'oferta', 'encaixe'],
   permissoes: [],
@@ -196,11 +198,13 @@ export const AG04: DefinicaoRelatorioFixo = {
     v: 1,
     fonte: 'vagas',
     modo: 'sintetico',
+    // A agenda guarda uma linha para todo dia do horizonte (0 vaga fora do turno): só o dia de agenda entra.
+    filtros: [{ campo: 'dia_de_agenda', operador: 'igual', valores: [true] }],
     agrupamentos: [{ campo: 'unidade', exibir: ['unidade_codigo'] }, { campo: 'data' }, { campo: 'agenda', exibir: ['agenda_codigo', 'profissional_codigo', 'profissional', 'unidades_solicitantes'] }],
     totalizadores: [
-      { id: 'total_cotas', funcao: 'soma', campo: 'cotas' },
-      { id: 'total_utilizadas', funcao: 'soma', campo: 'utilizadas' },
-      { id: 'total_restante', funcao: 'derivado', operacao: 'subtracao', operandos: ['total_cotas', 'total_utilizadas'] },
+      { id: 'total_cotas', funcao: 'soma', campo: 'cotas', rotulo: 'Cotas' },
+      { id: 'total_utilizadas', funcao: 'soma', campo: 'utilizadas', rotulo: 'Utilizadas' },
+      { id: 'total_restante', funcao: 'derivado', operacao: 'subtracao', operandos: ['total_cotas', 'total_utilizadas'], rotulo: 'Restante' },
     ],
     totalGeral: false,
   },
@@ -249,7 +253,7 @@ export const AG05: DefinicaoRelatorioFixo = {
     colunas: colunas('hora_inicial', 'hora_final', 'paciente_codigo', 'paciente', 'paciente_sexo', 'paciente_data_nascimento'),
     filtros: [SEM_REMARCADO],
     agrupamentos: [{ campo: 'data_agendada' }, { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] }, { campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] }],
-    totalizadores: [{ id: 'agendamentos', funcao: 'contagem' }],
+    totalizadores: [{ id: 'agendamentos', funcao: 'contagem', rotulo: 'Agendamentos' }],
     totalGeral: false,
     // Agenda por agenda (pelo código, que não aparece), com os horários em sequência, como o legado.
     ordenacao: [{ campo: 'agenda_codigo' }, { campo: 'hora_inicial' }],
@@ -305,9 +309,9 @@ export const AG07: DefinicaoRelatorioFixo = {
     filtros: [SEM_REMARCADO],
     agrupamentos: [{ campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] }, { campo: 'especialidade', exibir: ['cbo'] }, { campo: 'data_agendada' }],
     totalizadores: [
-      { id: 'agendamentos', funcao: 'contagem' },
-      { id: 'nao_executados', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu', operador: 'igual', valores: [true] }] },
-      { id: 'executados', funcao: 'contagem', condicoes: [{ campo: 'executado', operador: 'igual', valores: [true] }] },
+      { id: 'agendamentos', funcao: 'contagem', rotulo: 'Qtde Agendamentos' },
+      { id: 'nao_executados', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu', operador: 'igual', valores: [true] }], rotulo: 'Não Executados' },
+      { id: 'executados', funcao: 'contagem', condicoes: [{ campo: 'executado', operador: 'igual', valores: [true] }], rotulo: 'Executados' },
     ],
   },
   formulario: [periodo('data_agendada', 'Período', 'este_mes')],
@@ -358,7 +362,7 @@ export const AG08: DefinicaoRelatorioFixo = {
       { campo: 'unidade_realizadora', exibir: ['unidade_realizadora_codigo'] },
       { campo: 'profissional', exibir: ['profissional_codigo', 'especialidade'] },
     ],
-    totalizadores: [{ id: 'reagendamentos', funcao: 'contagem' }],
+    totalizadores: [{ id: 'reagendamentos', funcao: 'contagem', rotulo: 'Reagendamentos' }],
     ordenacao: [{ campo: 'remarcado_em' }],
   },
   formulario: [
@@ -417,14 +421,17 @@ export const AG09: DefinicaoRelatorioFixo = {
     fonte: 'conferencia',
     colunas: colunas('paciente_codigo', 'paciente', 'hora', 'agenda_codigo', 'atendimento_codigo', 'resultado_atendimento'),
     // Sem o cancelado e o remarcado; o atendimento sem agendamento e o dia de agenda ficam (a situação vazia não é
-    // "diferente" de nada).
-    filtros: [{ campo: 'situacao_agendamento', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] }],
+    // "diferente" de nada). O dia de agenda só entra a pedido (a conferência sem o filtro do registro não o traz).
+    filtros: [
+      { campo: 'situacao_agendamento', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] },
+      { campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO', 'SEM_AGENDAMENTO', 'DIA_AGENDA'] },
+    ],
     filtrosDoDetalhe: [{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }],
     agrupamentos: [{ campo: 'unidade', exibir: ['unidade_codigo'] }, { campo: 'profissional', exibir: ['profissional_codigo'] }, { campo: 'data' }],
     totalizadores: [
-      { id: 'agendados', funcao: 'contagem', condicoes: [{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }] },
-      { id: 'nao_compareceram', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu_sem_atendimento', operador: 'igual', valores: [true] }] },
-      { id: 'sem_agenda', funcao: 'contagem', condicoes: [{ campo: 'registro', operador: 'igual', valores: ['SEM_AGENDAMENTO'] }] },
+      { id: 'agendados', funcao: 'contagem', condicoes: [{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }], rotulo: 'Total de Agendados' },
+      { id: 'nao_compareceram', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu_sem_atendimento', operador: 'igual', valores: [true] }], rotulo: 'Total Não Compareceram' },
+      { id: 'sem_agenda', funcao: 'contagem', condicoes: [{ campo: 'registro', operador: 'igual', valores: ['SEM_AGENDAMENTO'] }], rotulo: 'Total Sem Agenda' },
     ],
     totalGeral: false,
     ordenacao: [{ campo: 'hora' }],

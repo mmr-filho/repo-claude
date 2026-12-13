@@ -270,10 +270,20 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
     expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'vagas', periodo: MARCO, colunas: [{ campo: 'agenda' }] })).total).toBe(5);
     expect((await linhas('RECEPCAO', d.unidades.a, { v: 1, fonte: 'atendimentos', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(4);
     expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'atendimentos', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(1);
-    // Conferência: os 7 agendamentos e o atendimento sem agendamento da A, mais os 9 dias de agenda dela (a manhã sem o
-    // dia 13, fechado, e a tarde); na B, os 3 agendamentos e os 4 dias da pediatria (o dia 12 fechou por feriado).
-    expect((await linhas('RECEPCAO', d.unidades.a, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(17);
-    expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(7);
+    // Conferência: os 7 agendamentos e o atendimento sem agendamento da A; na B, os 3 agendamentos. A especificação v1
+    // sem filtro do registro continua sem o dia de agenda (0039), que só entra a pedido: os 9 dias da A (a manhã sem o
+    // dia 13, fechado, e a tarde) e os 4 da pediatria na B (o dia 12 fechou por feriado).
+    expect((await linhas('RECEPCAO', d.unidades.a, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(8);
+    expect((await linhas('RECEPCAO', d.unidades.b, { v: 1, fonte: 'conferencia', periodo: MARCO, colunas: [{ campo: 'paciente' }] })).total).toBe(3);
+    const comDias = (unidade: string) =>
+      linhas('RECEPCAO', unidade, {
+        v: 1,
+        fonte: 'conferencia',
+        periodo: MARCO,
+        colunas: [{ campo: 'paciente' }],
+        filtros: [{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO', 'SEM_AGENDAMENTO', 'DIA_AGENDA'] }],
+      });
+    expect([(await comDias(d.unidades.a)).total, (await comDias(d.unidades.b)).total]).toEqual([17, 7]);
     // Remarcações: pela unidade do agendamento remarcado (a realizadora).
     const remarcacoes = { v: 1, fonte: 'remarcacoes', periodo: { tipo: 'absoluto', de: '2031-03-01', ate: '2031-03-31' }, colunas: [{ campo: 'paciente' }] };
     expect((await linhas('RECEPCAO', d.unidades.a, remarcacoes)).total).toBe(1);

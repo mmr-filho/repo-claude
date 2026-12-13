@@ -475,4 +475,16 @@ describe.runIf(enabled)('verificação AG (agv1): dados pela API x SQL próprio 
     // No PDF, nenhum dia do sábado 28/11 (nenhuma agenda tem turno nem agendado no sábado).
     expect(r.texto, 'o sábado 28/11 no PDF').not.toContain('28/11/2026');
   });
+
+  it('conferência: a especificação v1 de antes da entrega 4 (a lista do período, sem filtro de registro, como um modelo salvo) não muda de sentido com a 0039', async () => {
+    // A mesma especificação do teste publicado (relatorios-api: "fonte conferencia, colunas paciente"), que dava 8 linhas e
+    // na entrega 4 passou a 17: a v1 "nunca muda de sentido" (RELATORIOS.md, tabela da especificação).
+    const especificacao = { v: 1, fonte: 'conferencia', periodo: { tipo: 'absoluto', de: PERIODO.de, ate: PERIODO.ate }, colunas: [{ campo: 'registro' }, { campo: 'paciente' }, { campo: 'hora' }] };
+    const r = await t.http().post('/api/relatorios/executar').set(auth(tk.gestora)).send({ especificacao });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const corpo = r.body as ResultadoRelatorio;
+    const semPessoa = corpo.linhas.filter((l) => !l.paciente).map((l) => `${String(l.registro)} | paciente "${String(l.paciente ?? '')}" | hora "${String(l.hora ?? '')}"`);
+    writeFileSync(`${SAIDA}/conferencia-v1-sem-pessoa.json`, JSON.stringify({ totalLinhas: corpo.totalLinhas, semPessoa }, null, 1));
+    expect(semPessoa, 'linhas sem pessoa (o dia de agenda) na especificação v1 da conferência').toEqual([]);
+  });
 });

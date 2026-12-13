@@ -4,13 +4,15 @@ import { camposAgendaSql, camposPacienteSql, camposProfissionalSql, camposUnidad
  * Fonte conferência (bi.rel_conferencia): os agendamentos, os atendimentos abertos sem agendamento e os dias de agenda
  * aberta. A identificação da linha leva o registro, porque o id é do agendamento, do atendimento ou do dia. A data e a
  * hora saem do início no fuso (o atendimento sem agendamento não tem data civil gravada); o dia de agenda não tem
- * início: a data dele é a data civil do dia (semHorario), e a hora fica vazia.
+ * início: a data dele é a data civil do dia (semHorario), e a hora fica vazia. O dia de agenda só entra a pedido (o
+ * filtro do registro com ele, como no AG09): a lista de antes da 0039 continua sem ele.
  */
 export const CONFERENCIA_SQL: FonteSql = {
   chave: 'conferencia',
   de: 'bi.rel_conferencia r',
   relacoes: ['bi.rel_conferencia'],
   id: ['registro', 'id'],
+  sobPedido: { campo: 'registro', valores: ['DIA_AGENDA'] },
   campos: {
     registro: { valor: 'registro' },
     data: { valor: 'inicio', data: 'instante', semHorario: { dia: 'dia_agenda', marcador: 'sem_horario' } },

@@ -12,7 +12,10 @@
 --   - o código do atendimento (encounters.code) e o resultado dele ("Atendido", "Não Atendido" ou vazio, como o AG09
 --     do legado) entram como colunas novas;
 --   - a conferência ganha uma linha por dia de agenda aberta (schedule_days com vaga oferecida), para o AG09 mostrar o
---     profissional e o dia em que houve agenda e ninguém marcado.
+--     profissional e o dia em que houve agenda e ninguém marcado;
+--   - a linha do dia da agenda (fonte vagas, AG04) ganha dia_de_agenda: a agenda grava uma linha para todo dia do
+--     horizonte (capacidade 0 no fim de semana e no dia fora do turno), e o AG04 lista só o dia com turno na grade ou
+--     com agendado que ocupa vaga.
 -- Índices: nenhum novo. Conferido com EXPLAIN ANALYZE no volume da UNIRG (docs/RELATORIOS.md, "Migração
 -- 0039_relatorios_ag"): o período da conferência continua no índice de cada parte (o do instante nos agendamentos e
 -- nos atendimentos, o da data na linha do dia).
@@ -341,5 +344,56 @@ WHERE d.offered > 0;
 
 COMMENT ON VIEW bi.rel_conferencia IS 'Relatórios, fonte conferência (AG09): agendamentos, atendimentos sem agendamento (fora o cancelado) e os dias de agenda aberta. Dado pessoal.';
 
+-- ─── Dias de agenda (vagas, AG04) ─────────────────────────────────────────────
+-- A agenda grava a linha do dia para todo dia do horizonte (VagasService.garantirDias), com a capacidade da grade: 0 no
+-- fim de semana e no dia fora do turno. Nova no fim: dia_de_agenda, o dia com turno na grade (vagas, mesmo que o dia
+-- tenha fechado depois) ou com agendado que ocupa vaga (o que ficou de uma grade antiga). O dia que fica de fora não
+-- tem cota nem utilizada: as somas do AG04 não mudam. As outras colunas são as da 0037, sem mudança.
+CREATE OR REPLACE VIEW bi.rel_agenda_dias AS
+SELECT
+  d.id,
+  d.date AS data,
+  extract(dow FROM d.date)::int::text AS dia_semana,
+  d.schedule_id AS agenda_id,
+  s.name AS agenda_nome,
+  s.code AS agenda_numero,
+  s.code::text AS agenda_codigo,
+  s.active AS agenda_ativa,
+  s.unit_id AS unidade_id,
+  u.name AS unidade_nome,
+  u.cnes::text AS unidade_cnes,
+  coalesce(u.legacy_code, u.cnes::text) AS unidade_codigo,
+  s.professional_id AS profissional_id,
+  coalesce(pr.social_name, pr.name) AS profissional_nome,
+  (SELECT l.legacy_code FROM legacy_links l WHERE l.entity = 'PROFISSIONAL' AND l.target_id = s.professional_id ORDER BY l.created_at, l.legacy_code LIMIT 1) AS profissional_codigo,
+  s.cbo::text AS cbo,
+  d.capacity AS vagas,
+  d.blocked AS vagas_fechadas,
+  d.offered AS cotas,
+  (SELECT count(*)::int FROM appointments a WHERE a.schedule_id = d.schedule_id AND a.date = d.date AND NOT a.extra AND a.status IN ('AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU')) AS utilizadas,
+  (SELECT count(*)::int FROM appointments a WHERE a.schedule_id = d.schedule_id AND a.date = d.date AND a.extra AND a.status IN ('AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU')) AS encaixes,
+  d.offered - (SELECT count(*)::int FROM appointments a WHERE a.schedule_id = d.schedule_id AND a.date = d.date AND NOT a.extra AND a.status IN ('AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU')) AS restante,
+  (d.closed_reason IS NOT NULL) AS dia_fechado,
+  CASE
+    WHEN d.closed_reason IS NULL THEN NULL
+    WHEN d.closed_reason = 'Agenda encerrada' THEN 'AGENDA_ENCERRADA'
+    WHEN d.closed_reason = 'Profissional desativado' THEN 'PROFISSIONAL_INATIVO'
+    WHEN d.closed_reason LIKE 'Bloqueio: %' THEN 'BLOQUEIO'
+    WHEN d.closed_reason ~ '^(Férias|Licença|Folga|Capacitação|Outra ausência): ' THEN 'AUSENCIA'
+    ELSE 'FERIADO'
+  END AS motivo_fechamento,
+  (SELECT string_agg(coalesce(ru.legacy_code, ru.cnes::text) || '-' || ru.name || ' (' || r.quota || ')', ', ' ORDER BY ru.name, ru.id)
+     FROM schedule_day_requesters r JOIN units ru ON ru.id = r.requesting_unit_id WHERE r.day_id = d.id) AS unidades_solicitantes,
+  coalesce((SELECT sum(r.quota)::int FROM schedule_day_requesters r WHERE r.day_id = d.id), 0) AS vagas_reservadas,
+  d.source AS origem,
+  (d.capacity > 0
+    OR EXISTS (SELECT 1 FROM appointments a WHERE a.schedule_id = d.schedule_id AND a.date = d.date AND NOT a.extra AND a.status IN ('AGENDADO', 'CONFIRMADO', 'ATENDIDO', 'FALTOU'))) AS dia_de_agenda
+FROM schedule_days d
+JOIN schedules s ON s.id = d.schedule_id
+JOIN units u ON u.id = s.unit_id
+LEFT JOIN users pr ON pr.id = s.professional_id;
+
+COMMENT ON VIEW bi.rel_agenda_dias IS 'Relatórios, fonte vagas: as cotas de cada agenda por dia (schedule_days), as utilizadas e o dia de agenda (AG04).';
+
 -- CREATE OR REPLACE mantém os privilégios; o GRANT de novo deixa explícito quem lê as views refeitas.
-GRANT SELECT ON bi.rel_agendamentos, bi.rel_atendimentos, bi.rel_conferencia TO omni_bi;
+GRANT SELECT ON bi.rel_agendamentos, bi.rel_atendimentos, bi.rel_conferencia, bi.rel_agenda_dias TO omni_bi;

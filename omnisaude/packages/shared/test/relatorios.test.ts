@@ -881,11 +881,16 @@ describe('relatórios fixos: os sete AG', () => {
     // O AG05 e o AG07 só tiram o remarcado: o cancelado conta, como o legado.
     expect(filtros(AG05)).toEqual([semRemarcado]);
     expect(filtros(AG07)).toEqual([semRemarcado]);
-    // O AG09 tira o cancelado e o remarcado; o detalhe só lista os agendados.
-    expect(filtros(AG09)).toEqual([{ campo: 'situacao_agendamento', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] }]);
+    // O AG09 tira o cancelado e o remarcado e pede o dia de agenda (que a conferência só traz a pedido); o detalhe só
+    // lista os agendados.
+    expect(filtros(AG09)).toEqual([
+      { campo: 'situacao_agendamento', operador: 'diferente', valores: ['CANCELADO', 'REMARCADO'] },
+      { campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO', 'SEM_AGENDAMENTO', 'DIA_AGENDA'] },
+    ]);
     expect(AG09.especificacao.filtrosDoDetalhe).toEqual([{ campo: 'registro', operador: 'igual', valores: ['AGENDAMENTO'] }]);
-    // O AG04 lê as utilizadas da fonte (sem cancelado, remarcado e encaixe) e o AG08, o histórico (sem filtro fixo).
-    expect(filtros(AG04)).toEqual([]);
+    // O AG04 lê as utilizadas da fonte (sem cancelado, remarcado e encaixe), só nos dias de agenda (a agenda guarda uma
+    // linha para todo dia); o AG08, o histórico (sem filtro fixo).
+    expect(filtros(AG04)).toEqual([{ campo: 'dia_de_agenda', operador: 'igual', valores: [true] }]);
     expect(filtros(AG08)).toEqual([]);
     expect(campoDaFonte(fonteDoCatalogo('vagas'), 'utilizadas')?.descricao).toMatch(/o encaixe não ocupa cota/);
     // Os totalizadores condicionais: a falta lançada e o realizado (AG07); o agendado, quem não veio e o sem agenda (AG09).
@@ -899,7 +904,13 @@ describe('relatórios fixos: os sete AG', () => {
       ['nao_compareceram', 'nao_compareceu_sem_atendimento', [true]],
       ['sem_agenda', 'registro', ['SEM_AGENDAMENTO']],
     ]);
-    expect(AG04.especificacao.totalizadores?.find((t) => t.id === 'total_restante')).toEqual({ id: 'total_restante', funcao: 'derivado', operacao: 'subtracao', operandos: ['total_cotas', 'total_utilizadas'] });
+    expect(AG04.especificacao.totalizadores?.find((t) => t.id === 'total_restante')).toEqual({
+      id: 'total_restante',
+      funcao: 'derivado',
+      operacao: 'subtracao',
+      operandos: ['total_cotas', 'total_utilizadas'],
+      rotulo: 'Restante',
+    });
   });
 
   it('os grupos, os rodapés com os rótulos do legado (na ordem), as quebras de página e a ordem das linhas', () => {

@@ -45,8 +45,10 @@ export default function RelatoriosPage() {
   const [fixo, setFixo] = useState<VistaFixos>(null);
   const [modelos, setModelos] = useState<VistaModelos>({ tipo: 'lista' });
   const [historico, setHistorico] = useState(false);
-  // A lista dos modelos ganha o foco quando a pessoa volta a ela (não na abertura da página).
+  // A lista dos modelos ganha o foco quando a pessoa volta a ela (não na abertura da página); na dos prontos, o "Abrir"
+  // do relatório de onde ela voltou.
   const [voltouALista, setVoltouALista] = useState(false);
+  const [voltouDoFixo, setVoltouDoFixo] = useState<string | null>(null);
 
   if (!entra) return <Alert tone="warn">Seu papel não tem acesso aos relatórios.</Alert>;
   if (!ligado) return <Alert tone="warn">O módulo Relatórios está desligado nesta instituição. Fale com a administração do sistema.</Alert>;
@@ -118,9 +120,20 @@ export default function RelatoriosPage() {
         {pode.ler && (
           <TabPanel value="relatorios" forceMount hidden={aba !== 'relatorios'} className="min-w-0">
             {fixo ? (
-              <FormularioFixo key={fixo.chave} id={fixo.id} formatos={cat?.formatos ?? []} podeExportar={pode.exportar} hoje={hoje} periodoInicial={fixo.periodo} onVoltar={() => setFixo(null)} />
+              <FormularioFixo
+                key={fixo.chave}
+                id={fixo.id}
+                formatos={cat?.formatos ?? []}
+                podeExportar={pode.exportar}
+                hoje={hoje}
+                periodoInicial={fixo.periodo}
+                onVoltar={() => {
+                  setVoltouDoFixo(fixo.id);
+                  setFixo(null);
+                }}
+              />
             ) : (
-              <ListaDeFixos podePersonalizar={pode.personalizar} onAbrir={(id) => setFixo({ id, periodo: null, chave: proxima() })} />
+              <ListaDeFixos podePersonalizar={pode.personalizar} focar={voltouDoFixo} onAbrir={(id) => setFixo({ id, periodo: null, chave: proxima() })} />
             )}
           </TabPanel>
         )}

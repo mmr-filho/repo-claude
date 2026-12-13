@@ -44,7 +44,9 @@ export function tituloComUnidade(titulo: string, coluna: Formato | undefined): s
 
 /**
  * Texto das partes do layout: texto fixo, valor do campo (prefixo e sufixo só com valor; `formato: 'valor'` mostra o
- * código da enumeração) ou valor do totalizador. `nivel` como em `chaveDaParte`: null no detalhe, 1 a 4 no grupo.
+ * código da enumeração) ou valor do totalizador. O sufixo separa a parte da seguinte: sai só quando alguma parte de
+ * campo ou totalizador depois dela tem valor (o fixo sem o celular, "(63) 3333-4444", sem o " / "). `nivel` como em
+ * `chaveDaParte`: null no detalhe, 1 a 4 no grupo. Igual ao do arquivo (apps/api, exportacao/apresentacao.ts).
  */
 export function textoDasPartes(
   partes: readonly ParteTexto[],
@@ -53,23 +55,21 @@ export function textoDasPartes(
   ler: (chave: string) => ValorCelula | undefined,
   formato: (chave: string) => Formato | undefined,
 ): { texto: string; temValor: boolean } {
-  let temValor = false;
-  const texto = partes
-    .map((p) => {
-      if ('texto' in p) return p.texto;
-      const chave = chaveDaParte(p, spec, nivel);
-      if (!chave) return '';
-      const valor = ler(chave);
-      if (valor === undefined || valor === null || valor === '') return '';
-      const col = formato(chave);
-      const comoValor = 'campo' in p && p.formato === 'valor';
-      const textoValor = 'totalizador' in p ? formatarCelula(valor, col) : formatarValor(valor, col ?? { tipo: 'texto' }, { comoValor });
-      if (!textoValor) return '';
-      temValor = true;
-      return `${p.prefixo ?? ''}${textoValor}${p.sufixo ?? ''}`;
-    })
-    .join('');
-  return { texto, temValor };
+  const vazio = { texto: '', sufixo: '', valor: false };
+  const pedacos = partes.map((p) => {
+    if ('texto' in p) return { ...vazio, texto: p.texto };
+    const chave = chaveDaParte(p, spec, nivel);
+    if (!chave) return vazio;
+    const valor = ler(chave);
+    if (valor === undefined || valor === null || valor === '') return vazio;
+    const col = formato(chave);
+    const comoValor = 'campo' in p && p.formato === 'valor';
+    const textoValor = 'totalizador' in p ? formatarCelula(valor, col) : formatarValor(valor, col ?? { tipo: 'texto' }, { comoValor });
+    if (!textoValor) return vazio;
+    return { texto: `${p.prefixo ?? ''}${textoValor}`, sufixo: p.sufixo ?? '', valor: true };
+  });
+  const texto = pedacos.map((x, i) => (x.sufixo && pedacos.slice(i + 1).some((y) => y.valor) ? x.texto + x.sufixo : x.texto)).join('');
+  return { texto, temValor: pedacos.some((x) => x.valor) };
 }
 
 /** Pedaço de um texto do layout, para a tela: o rótulo ("Hora Agendamento:") e o valor ("08:00"); um dos dois pode faltar. */

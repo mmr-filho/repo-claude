@@ -12,6 +12,7 @@ import {
   colunasDoResultado,
   ERROS_RELATORIO,
   montarCsv,
+  normalizarEspecificacao,
   type DefinicaoRelatorioFixo,
   type EspecificacaoNormalizada,
   type GrupoResultado,
@@ -22,6 +23,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lerXlsx } from '../src/modules/migracao/leitura/xlsx';
+import { gruposDaPagina, montarGrupos, type GrupoLido, type GrupoMontado } from '../src/modules/relatorios/resultado';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 import { binario, CODIGOS, criarDados, deBrasilia, FUSO, lerCsv, textoDoPdf, UNIDADE_A, UNIDADE_B, UNIDADE_EXTERNA, USUARIO_ANTIGO, type DadosRelatorios } from './helpers/relatorios';
 
@@ -216,6 +218,104 @@ function folhaXlsx(arquivo: Buffer, nome: string): string[][] {
 /** O texto do total no rodapé (os números destes dados não passam de mil). */
 const textoTotal = (v: ValorCelula | undefined) => (v === null || v === undefined ? '' : String(v));
 
+/**
+ * A tela do AG09 em páginas de 200 linhas (`gruposDaPagina`): o grupo que só tem linhas escondidas no detalhe (o "Sem
+ * Agenda" e o dia de agenda sem agendado) aparece numa página e na mesma do grupo de fora, também quando o de fora não
+ * tem linha que apareça e fica no fim do relatório ou na virada da página. O PDF, o XLSX e o CSV usam todos os grupos
+ * (`montarGrupos`); a tela, só os da página. Grupos montados à mão (os valores, só o nome).
+ */
+describe('AG09 na tela: cada grupo aparece numa página, a do grupo de fora (gruposDaPagina)', () => {
+  const spec = normalizarEspecificacao(AG09.especificacao);
+  const PERIODO = { de: '2031-03-01', ate: '2031-03-31' };
+  const tot = (agendados: number, naoCompareceram: number, semAgenda: number): Record<string, ValorCelula> => ({ agendados, nao_compareceram: naoCompareceram, sem_agenda: semAgenda });
+  const id = (...partes: (string | null)[]) => partes.map((p) => JSON.stringify([p]));
+  const grupo = (nivel: number, caminho: string[], linhas: number, totais: Record<string, ValorCelula>): GrupoLido => ({ nivel, caminho, valores: { nome: JSON.parse(caminho.at(-1) ?? '[null]')[0] }, linhas, totais });
+  const chave = (g: { nivel: number; inicio: number; valores: Record<string, ValorCelula> }) => `${g.nivel}:${g.inicio}:${JSON.stringify(g.valores)}`;
+  /** Cada grupo (nível e nome) com as páginas da tela em que ele aparece. */
+  function naTela(contagens: GrupoLido[]): string[] {
+    const { grupos, totalLinhas } = montarGrupos(spec, { niveis: 3, contagens, periodo: PERIODO });
+    const paginas = Array.from({ length: Math.max(1, Math.ceil(totalLinhas / 200)) }, (_, p) => new Set(gruposDaPagina(grupos, p * 200, Math.min(p * 200 + 200, totalLinhas), totalLinhas).map(chave)));
+    return grupos.map((g: GrupoMontado) => `${g.nivel} ${String(g.valores.nome)}: ${paginas.flatMap((s, p) => (s.has(chave(g)) ? [p + 1] : [])).join(' e ') || 'nenhuma'}`);
+  }
+
+  it('o "Sem profissional" no fim do relatório, só com o "Sem Agenda", aparece com o dia (e o total)', () => {
+    expect(
+      naTela([
+        grupo(0, [], 2, tot(2, 1, 1)),
+        grupo(1, id('UBS'), 2, tot(2, 1, 1)),
+        grupo(2, id('UBS', 'Carlos'), 2, tot(2, 1, 0)),
+        grupo(3, id('UBS', 'Carlos', '2031-03-13'), 2, tot(2, 1, 0)),
+        // O atendimento sem agendamento e sem responsável: a linha não aparece no detalhe e conta no "Total Sem Agenda".
+        grupo(2, id('UBS', null), 0, tot(0, 0, 1)),
+        grupo(3, id('UBS', null, '2031-03-13'), 0, tot(0, 0, 1)),
+      ]),
+    ).toEqual(['1 UBS: 1', '2 Carlos: 1', '3 2031-03-13: 1', '2 null: 1', '3 2031-03-13: 1']);
+  });
+
+  it('a profissional sem agendado no fim, só com os dias de agenda (totais 0), aparece com os dias', () => {
+    expect(
+      naTela([
+        grupo(0, [], 3, tot(3, 3, 0)),
+        grupo(1, id('UBS'), 3, tot(3, 3, 0)),
+        grupo(2, id('UBS', 'Helena'), 3, tot(3, 3, 0)),
+        grupo(3, id('UBS', 'Helena', '2031-03-19'), 3, tot(3, 3, 0)),
+        grupo(2, id('UBS', 'Zuleide'), 0, tot(0, 0, 0)),
+        grupo(3, id('UBS', 'Zuleide', '2031-03-16'), 0, tot(0, 0, 0)),
+        grupo(3, id('UBS', 'Zuleide', '2031-03-23'), 0, tot(0, 0, 0)),
+      ]),
+    ).toEqual(['1 UBS: 1', '2 Helena: 1', '3 2031-03-19: 1', '2 Zuleide: 1', '3 2031-03-16: 1', '3 2031-03-23: 1']);
+  });
+
+  it('a última unidade, só com o "Sem Agenda", aparece com o profissional e o dia', () => {
+    expect(
+      naTela([
+        grupo(0, [], 1, tot(1, 0, 1)),
+        grupo(1, id('Policlínica'), 1, tot(1, 0, 0)),
+        grupo(2, id('Policlínica', 'Marcos'), 1, tot(1, 0, 0)),
+        grupo(3, id('Policlínica', 'Marcos', '2031-03-13'), 1, tot(1, 0, 0)),
+        grupo(1, id('UBS'), 0, tot(0, 0, 1)),
+        grupo(2, id('UBS', 'Carlos'), 0, tot(0, 0, 1)),
+        grupo(3, id('UBS', 'Carlos', '2031-03-13'), 0, tot(0, 0, 1)),
+      ]),
+    ).toEqual(['1 Policlínica: 1', '2 Marcos: 1', '3 2031-03-13: 1', '1 UBS: 1', '2 Carlos: 1', '3 2031-03-13: 1']);
+  });
+
+  it('na virada da página, os dias da profissional sem agendado saem na página do cabeçalho dela (a do fim da unidade)', () => {
+    // A Policlínica termina na linha 200 (o fim da página 1) com a Zuleide sem agendado; a UBS começa na página 2. No meio
+    // da unidade, o grupo sem linha vai para a página da linha seguinte (a Paula, na página 3).
+    expect(
+      naTela([
+        grupo(0, [], 460, tot(460, 0, 0)),
+        grupo(1, id('Policlínica'), 200, tot(200, 0, 0)),
+        grupo(2, id('Policlínica', 'Marcos'), 200, tot(200, 0, 0)),
+        grupo(3, id('Policlínica', 'Marcos', '2031-03-14'), 200, tot(200, 0, 0)),
+        grupo(2, id('Policlínica', 'Zuleide'), 0, tot(0, 0, 0)),
+        grupo(3, id('Policlínica', 'Zuleide', '2031-03-16'), 0, tot(0, 0, 0)),
+        grupo(1, id('UBS'), 260, tot(260, 0, 0)),
+        grupo(2, id('UBS', 'Carlos'), 200, tot(200, 0, 0)),
+        grupo(3, id('UBS', 'Carlos', '2031-03-15'), 200, tot(200, 0, 0)),
+        grupo(2, id('UBS', 'Olga'), 0, tot(0, 0, 0)),
+        grupo(3, id('UBS', 'Olga', '2031-03-17'), 0, tot(0, 0, 0)),
+        grupo(2, id('UBS', 'Paula'), 60, tot(60, 0, 0)),
+        grupo(3, id('UBS', 'Paula', '2031-03-18'), 60, tot(60, 0, 0)),
+      ]),
+    ).toEqual([
+      '1 Policlínica: 1',
+      '2 Marcos: 1',
+      '3 2031-03-14: 1',
+      '2 Zuleide: 1',
+      '3 2031-03-16: 1',
+      '1 UBS: 2 e 3',
+      '2 Carlos: 2',
+      '3 2031-03-15: 2',
+      '2 Olga: 3',
+      '3 2031-03-17: 3',
+      '2 Paula: 3',
+      '3 2031-03-18: 3',
+    ]);
+  });
+});
+
 describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
   let t: TestApp;
   let d: DadosRelatorios;
@@ -269,6 +369,8 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       const titulos = totais[0]!;
       const coluna = (rotulo: string) => titulos.indexOf(rotulo);
       const linhas = totais.slice(1, 1 + tela.grupos.length);
+      // Os mesmos grupos da tela (estes dados cabem numa página): nenhum fica só nos arquivos.
+      expect(totais.length - 1, `${def.id}: os grupos da aba Totais`).toBe(tela.grupos.length + (tela.totalGeral ? 1 : 0));
       expect(linhas.map((l) => Number(l[0]))).toEqual(tela.grupos.map((g) => g.nivel));
       expect(linhas.map((l) => Number(l[coluna('Linhas')]))).toEqual(tela.grupos.map((g) => g.linhas));
       for (const tz of tela.totalizadores)
@@ -288,7 +390,7 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     const csv = lerCsv((await exportar(token, def.id, valores, 'csv').expect(200)).body.toString('utf8'));
     expect(csv[0]).toEqual(xlsx.cabecalhos);
     expect(csv.slice(1)).toEqual(tela.linhas.map((l) => lerCsv(montarCsv([tela.colunas.map((c) => celulaCsv(l[c.chave] ?? null, c))]))[0]));
-    return { tela, texto, paginas: n, totais, arquivo: pdfRes.headers['content-disposition'] as string };
+    return { tela, texto, paginas: n, totais, cabecalhosXlsx: xlsx.cabecalhos, arquivo: pdfRes.headers['content-disposition'] as string };
   }
 
   beforeAll(async () => {
@@ -594,11 +696,62 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       'Unidades Solicitantes',
     ])
       expect(texto, trecho).toContain(trecho);
-    // As solicitantes na coluna (cortada com reticências quando não cabe).
+    // As solicitantes na coluna (cortada com reticências quando não cabe). No XLSX e no CSV, os totais com os títulos das
+    // colunas do legado (não os rótulos genéricos do motor).
     const marco = await conferirArquivos(gestora, AG04, { periodo: MARCO });
+    expect(marco.cabecalhosXlsx.slice(-3)).toEqual(['Cotas', 'Utilizadas', 'Restante']);
     expect(marco.texto).toContain(`9990044-${UNIDADE_EXTERNA} (1)`);
     expect(marco.texto).toContain('Total Cotas: 44     Total Cotas Utilizadas: 6     Total por Unidade Restante: 38');
     await conferirArquivos(recepcao, AG04, { periodo: DECISOES }, 'Ana Paula Recepção');
+  });
+
+  it('AG04: só os dias de agenda (turno na grade ou agendado que ocupa vaga); o fim de semana e o dia fora da grade, que a agenda também grava, ficam fora', async () => {
+    // Uma agenda da Alice só de terça na A, com a linha de todo dia do período, como a agenda grava (VagasService.garantirDias:
+    // capacidade 0 fora do turno). Na quarta, um agendado que ficou de uma grade antiga (ocupa vaga num dia sem turno); na
+    // quinta, só um encaixe (não ocupa cota).
+    const dia = (data: string) => new Date(`${data}T00:00:00Z`);
+    const agenda = await d.db.schedule.create({ data: { code: 10777, unitId: d.unidades.a, professionalId: d.profissionais.alice, name: 'Clínica só terça', cbo: '225125' }, select: { id: true } });
+    for (const data of ['2031-03-29', '2031-03-30', '2031-03-31', '2031-04-01', '2031-04-02', '2031-04-03', '2031-04-04', '2031-04-05']) {
+      const vagas = data === '2031-04-01' ? 6 : 0;
+      await d.db.scheduleDay.create({ data: { scheduleId: agenda.id, date: dia(data), capacity: vagas, blocked: 0, offered: vagas, source: 'GRADE' } });
+    }
+    for (const [code, data, encaixe] of [
+      [100771, '2031-04-02', false],
+      [100772, '2031-04-03', true],
+    ] as const) {
+      const inicio = deBrasilia(data, '08:00');
+      await d.db.appointment.create({
+        data: {
+          code,
+          scheduleId: agenda.id,
+          unitId: d.unidades.a,
+          requestingUnitId: d.unidades.a,
+          patientId: d.pacientes[0]!.id,
+          professionalId: d.profissionais.alice,
+          date: dia(data),
+          startsAt: inicio,
+          endsAt: new Date(inicio.getTime() + 20 * 60_000),
+          seat: encaixe ? null : 1,
+          ...(encaixe ? { extra: true, extraAuthorizedBy: d.usuarios.gestora, extraReason: 'Encaixe autorizado pela coordenação' } : {}),
+          kind: 'PRIMEIRA_CONSULTA',
+          status: 'AGENDADO',
+          channel: 'RECEPCAO',
+          createdBy: d.usuarios.recepcao,
+          createdAt: deBrasilia('2031-03-20', '09:00'),
+        },
+      });
+    }
+    const periodo = { de: '2031-03-29', ate: '2031-04-05' };
+    const r = await resultado(gestora, AG04, { periodo });
+    expect(r.linhas.map((l) => [l['data:dia'], l.agenda_codigo, l.total_cotas, l.total_utilizadas, l.total_restante])).toEqual([
+      ['2031-04-01', '10777', 6, 0, 6],
+      // O agendado da grade antiga: sem cota, com o restante negativo.
+      ['2031-04-02', '10777', 0, 1, -1],
+    ]);
+    expect(r.grupos.filter((g) => g.nivel === 1).map((g) => g.totais)).toEqual([{ total_cotas: 6, total_utilizadas: 1, total_restante: 5 }]);
+    const { texto } = await conferirArquivos(gestora, AG04, { periodo });
+    expect(texto).toContain('01/04/2031');
+    for (const fora of ['30/03/2031', '31/03/2031', '03/04/2031', '04/04/2031']) expect(texto, fora).not.toContain(fora);
   });
 
   it('AG05: todos os agendamentos do dia, com o cancelado; o remarcado só na data nova; agenda por agenda e hora a hora', async () => {
@@ -720,6 +873,9 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     ]);
     const decisoes = await conferirArquivos(gestora, AG07, { periodo: DECISOES });
     expect(decisoes.texto).toContain('Total Geral por Especialidade: 7     Total Geral não Executados: 1     Total Geral Executados: 1');
+    // No XLSX e no CSV, os títulos das colunas dos totais são os do legado.
+    expect(decisoes.cabecalhosXlsx.slice(-3)).toEqual(['Qtde Agendamentos', 'Não Executados', 'Executados']);
+    expect(decisoes.totais[0]!.slice(-3)).toEqual(['Qtde Agendamentos', 'Não Executados', 'Executados']);
   });
 
   it('AG08: as remarcações e os remanejamentos do histórico, inclusive a remarcação depois da falta', async () => {
@@ -879,9 +1035,11 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
   });
 
   it('AG09 em PDF, XLSX e CSV: uma página por profissional e dia, os dois níveis de cabeçalho e a recepção só com a unidade dela', async () => {
-    const { texto, paginas } = await conferirArquivos(gestora, AG09, { periodo: MARCO });
+    const { texto, paginas, totais } = await conferirArquivos(gestora, AG09, { periodo: MARCO });
     // Uma página por profissional e dia: os cinco dias da Alice e os quatro do Bento (o dia 12 dele não tem grupo).
     expect(paginas).toBe(9);
+    // A aba Totais do XLSX com os títulos do rodapé do legado.
+    expect(totais[0]!.slice(-3)).toEqual(['Total de Agendados', 'Total Não Compareceram', 'Total Sem Agenda']);
     for (const trecho of [
       `Unidade Realizadora: ${CODIGOS.unidadeA} ${UNIDADE_A}`,
       `Profissional: ${CODIGOS.alice} Alice Teste Relatório`,
@@ -961,7 +1119,46 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     ])
       expect(texto, trecho).toContain(trecho);
     expect(texto).not.toContain('Não informado');
+    // A recepção da A: o "Sem profissional" fecha o relatório sem linha no detalhe e aparece na tela com o dia e o "Total
+    // Sem Agenda", como no PDF e na aba Totais do XLSX.
+    const rec = await conferirArquivos(recepcao, AG09, { periodo: SEMANA }, 'Ana Paula Recepção');
+    expect(rec.tela.grupos.map((g) => [g.nivel, valor(g), g.linhas, g.totais.agendados, g.totais.nao_compareceram, g.totais.sem_agenda])).toEqual([
+      [1, UNIDADE_A, 3, 3, 3, 3],
+      [2, 'Alice Teste Relatório', 3, 3, 3, 2],
+      [3, '2031-03-17', 0, 0, 0, 0],
+      [3, '2031-03-19', 2, 2, 2, 2],
+      [3, '2031-03-21', 1, 1, 1, 0],
+      [2, null, 0, 0, 0, 1],
+      [3, '2031-03-19', 0, 0, 0, 1],
+    ]);
+    expect(rec.texto).toContain('Profissional: Sem profissional');
     // O AG07 do mesmo dia: a chegada não é execução (o atendimento está aberto).
     expect((await resultado(gestora, AG07, { periodo: SEMANA })).totalGeral).toEqual({ agendamentos: 4, nao_executados: 0, executados: 0 });
   });
+
+  it('AG04 de um ano no volume da UNIRG (36 agendas, uns 900 dias de agenda): só os dias de agenda, abaixo do teto da tela e em poucas páginas', async () => {
+    // 36 agendas na A com a linha de todo dia de 2033, como a agenda grava (13.140 linhas): 6 vagas num dia da semana por
+    // agenda, semana sim, semana não (perto dos 880 dias de agenda da UNIRG num ano); 0 nos outros dias.
+    await d.db.schedule.createMany({
+      data: Array.from({ length: 36 }, (_, i) => ({ code: 20001 + i, unitId: d.unidades.a, professionalId: i % 2 ? d.profissionais.alice : d.profissionais.bento, name: `Volume ${i + 1}`, cbo: '225125' })),
+    });
+    await d.db.$executeRawUnsafe(
+      `INSERT INTO schedule_days (id, schedule_id, date, capacity, blocked, offered, source)
+       SELECT gen_random_uuid(), s.id, g::date, x.c, 0, x.c, 'GRADE'
+         FROM schedules s
+        CROSS JOIN generate_series(date '2033-01-01', date '2033-12-31', interval '1 day') g
+        CROSS JOIN LATERAL (SELECT CASE WHEN extract(isodow FROM g)::int = 1 + s.code % 5 AND extract(week FROM g)::int % 2 = 0 THEN 6 ELSE 0 END AS c) x
+        WHERE s.code BETWEEN 20001 AND 20036`,
+    );
+    const [{ comTurno, todas }] = await d.db.$queryRawUnsafe<{ comTurno: number; todas: number }[]>(
+      `SELECT count(*) FILTER (WHERE d.capacity > 0)::int AS "comTurno", count(*)::int AS todas FROM schedule_days d JOIN schedules s ON s.id = d.schedule_id WHERE s.code BETWEEN 20001 AND 20036`,
+    );
+    expect(todas).toBe(36 * 365);
+    const valores = { periodo: { de: '2033-01-01', ate: '2033-12-31' } };
+    const r = await resultado(gestora, AG04, valores);
+    expect({ totalLinhas: r.totalLinhas, truncado: r.truncado }).toEqual({ totalLinhas: comTurno, truncado: false });
+    expect(r.totalLinhas).toBeLessThan(1_000);
+    const pdf = await exportar(gestora, 'AG04', valores, 'pdf').expect(200);
+    expect((await PDFDocument.load(pdf.body)).getPageCount()).toBeLessThanOrEqual(25);
+  }, 120_000);
 });

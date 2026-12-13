@@ -43,8 +43,9 @@ import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './r
  * Aba "Relatórios": os relatórios prontos (fixos, como os AG02 a AG09 da agenda), por categoria, com busca pelo código,
  * pelo título, pela descrição e pelas palavras de busca, e o que cada um mostra (o modo, os grupos e a página do PDF). O
  * indisponível aparece travado, com os motivos; sem nenhum para o papel, a tela explica de que acesso eles dependem.
+ * `focar`: o relatório de onde a pessoa voltou, cujo "Abrir" ganha o foco (na abertura da página, o foco fica onde está).
  */
-export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: boolean; onAbrir: (id: string) => void }) {
+export function ListaDeFixos({ podePersonalizar, onAbrir, focar }: { podePersonalizar: boolean; onAbrir: (id: string) => void; focar?: string | null }) {
   const [busca, setBusca] = useState('');
   const atual = busca.trim().slice(0, 100);
   const termo = useAtrasado(atual, 300);
@@ -64,6 +65,14 @@ export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: 
     };
   }, [termo]);
   const { ids: idsDaApi, falhou: buscaFalhou } = idsDaBuscaNaApi(daApi, atual);
+  // Na volta de um relatório, o foco vai para o "Abrir" dele, uma vez, quando a lista chega (ou para a busca).
+  const focou = useRef(false);
+  useEffect(() => {
+    if (!focar || focou.current || !todos.data) return;
+    focou.current = true;
+    const botao = document.getElementById(`fixo-abrir-${focar}`) as HTMLButtonElement | null;
+    (botao && !botao.disabled ? botao : document.getElementById('fixos-busca'))?.focus();
+  }, [focar, todos.data]);
   const itens = filtrarFixos(todos.data?.itens ?? [], busca, idsDaApi);
   const categorias = fixosPorCategoria(itens);
   const nenhumParaOPapel = !!todos.data && todos.data.itens.length === 0;
@@ -125,7 +134,7 @@ export function ListaDeFixos({ podePersonalizar, onAbrir }: { podePersonalizar: 
                       </div>
                     )}
                   </div>
-                  <Button className="shrink-0" onClick={() => onAbrir(r.id)} disabled={!r.disponivel} aria-label={`Abrir ${r.codigo} ${r.titulo}`}>
+                  <Button id={`fixo-abrir-${r.id}`} className="shrink-0" onClick={() => onAbrir(r.id)} disabled={!r.disponivel} aria-label={`Abrir ${r.codigo} ${r.titulo}`}>
                     Abrir
                   </Button>
                 </li>
@@ -225,6 +234,12 @@ export function FormularioFixo({
   const exportacao = useExportacao(hoje);
   const botaoGerar = useRef<HTMLButtonElement>(null);
   const d = detalhe.data;
+  // Aberto o relatório, o foco vai para o título (quem usa leitor de tela ouve onde está; o Tab segue para o formulário).
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const aberto = !!d;
+  useEffect(() => {
+    if (aberto) titulo.current?.focus();
+  }, [aberto]);
   const iniciais = useMemo(() => (d ? valoresIniciais(d, periodoInicial) : {}), [d, periodoInicial]);
   const valores = editados ?? iniciais;
   const erros = d ? { ...validarFormulario(d, valores), ...errosDaApi } : {};
@@ -412,7 +427,7 @@ export function FormularioFixo({
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-slate-900">
+          <h2 ref={titulo} tabIndex={-1} className="text-lg font-semibold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
             <span className="text-slate-600">{d.codigo}</span> {d.titulo}
           </h2>
           <p className="text-sm text-slate-700">{d.descricao}</p>

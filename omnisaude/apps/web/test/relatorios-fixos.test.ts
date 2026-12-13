@@ -307,6 +307,15 @@ describe('resultado com a estrutura do PDF', () => {
     expect(montarTabela(r).linhas.find((l) => l.tipo === 'detalhe')).toMatchObject({ celulas: expect.arrayContaining(['Maria Recepcao']) });
   });
 
+  it('AG02: o telefone fixo sem o celular sai sem a barra e o código sem o nome, sem o traço (o sufixo separa da parte seguinte)', () => {
+    const r = resultadoDe(AG02, {
+      linhas: [{ ...ambulatorio, hora_inicial: '08:00', paciente_codigo: '5001', paciente: null, paciente_telefone_fixo: '6333334444', paciente_telefone: null, marcado_por: 'Maria Recepcao' }],
+    });
+    const linha = montarTabela(r).linhas.find((l) => l.tipo === 'detalhe');
+    const celulas = linha?.tipo === 'detalhe' ? linha.celulas : [];
+    expect([celulas[2], celulas[6], celulas[8]]).toEqual(['5001', '(63) 3333-4444', 'Maria Recepcao']);
+  });
+
   it('AG04 (sintético): a linha da agenda no dia, o restante do dia e da unidade (negativo destacado) e os rótulos do legado', () => {
     const unidade = { unidade: 'Ambulatório Escola', unidade_codigo: '1' };
     const agenda = (dia: string, codigo: string, cotas: number, utilizadas: number) => ({

@@ -7,10 +7,12 @@ import { pgAvailable, TEST_PG } from './harness';
 
 /**
  * A migração 0039 (Fase 1, entrega 4: os relatórios fixos AG) aplicada como na instituição que já está na 0038 com
- * dados: troca só as views bi.rel_agendamentos, bi.rel_atendimentos e bi.rel_conferencia (CREATE OR REPLACE, com as
- * colunas novas no fim) e refaz o GRANT; nenhuma tabela, índice ou linha muda. O executado passa a ser o atendimento
- * realizado; "não compareceu" é o agendado sem atendimento realizado (fora o cancelado e o remarcado); o atendimento
- * cancelado sai de tudo; a conferência ganha o dia de agenda. E do zero, num banco vazio, com todas as migrações.
+ * dados: troca só as views bi.rel_agenda_dias, bi.rel_agendamentos, bi.rel_atendimentos e bi.rel_conferencia (CREATE OR
+ * REPLACE, com as colunas novas no fim) e refaz o GRANT; nenhuma tabela, índice ou linha muda. O executado passa a ser
+ * o atendimento realizado; "não compareceu" é o agendado sem atendimento realizado (fora o cancelado e o remarcado); o
+ * atendimento cancelado sai de tudo; a conferência ganha o dia de agenda; a linha do dia da agenda diz se é dia de
+ * agenda (o AG04 deixa de fora o fim de semana e o dia fora da grade). E do zero, num banco vazio, com todas as
+ * migrações.
  */
 const enabled = await pgAvailable();
 
@@ -22,7 +24,7 @@ const BANCO_ZERO = `omni_test_mig0039zero${SUFIXO}`;
 const DA_0039_EM_DIANTE = loadMigrations('tenant')
   .filter((x) => x.name >= MIGRACAO)
   .map((x) => x.name);
-const MUDAM = ['rel_agendamentos', 'rel_atendimentos', 'rel_conferencia'];
+const MUDAM = ['rel_agenda_dias', 'rel_agendamentos', 'rel_atendimentos', 'rel_conferencia'];
 
 const id = () => randomUUID();
 
@@ -78,12 +80,14 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
   const DIA1 = id();
   const DIA2 = id();
   const DIA3 = id();
+  const DIA4 = id();
   let antes: { retrato: Record<string, string>; estrutura: Record<string, string>; views: View[] };
   let depois: { retrato: Record<string, string>; estrutura: Record<string, string>; views: View[] };
   let aplicadas: string[];
   let codigo: Record<number, string>;
   let agendamentosAntes: Record<string, unknown>[];
   let conferenciaAntes: Record<string, unknown>[];
+  let agendaDiasAntes: Record<string, unknown>[];
   let atendimentosAntes: number;
 
   const retrato = async () => ({
@@ -123,11 +127,13 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
     for (const [i, pid] of pac.entries())
       await db.query(`INSERT INTO patients (id, name, name_key, birth_date, sex, updated_at) VALUES ($1, $2, $3, '1980-01-01', 'F', now())`, [pid, `Pessoa ${i + 1} Sintética`, `PESSOA ${i + 1} SINTETICA`]);
     await db.query(`INSERT INTO schedules (id, unit_id, professional_id, name, cbo, code) VALUES ($1, $2, $3, 'Clínica médica', '225125', 501)`, [S1, U1, P1]);
-    // O dia 1 com os agendamentos; o dia 2 fechado (feriado: nenhuma vaga oferecida); o dia 3 com vaga e ninguém marcado.
+    // O dia 1 com os agendamentos; o dia 2 fechado (feriado: nenhuma vaga oferecida); o dia 3 com vaga e ninguém marcado;
+    // o sábado 6, fora da grade (a agenda grava a linha de todo dia do horizonte, com 0 vaga fora do turno).
     await db.query(
       `INSERT INTO schedule_days (id, schedule_id, date, capacity, blocked, offered, closed_reason) VALUES
-         ($1, $4, '2027-03-01', 12, 0, 12, NULL), ($2, $4, '2027-03-02', 12, 12, 0, 'FERIADO'), ($3, $4, '2027-03-03', 12, 0, 12, NULL)`,
-      [DIA1, DIA2, DIA3, S1],
+         ($1, $5, '2027-03-01', 12, 0, 12, NULL), ($2, $5, '2027-03-02', 12, 12, 0, 'FERIADO'), ($3, $5, '2027-03-03', 12, 0, 12, NULL),
+         ($4, $5, '2027-03-06', 0, 0, 0, NULL)`,
+      [DIA1, DIA2, DIA3, DIA4, S1],
     );
     // [código, situação]: um por posição da vaga, das 08:00 em diante (11:00 UTC).
     const situacoes: [number, string][] = [
@@ -185,6 +191,7 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
     antes = await retrato();
     agendamentosAntes = await agendamentos();
     conferenciaAntes = await conferencia();
+    agendaDiasAntes = (await db.query(`SELECT * FROM bi.rel_agenda_dias ORDER BY data`)).rows;
     atendimentosAntes = (await db.query(`SELECT count(*)::int AS n FROM bi.rel_atendimentos`)).rows[0].n;
     aplicadas = await applyMigrations(conexao, 'tenant', { fuso: FUSO });
     depois = await retrato();
@@ -202,7 +209,7 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
     expect(depois.estrutura).toEqual(antes.estrutura);
   });
 
-  it('só as três views dos AG mudam, com as colunas de antes na mesma ordem e as novas no fim', () => {
+  it('só as quatro views dos AG mudam, com as colunas de antes na mesma ordem e as novas no fim', () => {
     const porNome = (vs: View[]) => Object.fromEntries(vs.map((v) => [v.nome, v]));
     const a = porNome(antes.views);
     const d = porNome(depois.views);
@@ -211,6 +218,7 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
     const novas = Object.fromEntries(MUDAM.map((n) => [n, d[n]!.colunas.slice(a[n]!.colunas.length)]));
     for (const n of MUDAM) expect(d[n]!.colunas.slice(0, a[n]!.colunas.length), n).toEqual(a[n]!.colunas);
     expect(novas).toEqual({
+      rel_agenda_dias: ['dia_de_agenda boolean'],
       rel_agendamentos: ['atendimento_numero integer', 'atendimento_codigo text', 'resultado_atendimento text'],
       rel_atendimentos: ['codigo_numero integer', 'codigo text', 'realizado boolean'],
       rel_conferencia: ['atendimento_numero integer', 'atendimento_codigo text', 'resultado_atendimento text', 'dia_agenda date', 'sem_horario boolean'],
@@ -349,7 +357,28 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
     ]);
   });
 
-  it('o papel do BI lê as três views (com as colunas novas) e continua sem ler as tabelas', async () => {
+  it('dias de agenda: as colunas de antes iguais; dia de agenda é o dia com turno na grade (o fechado também) ou com agendado que ocupa vaga', async () => {
+    const r = await db.query(`SELECT * FROM bi.rel_agenda_dias ORDER BY data`);
+    expect(r.rows.map(({ dia_de_agenda: _dia, ...antes }) => antes)).toEqual(agendaDiasAntes);
+    // O feriado tem turno na grade (vagas 12, cotas 0): continua no AG04, com o restante; o sábado, sem turno, fica fora.
+    expect(r.rows.map((x) => [x.id, x.vagas, x.cotas, x.utilizadas, x.dia_de_agenda])).toEqual([
+      [DIA1, 12, 12, 7, true],
+      [DIA2, 12, 0, 0, true],
+      [DIA3, 12, 12, 0, true],
+      [DIA4, 0, 0, 0, false],
+    ]);
+    // A grade mudou depois da marcação (o dia 1 sem turno): os agendados que ocupam vaga mantêm o dia no AG04 (restante
+    // negativo). Numa transação desfeita, para não mudar os outros testes.
+    await db.query('BEGIN');
+    try {
+      await db.query(`UPDATE schedule_days SET capacity = 0, offered = 0 WHERE id = $1`, [DIA1]);
+      expect((await db.query(`SELECT cotas, utilizadas, restante, dia_de_agenda FROM bi.rel_agenda_dias WHERE id = $1`, [DIA1])).rows).toEqual([{ cotas: 0, utilizadas: 7, restante: -7, dia_de_agenda: true }]);
+    } finally {
+      await db.query('ROLLBACK');
+    }
+  });
+
+  it('o papel do BI lê as quatro views (com as colunas novas) e continua sem ler as tabelas', async () => {
     const destino = new URL(TEST_PG);
     destino.pathname = `/${BANCO}`;
     const c = new Client({ connectionString: destino.toString() });
@@ -364,6 +393,7 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
       expect(await tentar(`SELECT atendimento_codigo, resultado_atendimento, nao_compareceu_sem_atendimento FROM bi.rel_agendamentos`)).toEqual({ ok: true, n: 9 });
       expect(await tentar(`SELECT codigo, realizado FROM bi.rel_atendimentos`)).toEqual({ ok: true, n: 7 });
       expect(await tentar(`SELECT dia_agenda, sem_horario, resultado_atendimento FROM bi.rel_conferencia`)).toEqual({ ok: true, n: 14 });
+      expect(await tentar(`SELECT dia_de_agenda, utilizadas FROM bi.rel_agenda_dias`)).toEqual({ ok: true, n: 4 });
       expect(await tentar(`SELECT * FROM schedule_days`)).toEqual({ ok: false, code: '42501' });
       expect(await tentar(`SELECT * FROM encounters`)).toEqual({ ok: false, code: '42501' });
     } finally {
@@ -384,7 +414,7 @@ describe.runIf(enabled)('Migração 0039 do zero: todas as migrações num banco
     await comoSuperusuario(`DROP DATABASE IF EXISTS ${BANCO_ZERO} WITH (FORCE)`);
   });
 
-  it('aplica da 0001 à última, com a 0039 depois da 0038 e as três views prontas (vazias)', async () => {
+  it('aplica da 0001 à última, com a 0039 depois da 0038 e as quatro views prontas (vazias)', async () => {
     const todas = loadMigrations('tenant').map((m) => m.name);
     expect(await applyMigrations(conexao, 'tenant', { fuso: FUSO })).toEqual(todas);
     expect(todas.indexOf(MIGRACAO)).toBe(todas.indexOf('0038_atendimento') + 1);

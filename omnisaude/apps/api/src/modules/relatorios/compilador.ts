@@ -417,8 +417,9 @@ export class CompiladorRelatorio {
   }
 
   /**
-   * Período, filtros (E entre eles) e o escopo da unidade da sessão, que não faz parte da especificação. Com `detalhe`,
-   * também os filtros do detalhe (as linhas do analítico; a contagem e os totais leem todas, `resumoAnalitico`).
+   * Período, filtros (E entre eles), as linhas que só entram a pedido e o escopo da unidade da sessão, que não faz parte
+   * da especificação. Com `detalhe`, também os filtros do detalhe (as linhas do analítico; a contagem e os totais leem
+   * todas, `resumoAnalitico`).
    */
   private onde(m: Montagem, detalhe = false): string {
     const condicoes: string[] = [];
@@ -428,6 +429,8 @@ export class CompiladorRelatorio {
       condicoes.push(this.positivo(m, p.campo, 'entre', [this.ctx.periodo.de, this.ctx.periodo.ate]));
     }
     for (const f of this.spec.filtros) condicoes.push(this.condicao(m, f));
+    const fora = this.foraSemPedido();
+    if (fora.length) condicoes.push(`NOT (${this.r(this.campo(this.sql.sobPedido!.campo).sql.valor)} = ANY(${m.p.add(fora, 'text[]')}))`);
     if (detalhe) for (const f of this.doDetalhe) condicoes.push(this.condicao(m, f));
     if (this.ctx.escopo.tipo === 'unidade' && this.fonte.escopoUnidade.length) {
       if (!this.ctx.escopo.unidadeId) throw new Error('Escopo da unidade sem a unidade da sessão.');
@@ -441,6 +444,17 @@ export class CompiladorRelatorio {
   /** Filtros do detalhe (só no analítico, sem limite: a validação garante). */
   private get doDetalhe(): readonly FiltroNormalizado[] {
     return this.spec.filtrosDoDetalhe ?? [];
+  }
+
+  /**
+   * Os valores das linhas que só entram a pedido (`FonteSql.sobPedido`) que nenhum filtro `igual` do campo pediu: ficam
+   * fora. Os filtros do detalhe e as condições dos totalizadores não pedem (só escolhem entre as linhas que entraram).
+   */
+  private foraSemPedido(): string[] {
+    const sob = this.sql.sobPedido;
+    if (!sob) return [];
+    const pedidos = new Set(this.spec.filtros.filter((f) => f.campo === sob.campo && f.operador === 'igual').flatMap((f) => f.valores));
+    return sob.valores.filter((v) => !pedidos.has(v));
   }
 
   /** Direção do campo: a da ordenação, quando ele está lá; senão crescente. */

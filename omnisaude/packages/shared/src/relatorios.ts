@@ -252,6 +252,7 @@ export const ROTULOS_TIPO_SOLICITACAO = { CONSULTA: 'Consulta', EXAME: 'Exame', 
 /**
  * Linhas da fonte de conferência (AG09): o agendamento, o atendimento aberto sem agendamento ou o dia de agenda aberta
  * (sem pessoa nem horário: marca o profissional e o dia em que houve agenda, para o grupo aparecer sem ninguém marcado).
+ * O dia de agenda só entra quando um filtro `igual` do registro o pede (a especificação de antes da 0039 não o traz).
  */
 export const ROTULOS_REGISTRO_CONFERENCIA = { AGENDAMENTO: 'Agendamento', SEM_AGENDAMENTO: 'Atendimento sem agendamento', DIA_AGENDA: 'Dia de agenda' } as const;
 /**
@@ -663,6 +664,12 @@ const VAGAS: FonteCatalogo = {
     novoCampo('encaixes', 'Encaixes', 'numero', 'Encaixes do dia (vagas extras, fora das cotas) nas mesmas situações.'),
     novoCampo('restante', 'Restante', 'numero', 'Cotas menos utilizadas (negativo quando um fechamento ou uma grade nova deixou agendados acima das cotas).', { padrao: true }),
     novoCampo('dia_fechado', 'Dia fechado', 'booleano', 'O dia inteiro está fechado na agenda.'),
+    novoCampo(
+      'dia_de_agenda',
+      'Dia de agenda',
+      'booleano',
+      'O dia tem turno na grade da agenda (mesmo que tenha fechado depois) ou agendado que ocupa vaga. A agenda guarda uma linha para todo dia; o fim de semana e o dia fora da grade, sem agendado, ficam com Não.',
+    ),
     novoCampo('motivo_fechamento', 'Motivo do fechamento', 'enumeracao', 'Por que o dia inteiro fechou (sem o motivo digitado no bloqueio ou na ausência).', {
       valores: opcoesDe(ROTULOS_MOTIVO_FECHAMENTO),
     }),
@@ -753,7 +760,7 @@ const CONFERENCIA: FonteCatalogo = {
   chave: 'conferencia',
   rotulo: 'Conferência da agenda',
   descricao:
-    'Agendamentos e atendimentos abertos sem agendamento, lado a lado, para conferir o que foi marcado com o que foi atendido. Cada dia de agenda aberta também entra, como uma linha sem pessoa ("Dia de agenda"): filtre pelo registro para contar só agendamentos ou atendimentos.',
+    'Agendamentos e atendimentos abertos sem agendamento, lado a lado, para conferir o que foi marcado com o que foi atendido. O dia de agenda aberta (uma linha sem pessoa nem horário) só entra quando o filtro do Registro pede "Dia de agenda".',
   permissoes: ['agenda.ler'],
   telaEquivalente: 'Agenda (/agenda)',
   escopoUnidade: ['unidade'],
@@ -762,7 +769,7 @@ const CONFERENCIA: FonteCatalogo = {
   camposPeriodo: ['data'],
   periodoObrigatorio: true,
   campos: [
-    novoCampo('registro', 'Registro', 'enumeracao', 'Agendamento, atendimento aberto sem agendamento ou dia de agenda aberta (sem pessoa nem horário).', {
+    novoCampo('registro', 'Registro', 'enumeracao', 'Agendamento, atendimento aberto sem agendamento ou dia de agenda aberta (sem pessoa nem horário: só entra quando este filtro o pede).', {
       valores: opcoesDe(ROTULOS_REGISTRO_CONFERENCIA),
       padrao: true,
     }),
@@ -1586,7 +1593,8 @@ export type OrientacaoPagina = 'retrato' | 'paisagem';
 /**
  * Pedaço de texto do cabeçalho, do rodapé ou do detalhe: texto fixo, valor de campo (com prefixo e sufixo impressos só
  * quando o valor existe; `formato: 'valor'` mostra o código da enumeração, como o "M"/"F" do legado) ou valor de
- * totalizador.
+ * totalizador. O sufixo é o separador da parte seguinte: sai só quando alguma parte de campo ou totalizador depois dela
+ * tem valor (o "<fixo> / <celular>" sem o celular fica só com o fixo).
  */
 export type ParteTexto = { texto: string } | { campo: string; prefixo?: string; sufixo?: string; formato?: 'rotulo' | 'valor' } | { totalizador: string; prefixo?: string; sufixo?: string };
 

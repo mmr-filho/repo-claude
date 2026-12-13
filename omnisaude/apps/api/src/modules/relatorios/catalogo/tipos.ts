@@ -63,6 +63,12 @@ export interface FonteSql {
   id: readonly string[];
   /** Um item por campo não pendente da fonte. */
   campos: Readonly<Record<string, CampoSql>>;
+  /**
+   * Linhas que a view ganhou depois e que só entram quando a especificação pede: um filtro `igual` do campo com o valor.
+   * A especificação salva antes não tinha como pedir (o valor não existia), e a v: 1 nunca muda de sentido. A
+   * conferência: o dia de agenda (0039), que o AG09 pede.
+   */
+  sobPedido?: { campo: string; valores: readonly string[] };
 }
 
 /** Os campos do paciente, iguais nas fontes de agenda, atendimento e encaminhamento (a idade na data do registro). */
