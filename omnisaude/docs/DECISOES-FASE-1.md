@@ -416,4 +416,10 @@ Das etapas (desenho, revisão, API, telas, importação, verificação e correç
   `ATENDIMENTO.md` (pessoa → atendimento → internação → leitos) e releem depois das travas: a alta e a transferência ao
   mesmo tempo não deixam o leito de destino ocupado sem ninguém, a segunda internação da mesma pessoa recebe 409 e a
   classificação não devolve a `TRIADO` a origem que a internação encerrou; a transação que vence esperando uma trava
-  (P2028) responde 409 `OPERACAO_SIMULTANEA`, como o impasse (verificação da alta, quarta correção).
+  (P2028) responde 409 `OPERACAO_SIMULTANEA`, como o impasse (verificação da alta, quarta correção). Só a transação vencida
+  esperando a trava (o P2028 com o tempo gasto) vira 409; o P2028 sem ele (pool esgotado, transação já encerrada)
+  continua 500, para que defeito e falta de conexão não apareçam como "outra operação alterou os mesmos dados".
+- Na publicação (orquestrador): a verificação da quarta correção confirmou as travas e achou quatro falhas de trava
+  antigas em Leitos e na central de leitos (iguais às do código já publicado, num módulo hospitalar que a UNIRG não
+  usa). Pelo escopo congelado da fase, ficaram em [`PENDENCIAS.md`](PENDENCIAS.md) sem correção agora, e a entrega 3 não
+  espera por elas.
