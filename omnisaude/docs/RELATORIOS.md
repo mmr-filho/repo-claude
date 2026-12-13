@@ -1717,7 +1717,7 @@ prévia, do arquivo ou de salvar o modelo, e a execução segue o caminho de sem
 `/relatorios/exportar`), com as permissões e o escopo dela. O contrato está em `packages/shared/src/relatorios-ia.ts`
 (reexportado por `relatorios.ts`, no subcaminho `@omnisaude/shared/relatorios`); o prompt, a conferência e o laço, em
 `packages/ai-engine/src/relatorios-ia.ts`; o modelo simulado, em `packages/ai-engine/src/relatorios-ia-simulado.ts`; a
-rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 96, no
+rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 97, no
 fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
 
 ```
@@ -1750,9 +1750,12 @@ fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
   operadores quando diferem dos do tipo, os usos, os valores da enumeração, a lista, a máscara, a sensibilidade e o
   "padrão").
 - **Mensagem** (`montarMensagemIa(e)`): `Hoje: AAAA-MM-DD (fuso ...)`; as unidades que a pessoa pode usar nos filtros
-  (id e nome: a rede quando uma das fontes dela que usam a lista é da rede, senão a unidade da sessão), as unidades
-  solicitantes (as da rede e as externas) e os tipos de vaga (código e nome), cada lista só quando o catálogo da pessoa
-  a usa, até 300 itens; e o pedido mascarado, entre `<pedido>` e `</pedido>`.
+  (id e nome, com o CNES e "inativa" na desativada: a rede quando uma das fontes dela que usam a lista é da rede, senão
+  a unidade da sessão), as unidades solicitantes (as da rede e as externas, com o código do sistema anterior, o CNES e
+  "externa" ou "inativa") e os tipos de vaga (código e nome, com "inativo" no desativado), cada lista só quando o
+  catálogo da pessoa a usa, até 300 itens; e o pedido mascarado, entre `<pedido>` e `</pedido>`. O detalhe das unidades
+  é o que a lista de opções do construtor mostra: ajuda o modelo a achar a unidade citada pelo CNES ou pelo código
+  antigo e a separar a externa, e é cadastro da instituição, não dado de pessoa.
 - **Correção** (`montarMensagemCorrecaoIa(mensagem, anterior)`): a mesma mensagem, a resposta anterior e os erros
   (caminho no formato da resposta, código e mensagem); o prompt de sistema não muda.
 - **O período** (as regras do prompt): na fonte com período obrigatório, sempre; sem período no pedido, o mês atual,
@@ -1774,11 +1777,19 @@ para o cache do provedor.
 
 ### Máscara do pedido
 
-`mascararPedido(entrada)` (função pura: a tela usa para mostrar o que vai sair mascarado) troca primeiro o e-mail (a
-parte local e o domínio aceitam acento: "maria.joão@exemplo.com" sai inteiro) e depois cada número do pedido: os grupos
-de dígitos separados por um espaço (também o não separável), ponto, hífen ou barra, com o DDD entre parênteses e o "+"
-do código do país ("+55 (63) 9 8765-4321", "529 982 247 25", "164-8598-7320-0008"); o que separa com mais de um
-caractere (" - ", ", ", " a ") começa outro número. O número se classifica pelo tamanho dos grupos:
+`mascararPedido(entrada)` (função pura: a tela usa para mostrar o que vai sair mascarado) normaliza o texto primeiro
+(`normalizarPedido`; é o texto normalizado, com os marcadores, que vai ao modelo e ao registro): a letra com o acento
+combinado vira a acentuada (NFC), os algarismos e os sinais de largura total viram os comuns, os caracteres invisíveis
+de formatação saem (o espaço de largura zero, o hífen suave), todo hífen, travessão e sinal de menos vira o hífen, a
+barra de fração vira a barra, cada quebra de linha vira uma quebra comum e os outros espaços (o não separável, o fino,
+a tabulação), um ou vários, viram um espaço só. Assim o número colado de um PDF, do Word ou de uma página se lê como o
+digitado. Depois troca o e-mail (a parte local aceita acento e os sinais que o padrão do e-mail admite:
+"maria.joão@exemplo.com", "maria.d'avila@exemplo.com" e "ana+fila@exemplo.org" saem inteiros, e a aspa antes dele fica
+no texto) e cada número do pedido: os grupos de dígitos separados por espaços (também a quebra de linha), por um ponto
+ou por um hífen ou uma barra, estes com ou sem espaços em volta, com o DDD entre parênteses e o "+" do código do país
+("+55 (63) 9 8765-4321", "529 982 247 25", "529.982.247 - 25", "164-8598-7320-0008"); a vírgula, o ponto seguido de
+espaço (o fim da frase) e as palavras (" a ", " e ") começam outro número. O número se classifica pelo tamanho dos
+grupos:
 
 - **CPF**: 11 dígitos colados ou em 3-3-3-2, 3-3-5 ou 9-2 ("529.982.247-25", "529 982 247 25", "529.982.247/25"). Os 11
   colados cujo dígito do CPF não confere e que formam um celular com o DDD (ou um fixo com o 0 da discagem) são
@@ -1791,19 +1802,31 @@ caractere (" - ", ", ", " a ") começa outro número. O número se classifica pe
 - **Vários no mesmo número**: vale a divisão dos grupos que mascara mais dígitos (empatada, a de menos trechos): "CPF
   529 982 247 25 2026" mascara o CPF e deixa o ano, e dois telefones separados por espaço saem dois marcadores. Sem
   formato conhecido, 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) ainda são CPF ou CNS: na dúvida, mascara.
+  Sem rótulo, essa leitura também ganha da divisão que só achou telefone e deixa dígitos de fora: "5299 8224 725" é um
+  CPF, e não um telefone e um resto ("20 98765-4321", com um DDD que não existe, também sai como CPF).
 - **O rótulo antes do número** desempata (entre os dois podem vir pontuação, "nº", "número" e qualificadores, como em
-  "telefone fixo de recado" e "cartão do SUS"): depois de "CPF", os 11 primeiros dígitos, escritos de qualquer jeito,
-  são o CPF; depois de "CNS", "cartão" ou "carteirinha", os 15 primeiros, o CNS; depois de "telefone", "tel", "fone",
-  "celular", "WhatsApp", "zap", "contato", "fixo" ou "recado", o número de 8 a 13 dígitos que nenhum formato reconheceu
-  também é telefone; depois de "código", "protocolo" ou "prontuário", o número nunca é telefone, e o colado só vira
-  marcador quando é um CPF ou um CNS válido ("protocolo 20261213000" fica como está).
+  "telefone fixo de recado" e "cartão do SUS"): depois de "CPF", os 11 primeiros dígitos, escritos de qualquer jeito
+  (os grupos ligados por até quatro caracteres que não sejam letra: "CPF 529,982,247 - 25"), são o CPF, e o grupo que
+  passa dos 11 vai junto; depois de "CNS", "cartão" ou "carteirinha", os 15 primeiros, o CNS ("cartão SUS 164 / 8598 /
+  7320 / 0008"). Com menos dígitos, o número se lê como qualquer outro ("CPF 3212-3456" sai como telefone), e o que
+  nenhum formato reconheceu ainda é o documento a partir de 9 dígitos depois de "CPF" (o CPF sem os dígitos
+  verificadores) e de 11 depois de "CNS" ou "cartão". Depois de "telefone", "tel", "fone", "celular", "WhatsApp",
+  "zap", "contato", "fixo" ou "recado", o número de 8 a 13 dígitos que nenhum formato reconheceu também é telefone;
+  depois de "código", "protocolo" ou "prontuário", o número nunca é telefone, e o colado só vira marcador quando é um
+  CPF ou um CNS válido ("protocolo 20261213000" fica como está).
+- **A rede de segurança**, no fim: o CPF e o CNS válidos (os dígitos verificadores conferem) que a leitura dos números
+  não juntou, com até três caracteres que não sejam letra entre os grupos ("529,982,247,25", "164;8598;7320;0008",
+  "529|982|247|25"), também viram marcador. Com o dígito errado, não: a lista de códigos ("agendas 101, 102, 103")
+  continua como veio.
 
 O mesmo valor ganha sempre o mesmo marcador, e os marcadores saem numerados pela ordem em que aparecem no texto, cada
 tipo a partir de 1. Não mexe em data, hora, quantidade, idade, dinheiro, código de agenda (4 ou 5 dígitos), CBO (6),
-CNES (7), CEP, CID, CNPJ, código SIGTAP (10) nem intervalo de anos. O preço da dúvida: o par de números de 4 dígitos
-começando por 2 a 5 e ligados por hífen ("agendas 3001-3010") sai como telefone, e a pessoa ajusta no construtor
-(pendência). O texto que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não se confundir
-com os de verdade.
+CNES (7), CEP, CID, CNPJ, código SIGTAP (10), intervalo de anos nem lista de códigos separados por vírgula. O preço da
+dúvida: o par de números de 4 dígitos começando por 2 a 5 e ligados por hífen, com ou sem espaços ("agendas
+3001-3010", "3001 - 3010"), sai como telefone, e a pessoa ajusta no construtor (pendência). Não pega o número com
+letras entre os grupos, o escrito com algarismos de outra escrita nem, sem o rótulo, o CPF ou o CNS de dígito errado
+separado por vírgula. O texto que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não se
+confundir com os de verdade.
 
 - **Os valores voltam só nos valores de filtro** (`recolocarValores`: filtros, filtros do detalhe e condições dos
   totalizadores), quando o valor é só o marcador e o campo tem a mesma máscara (`mascara` `cpf`, `cns` ou `telefone`; o
@@ -2349,8 +2372,9 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     origem `IA` e o `pedidoIa` enquanto a especificação é a montada, e com `AVULSO` depois de qualquer mudança. O ajuste
     por conversa fica para depois.
 87. Ao modelo vão só o esquema (o catálogo do usuário, em JSON de ordem fixa, no prompt de sistema, que não muda de um
-    pedido para outro e fica no cache do provedor) e, na mensagem, a data e o fuso, os nomes das unidades e dos tipos de
-    vaga que a pessoa pode usar e o pedido mascarado; nunca linha de dado, resultado ou nome de paciente, profissional ou
+    pedido para outro e fica no cache do provedor) e, na mensagem, a data e o fuso, as unidades (id e nome, com o CNES,
+    o código do sistema anterior e a situação, como na lista de opções do construtor) e os tipos de vaga (código e nome)
+    que a pessoa pode usar e o pedido mascarado; nunca linha de dado, resultado ou nome de paciente, profissional ou
     usuário. Cada lista vai só quando o catálogo do usuário a usa (as unidades no escopo dele, as solicitantes, os tipos
     de vaga), e o filtro por uma pessoa volta como pendência. O prompt do GESTOR tem uns 98 mil caracteres com a
     regulação própria ligada (da ordem de 28 mil tokens) e uns 89 mil sem ela.
@@ -2358,7 +2382,7 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     voltam só nos valores de filtro de um campo da mesma máscara, e o marcador fora do lugar vai ao laço de correção
     (`VALOR_INVALIDO`) ou sai do texto ("[CPF]"). Nome de pessoa não é mascarado (não se reconhece com segurança): a
     tela avisa para não escrever nomes. Desde a correção, o número se reconhece pelo formato dos grupos de dígitos e
-    pelo rótulo (decisão 96).
+    pelo rótulo, no texto normalizado (decisões 96 e 97).
 89. Na resposta do modelo, só `motivo` e `especificacao` aceitam null; a especificação da resposta é a v1 sem null (o
     vazio é "", [], o período "nenhum", -1 nas casas decimais e 0 no limite), com os valores de filtro em texto, e
     `converterRespostaIa` a leva à v1. A saída estruturada aceita até 16 propriedades com união de tipos e 24 opcionais
@@ -2397,3 +2421,15 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     últimos 24 meses no que está pendente (a fila). A resposta com caractere de controle na chave dá 422
     `IA_NAO_MONTOU` (o texto do erro sai sem ele), e a falha ao gravar o fechamento fecha o pedido como `FALHOU`, com a
     trilha, e responde 500.
+97. Na segunda correção da entrega 6 (a reverificação achou o número colado de um PDF ou do Word, com o hífen
+    tipográfico, o travessão, " - ", dois espaços ou a quebra de linha entre os grupos, indo sem máscara ao provedor e
+    ao registro, também logo depois de "CPF" ou "cartão SUS"): o pedido se normaliza antes da máscara
+    (`normalizarPedido`: NFC, largura total, sem os caracteres invisíveis de formatação, todo traço como hífen, os
+    espaços como um espaço), e é o normalizado que vai ao modelo e ao registro; o hífen e a barra ligam os grupos também
+    com espaços em volta; depois de "CPF" e de "CNS" ou "cartão", os grupos ligados por qualquer coisa que não seja
+    letra contam até os 11 ou os 15 dígitos (com 9 ou 11, o que nenhum formato reconheceu ainda é o documento); e, no
+    fim, o CPF e o CNS válidos com até três caracteres que não sejam letra entre os grupos viram marcador. Sem rótulo,
+    11 dígitos em até 5 grupos que só formariam um telefone e um resto são CPF ("5299 8224 725"). O e-mail aceita os
+    sinais do padrão na parte local ("maria.d'avila@") e o acento combinado. O preço continua o da decisão 96 ("3001 -
+    3010" também sai como telefone). Das unidades, a mensagem leva o detalhe da lista de opções (decisão 87, agora
+    escrita assim).

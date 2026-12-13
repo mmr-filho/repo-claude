@@ -259,6 +259,8 @@ describe('o pedido', () => {
     expect(avisoDaMascara(`atendimentos do CNS ${CNS}, telefone (63) 98765-4321, celular 63 99123-4567 e e-mail maria.teste@exemplo.com.br`)).toBe(
       'Antes de ir para a IA, serão trocados por marcadores: 1 CNS, 2 telefones e 1 e-mail.',
     );
+    // O número colado do Word ou de um PDF (travessão, dois espaços) também: a tela avisa o que a API vai trocar.
+    expect(avisoDaMascara(`agendamentos do paciente ${CPF.replace('-', '\u2013')} e do cartão SUS ${CNS.replace(/ /g, '  ')}`)).toBe('Antes de ir para a IA, serão trocados por marcadores: 1 CPF e 1 CNS.');
     // O mesmo valor duas vezes conta uma.
     expect(avisoDaMascara(`CPF ${CPF} ou ${CPF.replace(/\D/g, '')}`)).toBe('Antes de ir para a IA, serão trocados por marcadores: 1 CPF.');
     // Datas, CNES, CBO, código de agenda e quantidades não são mascarados.

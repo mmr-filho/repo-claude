@@ -86,7 +86,7 @@ O `AnthropicLlmClient`:
 
 | Recurso | Enviado ao provedor de IA | Observação |
 |---|---|---|
-| IA de relatórios | Catálogo de campos do usuário (nomes, tipos, descrições) e o pedido, com CPF, CNS, telefone e e-mail mascarados | **Nenhum dado de paciente.** A especificação é validada e executada localmente. |
+| IA de relatórios | Catálogo de campos do usuário (nomes, tipos, descrições), as unidades (nome, CNES e código do sistema anterior) e os tipos de vaga que ele pode usar e o pedido, com CPF, CNS, telefone e e-mail mascarados | **Nenhum dado de paciente.** A especificação é validada e executada localmente. |
 | OCR com IA | **Imagem do documento** do cidadão | Dado pessoal. Ativar só com base legal e contrato com o operador; há o caminho sem IA (`parseDocumentText` sobre OCR local). |
 | Speech-to-SOAP com IA | **Transcrição da consulta** | Dado pessoal sensível (saúde). Mesma ressalva; sem IA usa `heuristicSoap`. |
 | STT (Whisper) | Nada: o servidor é autohospedado na rede do tenant | — |

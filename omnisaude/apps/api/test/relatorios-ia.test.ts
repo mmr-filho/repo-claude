@@ -10,7 +10,7 @@ import { TenantsService } from '../src/core/database';
 import { IaRelatoriosService } from '../src/modules/relatorios/ia/ia.service';
 import { ProvedorIaRelatorios } from '../src/modules/relatorios/ia/provedor';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
-import { binario, contextoDoPapel, criarDados, UNIDADE_A, UNIDADE_B, UNIDADE_EXTERNA, type DadosRelatorios } from './helpers/relatorios';
+import { binario, contextoDoPapel, criarDados, UNIDADE_A, UNIDADE_B, UNIDADE_EXTERNA, type DadosRelatorios, type PacienteTeste } from './helpers/relatorios';
 
 /**
  * IA que monta a especificação (entrega 6; docs/RELATORIOS.md, "IA que monta a especificação"): POST
@@ -277,6 +277,42 @@ describe.runIf(enabled)('relatórios: IA que monta a especificação (POST /rela
       expect(trilha, `na trilha: ${numero}`).not.toContain(numero);
     }
     expect(linha.masks).toEqual({ cpf: 1, cns: 1, telefone: 3, email: 0 });
+    await registroDoPedido(r.body.pedidoId);
+  });
+
+  it('a máscara pega o número colado de PDF ou do Word (hífen tipográfico, travessão) e com " - ", dois espaços, a vírgula ou a quebra de linha entre os grupos, também depois do rótulo: nada vai ao provedor, ao registro nem à trilha', async () => {
+    const llm = usar(new FakeLlmClient(() => c.resposta({ situacao: 'esclarecer', motivo: 'De qual período?' }))) as FakeLlmClient;
+    const [p0, p1, p2] = d.pacientes as [PacienteTeste, PacienteTeste, PacienteTeste];
+    const cpf = (v: string, s: string, dv = s) => `${v.slice(0, 3)}${s}${v.slice(3, 6)}${s}${v.slice(6, 9)}${dv}${v.slice(9)}`;
+    const cns = (v: string, s: string) => `${v.slice(0, 3)}${s}${v.slice(3, 7)}${s}${v.slice(7, 11)}${s}${v.slice(11)}`;
+    const pedido = [
+      `agendamentos da paciente ${cpf(p0.cpf, '.', '\u2013')}`,
+      `do CPF ${cpf(p1.cpf, '.', ' - ')}`,
+      `do CPF\n${cpf(p2.cpf, '  ')}`,
+      `do cartão SUS ${cns(p0.cns, '\u2011')}`,
+      `do CNS ${cns(p1.cns, ' - ')}`,
+      `do paciente ${cns(p2.cns, ',')}`,
+      `de quem tem o celular (63) 98765\u20134321`,
+      `ou o fixo 63\u00a03212\u20103456, em março de 2031`,
+    ].join(', ');
+    const esperado =
+      'agendamentos da paciente [CPF_1], do CPF [CPF_2], do CPF\n[CPF_3], do cartão SUS [CNS_1], do CNS [CNS_2], do paciente [CNS_3], de quem tem o celular [TELEFONE_1], ou o fixo [TELEFONE_2], em março de 2031';
+    const r = await montar(gestora, pedido).expect(200);
+    expect(r.body.mascaras).toEqual({ cpf: 3, cns: 3, telefone: 2, email: 0 });
+    expect(r.body.pedidoEnviado).toBe(esperado);
+    const [chamada] = llm.calls as [{ content: string }];
+    expect(chamada.content).toContain(`<pedido>\n${esperado}\n</pedido>`);
+    const linha = await d.db.reportAiRequest.findUniqueOrThrow({ where: { id: r.body.pedidoId } });
+    expect(linha.requestText).toBe(esperado);
+    const trilha = JSON.stringify(await d.db.auditEntry.findMany({ where: { entityId: r.body.pedidoId } }), (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+    const digitos = (s: string) => s.replace(/\D/g, '');
+    const pedidoNoProvedor = chamada.content.slice(chamada.content.indexOf('<pedido>'));
+    for (const numero of [p0.cpf, p1.cpf, p2.cpf, p0.cns, p1.cns, p2.cns, '63987654321', '6332123456']) {
+      expect(digitos(pedidoNoProvedor), `ao provedor: ${numero}`).not.toContain(numero);
+      expect(digitos(linha.requestText), `no registro: ${numero}`).not.toContain(numero);
+      expect(digitos(trilha), `na trilha: ${numero}`).not.toContain(numero);
+    }
+    expect(linha.masks).toEqual({ cpf: 3, cns: 3, telefone: 2, email: 0 });
     await registroDoPedido(r.body.pedidoId);
   });
 

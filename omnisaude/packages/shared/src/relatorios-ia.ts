@@ -167,31 +167,70 @@ export interface PedidoMascarado {
 
 const fonteMarcador = String.raw`\[(CPF|CNS|TELEFONE|EMAIL)_(\d{1,3})\]`;
 const novoMarcador = () => new RegExp(fonteMarcador, 'g');
-/** E-mail; a parte local e o domínio aceitam letras com acento ("maria.joão@exemplo.com" sai inteiro). */
-const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
 
 /**
- * Um número escrito no pedido: grupos de dígitos separados por um espaço, ponto, hífen ou barra, com o DDD entre
- * parênteses e o "+" do código do país ("+55 (63) 9 8765-4321", "529 982 247 25", "164-8598-7320-0008"). O que separa
- * com mais de um caractere (" - ", ", ", " a ") começa outro número.
+ * O pedido normalizado, antes da máscara: é este o texto que vai ao modelo e ao registro. A letra com o acento combinado
+ * vira a letra acentuada (NFC), as formas de largura total (U+FF01 a U+FF5E: os algarismos, o arroba, a pontuação)
+ * viram as comuns, os caracteres invisíveis de formatação saem (o espaço de largura zero, o hífen suave), todo hífen,
+ * travessão e sinal de menos vira o hífen (U+2010 a U+2015, U+2212...), a barra de fração vira a barra, as quebras de
+ * linha viram "\n" e os outros espaços (o não separável, o fino, a tabulação), um ou vários, um espaço só. Assim o
+ * número colado de um PDF, do Word ou de uma página se lê como o digitado.
+ */
+export function normalizarPedido(entrada: string): string {
+  return entrada
+    .normalize('NFC')
+    .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\p{Pd}\u2212\u2796]/gu, '-')
+    .replace(/[\u2044\u2215]/g, '/')
+    .replace(/\r\n?|[\u000b\u000c\u0085\u2028\u2029]/g, '\n')
+    .replace(/[^\S\n]+/g, ' ');
+}
+
+/**
+ * E-mail: a parte local aceita as letras com acento ("maria.joão@exemplo.com") e os sinais que o padrão do e-mail admite
+ * ("maria.d'avila@", "maria!silva#x@"); o domínio, letras com acento, números e o hífen.
+ */
+const EMAIL = /[\p{L}\p{M}\p{N}.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)*\.\p{L}{2,}/gu;
+
+/**
+ * Um número escrito no pedido (já normalizado): grupos de dígitos separados por espaços (também a quebra de linha), por
+ * um ponto ou por um hífen ou uma barra, estes com ou sem espaços em volta, com o DDD entre parênteses e o "+" do código
+ * do país ("+55 (63) 9 8765-4321", "529 982 247 25", "529.982.247 - 25", "164-8598-7320-0008"). A vírgula, o ponto com
+ * espaço (o fim da frase) e as palavras ("a", "e") começam outro número.
  */
 const GRUPO = String.raw`(?:\(\d{2,3}\)|\d+)`;
-const CORRIDA = String.raw`(?:\+[ \u00a0]?)?${GRUPO}(?:(?:[ \u00a0.\-\/]|(?<=\))|(?=\())${GRUPO})*`;
-/** Palavras que dizem o que é o número logo depois. */
-const ROTULO_DO_NUMERO = String.raw`cpf|cns|cart[aã]o|carteirinha|telefone|tel|fone|celular|cel|whatsapp|whats|wpp|zap|contato|fixo|recado|c[oó]digo|c[oó]d|protocolo|prontu[aá]rio`;
+const SEPARADOR = String.raw`(?:\.|[ \n]*[\-\/][ \n]*|[ \n]+)`;
+const CORRIDA = String.raw`(?:\+ ?)?${GRUPO}(?:(?:${SEPARADOR}|(?<=\))|(?=\())${GRUPO})*`;
+/**
+ * Depois do rótulo do documento, os grupos ligados por qualquer coisa que não seja letra, até quatro caracteres
+ * ("529,982,247 - 25", "164 / 8598 / 7320 / 0008"): o documento escrito de qualquer jeito.
+ */
+const CORRIDA_DO_DOCUMENTO = String.raw`${GRUPO}(?:[^\p{L}\p{M}\p{N}\[\]@]{1,4}${GRUPO})*`;
+/** Palavras que dizem que o número logo depois é um documento (CPF ou CNS)... */
+const ROTULO_DO_DOCUMENTO = String.raw`cpf|cns|cart[aã]o|carteirinha`;
+/** ... ou outro número (telefone, código). */
+const ROTULO_DO_NUMERO = String.raw`telefone|tel|fone|celular|cel|whatsapp|whats|wpp|zap|contato|fixo|recado|c[oó]digo|c[oó]d|protocolo|prontu[aá]rio`;
 /** O que pode vir entre o rótulo e o número: pontuação, "nº", "número" e qualificadores ("telefone fixo de recado 63 3212-3456"). */
-const MEIO_DO_ROTULO = String.raw`(?:[\s\u00a0]*(?:n[ºo°]\.?|n\.|n[uú]mero|num\.?|[:=#.,\-]|[ée]|do|da|de|dos|das|para|fixo|residencial|comercial|recado|reserva|principal|alternativo|pessoal|sus|nacional|sa[uú]de|externo|legado|anterior)(?![\p{L}]))*[\s\u00a0]*`;
-/** O número com o rótulo na frente (1: rótulo, 2: o meio, 3: o número) ou sozinho (4). */
-const NUMERO_NO_PEDIDO = new RegExp(String.raw`(?<![\p{L}\p{N}_])(${ROTULO_DO_NUMERO})(?![\p{L}])(${MEIO_DO_ROTULO})(${CORRIDA})|(?<![\p{N}_])(${CORRIDA})`, 'giu');
+const MEIO_DO_ROTULO = String.raw`(?:\s*(?:n[ºo°]\.?|n\.|n[uú]mero|num\.?|[:=#.,\-]|[ée]|do|da|de|dos|das|para|fixo|residencial|comercial|recado|reserva|principal|alternativo|pessoal|sus|nacional|sa[uú]de|externo|legado|anterior)(?![\p{L}]))*\s*`;
+/** O número com o rótulo do documento, com outro rótulo ou sozinho (os grupos com nome dizem qual). */
+const NUMERO_NO_PEDIDO = new RegExp(
+  [
+    String.raw`(?<![\p{L}\p{N}_])(?<documento>${ROTULO_DO_DOCUMENTO})(?![\p{L}])(?<meioDoDocumento>${MEIO_DO_ROTULO})(?<corridaDoDocumento>${CORRIDA_DO_DOCUMENTO})`,
+    String.raw`(?<![\p{L}\p{N}_])(?<rotulo>${ROTULO_DO_NUMERO})(?![\p{L}])(?<meio>${MEIO_DO_ROTULO})(?<corrida>${CORRIDA})`,
+    // Sozinho, o número não começa no meio de outro nem no número de um marcador ("[EMAIL_1]", "(CPF_1)").
+    String.raw`(?<!\d)(?!(?<=_)\d{1,3}[\])])(?<sozinho>${CORRIDA})`,
+  ].join('|'),
+  'giu',
+);
+type GruposDoNumeroNoPedido = Partial<Record<'documento' | 'meioDoDocumento' | 'corridaDoDocumento' | 'rotulo' | 'meio' | 'corrida' | 'sozinho', string>>;
 
-type RotuloDoNumero = 'cpf' | 'cns' | 'telefone' | 'codigo';
+type RotuloDoNumero = 'telefone' | 'codigo';
 function tipoDoRotulo(rotulo: string): RotuloDoNumero {
   const r = semAcento(rotulo.toLowerCase());
-  if (r === 'cpf') return 'cpf';
-  if (r === 'cns' || r.startsWith('cart')) return 'cns';
-  if (r.startsWith('cod') || r === 'protocolo' || r === 'prontuario') return 'codigo';
-  return 'telefone';
+  return r.startsWith('cod') || r === 'protocolo' || r === 'prontuario' ? 'codigo' : 'telefone';
 }
+const tipoDoDocumento = (rotulo: string): 'cpf' | 'cns' => (rotulo.toLowerCase() === 'cpf' ? 'cpf' : 'cns');
 
 /** Os DDDs do país (Anatel): o telefone começa por um deles. */
 const DDDS = new Set(
@@ -259,17 +298,23 @@ interface TrechoMascarado {
   tipo: TipoMascaraIa;
 }
 
+/** A reserva: 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) são CPF ou CNS, mesmo sem formato conhecido (na dúvida, mascara). */
+function reservaDoDocumento(g: readonly string[]): TrechoMascarado | null {
+  const total = g.join('').length;
+  if (g.length > 5 || g.some((x) => x.length < 2) || (total !== 11 && total !== 15)) return null;
+  return { de: 0, ate: g.length, tipo: total === 15 ? 'cns' : 'cpf' };
+}
+
 /**
  * Os trechos que viram marcador, pelos formatos: a divisão dos grupos que mascara mais dígitos (e, empatada, em menos
- * trechos). Assim "CPF 529 982 247 25 2026" mascara o CPF e deixa o ano, e dois telefones separados por espaço saem
- * dois marcadores. Sem nenhum formato conhecido, os 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) ainda são
- * CPF ou CNS: na dúvida, mascara.
+ * trechos). Assim "529 982 247 25 2026" mascara o CPF e deixa o ano, e dois telefones separados por espaço saem dois
+ * marcadores. Sem nenhum formato conhecido, vale a reserva.
  */
-function trechosPorFormato(g: readonly string[], desde: number, comTelefone: boolean): TrechoMascarado[] {
+function trechosPorFormato(g: readonly string[], comTelefone: boolean): TrechoMascarado[] {
   const n = g.length;
   const melhor: { digitos: number; trechos: TrechoMascarado[] }[] = [];
   melhor[n] = { digitos: 0, trechos: [] };
-  for (let i = n - 1; i >= desde; i--) {
+  for (let i = n - 1; i >= 0; i--) {
     let m = melhor[i + 1]!;
     for (let k = 1; k <= Math.min(6, n - i); k++) {
       const tipo = classificarTrecho(g.slice(i, i + k), comTelefone);
@@ -281,67 +326,159 @@ function trechosPorFormato(g: readonly string[], desde: number, comTelefone: boo
     }
     melhor[i] = m;
   }
-  const achados = melhor[desde]!.trechos;
-  if (achados.length > 0) return achados;
-  const resto = g.slice(desde);
-  const total = resto.join('').length;
-  if (resto.length <= 5 && resto.every((x) => x.length >= 2) && (total === 11 || total === 15)) return [{ de: desde, ate: n, tipo: total === 15 ? 'cns' : 'cpf' }];
-  return [];
-}
-
-/** Os grupos do começo que somam `digitos` (o CPF ou o CNS depois do rótulo, escrito de qualquer jeito), ou 0. */
-function gruposQueSomam(g: readonly string[], digitos: number): number {
-  let soma = 0;
-  for (let k = 0; k < g.length; k++) {
-    soma += g[k]!.length;
-    if (soma === digitos) return k + 1;
-    if (soma > digitos) return 0;
-  }
-  return 0;
+  if (melhor[0]!.trechos.length > 0) return melhor[0]!.trechos;
+  const reserva = reservaDoDocumento(g);
+  return reserva ? [reserva] : [];
 }
 
 /**
- * Os trechos de um número do pedido, com o rótulo que vem antes dele: depois de "CPF", os 11 primeiros dígitos (de
- * qualquer jeito) são o CPF; depois de "CNS" ou "cartão", os 15 primeiros, o CNS; depois de "telefone", "celular",
- * "fixo"..., o número de 8 a 13 dígitos que nenhum formato reconheceu também é telefone; depois de "código",
- * "protocolo" ou "prontuário", o número não é telefone, e o número colado só vira marcador quando é um CPF ou um CNS
- * válido (o código de 11 dígitos não se perde como [CPF_1]).
+ * Os trechos de um número do pedido, com o rótulo que vem antes dele (o do documento, "CPF" ou "cartão", tem a leitura
+ * própria, em `mascararDocumento`): depois de "telefone", "celular", "fixo"..., o número de 8 a 13 dígitos que nenhum
+ * formato reconheceu também é telefone; depois de "código", "protocolo" ou "prontuário", o número não é telefone, e o
+ * número colado só vira marcador quando é um CPF ou um CNS válido (o código de 11 dígitos não se perde como [CPF_1]).
+ * Sem rótulo, a reserva ganha da divisão que só achou telefone e mascara menos dígitos: "5299 8224 725" é um CPF, não
+ * um telefone e um resto.
  */
 function trechosDoNumero(g: readonly string[], rotulo: RotuloDoNumero | null): TrechoMascarado[] {
-  if (rotulo === 'cpf' || rotulo === 'cns') {
-    const k = gruposQueSomam(g, rotulo === 'cpf' ? 11 : 15);
-    if (k > 0) return [{ de: 0, ate: k, tipo: rotulo }, ...trechosPorFormato(g, k, true)];
-  }
   if (rotulo === 'codigo') {
-    if (g.length > 1) return trechosPorFormato(g, 0, false);
+    if (g.length > 1) return trechosPorFormato(g, false);
     const d = g[0]!;
     if (d.length === 11 && isValidCpf(d)) return [{ de: 0, ate: 1, tipo: 'cpf' }];
     if (d.length === 15 && isValidCns(d)) return [{ de: 0, ate: 1, tipo: 'cns' }];
     return [];
   }
-  const achados = trechosPorFormato(g, 0, true);
-  if (rotulo === 'telefone' && !achados.some((t) => t.de === 0)) {
-    const total = g.join('').length;
-    if (total >= 8 && total <= 13) return [{ de: 0, ate: g.length, tipo: 'telefone' }];
+  const achados = trechosPorFormato(g, true);
+  const total = g.join('').length;
+  if (rotulo === 'telefone') {
+    if (achados.some((t) => t.de === 0) || total < 8 || total > 13) return achados;
+    return [{ de: 0, ate: g.length, tipo: 'telefone' }];
   }
-  return achados;
+  const reserva = reservaDoDocumento(g);
+  const mascarados = achados.reduce((soma, t) => soma + g.slice(t.de, t.ate).join('').length, 0);
+  return reserva && mascarados < total && achados.every((t) => t.tipo === 'telefone') ? [reserva] : achados;
+}
+
+/** A função que troca um valor pelo marcador dele (o mesmo valor, o mesmo marcador). */
+type Marcar = (tipo: TipoMascaraIa, valor: string) => string;
+
+/** Os grupos de dígitos de um número, com onde começam e terminam (o parêntese do DDD vai junto). */
+const gruposDoNumero = (numero: string) => [...numero.matchAll(/\(?(\d+)\)?/g)].map((m) => ({ digitos: m[1]!, inicio: m.index, fim: m.index + m[0].length }));
+
+/** O número com os trechos trocados pelos marcadores (o que não é dado pessoal fica como veio). */
+function mascararCorrida(corrida: string, rotulo: RotuloDoNumero | null, marcar: Marcar): string {
+  const grupos = gruposDoNumero(corrida);
+  const trechos = trechosDoNumero(
+    grupos.map((x) => x.digitos),
+    rotulo,
+  );
+  let saida = '';
+  let pos = 0;
+  for (const t of trechos) {
+    // O "+" do código do país vai junto do primeiro trecho.
+    const inicio = t.de === 0 ? 0 : grupos[t.de]!.inicio;
+    const digitos = grupos
+      .slice(t.de, t.ate)
+      .map((x) => x.digitos)
+      .join('');
+    saida += corrida.slice(pos, inicio) + marcar(t.tipo, t.tipo === 'telefone' ? valorDoTelefone(digitos) : digitos);
+    pos = grupos[t.ate - 1]!.fim;
+  }
+  return saida + corrida.slice(pos);
+}
+
+/**
+ * O número depois do rótulo do documento: depois de "CPF", os 11 primeiros dígitos, escritos de qualquer jeito, são o
+ * CPF; depois de "CNS", "cartão" ou "carteirinha", os 15 primeiros, o CNS (o grupo que passa do total vai junto), e o
+ * resto se lê como um número qualquer. Com menos dígitos, o número se lê como qualquer outro (o telefone depois de "CPF"
+ * continua telefone), e o que nenhum formato reconheceu ainda é o documento a partir de 9 dígitos no CPF (o CPF sem os
+ * dígitos verificadores) e de 11 no CNS.
+ */
+function mascararDocumento(corrida: string, tipo: 'cpf' | 'cns', marcar: Marcar): string {
+  const grupos = gruposDoNumero(corrida);
+  const [minimo, total] = tipo === 'cpf' ? [9, 11] : [11, 15];
+  let soma = 0;
+  for (let k = 0; k < grupos.length; k++) {
+    soma += grupos[k]!.digitos.length;
+    if (soma < total) continue;
+    const digitos = grupos
+      .slice(0, k + 1)
+      .map((x) => x.digitos)
+      .join('');
+    return marcar(tipo, digitos) + mascararNumeros(corrida.slice(grupos[k]!.fim), marcar);
+  }
+  const comum = mascararNumeros(corrida, marcar);
+  return comum === corrida && soma >= minimo ? marcar(tipo, grupos.map((x) => x.digitos).join('')) : comum;
+}
+
+/** Troca os números do texto (o e-mail já trocado) pelos marcadores: o do documento, o de outro rótulo e o sozinho. */
+function mascararNumeros(texto: string, marcar: Marcar): string {
+  return texto.replace(NUMERO_NO_PEDIDO, (...args: unknown[]) => {
+    const g = args[args.length - 1] as GruposDoNumeroNoPedido;
+    if (g.documento !== undefined) return `${g.documento}${g.meioDoDocumento ?? ''}${mascararDocumento(g.corridaDoDocumento!, tipoDoDocumento(g.documento), marcar)}`;
+    if (g.rotulo !== undefined) return `${g.rotulo}${g.meio ?? ''}${mascararCorrida(g.corrida!, tipoDoRotulo(g.rotulo), marcar)}`;
+    return mascararCorrida(g.sozinho!, null, marcar);
+  });
+}
+
+/**
+ * Os grupos de dígitos seguidos (dois ou mais), ligados por até três caracteres que não são letra: a rede de segurança
+ * do fim da máscara procura neles o CPF e o CNS válidos.
+ */
+const CADEIA_DE_GRUPOS = /(?<![\p{L}\p{M}\d])(?!(?<=_)\d{1,3}[\])])\d+(?:[^\p{L}\p{M}\p{N}\[\]@]{1,3}\d+)+(?![\p{L}\p{M}\d])/gu;
+
+/** O CNS (15 dígitos) ou o CPF (11) válido que os primeiros grupos formam, com quantos grupos usa, ou null. */
+function documentoValidoNoComeco(g: readonly string[]): { tipo: 'cpf' | 'cns'; digitos: string; grupos: number } | null {
+  let digitos = '';
+  let cpf: { tipo: 'cpf'; digitos: string; grupos: number } | null = null;
+  for (let k = 0; k < g.length && digitos.length < 15; k++) {
+    digitos += g[k];
+    if (digitos.length === 15 && isValidCns(digitos)) return { tipo: 'cns', digitos, grupos: k + 1 };
+    if (digitos.length === 11 && isValidCpf(digitos)) cpf = { tipo: 'cpf', digitos, grupos: k + 1 };
+  }
+  return cpf;
+}
+
+/**
+ * Rede de segurança, no texto já mascarado: o CPF e o CNS válidos (os dígitos verificadores conferem) escritos com um
+ * separador que a leitura dos números não junta ("529,982,247,25", "164;8598;7320;0008", "529|982|247|25") viram
+ * marcador. Com o dígito errado, não: a lista de números ("101, 102, 103, 104") continua como veio.
+ */
+function mascararDocumentosValidos(texto: string, marcar: Marcar): string {
+  return texto.replace(CADEIA_DE_GRUPOS, (cadeia) => {
+    const grupos = [...cadeia.matchAll(/\d+/g)].map((m) => ({ digitos: m[0], inicio: m.index, fim: m.index + m[0].length }));
+    let saida = '';
+    let pos = 0;
+    for (let i = 0; i < grupos.length; ) {
+      const achado = documentoValidoNoComeco(grupos.slice(i).map((x) => x.digitos));
+      if (!achado) {
+        i++;
+        continue;
+      }
+      saida += cadeia.slice(pos, grupos[i]!.inicio) + marcar(achado.tipo, achado.digitos);
+      pos = grupos[i + achado.grupos - 1]!.fim;
+      i += achado.grupos;
+    }
+    return saida + cadeia.slice(pos);
+  });
 }
 
 /**
  * Troca CPF, CNS, telefone e e-mail por marcadores ([CPF_1], [CNS_1], [TELEFONE_1], [EMAIL_1]) antes de o pedido sair do
- * servidor; o mesmo valor ganha sempre o mesmo marcador. Cada número do pedido (os grupos de dígitos separados por um
- * espaço, ponto, hífen, barra ou parênteses) é classificado pelo formato: CPF (529.982.247-25, 529 982 247 25,
- * 529.982.247/25, 52998224725), CNS (164 8598 7320 0008, 1648 5987 3200 008, 16485 98732 00008), celular e fixo com ou
- * sem DDD, +55 ou o 0 da discagem (63 9 8765-4321, 63 3212-3456, 6332123456, 9 8765-4321, 98765 4321, 3212-3456) e pelo
- * rótulo que vem antes ("CPF", "cartão do SUS", "telefone fixo", "código"...). Não mexe em data, hora, quantidade, idade,
- * código de agenda (4 ou 5 dígitos), CBO (6), CNES (7), CEP, CID, CNPJ, código SIGTAP (10) nem intervalo de anos
- * ("2025-2026"). Um texto que já pareça marcador vira parênteses, para não se confundir com os de verdade. Função pura:
- * a tela também usa, para mostrar o que vai sair mascarado.
+ * servidor; o mesmo valor ganha sempre o mesmo marcador. O texto sai normalizado (`normalizarPedido`: o hífen
+ * tipográfico, o travessão, o espaço fino e o caractere invisível de um texto colado se leem como o hífen e o espaço).
+ * Cada número do pedido (os grupos de dígitos separados por espaços, ponto, hífen, barra ou parênteses) é classificado
+ * pelo formato: CPF (529.982.247-25, 529 982 247 25, 529.982.247 - 25, 52998224725), CNS (164 8598 7320 0008, 1648 5987
+ * 3200 008, 16485 98732 00008), celular e fixo com ou sem DDD, +55 ou o 0 da discagem (63 9 8765-4321, 63 3212-3456,
+ * 6332123456, 9 8765-4321, 98765 4321, 3212-3456) e pelo rótulo que vem antes ("CPF", "cartão do SUS", "telefone
+ * fixo", "código"...). Por fim, o CPF e o CNS válidos com outro separador que não seja letra ("529,982,247,25") também
+ * viram marcador. Não mexe em data, hora, quantidade, idade, código de agenda (4 ou 5 dígitos), CBO (6), CNES (7), CEP,
+ * CID, CNPJ, código SIGTAP (10) nem intervalo de anos ("2025-2026"). Um texto que já pareça marcador vira parênteses,
+ * para não se confundir com os de verdade. Função pura: a tela também usa, para mostrar o que vai sair mascarado.
  */
 export function mascararPedido(entrada: string): PedidoMascarado {
   const substituicoes: SubstituicaoIa[] = [];
   const porValor = new Map<string, string>();
-  const marcar = (tipo: TipoMascaraIa, valor: string): string => {
+  const marcar: Marcar = (tipo, valor) => {
     const chave = `${tipo}:${valor}`;
     const existente = porValor.get(chave);
     if (existente) return existente;
@@ -350,32 +487,13 @@ export function mascararPedido(entrada: string): PedidoMascarado {
     substituicoes.push({ marcador, tipo, valor });
     return marcador;
   };
-  /** O número com os trechos trocados pelos marcadores (o que não é dado pessoal fica como veio). */
-  const mascararNumero = (corrida: string, rotulo: RotuloDoNumero | null): string => {
-    const grupos = [...corrida.matchAll(/\(?(\d+)\)?/g)].map((m) => ({ digitos: m[1]!, inicio: m.index, fim: m.index + m[0].length }));
-    const trechos = trechosDoNumero(
-      grupos.map((x) => x.digitos),
-      rotulo,
-    );
-    let saida = '';
-    let pos = 0;
-    for (const t of trechos) {
-      // O "+" do código do país vai junto do primeiro trecho.
-      const inicio = t.de === 0 ? 0 : grupos[t.de]!.inicio;
-      const digitos = grupos
-        .slice(t.de, t.ate)
-        .map((x) => x.digitos)
-        .join('');
-      saida += corrida.slice(pos, inicio) + marcar(t.tipo, t.tipo === 'telefone' ? valorDoTelefone(digitos) : digitos);
-      pos = grupos[t.ate - 1]!.fim;
-    }
-    return saida + corrida.slice(pos);
-  };
-  let texto = entrada.replace(new RegExp(fonteMarcador, 'gi'), '($1_$2)');
-  texto = texto.replace(EMAIL, (m) => marcar('email', m));
-  texto = texto.replace(NUMERO_NO_PEDIDO, (_m, rotulo: string | undefined, meio: string | undefined, comRotulo: string | undefined, sozinho: string | undefined) =>
-    rotulo !== undefined ? `${rotulo}${meio ?? ''}${mascararNumero(comRotulo!, tipoDoRotulo(rotulo))}` : mascararNumero(sozinho!, null),
-  );
+  let texto = normalizarPedido(entrada).replace(new RegExp(fonteMarcador, 'gi'), '($1_$2)');
+  texto = texto.replace(EMAIL, (m) => {
+    // A aspa antes do e-mail ("'ana@exemplo.com'") fica no texto.
+    const aspa = /^['`]*/.exec(m)![0];
+    return aspa + marcar('email', m.slice(aspa.length));
+  });
+  texto = mascararDocumentosValidos(mascararNumeros(texto, marcar), marcar);
   // Os marcadores saem numerados pela ordem em que aparecem no texto (cada tipo conta a partir de 1), não pela ordem das
   // trocas acima: o primeiro telefone do pedido é sempre o [TELEFONE_1].
   const porMarcador = new Map(substituicoes.map((s) => [s.marcador, s]));

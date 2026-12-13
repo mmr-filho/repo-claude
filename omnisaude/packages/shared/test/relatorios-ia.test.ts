@@ -9,6 +9,7 @@ import {
   LIMITES_RELATORIO,
   marcadoresDoTexto,
   mascararPedido,
+  normalizarPedido,
   pedidoExecutarSchema,
   pedidoExportarSchema,
   pedidoMontarIaSchema,
@@ -21,6 +22,7 @@ import {
   type EspecificacaoRelatorio,
   type FonteCatalogo,
   type RespostaIa,
+  type TipoMascaraIa,
 } from '../src/relatorios';
 import { ROLE_PERMISSIONS } from '../src/roles';
 
@@ -191,6 +193,170 @@ describe('máscara do pedido (mascararPedido)', () => {
     for (const t of textos) {
       const r = mascararPedido(t);
       expect(r.texto, t).toBe(t);
+      expect(r.substituicoes, t).toEqual([]);
+    }
+  });
+
+  it('o número colado de PDF, Word ou página (hífen tipográfico, travessão, sinal de menos, espaço fino, tabulação, quebra de linha, caractere invisível) ou com " - " e dois espaços entre os grupos, com e sem o rótulo, vira marcador', () => {
+    // As formas que passavam sem máscara (reverificação da entrega 6): cada separador, em cada jeito de escrever o número.
+    const separadores = [
+      '\u2010', // hífen
+      '\u2011', // hífen inseparável
+      '\u2012', // travessão de algarismo
+      '\u2013', // travessão (meia-risca)
+      '\u2014', // travessão (risca)
+      '\u2212', // sinal de menos
+      '\ufe63', // hífen pequeno
+      '\uff0d', // hífen de largura total
+      ' - ',
+      ' \u2013 ',
+      ' / ',
+      '  ',
+      '\n',
+      '-\n',
+      ' \n',
+      '\r\n',
+      '\t',
+      '\u00a0', // espaço não separável
+      '\u2009', // espaço fino
+      '\u202f', // espaço fino não separável
+      '\u3000', // espaço ideográfico
+      '\u200b', // espaço de largura zero
+      '-\u200b',
+      '\u00ad', // hífen suave
+    ];
+    const cpf = (s: string) => `${CPF.slice(0, 3)}${s}${CPF.slice(3, 6)}${s}${CPF.slice(6, 9)}${s}${CPF.slice(9)}`;
+    const cpfComDv = (s: string) => `${CPF.slice(0, 3)}.${CPF.slice(3, 6)}.${CPF.slice(6, 9)}${s}${CPF.slice(9)}`;
+    const cns = (s: string) => `${CNS.slice(0, 3)}${s}${CNS.slice(3, 7)}${s}${CNS.slice(7, 11)}${s}${CNS.slice(11)}`;
+    for (const s of separadores) {
+      const casos: [texto: string, tipo: TipoMascaraIa, valor: string][] = [
+        [`agendamentos da paciente ${cpf(s)} em março`, 'cpf', CPF],
+        [`agendamentos do CPF ${cpf(s)} em março`, 'cpf', CPF],
+        [`agendamentos da paciente ${cpfComDv(s)} em março`, 'cpf', CPF],
+        [`agendamentos do CPF: ${cpfComDv(s)} em março`, 'cpf', CPF],
+        [`agendamentos do cartão SUS ${cns(s)} em março`, 'cns', CNS],
+        [`agendamentos do paciente ${cns(s)} em março`, 'cns', CNS],
+        [`quem tem o celular (63) 98765${s}4321 em março`, 'telefone', '63987654321'],
+        [`quem tem o celular 63${s}98765${s}4321 em março`, 'telefone', '63987654321'],
+        [`quem atende no 63 3212${s}3456 em março`, 'telefone', '6332123456'],
+      ];
+      for (const [texto, tipo, valor] of casos) {
+        const r = mascararPedido(texto);
+        expect(r.substituicoes, JSON.stringify(texto)).toEqual([{ marcador: `[${tipo.toUpperCase()}_1]`, tipo, valor }]);
+        // Nenhum dígito fica fora do marcador.
+        expect(r.texto.replace(/\[(?:CPF|CNS|TELEFONE)_\d+\]/g, ''), JSON.stringify(texto)).not.toMatch(/\d/);
+      }
+    }
+  });
+
+  it('propriedade: CPF, CNS e celular gerados, em cada formato, com cada separador do texto colado, com e sem o rótulo, não deixam pedaço do número fora do marcador', () => {
+    const c = (n: number) => String.fromCodePoint(n);
+    const separadores = ['.', '-', '/', ' ', '  ', ' - ', ' / ', '\n', '\r\n', '\t', c(0x2010), c(0x2011), c(0x2013), c(0x2014), c(0x2212), c(0xff0d), c(0xa0), c(0x2009), c(0x202f), c(0x200b), c(0xad), ` ${c(0x2013)} `];
+    // Sequência fixa (a mesma a cada execução): números sintéticos, com os dígitos verificadores certos.
+    let semente = 7;
+    const sorteio = (n: number) => ((semente = (semente * 1103515245 + 12345) % 2147483648), semente % n);
+    const digitos = (n: number, inicio = '') => inicio + Array.from({ length: n - inicio.length }, () => String(sorteio(10))).join('');
+    // O número nos grupos do formato ("3,3,3,2": 529 982 247 25).
+    const emGrupos = (v: string, formato: string) => {
+      let i = 0;
+      return formato.split(',').map((n) => v.slice(i, (i += Number(n))));
+    };
+    // Nenhum pedaço de 4 dígitos do número pode sobrar fora dos marcadores.
+    const sobra = (texto: string, numero: string) => {
+      const resto = mascararPedido(`agendamentos do ${texto} em março`)
+        .texto.replace(/\[(?:CPF|CNS|TELEFONE)_\d+\]/g, '')
+        .replace(/\D/g, '');
+      return Array.from({ length: numero.length - 3 }, (_, i) => numero.slice(i, i + 4)).some((p) => resto.includes(p));
+    };
+    const falhas: string[] = [];
+    let casos = 0;
+    const conferir = (texto: string, numero: string) => {
+      casos++;
+      if (sobra(texto, numero)) falhas.push(JSON.stringify(texto));
+    };
+    for (let k = 0; k < 12; k++) {
+      const cpf = completeCpf(digitos(9));
+      const cns = cnsFromBase(digitos(11, String(1 + sorteio(2))));
+      const celular = `9${digitos(8)}`;
+      for (const s of separadores) {
+        for (const rotulo of ['', 'CPF ', 'CPF: ', 'paciente ']) {
+          for (const formato of ['3,3,3,2', '3,3,5', '9,2']) conferir(rotulo + emGrupos(cpf, formato).join(s), cpf);
+        }
+        for (const rotulo of ['', 'CNS ', 'cartão SUS ', 'carteirinha ']) {
+          for (const formato of ['3,4,4,4', '4,4,4,3', '5,5,5']) conferir(rotulo + emGrupos(cns, formato).join(s), cns);
+        }
+        for (const rotulo of ['', 'celular ', 'telefone ']) {
+          conferir(`${rotulo}(63) ${celular.slice(0, 5)}${s}${celular.slice(5)}`, celular);
+          conferir(`${rotulo}63${s}${celular.slice(0, 5)}${s}${celular.slice(5)}`, celular);
+          conferir(`${rotulo}${celular.slice(0, 5)}${s}${celular.slice(5)}`, celular);
+        }
+      }
+    }
+    expect(casos).toBe(12 * separadores.length * 33);
+    expect(falhas).toEqual([]);
+  });
+
+  it('o CPF e o CNS válidos com outro separador (a vírgula do teclado numérico, o ponto e vírgula, a barra vertical) viram marcador; depois do rótulo, mesmo com o dígito errado', () => {
+    const grupos = (v: string, s: string, tamanhos: number[]) => {
+      let i = 0;
+      return tamanhos.map((n) => v.slice(i, (i += n))).join(s);
+    };
+    for (const s of [',', ', ', ' , ', ';', '|', '*', '_', '),(']) {
+      expect(mascararPedido(`agendamentos da paciente ${grupos(CPF, s, [3, 3, 3, 2])} em março`).texto, s).toBe('agendamentos da paciente [CPF_1] em março');
+      expect(mascararPedido(`agendamentos do paciente ${grupos(CNS, s, [3, 4, 4, 4])} em março`).texto, s).toBe('agendamentos do paciente [CNS_1] em março');
+      // Depois do rótulo, o documento é o que vem a seguir, até completar os dígitos, com qualquer separador que não seja letra.
+      expect(mascararPedido(`agendamentos do CPF ${grupos('12345678900', s, [3, 3, 3, 2])} em março`).texto, s).toBe('agendamentos do CPF [CPF_1] em março');
+      expect(mascararPedido(`agendamentos do cartão SUS ${grupos('123456789012345', s, [3, 4, 4, 4])} em março`).texto, s).toBe('agendamentos do cartão SUS [CNS_1] em março');
+    }
+    // Depois do documento, o resto se lê como sempre: o ano fica, o telefone vira marcador.
+    expect(mascararPedido(`CPF ${grupos(CPF, ',', [3, 3, 3, 2])}, 2026 e 3212-3456`).texto).toBe('CPF [CPF_1], 2026 e [TELEFONE_1]');
+    expect(mascararPedido(`CPF ${CPF}, (63) 98765-4321`).texto).toBe('CPF [CPF_1], [TELEFONE_1]');
+    // O número colado a um sinal (o sublinhado, o expoente) também; o número de um marcador escrito à mão, não.
+    expect(mascararPedido(`agendamentos do cpf_${CPF} e do n\u00ba\u00b2${CPF_2}`).texto).toBe('agendamentos do cpf_[CPF_1] e do n\u00ba\u00b2[CPF_2]');
+    expect(mascararPedido('o (CPF_1) 2345678901 e o [EMAIL_2]').texto).toBe('o (CPF_1) 2345678901 e o (EMAIL_2)');
+  });
+
+  it('depois de "CPF", o CPF sem os dígitos verificadores (9 ou 10 dígitos) também vira marcador; depois de "CNS" ou "cartão", a partir de 11', () => {
+    expect(mascararPedido(`agendamentos do CPF ${CPF.slice(0, 3)}.${CPF.slice(3, 6)}.${CPF.slice(6, 9)} em março`).texto).toBe('agendamentos do CPF [CPF_1] em março');
+    expect(mascararPedido(`agendamentos do CPF ${CPF.slice(0, 10)} em março`).texto).toBe('agendamentos do CPF [CPF_1] em março');
+    expect(mascararPedido(`agendamentos do cartão SUS ${CNS.slice(0, 12)} em março`).texto).toBe('agendamentos do cartão SUS [CNS_1] em março');
+    // O resto como sempre: o telefone depois de "CPF" continua telefone, e o número curto continua como veio.
+    expect(mascararPedido('CPF 3212-3456').texto).toBe('CPF [TELEFONE_1]');
+    for (const t of ['CPF 123, CNS 1234 e cartão 2026', 'CPF 1234-5678']) expect(mascararPedido(t).texto, t).toBe(t);
+  });
+
+  it('o CPF em grupos de outro jeito (4-4-3) sai inteiro como CPF, não como um telefone e um resto', () => {
+    expect(mascararPedido(`agendamentos do paciente ${CPF.slice(0, 4)} ${CPF.slice(4, 8)} ${CPF.slice(8)}`).texto).toBe('agendamentos do paciente [CPF_1]');
+    expect(mascararPedido(`agendamentos do paciente ${CPF.slice(0, 4)}-${CPF.slice(4, 8)}-${CPF.slice(8)}`).substituicoes).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: CPF }]);
+    // O telefone com o DDD (11 dígitos em três grupos) continua telefone.
+    expect(mascararPedido('o paciente 63 98765 4321').texto).toBe('o paciente [TELEFONE_1]');
+  });
+
+  it('o e-mail com o acento combinado (NFD) e com os sinais que o padrão admite na parte local (apóstrofo, !, #, /, =) sai inteiro', () => {
+    const nfd = mascararPedido('agendamentos de joa\u0303o.silva@exemplo.com.br');
+    expect(nfd.texto).toBe('agendamentos de [EMAIL_1]');
+    expect(nfd.substituicoes).toEqual([{ marcador: '[EMAIL_1]', tipo: 'email', valor: 'joão.silva@exemplo.com.br' }]);
+    for (const email of ["maria.d'avila@exemplo.com.br", 'maria!silva#x@exemplo.com', 'ana+fila/2026=ok@exemplo.org', 'ma\u0301rio_{x}~y@exemplo.com']) {
+      expect(mascararPedido(`agendamentos de ${email} em março`).texto, email).toBe('agendamentos de [EMAIL_1] em março');
+    }
+    // A aspa em volta do e-mail fica no texto.
+    expect(mascararPedido("o e-mail 'ana@exemplo.com' cadastrado").texto).toBe("o e-mail '[EMAIL_1]' cadastrado");
+  });
+
+  it('o pedido sai normalizado (acento composto, sem caractere invisível, travessão como hífen, espaços repetidos como um só) e o que não é documento nem telefone continua como veio', () => {
+    expect(normalizarPedido('agendamentos de joa\u0303o\u200b  em\tmarço \u2013 abril\r\nde 2026\u00a0(\uff11\uff15 dias)')).toBe('agendamentos de joão em março - abril\nde 2026 (15 dias)');
+    expect(mascararPedido('agendamentos de joa\u0303o\u200b  em\tmarço \u2013 abril\r\nde 2026').texto).toBe('agendamentos de joão em março - abril\nde 2026');
+    const textos: [texto: string, normalizado: string][] = [
+      ['anos 2025 \u2013 2026 e 1990\u20132000, de 15 \u2013 20 dias', 'anos 2025 - 2026 e 1990-2000, de 15 - 20 dias'],
+      ['de 01/03/2026 \u2013 31/03/2026, das 08:00 \u2013 12:00, em 13 / 12 / 2026', 'de 01/03/2026 - 31/03/2026, das 08:00 - 12:00, em 13 / 12 / 2026'],
+      ['agendas 9001 \u2013 9010, CEP 77000 \u2013 000, CNES 2345678 / 2345679, CBO 2251\u201325', 'agendas 9001 - 9010, CEP 77000 - 000, CNES 2345678 / 2345679, CBO 2251-25'],
+      ['códigos 0301010072 - 0301010073, CNPJ 12.345.678 / 0001 - 90, R$ 1.234,56 - R$ 2.000,00', 'códigos 0301010072 - 0301010073, CNPJ 12.345.678 / 0001 - 90, R$ 1.234,56 - R$ 2.000,00'],
+      ['agendas 101, 102, 103, 104, 11, 12, 13, 14, 15, 16 e 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11', 'agendas 101, 102, 103, 104, 11, 12, 13, 14, 15, 16 e 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11'],
+      ['agendas\n9001\n9002\n9003, 2026\n2025', 'agendas\n9001\n9002\n9003, 2026\n2025'],
+    ];
+    for (const [t, normalizado] of textos) {
+      const r = mascararPedido(t);
+      expect(r.texto, t).toBe(normalizado);
       expect(r.substituicoes, t).toEqual([]);
     }
   });

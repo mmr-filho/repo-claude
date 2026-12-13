@@ -535,7 +535,7 @@ Feita em três etapas (o motor; a tela; a saída do BI, com a demonstração e a
 (em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração `0041_relatorios_ia` (nova, escrita à mão: só a tabela
 `report_ai_requests` e os índices dela; fora de `migracoes-publicadas.json` até a publicação). Verificada em três
 frentes (segurança, tela no navegador e qualidade da IA) e corrigida no mesmo dia. O contrato está em
-[`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação", decisões 86 a 96). Neste ambiente não há chave do
+[`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação", decisões 86 a 97). Neste ambiente não há chave do
 provedor: os testes usam respostas roteirizadas (`FakeLlmClient`), que passam pelo mesmo esquema, pela mesma
 conferência, pelo mesmo registro e pela mesma trilha; o uso de verdade depende da instituição (abaixo).
 
@@ -549,9 +549,9 @@ conferência, pelo mesmo registro e pela mesma trilha; o uso de verdade depende 
   construtor; a recepção, que não monta relatórios, não tem o painel.
 - A IA nunca executa nada, nunca escreve SQL e nunca vê linha de dado: a especificação passa pela mesma validação, só
   com os ids das unidades e dos tipos de vaga que foram na mensagem, e a execução usa as permissões e o escopo de quem
-  pede. Ao modelo vão o catálogo de quem pede (os nomes e as descrições dos campos), a data, os nomes das unidades e dos
-  tipos de vaga e o pedido, com CPF, CNS, telefone e e-mail trocados por marcadores (o valor volta só no filtro). A tela
-  avisa para não escrever nomes de pacientes.
+  pede. Ao modelo vão o catálogo de quem pede (os nomes e as descrições dos campos), a data, as unidades (o nome, o
+  CNES e o código do sistema anterior) e os tipos de vaga e o pedido, com CPF, CNS, telefone e e-mail trocados por
+  marcadores (o valor volta só no filtro). A tela avisa para não escrever nomes de pacientes.
 - Cada pedido fica registrado (`report_ai_requests`, com o texto mascarado) e na trilha encadeada
   (`relatorio.ia_montar`, com o hash do pedido), e cada execução do que a IA montou leva ao pedido. Limites: 20 pedidos
   por pessoa por hora e 300 por instituição por dia.
@@ -586,6 +586,22 @@ pacotes, da API e da web sem erro; formatação conferida nos arquivos de códig
 bibliotecas 65 arquivos e 746 testes, web 61 arquivos e 972 testes, API 141 arquivos e 1.239 testes, todos passando,
 menos o teste de carga da importação da vigilância, que falha com a máquina ocupada e passou sozinho. Os testes novos
 da correção falham no código de antes (9 nas bibliotecas e 4 na API) e passam no corrigido.
+
+**Segunda correção (reverificação da máscara, 13/12/2026):** um grave, corrigido: o número colado de um PDF, do Word ou
+de uma página (o hífen tipográfico, o travessão ou o sinal de menos, " - " ou dois espaços entre os grupos, a quebra de
+linha, a tabulação, o espaço fino ou um caractere invisível) ia sem máscara ao provedor e ao registro, também logo
+depois de "CPF" ou "cartão SUS". Agora o pedido se normaliza antes da máscara (é o normalizado que vai ao modelo e ao
+registro), o hífen e a barra ligam os grupos com ou sem espaços em volta, depois de "CPF" e de "CNS" ou "cartão" os
+grupos ligados por qualquer coisa que não seja letra contam até os 11 ou os 15 dígitos, e o CPF e o CNS válidos com
+outro separador ("529,982,247,25") viram marcador. Dos menores, corrigidos: o CPF em 4-4-3 saía como um telefone e um
+resto, e o e-mail com o apóstrofo, com os sinais que o padrão admite ou com o acento combinado deixava o começo fora
+do marcador; e os documentos passaram a dizer o que vai das unidades na mensagem (além do id e do nome, o CNES, o
+código do sistema anterior e a situação, como na lista de opções do construtor). Verificação (das 20h05 às 20h16 de
+Brasília, cluster de testes UTF8): tipos dos pacotes, da API e da web sem erro; formatação conferida nos arquivos de
+código novos e alterados; suítes completas: bibliotecas 65 arquivos e 753 testes, web 61 arquivos e 972 testes, API
+141 arquivos e 1.240 testes, todos passando. Os testes novos falham no código de antes (7 nas bibliotecas, entre eles o
+de propriedade, em que 6.732 dos 8.712 casos deixavam o número à mostra, 1 na API e a conferência nova do aviso na web)
+e passam no corrigido.
 
 **O que falta para o uso real da IA dos relatórios:**
 

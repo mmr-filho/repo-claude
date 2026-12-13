@@ -674,7 +674,7 @@ contavam colunas diferentes):
 
 O pedido em português vira a especificação do construtor, conferida pela mesma validação, e nada mais sai do servidor
 além do esquema e do pedido mascarado. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
-especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 96), em
+especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 97), em
 "Decisões".
 
 Do orquestrador:
@@ -825,3 +825,42 @@ Da correção (verificação em três frentes, segurança, tela no navegador e q
   digitado não é mascarado (a tela avisa). As provas da verificação viraram testes regulares (a máscara no shared e na API, a conferência das listas e o
   caractere de controle no ai-engine e na API, as regras de período no ai-engine e a falha do fechamento na API), que
   falham no código de antes.
+
+Da segunda correção (reverificação da máscara; um grave e três menores):
+
+- O número colado de um PDF, do Word ou de uma página passava sem máscara ao provedor e ao registro: com o hífen
+  tipográfico, o inseparável, o travessão ou o sinal de menos, com " - " ou dois espaços entre os grupos, com a quebra
+  de linha, a tabulação, o espaço fino ou um caractere invisível (o espaço de largura zero, o hífen suave), também logo
+  depois de "CPF" ou "cartão SUS" (a seção da máscara em [`RELATORIOS.md`](RELATORIOS.md) prometia, depois de "CPF", os
+  11 primeiros dígitos "escritos de qualquer jeito"). O pedido agora se normaliza antes da máscara (`normalizarPedido`:
+  NFC, a largura total como a comum, sem os caracteres de formatação, todo traço como hífen, a quebra de linha como uma
+  quebra comum e os outros espaços como um espaço), e é o texto normalizado que vai ao modelo, ao registro e ao aviso da
+  tela.
+- Na leitura dos números, o hífen e a barra ligam os grupos com ou sem espaços em volta, e os espaços (também a quebra
+  de linha) ligam como o espaço; a vírgula e o ponto seguido de espaço continuam começando outro número. Depois de
+  "CPF" e de "CNS", "cartão" ou "carteirinha", os grupos ligados por até quatro caracteres que não sejam letra contam
+  até os 11 ou os 15 dígitos; com menos, o número se lê como qualquer outro, e o que nenhum formato reconheceu ainda é o
+  documento a partir de 9 dígitos (o CPF sem os verificadores) ou de 11 (o CNS).
+- Rede de segurança no fim da máscara: o CPF e o CNS válidos, com até três caracteres que não sejam letra entre os
+  grupos ("529,982,247,25", "164;8598;7320;0008"), viram marcador; com o dígito errado, não, para não esconder uma lista
+  de códigos separados por vírgula. O que ainda não se pega fica escrito em [`RELATORIOS.md`](RELATORIOS.md) (letras
+  entre os grupos, algarismos de outra escrita e, sem o rótulo, o documento de dígito errado separado por vírgula).
+- Sem rótulo, 11 ou 15 dígitos em até 5 grupos ganham da divisão que só achou telefone e deixa dígitos de fora: o CPF em
+  4-4-3 ("5299 8224 725") saía "[TELEFONE_1] 725". O preço da dúvida continua o da correção anterior: o par de 4
+  dígitos ligado por hífen, agora também com espaços ("3001 - 3010"), sai como telefone, e "20 98765-4321" (com um DDD
+  que não existe) sai como CPF.
+- O e-mail aceita, na parte local, os sinais que o padrão admite (o apóstrofo, "!", "#", "+", "/", "=", "{", "~"...) e a
+  letra com o acento combinado, e a aspa antes dele fica no texto: "maria.d'avila@exemplo.com" e o "joão" com o acento
+  combinado deixavam o começo fora do marcador.
+- A mensagem ao modelo leva das unidades, além do id e do nome, o CNES, o código do sistema anterior e a situação
+  ("externa", "inativa"), como a lista de opções do construtor, e dos tipos de vaga o "inativo": é cadastro da
+  instituição, ajuda o modelo a achar a unidade citada pelo CNES ou pelo código antigo e já era assim desde o motor (o
+  teste do ai-engine confere). Ficou como está; a decisão do orquestrador fala das listas que vão (as unidades e os
+  tipos de vaga, nunca as de pessoas), e os documentos que descrevem a mensagem passaram a dizer o detalhe
+  ([`RELATORIOS.md`](RELATORIOS.md), "O que vai ao modelo" e decisão 87; [`PENDENCIAS.md`](PENDENCIAS.md), o item do
+  aval jurídico; [`ARQUITETURA.md`](ARQUITETURA.md)).
+- As provas da reverificação viraram testes regulares, que falham no código de antes: no shared, cada separador de texto
+  colado com cada jeito de escrever o CPF, o CNS e o telefone (com e sem rótulo), a rede de segurança, o documento
+  incompleto depois do rótulo, o CPF em 4-4-3, o e-mail e uma lista de textos sem dado pessoal que só se normalizam; na
+  API, o pedido colado de PDF ponta a ponta (provedor, registro e trilha); na web, o aviso da máscara com o texto
+  colado.

@@ -137,9 +137,9 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
 - **LGPD**: visualização de prontuário, de documentos e cada execução e exportação de relatório ficam registradas;
   recursos que enviam dados pessoais a um provedor de IA (OCR de documento, ditado estruturado) só funcionam com
   `aiEnabled` no tenant. A IA dos relatórios tem chave própria (`iaRelatoriosEnabled`, padrão false; a demonstração
-  liga) e não envia linha de dado: vão o catálogo de campos de quem pede, os nomes das unidades e dos tipos de vaga e o
-  pedido com CPF, CNS, telefone e e-mail mascarados (o nome digitado não é mascarado; a tela avisa para não escrever
-  nomes de pacientes). O ditado clínico e o comando de voz têm chave própria
+  liga) e não envia linha de dado: vão o catálogo de campos de quem pede, as unidades (nome, CNES e código do sistema
+  anterior) e os tipos de vaga e o pedido com CPF, CNS, telefone e e-mail mascarados (o nome digitado não é
+  mascarado; a tela avisa para não escrever nomes de pacientes). O ditado clínico e o comando de voz têm chave própria
   (`ditadoEnabled`, padrão false; a carga da demonstração grava true e liga a demonstração existente sem a chave),
   porque o reconhecimento de voz do navegador envia o áudio a terceiros: `GET /auth/me` devolve
   `features.ditadoEnabled`; sem a chave, a web não mostra o botão, a dica de voz nem o aviso de indisponível (editor

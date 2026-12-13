@@ -271,10 +271,11 @@ primeiro gestor (papel Gestor, lotado nela): `unidade` e `gestor` são obrigató
 
 O painel "Montar com a IA" dos Relatórios Personalizados (o pedido em português vira a especificação do construtor,
 que a pessoa revisa antes de gerar) depende da chave do provedor no servidor e do interruptor de cada instituição. Ao
-modelo vão o catálogo de campos de quem pede e o pedido com CPF, CNS, telefone e e-mail mascarados, nunca uma linha de
-dado; só quem tem a permissão de personalizar relatórios (o Gestor) vê o painel, com até 20 pedidos por pessoa por
-hora e 300 por instituição por dia, e cada pedido fica registrado (`report_ai_requests` e a trilha
-`relatorio.ia_montar`). Detalhes em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação").
+modelo vão o catálogo de campos de quem pede, as unidades e os tipos de vaga que ela pode usar e o pedido com CPF, CNS,
+telefone e e-mail mascarados, nunca uma linha de dado; só quem tem a permissão de personalizar relatórios (o Gestor) vê
+o painel, com até 20 pedidos por pessoa por hora e 300 por instituição por dia, e cada pedido fica registrado
+(`report_ai_requests` e a trilha `relatorio.ia_montar`). Detalhes em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
+especificação").
 
 Antes dos passos, a instituição decide quem contrata a chave do provedor (a prefeitura abre a conta e entrega a chave,
 ou autoriza o uso da nossa com custo combinado) e o encarregado de dados (LGPD) aprova o envio do catálogo e do pedido

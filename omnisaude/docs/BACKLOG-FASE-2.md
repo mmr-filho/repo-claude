@@ -132,9 +132,10 @@ Da correção da entrega 6 (13/12/2026):
 - **Mostrar o período que a IA supôs**: quando o pedido não diz o período (o mês atual, os últimos 24 meses da fila) ou
   diz o mês sem o ano, a explicação conta a suposição; a tela poderia destacá-la junto do período do construtor, com um
   atalho para trocar.
-- **Máscara com o contexto**: o par de números de 4 dígitos ligados por hífen e começando por 2 a 5 ("agendas
-  3001-3010") sai como telefone. Separar um fixo de um intervalo de códigos pelo contexto (a palavra antes, o "a" ou o
-  "até" entre os números) ou deixar a pessoa desfazer, no aviso da tela, um marcador que não é dado pessoal.
+- **Máscara com o contexto**: o par de números de 4 dígitos ligados por hífen, com ou sem espaços, e começando por 2 a
+  5 ("agendas 3001-3010", "3001 - 3010") sai como telefone. Separar um fixo de um intervalo de códigos pelo contexto (a
+  palavra antes, o "a" ou o "até" entre os números) ou deixar a pessoa desfazer, no aviso da tela, um marcador que não é
+  dado pessoal.
 - **Cancelar no servidor**: "Cancelar" no painel só para de esperar, e o pedido segue na API até o fim. Uma rota de
   cancelamento pararia o laço (o prazo já usa um `AbortController`) e fecharia o pedido com uma situação própria.
 - **Fechar o pedido "em andamento" depois de uma queda**: uma varredura que fecha como `FALHOU`, com a trilha, a linha
