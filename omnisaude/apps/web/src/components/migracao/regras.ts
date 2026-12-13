@@ -165,7 +165,7 @@ const n = (v: number) => v.toLocaleString('pt-BR');
 type NumeroDaPrevia = { chave: string; rotulo: string; valor: number; dica?: string; tom: 'default' | 'good' | 'warn' | 'bad' };
 
 /** Números próprios que pedem atenção (ficam em destaque quando aparecem). */
-const EXTRAS_DE_ATENCAO: ReadonlySet<ExtraMigracao> = new Set(['conflitos', 'afetados', 'remarcacoesSemOrigem', 'encerradas']);
+const EXTRAS_DE_ATENCAO: ReadonlySet<ExtraMigracao> = new Set(['conflitos', 'afetados', 'remarcacoesSemOrigem', 'encerradas', 'semLigacao']);
 
 /**
  * Os números da prévia (ou do resultado), na ordem da tela. As entidades da agenda não têm as possíveis duplicidades
@@ -269,13 +269,45 @@ export function errosDaApiNoMapeamento(details: unknown): Record<string, string>
 
 /**
  * O aviso antes do envio quando a entidade de que esta depende ainda não foi aplicada no sistema escolhido (a API
- * recusa o arquivo, 422 DEPENDENCIA_PENDENTE): a ordem é pessoas, agendas (e as cotas do dia) e agendamentos.
+ * recusa o arquivo, 422 DEPENDENCIA_PENDENTE): a ordem é pessoas, agendas (e as cotas do dia), agendamentos,
+ * atendimentos e encaminhamentos.
  */
 export function dependenciaPendente(info: Pick<EntidadeMigracaoInfo, 'rotulo' | 'depende' | 'dependenciaAplicadaEm'> | null, sistema: string): string | null {
   if (!info?.depende || !info.dependenciaAplicadaEm || info.dependenciaAplicadaEm.includes(sistema)) return null;
   const dep = ENTIDADES_MIGRACAO[info.depende].rotulo.toLowerCase();
   const rotuloSistema = SISTEMA_LEGADO[sistema as keyof typeof SISTEMA_LEGADO] ?? sistema;
   return `Ainda não há importação de ${dep} aplicada do ${rotuloSistema}. Aplique a de ${dep} antes: ${info.rotulo.toLowerCase()} acham os códigos do sistema anterior nela, e o arquivo é recusado até lá.`;
+}
+
+/**
+ * O aviso do modelo de cada entidade: o modelo é genérico (os campos exatos do sistema anterior ainda serão conferidos)
+ * e os valores das tabelas de lá se ligam aos do OmniSaúde no de-para da prévia.
+ */
+export function avisoDoModelo(entidade: EntidadeMigracao): string {
+  const falta = 'Um campo que faltar entra no modelo, sem mudar o que já foi importado.';
+  switch (entidade) {
+    case 'PESSOAS':
+      return 'Este é o modelo genérico. Os campos exatos do sistema anterior serão conferidos com os prints da tela Pessoa: um campo que faltar entra no modelo, sem mudar o que já foi importado.';
+    case 'ATENDIMENTOS':
+      return `Este é o modelo genérico: sem os prints da tela de atendimento do sistema anterior, as colunas são as que o OmniSaúde guarda. A situação e o tipo de lá são ligados aos do OmniSaúde no de-para da prévia, e o de-para fica guardado para os próximos arquivos. O histórico importado não gera produção nem mensagem para a pessoa. ${falta}`;
+    case 'ENCAMINHAMENTOS':
+      return `Este é o modelo genérico: as colunas são as do encaminhamento do OmniSaúde. O destino, a prioridade e a situação de lá são ligados aos do OmniSaúde no de-para da prévia, e o de-para fica guardado para os próximos arquivos; o destino que faltar é cadastrado antes, no catálogo de destinos dos encaminhamentos. Cada encaminhamento ganha o protocolo do OmniSaúde, sem mensagem para a pessoa. ${falta}`;
+    default:
+      return `Este é o modelo genérico, montado com os relatórios da agenda do sistema anterior. Os valores das tabelas de lá (o tipo de vaga, a situação, o dia da semana) são ligados aos do OmniSaúde no de-para da prévia, e o de-para fica guardado para os próximos arquivos. ${falta}`;
+  }
+}
+
+/** O que fazer com os avisos decididos na aplicação, por entidade (também estão no CSV das pendências). */
+export function avisoDaAplicacao(entidade: EntidadeMigracao): string {
+  const csv = 'Também estão no CSV das pendências.';
+  switch (entidade) {
+    case 'ATENDIMENTOS':
+      return `Entraram com ressalva: o atendimento sem a ligação com o agendamento conta como "Sem Agenda" (confira o agendamento no sistema anterior), e o que o OmniSaúde mudou depois da importação ficou como estava. ${csv}`;
+    case 'ENCAMINHAMENTOS':
+      return `Entraram com ressalva: quem encaminhou sem usuário no OmniSaúde fica guardado no encaminhamento (o nome e o CPF), e o que o OmniSaúde acompanhou depois da importação ficou como estava. ${csv}`;
+    default:
+      return `Entraram com ressalva: confira na agenda (os conflitos aparecem nos afetados). ${csv}`;
+  }
 }
 
 /** O código escolhido para um valor do de-para: o mudado agora na tela ou, sem mudança, o da prévia. */

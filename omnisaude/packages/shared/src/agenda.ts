@@ -46,6 +46,8 @@ export const CANAIS_AGENDAMENTO = {
   WHATSAPP: 'WhatsApp',
   APLICATIVO: 'Aplicativo do cidadão',
   REGULACAO: 'Regulação',
+  /** A marcação (e o cancelamento) do encaminhamento interno (Fase 1, entrega 3). */
+  ENCAMINHADO: 'Encaminhamento interno',
   IMPORTACAO: 'Importação do sistema anterior',
   SISTEMA: 'Sistema',
 } as const;
@@ -63,13 +65,15 @@ export const EVENTOS_AGENDAMENTO = {
   FALTA: 'Falta',
   FALTA_DESFEITA: 'Falta desfeita',
   CHEGADA: 'Chegada',
+  /** A chegada desfeita (o atendimento aberto por engano cancelado): o agendamento volta à situação de antes, com a vaga. */
+  CHEGADA_ANULADA: 'Chegada desfeita',
   REMARCADO: 'Remarcado',
   REMANEJADO: 'Remanejado',
   IMPORTADO: 'Importado',
 } as const;
 export type EventoAgendamento = keyof typeof EVENTOS_AGENDAMENTO;
 /** Eventos em que a equipe (usuário identificado) tem de dar o motivo (CHECK appointment_events_motivo). */
-export const EVENTOS_COM_MOTIVO: readonly EventoAgendamento[] = ['CANCELADO', 'REMARCADO', 'REMANEJADO', 'ENCAIXE', 'FALTA_DESFEITA'];
+export const EVENTOS_COM_MOTIVO: readonly EventoAgendamento[] = ['CANCELADO', 'REMARCADO', 'REMANEJADO', 'ENCAIXE', 'FALTA_DESFEITA', 'CHEGADA_ANULADA'];
 
 /** Tipos de vaga do sistema: não saem do catálogo nem se desativam (slot_types.system). */
 export const TIPOS_VAGA_SISTEMA = { PRIMEIRA_CONSULTA: 'Primeira consulta', RETORNO: 'Retorno' } as const;

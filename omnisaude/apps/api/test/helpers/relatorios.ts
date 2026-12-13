@@ -336,6 +336,8 @@ export async function criarDados(t: TestApp, opcoes: { volume?: boolean } = {}):
         startedAt: inicio,
         endedAt: new Date(inicio.getTime() + 20 * 60_000),
         createdBy: recepcao,
+        // O cancelado leva quando, quem e o motivo (CHECK encounters_cancelamento da 0038).
+        ...(extra.status === 'CANCELADO' ? { cancelledAt: new Date(inicio.getTime() + 5 * 60_000), cancelledBy: recepcao, cancelReason: 'Aberto por engano' } : {}),
       },
     });
 

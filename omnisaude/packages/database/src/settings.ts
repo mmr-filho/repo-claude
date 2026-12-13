@@ -43,6 +43,14 @@ export interface TenantSettings {
    * FUNCAO_DESLIGADA). Não depende de `aiEnabled`. A instituição nova nasce sem; a demonstração (a semeadura) liga.
    */
   ditadoEnabled: boolean;
+  /**
+   * Regulação própria do OmniSaúde (REG-1 a REG-4: a solicitação no atendimento, a fila do regulador e a autorização).
+   * Desligada, o atendimento só encaminha pelos encaminhamentos da Fase 1 (o interno marca na agenda; o externo sai com
+   * a guia de referência para a regulação do município): o painel de solicitação de regulação some do atendimento e o
+   * item Regulação, do menu. As rotas da regulação continuam respondendo a quem tem a permissão. Ausente no que está
+   * gravado = ligada (a demonstração e as instituições de antes não mudam); a UNIRG desliga na publicação da entrega 3.
+   */
+  regulacaoEnabled: boolean;
 }
 
 export interface EndemiasSettings {
@@ -151,6 +159,7 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   modulos: null,
   simulador: false,
   ditadoEnabled: false,
+  regulacaoEnabled: true,
 };
 
 /**
@@ -194,5 +203,6 @@ export function tenantSettings(raw: unknown): TenantSettings {
     modulos: Array.isArray(value.modulos) ? modulosAtivos(value.modulos) : null,
     simulador: value.simulador === true,
     ditadoEnabled: value.ditadoEnabled === true,
+    regulacaoEnabled: value.regulacaoEnabled !== false,
   };
 }

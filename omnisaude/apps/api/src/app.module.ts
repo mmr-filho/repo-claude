@@ -35,6 +35,9 @@ import { TfdModule } from './modules/tfd/tfd.module';
 import { TransportModule } from './modules/transport/transport.module';
 import { SocialModule } from './modules/social/social.module';
 import { TriageModule } from './modules/triage/triage.module';
+import { AtendimentoModule } from './modules/atendimento/atendimento.module';
+import { GerarAtendimentosModule } from './modules/gerar-atendimentos/gerar-atendimentos.module';
+import { EncaminhamentosModule } from './modules/encaminhamentos/encaminhamentos.module';
 
 @Module({
   imports: [
@@ -74,6 +77,10 @@ import { TriageModule } from './modules/triage/triage.module';
     PlatformModule,
     MigracaoModule,
     RelatoriosModule,
+    // Fase 1, entrega 3 (docs/ATENDIMENTO.md, seção 9): os módulos são das etapas; esta lista não muda nelas.
+    AtendimentoModule,
+    GerarAtendimentosModule,
+    EncaminhamentosModule,
   ],
 })
 export class AppModule {}

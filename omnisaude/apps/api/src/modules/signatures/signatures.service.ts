@@ -40,7 +40,8 @@ const REASONS: Record<SignedKind, string> = {
   ATESTADO: 'Assinatura do atestado',
   DOCUMENTO: 'Assinatura do documento',
 };
-const ROUTE_LABELS: Record<string, string> = {
+/** A via de administração no texto da prescrição (o PDF assinado e a receita impressa do atendimento). */
+export const ROUTE_LABELS: Record<string, string> = {
   ORAL: 'via oral',
   IV: 'intravenosa',
   IM: 'intramuscular',
@@ -318,6 +319,12 @@ export class SignaturesService {
           });
       }
       const professional = await this.professional(ctx, note.authorId, note.encounter.unitId, note.role, note.cbo);
+      // O registro do acadêmico validado pelo preceptor (docs/ATENDIMENTO.md, seção 5.3): o autor é o preceptor, que
+      // assina; o PDF diz quem escreveu.
+      if (note.academicId && note.validatedBy) {
+        const academico = await ctx.db.user.findUnique({ where: { id: note.academicId }, select: { name: true, socialName: true } });
+        sections.push({ paragraphs: [`Registrado por ${academico ? (academico.socialName ?? academico.name) : 'acadêmico'}; validado e assinado por ${professional.name}`] });
+      }
       return {
         kind,
         patientId: note.encounter.patientId,

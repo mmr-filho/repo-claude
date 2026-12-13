@@ -222,9 +222,9 @@ export class MigracaoService {
   }
 
   /**
-   * A ordem da migração (pessoas, agendas, as cotas do dia se houver, agendamentos): a entidade só entra com a anterior
-   * aplicada no mesmo sistema, porque os códigos do legado das linhas são achados pelos vínculos dela. 422 com o que
-   * falta.
+   * A ordem da migração (pessoas, agendas, as cotas do dia se houver, agendamentos, atendimentos, encaminhamentos): a
+   * entidade só entra com a anterior aplicada no mesmo sistema, porque os códigos do legado das linhas são achados pelos
+   * vínculos dela. 422 com o que falta.
    */
   private async conferirDependencia(db: Db, entidade: EntidadeMigracao, sistema: string): Promise<void> {
     const dep = dependenciaDaEntidade(entidade);
@@ -234,7 +234,7 @@ export class MigracaoService {
     const rotuloSistema = SISTEMA_LEGADO[sistema as keyof typeof SISTEMA_LEGADO] ?? sistema;
     throw new DomainError(
       'DEPENDENCIA_PENDENTE',
-      `Aplique antes a importação de ${ENTIDADES_MIGRACAO[dep].rotulo.toLowerCase()} (${rotuloSistema}). A ordem da migração é pessoas, agendas (e as cotas do dia, se houver) e agendamentos: cada uma acha os códigos do sistema anterior nas importadas antes.`,
+      `Aplique antes a importação de ${ENTIDADES_MIGRACAO[dep].rotulo.toLowerCase()} (${rotuloSistema}). A ordem da migração é pessoas, agendas (e as cotas do dia, se houver), agendamentos, atendimentos e encaminhamentos: cada uma acha os códigos do sistema anterior nas importadas antes.`,
       HttpStatus.UNPROCESSABLE_ENTITY,
     );
   }

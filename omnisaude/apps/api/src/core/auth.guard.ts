@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, UnauthorizedException, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { roleHasPermission, type Permission } from '@omnisaude/shared';
+import { MSG_ACADEMICO_FORA, PERMITE_ACADEMICO_KEY } from './academico';
 import { AUTHENTICATED_KEY, CITIZEN_KEY, clientIp, PERMISSION_KEY, PROVISIONAL_OK_KEY, PUBLIC_KEY, type ContextRequest } from './context';
 import { TenantsService } from './database';
 import { DomainError, forbidden } from './errors';
@@ -67,6 +68,9 @@ export class AuthGuard implements CanActivate {
       cbo: claims.cbo ?? '',
     };
 
+    // O acadêmico só passa nas rotas marcadas (o atendimento que conduz, as da sessão e os POPs), mesmo que o papel
+    // tenha a permissão da rota (docs/ATENDIMENTO.md, seção 5).
+    if (claims.role === 'ACADEMICO' && !this.reflector.getAllAndOverride<boolean>(PERMITE_ACADEMICO_KEY, targets)) throw forbidden(MSG_ACADEMICO_FORA);
     if (permissions && !permissions.some((p) => roleHasPermission(claims.role!, p))) {
       throw forbidden(`O papel ${claims.role} não tem permissão para esta ação`);
     }

@@ -5,6 +5,8 @@ import type { RequestContext } from '../../core/context';
 import { DomainError, notFound } from '../../core/errors';
 import { recordProduction, SIGTAP } from '../../core/production';
 import { RealtimeService } from '../../core/realtime.service';
+import { OPCOES_TX } from '../agenda/agendas.service';
+import { aberto, travarAtendimento } from '../atendimento/travas';
 
 export interface PainPoint {
   view: 'FRENTE' | 'COSTAS';
@@ -59,7 +61,7 @@ export class TriageService {
         encounterId: e.id,
         status: e.status,
         kind: e.kind,
-        ticket: e.ticketId ? tickets.get(e.ticketId) ?? null : null,
+        ticket: e.ticketId ? (tickets.get(e.ticketId) ?? null) : null,
         arrivedAt: e.startedAt,
         patient: { id: e.patient.id, name: e.patient.socialName ?? e.patient.name, age: ageInYears(e.patient.birthDate), sex: e.patient.sex },
         triage: t ? { color: t.riskColor, classifiedAt: t.classifiedAt, complaint: t.complaint, painScore: t.painScore } : null,
@@ -80,10 +82,16 @@ export class TriageService {
     };
   }
 
+  /**
+   * Classificação de risco. Só o atendimento aberto (422 ATENDIMENTO_ENCERRADO: o encerrado, o cancelado e a evasão). O
+   * atendimento é travado e relido na transação (a trava do atendimento, docs/ATENDIMENTO.md, seção 5.8): a internação, o
+   * encerramento ou a evasão gravados depois da leitura de cima fazem a classificação recusar, e só o que ainda está
+   * ABERTO passa a TRIADO (o TRIADO e o EM_ATENDIMENTO ficam como estão, com a classificação nova).
+   */
   async classify(ctx: RequestContext, encounterId: string, input: TriageInput) {
     const enc = await ctx.db.encounter.findFirst({ where: { id: encounterId, unitId: ctx.session.unitId } });
     if (!enc) throw notFound('Atendimento');
-    if (enc.status === 'ENCERRADO' || enc.status === 'CANCELADO') throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento já encerrado');
+    if (!aberto(enc.status)) throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento já encerrado');
     for (const f of input.flags ?? []) if (!(f in RISK_FLAGS)) throw new DomainError('DISCRIMINADOR_INVALIDO', `Discriminador desconhecido: ${f}`);
     if (input.painMap?.some((p) => p.intensity < 0 || p.intensity > 10)) throw new DomainError('DOR_INVALIDA', 'Intensidade da dor deve ir de 0 a 10');
     const suggestion = this.suggest(input);
@@ -95,6 +103,8 @@ export class TriageService {
     }
     const painScore = input.painScore ?? (input.painMap?.length ? Math.max(...input.painMap.map((p) => p.intensity)) : undefined);
     const triage = await ctx.db.$transaction(async (tx) => {
+      const e = await travarAtendimento(tx, encounterId, ctx.session.unitId);
+      if (!aberto(e.status)) throw new DomainError('ATENDIMENTO_ENCERRADO', 'Atendimento já encerrado');
       const t = await tx.triage.create({
         data: {
           encounterId,
@@ -118,13 +128,13 @@ export class TriageService {
           overrideReason: input.overrideReason,
         },
       });
-      if (enc.status === 'ABERTO') await tx.encounter.update({ where: { id: encounterId }, data: { status: 'TRIADO' } });
-      await recordProduction(tx, ctx, { procedureCode: SIGTAP.ACOLHIMENTO_CLASSIFICACAO_RISCO, instrument: 'BPA_C', encounterId, patientId: enc.patientId });
-      if (input.systolic) await recordProduction(tx, ctx, { procedureCode: SIGTAP.AFERICAO_PA, instrument: 'BPA_C', encounterId, patientId: enc.patientId });
-      if (input.glucose) await recordProduction(tx, ctx, { procedureCode: SIGTAP.GLICEMIA_CAPILAR, instrument: 'BPA_C', encounterId, patientId: enc.patientId });
+      await tx.encounter.updateMany({ where: { id: encounterId, status: 'ABERTO' }, data: { status: 'TRIADO' } });
+      await recordProduction(tx, ctx, { procedureCode: SIGTAP.ACOLHIMENTO_CLASSIFICACAO_RISCO, instrument: 'BPA_C', encounterId, patientId: e.patientId });
+      if (input.systolic) await recordProduction(tx, ctx, { procedureCode: SIGTAP.AFERICAO_PA, instrument: 'BPA_C', encounterId, patientId: e.patientId });
+      if (input.glucose) await recordProduction(tx, ctx, { procedureCode: SIGTAP.GLICEMIA_CAPILAR, instrument: 'BPA_C', encounterId, patientId: e.patientId });
       await this.audit.record(ctx, tx, { action: 'triagem.classificar', entityType: 'Triage', entityId: t.id, payload: { encounterId, input, suggestion } });
       return t;
-    });
+    }, OPCOES_TX);
     this.realtime.emitToUnit(ctx.tenant.id, ctx.session.unitId, 'fila.atualizada', { encounterId });
     if (color === 'VERMELHO') this.realtime.emitToUnit(ctx.tenant.id, ctx.session.unitId, 'alerta.emergencia', { encounterId, complaint: input.complaint });
     return { triage, suggestion, maxWaitMinutes: this.maxWait(ctx, color) };

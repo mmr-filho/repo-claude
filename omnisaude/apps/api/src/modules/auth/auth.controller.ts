@@ -2,6 +2,7 @@ import { Body, Controller, Get, Headers, HttpCode, Post, Req, UnauthorizedExcept
 import { ROLES } from '@omnisaude/shared';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { PermiteAcademico } from '../../core/academico';
 import { AllowProvisionalPassword, Authenticated, clientIp, Ctx, Public, type RequestContext } from '../../core/context';
 import { TokenService } from '../../core/tokens';
 import { zv } from '../../core/zod';
@@ -59,18 +60,21 @@ export class AuthController {
   }
 
   @Authenticated()
+  @PermiteAcademico()
   @Get('me')
   me(@Ctx() ctx: RequestContext) {
     return this.auth.me(ctx);
   }
 
   @Authenticated()
+  @PermiteAcademico()
   @Post('mfa/setup')
   mfaSetup(@Ctx() ctx: RequestContext) {
     return this.auth.startMfaSetup(ctx);
   }
 
   @Authenticated()
+  @PermiteAcademico()
   @Post('mfa/enable')
   @HttpCode(200)
   mfaEnable(@Ctx() ctx: RequestContext, @Body(zv(mfaEnableSchema)) body: z.infer<typeof mfaEnableSchema>) {
@@ -78,6 +82,7 @@ export class AuthController {
   }
 
   @Authenticated()
+  @PermiteAcademico()
   @Post('password')
   @HttpCode(200)
   password(@Ctx() ctx: RequestContext, @Body(zv(passwordSchema)) body: z.infer<typeof passwordSchema>) {

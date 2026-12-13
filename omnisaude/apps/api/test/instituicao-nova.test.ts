@@ -131,7 +131,8 @@ describe.runIf(enabled)('instituição nova já utilizável (entrega 0 da Fase 1
     expect(me.body.user.mustChangePassword).toBe(true);
     expect(me.body.context).toMatchObject({ role: 'GESTOR', unitName: 'Ambulatório Escola de Teste', cbo: '131205' });
     expect(me.body.modulos).toEqual([...MODULOS_FASE_1]);
-    expect(me.body.features).toEqual({ aiEnabled: false, whatsappEnabled: false, rndsEnabled: false, icpBrasilEnabled: false, ditadoEnabled: false });
+    // A regulação própria fica ligada até a plataforma desligar (regulacaoEnabled ausente = ligada; a UNIRG desliga na publicação).
+    expect(me.body.features).toEqual({ aiEnabled: false, whatsappEnabled: false, rndsEnabled: false, icpBrasilEnabled: false, ditadoEnabled: false, regulacaoEnabled: true });
     const antes = await t.http().get('/api/admin/units').set(auth(tokenGestor)).expect(403);
     expect(antes.body.code).toBe('SENHA_PROVISORIA');
 

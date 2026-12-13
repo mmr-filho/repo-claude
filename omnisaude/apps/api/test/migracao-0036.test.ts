@@ -176,6 +176,7 @@ describe.runIf(enabled)('Migração 0036: agenda convertida sem perda, restriç�
     db = new Client({ connectionString: conexao });
     await db.connect();
 
+    // A 0036 é a primeira pendente; as migrações posteriores (0037 em diante) vêm junto, como na publicação.
     const aplicadas = await applyMigrations(conexao, 'tenant');
     expect(aplicadas).toEqual(DA_0036_EM_DIANTE);
   }, 180_000);

@@ -249,7 +249,17 @@ describe('valores dos filtros', () => {
       { valor: 'RETORNO', rotulo: 'Retorno (cadastro)' },
     ];
     expect(opcoesDaEnumeracao(tipo, cadastro).map((o) => o.valor)).toEqual(['PRIMEIRA_CONSULTA', 'RETORNO', 'GRUPO_TESTE']);
-    expect(opcoesDaEnumeracao(campo('canal')).map((o) => o.rotulo)).toEqual(['Recepção', 'Telefone', 'WhatsApp', 'Aplicativo do cidadão', 'Regulação', 'Importação do sistema anterior', 'Sistema']);
+    // O encaminhamento interno (entrega 3) marca e desmarca com o canal próprio.
+    expect(opcoesDaEnumeracao(campo('canal')).map((o) => o.rotulo)).toEqual([
+      'Recepção',
+      'Telefone',
+      'WhatsApp',
+      'Aplicativo do cidadão',
+      'Regulação',
+      'Encaminhamento interno',
+      'Importação do sistema anterior',
+      'Sistema',
+    ]);
     expect(campo('canal').valoresAbertos).toBeFalsy();
   });
 

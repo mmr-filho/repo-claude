@@ -431,6 +431,9 @@ export async function tocarVinculos(tx: Db, ids: readonly string[], importacao: 
 
 // ─── Códigos e sequências ─────────────────────────────────────────────────────
 
+/** As tabelas cujo código de exibição pode ser o código numérico do legado (agendas, agendamentos e atendimentos). */
+export type TabelaComCodigo = 'schedules' | 'appointments' | 'encounters';
+
 /** O código do legado que serve de código de exibição (o número inteiro positivo que cabe no int). */
 export function codigoNumerico(codigo: string): number | null {
   return /^\d{1,9}$/.test(codigo) && Number(codigo) > 0 ? Number(codigo) : null;
@@ -442,22 +445,28 @@ export function codigoNumerico(codigo: string): number | null {
  * pelo sistema a outra linha do mesmo lote não esbarra num do legado; depois, o próximo não esbarra num importado (o
  * nextval não sabe dos códigos gravados à mão; docs/AGENDA.md, seção 12).
  */
-export async function acertarSequencia(tx: Db, tabela: 'schedules' | 'appointments', minimo = 0): Promise<void> {
+export async function acertarSequencia(tx: Db, tabela: TabelaComCodigo, minimo = 0): Promise<void> {
   if (tabela === 'schedules')
     await tx.$executeRaw`SELECT setval('schedules_code_seq', GREATEST(${minimo}::int + 1, COALESCE((SELECT max(code) FROM schedules), 0) + 1,
       (SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM schedules_code_seq)), false)`;
-  else
+  else if (tabela === 'appointments')
     await tx.$executeRaw`SELECT setval('appointments_code_seq', GREATEST(${minimo}::int + 1, COALESCE((SELECT max(code) FROM appointments), 0) + 1,
       (SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM appointments_code_seq)), false)`;
+  else
+    await tx.$executeRaw`SELECT setval('encounters_code_seq', GREATEST(${minimo}::int + 1, COALESCE((SELECT max(code) FROM encounters), 0) + 1,
+      (SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM encounters_code_seq)), false)`;
 }
 
 /** Os códigos (dos pedidos) que já estão em uso na tabela. */
-export async function codigosEmUso(db: Db, tabela: 'schedules' | 'appointments', codigos: readonly number[]): Promise<Set<number>> {
+export async function codigosEmUso(db: Db, tabela: TabelaComCodigo, codigos: readonly number[]): Promise<Set<number>> {
   if (!codigos.length) return new Set();
+  const where = { code: { in: [...codigos] } };
   const rows =
     tabela === 'schedules'
-      ? await db.schedule.findMany({ where: { code: { in: [...codigos] } }, select: { code: true } })
-      : await db.appointment.findMany({ where: { code: { in: [...codigos] } }, select: { code: true } });
+      ? await db.schedule.findMany({ where, select: { code: true } })
+      : tabela === 'appointments'
+        ? await db.appointment.findMany({ where, select: { code: true } })
+        : await db.encounter.findMany({ where, select: { code: true } });
   return new Set(rows.map((r) => r.code));
 }
 

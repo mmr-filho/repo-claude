@@ -21,7 +21,8 @@ export default function SettingsPage() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <MfaSetup />
         <PasswordForm />
-        <CertificateCard />
+        {/* O acadêmico não assina (o preceptor confere e assina): sem certificado digital, que a API recusa a ele. */}
+        {me.context.role !== 'ACADEMICO' && <CertificateCard />}
         <Card>
           <CardHeader title="Lotações" description="Unidades e papéis em que você atua." />
           <CardBody>

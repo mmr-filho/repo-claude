@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { PermiteAcademico } from '../../core/academico';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { zv } from '../../core/zod';
 import { PopsService } from './pops.service';
@@ -16,6 +17,7 @@ export class PopsController {
 
   @Get()
   @RequirePermission('pop.consultar')
+  @PermiteAcademico()
   list(@Ctx() ctx: RequestContext, @Query('kind') kind?: string, @Query('trigger') trigger?: string) {
     return this.pops.list(ctx, { kind: kind === 'HARD' || kind === 'SOFT' ? kind : undefined, trigger: trigger || undefined });
   }
@@ -28,6 +30,7 @@ export class PopsController {
 
   @Get(':id')
   @RequirePermission('pop.consultar')
+  @PermiteAcademico()
   get(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.pops.get(ctx, id);
   }

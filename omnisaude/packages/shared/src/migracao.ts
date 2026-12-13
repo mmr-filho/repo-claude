@@ -16,8 +16,9 @@ import { cnsFromBase, completeCpf } from './documents';
  * Entidades do legado, na ordem em que a migração anda (cada entrega importa a parte que cobre). Só as `disponivel`
  * aceitam arquivo; as outras aparecem no assistente com a entrega em que chegam. As chaves ficam gravadas nas
  * importações e nos vínculos (legacy_imports.entity, legacy_links.entity): não se renomeiam. `depende`: a entidade que
- * precisa estar aplicada antes, no mesmo sistema (PESSOAS, AGENDAS, as cotas do dia se houver, e AGENDAMENTOS);
- * `singular` e `plural`: o que cada item da prévia é (a agenda reúne as linhas dos turnos dela).
+ * precisa estar aplicada antes, no mesmo sistema (PESSOAS, AGENDAS, as cotas do dia se houver, AGENDAMENTOS,
+ * ATENDIMENTOS e ENCAMINHAMENTOS); `singular` e `plural`: o que cada item da prévia é (a agenda reúne as linhas dos
+ * turnos dela).
  */
 export const ENTIDADES_MIGRACAO = {
   PESSOAS: {
@@ -56,8 +57,24 @@ export const ENTIDADES_MIGRACAO = {
     singular: 'agendamento',
     plural: 'agendamentos',
   },
-  ATENDIMENTOS: { rotulo: 'Atendimentos', descricao: 'Histórico dos atendimentos do Ambulatório.', disponivel: false, entrega: 3, depende: 'AGENDAMENTOS', singular: 'atendimento', plural: 'atendimentos' },
-  ENCAMINHAMENTOS: { rotulo: 'Encaminhamentos', descricao: 'Encaminhamentos e guias emitidos.', disponivel: false, entrega: 3, depende: 'PESSOAS', singular: 'encaminhamento', plural: 'encaminhamentos' },
+  ATENDIMENTOS: {
+    rotulo: 'Atendimentos',
+    descricao: 'Histórico dos atendimentos: a pessoa, o profissional, a unidade, o início e o fim, a situação (realizado, sem registro, cancelado) e o agendamento de que veio.',
+    disponivel: true,
+    entrega: 3,
+    depende: 'AGENDAMENTOS',
+    singular: 'atendimento',
+    plural: 'atendimentos',
+  },
+  ENCAMINHAMENTOS: {
+    rotulo: 'Encaminhamentos',
+    descricao: 'Encaminhamentos e guias emitidos: o destino, a via, a prioridade, o motivo, a situação e o acompanhamento (marcação, realização, contrarreferência).',
+    disponivel: true,
+    entrega: 3,
+    depende: 'ATENDIMENTOS',
+    singular: 'encaminhamento',
+    plural: 'encaminhamentos',
+  },
 } as const satisfies Record<string, { rotulo: string; descricao: string; disponivel: boolean; entrega: number; depende: string | null; singular: string; plural: string }>;
 export type EntidadeMigracao = keyof typeof ENTIDADES_MIGRACAO;
 export const ENTIDADES_DISPONIVEIS = (Object.keys(ENTIDADES_MIGRACAO) as EntidadeMigracao[]).filter((e) => ENTIDADES_MIGRACAO[e].disponivel);
@@ -86,7 +103,11 @@ export type GrupoColuna =
   | 'Cotas do dia'
   | 'Agendamento'
   | 'Solicitante e digitação'
-  | 'Cancelamento e remarcação';
+  | 'Cancelamento e remarcação'
+  | 'Atendimento'
+  | 'Profissional e unidade'
+  | 'Encaminhamento'
+  | 'Acompanhamento';
 
 /** Coluna do modelo de uma entidade: o cabeçalho (`campo`), a explicação, o exemplo e os cabeçalhos reconhecidos. */
 export interface ColunaModelo {
@@ -961,6 +982,341 @@ export const COLUNAS_AGENDAMENTOS: readonly ColunaModelo[] = [
   },
 ];
 
+/** A pessoa já importada, nas colunas dos atendimentos e dos encaminhamentos. */
+const colunaDaPessoa = (grupo: GrupoColuna): ColunaModelo => ({
+  campo: 'codigo_paciente',
+  rotulo: 'Código da pessoa no sistema anterior',
+  grupo,
+  obrigatoria: true,
+  formato: 'Texto, até 40 caracteres',
+  descricao: 'A pessoa já importada (pelo código do sistema anterior da importação de pessoas).',
+  exemplo: `${PREFIXO_EXEMPLO}0001`,
+  sinonimos: ['cod_paciente', 'paciente', 'codigo_pessoa', 'cod_pessoa', 'id_paciente', 'codigo_legado', 'codigo_do_paciente'],
+});
+
+/** O CNES da unidade, quando a coluna da unidade traz o código do sistema anterior. */
+const colunaDoCnes = (grupo: GrupoColuna): ColunaModelo => ({
+  campo: 'unidade_cnes',
+  rotulo: 'CNES da unidade',
+  grupo,
+  obrigatoria: false,
+  formato: '7 dígitos',
+  descricao: 'Quando a coluna da unidade traz o código do sistema anterior: o CNES acha a unidade na primeira importação, e o código fica gravado nela para as próximas.',
+  exemplo: '',
+  sinonimos: ['cnes', 'cnes_unidade', 'cnes_realizadora'],
+});
+
+/** O CID-10 (o diagnóstico principal do atendimento; o do encaminhamento). */
+const colunaDoCid = (grupo: GrupoColuna, descricao: string): ColunaModelo => ({
+  campo: 'cid',
+  rotulo: 'CID-10',
+  grupo,
+  obrigatoria: false,
+  formato: 'Código da CID-10 (A00 ou A00.0)',
+  descricao,
+  exemplo: 'I10',
+  sinonimos: ['cid10', 'cid_10', 'cid_principal', 'codigo_cid', 'diagnostico'],
+});
+
+/**
+ * Colunas do modelo dos atendimentos (docs/ATENDIMENTO.md, seção 10). É o modelo genérico: não há prints das telas de
+ * atendimento do Assessor Público; as colunas vêm do que o OmniSaúde guarda e do AG09 (o código do atendimento, o
+ * profissional, a situação). Ponto de extensão: um campo do legado que faltar entra aqui (com o sinônimo do cabeçalho de
+ * lá) e na leitura da API (modules/migracao/atendimentos.ts); o que não tem lugar no atendimento fica em legacy_data.
+ */
+export const COLUNAS_ATENDIMENTOS: readonly ColunaModelo[] = [
+  {
+    campo: 'codigo_atendimento',
+    rotulo: 'Código do atendimento no sistema anterior',
+    grupo: 'Atendimento',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao:
+      'A chave do atendimento: reimportar o mesmo código não duplica (o que mudou no sistema anterior é atualizado). O número vira o código do atendimento no OmniSaúde, se estiver livre (o AG09 mostra o "Código do Atendimento").',
+    exemplo: `${PREFIXO_EXEMPLO}0001`,
+    sinonimos: ['codigo', 'cod_atendimento', 'id_atendimento', 'numero_atendimento', 'codigo_do_atendimento', 'atendimento', 'cod'],
+  },
+  colunaDaPessoa('Atendimento'),
+  {
+    campo: 'inicio',
+    rotulo: 'Data e hora do início',
+    grupo: 'Atendimento',
+    obrigatoria: true,
+    formato: 'dd/mm/aaaa HH:MM (também aaaa-mm-dd HH:MM ou célula de data)',
+    descricao: 'Quando o atendimento começou: é a data do atendimento nos relatórios. Sem a hora (nem a coluna da hora), entra às 00:00 do dia, com aviso. Depois de hoje, a linha é recusada.',
+    exemplo: '02/02/2026 07:10',
+    sinonimos: ['data', 'data_atendimento', 'dt_atendimento', 'data_hora', 'data_hora_inicio', 'data_inicio', 'data_do_atendimento', 'abertura', 'data_abertura'],
+  },
+  {
+    campo: 'hora_inicio',
+    rotulo: 'Hora do início',
+    grupo: 'Atendimento',
+    obrigatoria: false,
+    formato: 'HH:MM',
+    descricao: 'Quando o sistema anterior traz a hora em outra coluna: completa a data do início.',
+    exemplo: '',
+    sinonimos: ['hora', 'horario', 'hora_inicial', 'hora_atendimento', 'hora_abertura'],
+  },
+  {
+    campo: 'fim',
+    rotulo: 'Data e hora do fim',
+    grupo: 'Atendimento',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa HH:MM, ou só HH:MM (no dia do início)',
+    descricao: 'Quando o atendimento terminou: no realizado, é a data do realizado. Vazio: vale o início.',
+    exemplo: '02/02/2026 07:30',
+    sinonimos: ['data_fim', 'data_hora_fim', 'hora_fim', 'termino', 'data_termino', 'encerramento', 'data_encerramento', 'saida'],
+  },
+  {
+    campo: 'situacao',
+    rotulo: 'Situação',
+    grupo: 'Atendimento',
+    obrigatoria: true,
+    formato: 'A situação do sistema anterior (de-para na prévia)',
+    descricao:
+      'Atendido entra encerrado e realizado. Cancelado entra cancelado ("Cancelado no sistema anterior"), e faltou ou não compareceu entra cancelado ("Não compareceu"), sem ligar o agendamento. Evasão entra como evasão. O resto entra encerrado sem registro (não conta como realizado). O de-para da prévia ajusta cada valor, e a situação original fica guardada.',
+    exemplo: 'Atendido',
+    sinonimos: ['status', 'situacao_atendimento', 'status_atendimento', 'estado'],
+  },
+  {
+    campo: 'tipo',
+    rotulo: 'Tipo do atendimento',
+    grupo: 'Atendimento',
+    obrigatoria: false,
+    formato: 'O tipo do sistema anterior (de-para na prévia)',
+    descricao: 'Ambulatorial, urgência, internação, domiciliar ou odontológico. Vazio (ou sem a coluna): ambulatorial.',
+    exemplo: 'Ambulatorial',
+    sinonimos: ['tipo_atendimento', 'tipo_de_atendimento', 'modalidade', 'natureza'],
+  },
+  colunaDoCid('Atendimento', 'O diagnóstico principal. O código fora da CID-10 entra vazio, com aviso.'),
+  {
+    campo: 'codigo_agendamento',
+    rotulo: 'Código do agendamento no sistema anterior',
+    grupo: 'Atendimento',
+    obrigatoria: false,
+    formato: 'Texto, até 40 caracteres',
+    descricao:
+      'O agendamento já importado de que o atendimento veio: os dois ficam ligados (um atendimento por agendamento), e o agendado ou confirmado até hoje passa a atendido. O atendimento cancelado só guarda o agendamento. Vazio: atendimento sem agenda.',
+    exemplo: `${PREFIXO_EXEMPLO}0001`,
+    sinonimos: ['cod_agendamento', 'id_agendamento', 'numero_agendamento', 'codigo_do_agendamento', 'agendamento'],
+  },
+  {
+    campo: 'unidade',
+    rotulo: 'Unidade realizadora',
+    grupo: 'Profissional e unidade',
+    obrigatoria: true,
+    formato: 'Código da unidade no sistema anterior ou CNES (7 dígitos)',
+    descricao: 'Onde o atendimento aconteceu. Procurada pelo código do sistema anterior já gravado na unidade ou pelo CNES. A unidade precisa estar cadastrada na Administração.',
+    exemplo: '0001',
+    sinonimos: ['unidade_realizadora', 'cod_unidade', 'codigo_unidade', 'unidade_executante', 'estabelecimento', 'local'],
+  },
+  colunaDoCnes('Profissional e unidade'),
+  {
+    campo: 'cpf_profissional',
+    rotulo: 'CPF do profissional',
+    grupo: 'Profissional e unidade',
+    obrigatoria: true,
+    formato: '11 dígitos, com ou sem pontuação',
+    descricao: 'Quem atendeu, procurado pelo CPF entre os usuários do OmniSaúde (o responsável do atendimento). Quem não estiver cadastrado entra na Administração (inativo, se já saiu) antes de importar de novo.',
+    exemplo: CPF_EXEMPLO,
+    sinonimos: ['cpf', 'cpf_medico', 'cpf_do_profissional', 'profissional_cpf', 'cpf_responsavel'],
+  },
+  {
+    campo: 'nome_profissional',
+    rotulo: 'Nome do profissional',
+    grupo: 'Profissional e unidade',
+    obrigatoria: false,
+    formato: 'Texto',
+    descricao: 'Só para as pendências: diz quem cadastrar quando o CPF não é de nenhum usuário. O nome que vale é o do cadastro do usuário.',
+    exemplo: 'Profissional Exemplo',
+    sinonimos: ['profissional', 'nome_medico', 'medico', 'nome_do_profissional'],
+  },
+  {
+    campo: 'cbo',
+    rotulo: 'CBO (ocupação)',
+    grupo: 'Profissional e unidade',
+    obrigatoria: false,
+    formato: '6 dígitos',
+    descricao: 'A ocupação de quem atendeu. Fica guardada no atendimento, com os outros dados do sistema anterior (o importado não gera produção). Fora do formato, entra sem ele, com aviso.',
+    exemplo: '225125',
+    sinonimos: ['codigo_cbo', 'cbo_profissional', 'especialidade', 'ocupacao'],
+  },
+];
+
+/**
+ * Colunas do modelo dos encaminhamentos (docs/ATENDIMENTO.md, seção 10). Modelo genérico, como o dos atendimentos: as
+ * colunas são as do encaminhamento do OmniSaúde. O destino e a situação de lá se ligam aos do OmniSaúde no de-para da
+ * prévia; um campo do legado que faltar entra aqui e em modules/migracao/encaminhamentos.ts.
+ */
+export const COLUNAS_ENCAMINHAMENTOS: readonly ColunaModelo[] = [
+  {
+    campo: 'codigo_encaminhamento',
+    rotulo: 'Código do encaminhamento no sistema anterior',
+    grupo: 'Encaminhamento',
+    obrigatoria: true,
+    formato: 'Texto, até 40 caracteres',
+    descricao:
+      'A chave do encaminhamento: reimportar o mesmo código não duplica (o que mudou no sistema anterior é atualizado). O encaminhamento ganha o protocolo do OmniSaúde (ENC-AAAA-NNNNNN), e o código fica guardado nele.',
+    exemplo: `${PREFIXO_EXEMPLO}0001`,
+    sinonimos: ['codigo', 'cod_encaminhamento', 'id_encaminhamento', 'numero_encaminhamento', 'codigo_do_encaminhamento', 'encaminhamento', 'numero_guia', 'cod'],
+  },
+  {
+    campo: 'data',
+    rotulo: 'Data do encaminhamento',
+    grupo: 'Encaminhamento',
+    obrigatoria: true,
+    formato: 'dd/mm/aaaa (com ou sem a hora)',
+    descricao: 'Quando o encaminhamento foi emitido: o ano dá o protocolo, e o mês, a conferência. Depois de hoje, a linha é recusada.',
+    exemplo: '02/02/2026 07:30',
+    sinonimos: ['data_encaminhamento', 'dt_encaminhamento', 'data_emissao', 'emissao', 'data_solicitacao', 'data_hora', 'data_do_encaminhamento'],
+  },
+  colunaDaPessoa('Encaminhamento'),
+  {
+    campo: 'codigo_atendimento',
+    rotulo: 'Código do atendimento no sistema anterior',
+    grupo: 'Encaminhamento',
+    obrigatoria: false,
+    formato: 'Texto, até 40 caracteres',
+    descricao: 'O atendimento já importado em que a pessoa foi encaminhada (o da mesma pessoa). Vazio: o encaminhamento entra sem o atendimento.',
+    exemplo: `${PREFIXO_EXEMPLO}0001`,
+    sinonimos: ['cod_atendimento', 'id_atendimento', 'numero_atendimento', 'codigo_do_atendimento', 'atendimento'],
+  },
+  {
+    campo: 'destino',
+    rotulo: 'Destino',
+    grupo: 'Encaminhamento',
+    obrigatoria: true,
+    formato: 'A especialidade ou o serviço do sistema anterior (de-para na prévia)',
+    descricao:
+      'Para onde a pessoa foi encaminhada. Cada valor do arquivo é ligado a um destino do catálogo do OmniSaúde no de-para da prévia (o nome ou o código igual é reconhecido sozinho). O destino que falta é cadastrado antes, no catálogo de destinos dos encaminhamentos.',
+    exemplo: 'Cardiologia',
+    sinonimos: ['especialidade', 'destino_encaminhamento', 'especialidade_destino', 'servico', 'servico_destino', 'encaminhado_para'],
+  },
+  {
+    campo: 'via',
+    rotulo: 'Via',
+    grupo: 'Encaminhamento',
+    obrigatoria: false,
+    formato: 'Interno ou externo (também I ou E)',
+    descricao: 'Interno: para outra especialidade da instituição. Externo: a guia de referência para a regulação do município. Vazio (ou sem a coluna): a via do destino no catálogo.',
+    exemplo: 'Externo',
+    sinonimos: ['tipo_encaminhamento', 'interno_externo', 'tipo_de_encaminhamento'],
+  },
+  {
+    campo: 'prioridade',
+    rotulo: 'Prioridade',
+    grupo: 'Encaminhamento',
+    obrigatoria: false,
+    formato: 'A prioridade do sistema anterior (de-para na prévia)',
+    descricao: 'Emergência (vermelha), urgência (amarela), prioridade (verde) ou eletivo (azul). Vazio (ou sem a coluna): eletivo.',
+    exemplo: 'Eletivo',
+    sinonimos: ['classificacao', 'classificacao_de_risco', 'risco', 'cor', 'urgencia'],
+  },
+  {
+    campo: 'motivo',
+    rotulo: 'Motivo',
+    grupo: 'Encaminhamento',
+    obrigatoria: false,
+    formato: 'Texto, até 2.000 caracteres',
+    descricao: 'Por que a pessoa foi encaminhada (a justificativa da guia). Vazio: "Não informado no sistema anterior".',
+    exemplo: 'Avaliação de hipertensão de difícil controle',
+    sinonimos: ['justificativa', 'motivo_encaminhamento', 'motivo_do_encaminhamento', 'resumo_clinico', 'historia_clinica'],
+  },
+  colunaDoCid('Encaminhamento', 'O diagnóstico que motivou o encaminhamento. O código fora da CID-10 entra vazio, com aviso.'),
+  {
+    campo: 'unidade',
+    rotulo: 'Unidade',
+    grupo: 'Profissional e unidade',
+    obrigatoria: true,
+    formato: 'Código da unidade no sistema anterior ou CNES (7 dígitos)',
+    descricao: 'A unidade que encaminhou. Procurada pelo código do sistema anterior já gravado na unidade ou pelo CNES. A unidade precisa estar cadastrada na Administração.',
+    exemplo: '0001',
+    sinonimos: ['unidade_solicitante', 'unidade_origem', 'cod_unidade', 'codigo_unidade', 'estabelecimento', 'local'],
+  },
+  colunaDoCnes('Profissional e unidade'),
+  {
+    campo: 'cpf_solicitante',
+    rotulo: 'CPF de quem encaminhou',
+    grupo: 'Profissional e unidade',
+    obrigatoria: false,
+    formato: '11 dígitos, com ou sem pontuação',
+    descricao: 'O profissional que encaminhou, procurado pelo CPF entre os usuários do OmniSaúde. Vazio: o profissional do atendimento. Sem usuário com o CPF, entra sem ele (o nome e o CPF ficam guardados), com aviso.',
+    exemplo: CPF_EXEMPLO,
+    sinonimos: ['cpf', 'cpf_profissional', 'cpf_medico', 'profissional_cpf', 'cpf_do_solicitante'],
+  },
+  {
+    campo: 'nome_solicitante',
+    rotulo: 'Nome de quem encaminhou',
+    grupo: 'Profissional e unidade',
+    obrigatoria: false,
+    formato: 'Texto',
+    descricao: 'Fica guardado no encaminhamento quando o CPF não é de nenhum usuário. O nome que vale é o do cadastro do usuário.',
+    exemplo: 'Profissional Exemplo',
+    sinonimos: ['solicitante', 'profissional', 'nome_profissional', 'medico', 'nome_medico'],
+  },
+  {
+    campo: 'situacao',
+    rotulo: 'Situação',
+    grupo: 'Acompanhamento',
+    obrigatoria: false,
+    formato: 'A situação do sistema anterior (de-para na prévia)',
+    descricao:
+      'Pendente (guia emitida ou aguardando vaga), agendado, realizado, contrarreferência recebida ou cancelado. Vazio (ou sem a coluna): a da data mais adiantada do acompanhamento ou, sem nenhuma, pendente. A situação original fica guardada.',
+    exemplo: 'Realizado',
+    sinonimos: ['status', 'situacao_encaminhamento', 'status_encaminhamento', 'estado'],
+  },
+  {
+    campo: 'data_marcada',
+    rotulo: 'Data marcada no destino',
+    grupo: 'Acompanhamento',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa (com ou sem a hora)',
+    descricao: 'Quando a consulta ou o exame foi marcado no destino (no externo, pela regulação do município).',
+    exemplo: '20/02/2026 08:00',
+    sinonimos: ['data_marcacao', 'data_agendamento', 'agendado_para', 'data_consulta'],
+  },
+  {
+    campo: 'data_realizacao',
+    rotulo: 'Data da realização',
+    grupo: 'Acompanhamento',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa (com ou sem a hora)',
+    descricao: 'Quando a pessoa foi atendida no destino.',
+    exemplo: '20/02/2026',
+    sinonimos: ['data_realizado', 'realizado_em', 'data_execucao', 'data_atendimento_destino'],
+  },
+  {
+    campo: 'data_contrarreferencia',
+    rotulo: 'Data da contrarreferência',
+    grupo: 'Acompanhamento',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa (com ou sem a hora)',
+    descricao: 'Quando a contrarreferência (a resposta do destino) chegou.',
+    exemplo: '',
+    sinonimos: ['contrarreferencia', 'data_contra_referencia', 'contrarreferencia_em', 'data_retorno'],
+  },
+  {
+    campo: 'data_cancelamento',
+    rotulo: 'Data do cancelamento',
+    grupo: 'Acompanhamento',
+    obrigatoria: false,
+    formato: 'dd/mm/aaaa (com ou sem a hora)',
+    descricao: 'Quando foi cancelado (na situação cancelado). Vazio: a data do encaminhamento.',
+    exemplo: '',
+    sinonimos: ['cancelado_em', 'dt_cancelamento'],
+  },
+  {
+    campo: 'motivo_cancelamento',
+    rotulo: 'Motivo do cancelamento',
+    grupo: 'Acompanhamento',
+    obrigatoria: false,
+    formato: 'Texto, até 500 caracteres',
+    descricao: 'Por que foi cancelado. Vazio: "Cancelado no sistema anterior".',
+    exemplo: '',
+    sinonimos: ['justificativa_cancelamento'],
+  },
+];
+
 /** CPF e CNS sintéticos da linha de exemplo do modelo. */
 export const EXEMPLO_DOCUMENTOS = { cpf: CPF_EXEMPLO, cns: CNS_EXEMPLO } as const;
 
@@ -970,6 +1326,8 @@ export const COLUNAS_DA_ENTIDADE: Partial<Record<EntidadeMigracao, readonly Colu
   AGENDAS: COLUNAS_AGENDAS,
   COTAS_DIA: COLUNAS_COTAS_DIA,
   AGENDAMENTOS: COLUNAS_AGENDAMENTOS,
+  ATENDIMENTOS: COLUNAS_ATENDIMENTOS,
+  ENCAMINHAMENTOS: COLUNAS_ENCAMINHAMENTOS,
 };
 
 /** Os grupos das colunas da entidade, na ordem em que aparecem no modelo (as telas agrupam o modelo e o mapeamento). */
@@ -1111,6 +1469,13 @@ export const MOTIVOS_RECUSA = {
   PESSOA_FALECIDA: 'Pessoa com óbito registrado: o agendamento ativo de hoje em diante não entra',
   SITUACAO_FUTURA_INVALIDA: 'Atendido ou falta numa data depois de hoje',
   COTAS_DE_DIA_FUTURO: 'Cotas de hoje em diante: as vagas desses dias vêm da grade (só os dias que passaram entram)',
+  // Atendimentos e encaminhamentos (entrega 3).
+  DATA_FUTURA: 'Data depois de hoje: o histórico só traz o que já aconteceu',
+  AGENDAMENTO_NAO_IMPORTADO: 'Agendamento não importado: o código não está nos agendamentos importados deste sistema (importe os agendamentos antes)',
+  AGENDAMENTO_DE_OUTRA_PESSOA: 'O agendamento informado é de outra pessoa',
+  ATENDIMENTO_NAO_IMPORTADO: 'Atendimento não importado: o código não está nos atendimentos importados deste sistema (importe os atendimentos antes)',
+  ATENDIMENTO_DE_OUTRA_PESSOA: 'O atendimento informado é de outra pessoa',
+  REGISTRO_DE_OUTRA_PESSOA: 'O código já foi importado para outra pessoa: a importação não troca a pessoa (confira o código)',
 } as const;
 export type MotivoRecusa = keyof typeof MOTIVOS_RECUSA;
 
@@ -1144,13 +1509,20 @@ export const MOTIVOS_AVISO = {
   LIMITE_DE_ENCAIXES: 'A agenda já tem os encaixes permitidos neste dia: o encaixe entrou assim mesmo',
   MUDOU_SEM_EFEITO: 'O agendamento já importado mudou no sistema anterior além da situação: só a situação é atualizada',
   MUDOU_NO_OMNISAUDE:
-    'O agendamento mudou no OmniSaúde depois da última importação (confirmação, cancelamento, falta, chegada, remarcação ou atendimento): a situação do sistema anterior não foi aplicada (confira na agenda)',
+    'O registro mudou no OmniSaúde depois da última importação (no agendamento: confirmação, cancelamento, falta, chegada, remarcação ou atendimento; no atendimento: registro clínico, validação ou situação; no encaminhamento: acompanhamento): o que mudou no sistema anterior não foi aplicado (confira no OmniSaúde)',
   VOLTA_SEM_VAGA:
     'A situação do sistema anterior faria o agendamento voltar a ocupar um horário de hoje em diante sem vaga (ocupado, fora da grade, fechado ou acima da cota): a situação não foi aplicada (confira na agenda)',
   PRONTUARIO_DE_OUTRA_PESSOA: 'O número do prontuário já é de outra pessoa nesta unidade: entrou sem o prontuário',
   DIGITACAO_DESCONHECIDA: 'Sem a data de digitação (ou inválida): ficou a data da importação',
   PRONTUARIO_INVALIDO: 'Prontuário com mais de 30 caracteres: entrou sem o prontuário',
   PROFISSIONAL_SEM_LOTACAO: 'O profissional está inativo ou sem lotação ativa na unidade: a agenda entra, mas não oferece vagas de hoje em diante até a lotação ser acertada',
+  // Atendimentos e encaminhamentos (entrega 3).
+  HORA_DESCONHECIDA: 'Sem a hora do início: entrou às 00:00 do dia (a data vale nos relatórios)',
+  CID_INVALIDO: 'CID-10 inválido: entrou sem o CID',
+  CBO_IGNORADO: 'CBO inválido (6 dígitos): entrou sem o CBO',
+  AGENDAMENTO_COM_OUTRO_ATENDIMENTO: 'O agendamento informado já tem outro atendimento (é um por agendamento): o atendimento entrou sem a ligação',
+  AGENDAMENTO_EM_OUTRA_SITUACAO: 'O agendamento informado está com falta, cancelado, remarcado ou numa data futura: o atendimento entrou sem a ligação (confira o agendamento)',
+  SOLICITANTE_NAO_ENCONTRADO: 'Nenhum usuário do OmniSaúde com o CPF de quem encaminhou: entrou sem o solicitante (o nome e o CPF ficam guardados no encaminhamento)',
 } as const;
 export type MotivoAviso = keyof typeof MOTIVOS_AVISO;
 
@@ -1281,7 +1653,7 @@ export interface ContagensMigracao {
   extras?: Partial<Record<ExtraMigracao, number>>;
 }
 
-/** Números próprios das entidades da agenda, com o rótulo e a dica da tela. */
+/** Números próprios das entidades da agenda e do atendimento, com o rótulo e a dica da tela. */
 export const EXTRAS_MIGRACAO = {
   linhasDeTurno: { rotulo: 'Turnos', dica: 'Linhas das agendas aceitas (uma por turno de cada versão)' },
   versoesNovas: { rotulo: 'Versões novas da grade', dica: 'Grades que entram (as das agendas novas e as que mudaram de hoje em diante)' },
@@ -1295,6 +1667,14 @@ export const EXTRAS_MIGRACAO = {
   remarcacoesLigadas: { rotulo: 'Remarcações ligadas', dica: 'Ligadas ao agendamento de origem' },
   remarcacoesSemOrigem: { rotulo: 'Remarcações sem origem', dica: 'O agendamento de origem não foi importado: ficaram sem a ligação' },
   diasAtualizados: { rotulo: 'Dias atualizados', dica: 'Dias que já tinham linha (da grade ou de outra importação)' },
+  realizados: { rotulo: 'Realizados', dica: 'Encerrados e realizados (ligados a um agendamento, são os "Executados" do AG07)' },
+  semRegistro: { rotulo: 'Encerrados sem registro', dica: 'Encerrados que não contam como realizados (e as evasões)' },
+  cancelados: { rotulo: 'Cancelados', dica: 'Entram cancelados (também quem não compareceu), com o motivo do sistema anterior' },
+  agendamentosLigados: { rotulo: 'Ligados ao agendamento', dica: 'Atendimentos ligados ao agendamento importado (um atendimento por agendamento)' },
+  agendamentosAtendidos: { rotulo: 'Agendamentos que passam a atendidos', dica: 'Agendados ou confirmados até hoje: a ligação com o atendimento os marca como atendidos' },
+  semLigacao: { rotulo: 'Sem a ligação com o agendamento', dica: 'O agendamento já tinha outro atendimento ou estava em outra situação: veja os avisos' },
+  atendimentosLigados: { rotulo: 'Ligados ao atendimento', dica: 'Encaminhamentos ligados ao atendimento importado' },
+  paraAcompanhar: { rotulo: 'Para acompanhar', dica: 'Pendentes ou agendados: entram na lista de acompanhamento dos encaminhamentos' },
 } as const;
 export type ExtraMigracao = keyof typeof EXTRAS_MIGRACAO;
 
@@ -1359,7 +1739,7 @@ export interface PreviaMigracao {
   avisos: AvisoMigracao[];
   /** Listas cortadas (o CSV de pendências tem até `MAX_PENDENCIAS_MIGRACAO` de cada). */
   cortadas: boolean;
-  /** Listas próprias da entidade (agendas e agendamentos), no lugar das listas de pessoas. */
+  /** Listas próprias da entidade (agendas, agendamentos, atendimentos...), no lugar das listas de pessoas. */
   listas?: ListaDaPrevia[];
   /** O de-para dos valores (tipo de vaga, situação, dia da semana): o que o arquivo trouxe e o que foi escolhido. */
   dePara?: CampoDePara[];
@@ -1436,7 +1816,7 @@ export interface LinhaConferencia {
 }
 
 export interface QuebraConferencia {
-  /** DimensaoConferencia nas pessoas; nas entidades da agenda, a dimensão delas (MES, SITUACAO, UNIDADE...). */
+  /** DimensaoConferencia nas pessoas; nas outras entidades, a dimensão delas (MES, SITUACAO, UNIDADE, PROFISSIONAL, DESTINO...). */
   dimensao: DimensaoConferencia | string;
   rotulo: string;
   linhas: LinhaConferencia[];
@@ -1486,7 +1866,7 @@ export interface ConferenciaMigracao {
   quebras: QuebraConferencia[];
   /** O que a origem e o destino contam (sem: as linhas do arquivo e as pessoas do OmniSaúde). */
   rotulos?: { origem: string; destino: string };
-  /** Totais do OmniSaúde para comparar com os relatórios do legado (agendamentos e cotas por mês). */
+  /** Totais do OmniSaúde para comparar com os relatórios do legado (agendamentos, cotas, atendimentos e encaminhamentos por mês). */
   tabelas?: TabelaConferencia[];
 }
 

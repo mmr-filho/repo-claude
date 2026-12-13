@@ -64,6 +64,7 @@ describe.runIf(enabled)('Migração 0037: os relatórios sobre a instituição q
   const pac = { A: id(), B: id(), C: id() };
   const X = { 1: id(), 2: id(), 3: id(), 4: id(), 5: id() };
   let antes: Record<string, string>;
+  let depoisDa0037: Record<string, string>;
   let aplicadas: string[];
 
   beforeAll(async () => {
@@ -124,7 +125,11 @@ describe.runIf(enabled)('Migração 0037: os relatórios sobre a instituição q
     );
 
     antes = (await db.query(RETRATO)).rows[0];
-    aplicadas = await applyMigrations(conexao, 'tenant');
+    // O retrato é o da 0037 sozinha; as posteriores (a 0038 em diante, que convertem atendimentos) vêm depois, pelo
+    // executor, como na publicação.
+    await aplicar(db, migracoes.find((x) => x.name === MIGRACAO)!);
+    depoisDa0037 = (await db.query(RETRATO)).rows[0];
+    aplicadas = [MIGRACAO, ...(await applyMigrations(conexao, 'tenant'))];
   }, 180_000);
 
   afterAll(async () => {
@@ -134,7 +139,7 @@ describe.runIf(enabled)('Migração 0037: os relatórios sobre a instituição q
 
   it('aplica só o que falta (a 0037) e não muda nenhuma linha da agenda', async () => {
     expect(aplicadas).toEqual(DA_0037_EM_DIANTE);
-    expect((await db.query(RETRATO)).rows[0]).toEqual(antes);
+    expect(depoisDa0037).toEqual(antes);
     expect((await db.query(`SELECT count(*)::int AS n FROM report_models`)).rows[0].n).toBe(0);
     expect((await db.query(`SELECT count(*)::int AS n FROM report_runs`)).rows[0].n).toBe(0);
   });

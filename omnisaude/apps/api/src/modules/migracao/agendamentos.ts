@@ -588,12 +588,13 @@ type DecisaoAgendamento =
     };
 
 /** A pessoa do vínculo, seguindo a unificação até o cadastro que ficou (só o que a importação usa). */
-interface PessoaFinal {
+export interface PessoaFinal {
   id: string;
   falecidaEm: Date | null;
 }
 
-async function pessoasFinais(db: Db, ids: readonly string[]): Promise<Map<string, PessoaFinal>> {
+/** As pessoas dos vínculos (os ids), seguindo a unificação (até 20 saltos): id do vínculo → o cadastro que ficou. */
+export async function pessoasFinais(db: Db, ids: readonly string[]): Promise<Map<string, PessoaFinal>> {
   const final = new Map<string, PessoaFinal>();
   let pendentes = new Map<string, string[]>([...new Set(ids)].map((id) => [id, [id]]));
   for (let salto = 0; salto < 20 && pendentes.size; salto++) {

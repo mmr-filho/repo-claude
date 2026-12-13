@@ -885,6 +885,8 @@ export class PatientsService {
       // Registros criados nos módulos seguintes (regulação, leitos, TFD, transporte, campo do ACS, programas, e-SUS,
       // documentos assinados, app do cidadão, assistente, ouvidoria e satisfação) também passam para quem fica.
       moved.regulationRequests = (await tx.regulationRequest.updateMany(where)).count;
+      // Os encaminhamentos da entrega 3 (o interno e o externo, com o histórico, que segue o encaminhamento).
+      moved.referrals = (await tx.referral.updateMany(where)).count;
       moved.bedRequests = (await tx.bedRequest.updateMany(where)).count;
       moved.aihRequests = (await tx.aihRequest.updateMany(where)).count;
       moved.tfdProcesses = (await tx.tfdProcess.updateMany(where)).count;

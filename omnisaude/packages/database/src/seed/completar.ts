@@ -27,6 +27,11 @@ export async function completarDemo(db: TenantClient): Promise<ComplementoDemo> 
     feito.unidades.push(u.name);
   }
   const unitId = (key: string) => porCnes.get(UNITS.find((u) => u.key === key)!.cnes)!;
+  // A preceptoria (entrega 3) só entra na lotação criada aqui: a de quem já existe fica como está (a gestão habilita).
+  const preceptoria = async (a: (typeof STAFF)[number]['assignments'][number]) => ({
+    preceptor: a.preceptor ?? false,
+    defaultPreceptorId: a.preceptorPadrao ? ((await db.user.findUnique({ where: { cpf: STAFF.find((x) => x.key === a.preceptorPadrao)!.cpf }, select: { id: true } }))?.id ?? null) : null,
+  });
   let passwordHash: string | undefined;
   for (const s of STAFF) {
     const existente = await db.user.findUnique({ where: { cpf: s.cpf }, select: { id: true, assignments: { select: { unitId: true, role: true } } } });
@@ -39,7 +44,9 @@ export async function completarDemo(db: TenantClient): Promise<ComplementoDemo> 
           name: s.name,
           email: `${s.key}@demo.omnisaude.dev`,
           passwordHash,
-          assignments: { create: s.assignments.map((a) => ({ unitId: unitId(a.unit), role: a.role, cbo: a.cbo, council: s.council ?? null })) },
+          assignments: {
+            create: await Promise.all(s.assignments.map(async (a) => ({ unitId: unitId(a.unit), role: a.role, cbo: a.cbo, council: s.council ?? null, ...(await preceptoria(a)) }))),
+          },
         },
       });
       feito.profissionais.push(s.name);
@@ -48,7 +55,7 @@ export async function completarDemo(db: TenantClient): Promise<ComplementoDemo> 
     for (const a of s.assignments) {
       const id = unitId(a.unit);
       if (existente.assignments.some((x) => x.unitId === id && x.role === a.role)) continue;
-      await db.userAssignment.create({ data: { userId: existente.id, unitId: id, role: a.role, cbo: a.cbo, council: s.council ?? null } });
+      await db.userAssignment.create({ data: { userId: existente.id, unitId: id, role: a.role, cbo: a.cbo, council: s.council ?? null, ...(await preceptoria(a)) } });
       feito.lotacoes.push(`${s.name} (${a.role})`);
     }
   }

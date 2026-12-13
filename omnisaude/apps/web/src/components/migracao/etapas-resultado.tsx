@@ -31,6 +31,7 @@ import { api, errorMessage, saveBlob } from '@/lib/api';
 import { fmtDate } from '@/lib/format';
 import { Acoes } from './etapas-envio';
 import {
+  avisoDaAplicacao,
   codigoDoDePara,
   comparacaoComLegado,
   explicacaoDaLinha,
@@ -803,11 +804,14 @@ export function EtapaAplicacao({ imp, onResposta }: { imp: DetalheMigracao; onRe
 
 /**
  * Uma tabela de totais do OmniSaúde para comparar com um relatório do legado (os agendamentos por mês e situação; as
- * cotas e as utilizadas do AG04): os números de cada mês e, na coluna escolhida, o campo para o número do relatório do
- * legado, com a diferença na hora. O que se digita fica só nesta tela; o CSV da conferência leva os números do OmniSaúde.
+ * cotas e as utilizadas do AG04; os atendimentos por mês e profissional; os encaminhamentos por mês e destino): os
+ * números de cada linha e, na coluna escolhida (de início, a do AG07, as cotas ou o total), o campo para o número do
+ * relatório do legado, com a diferença na hora. O que se digita fica só nesta tela; o CSV da conferência leva os
+ * números do OmniSaúde.
  */
 export function TabelaDoLegado({ tabela }: { tabela: TabelaConferencia }) {
-  const padrao = (tabela.colunas.find((c) => c.chave === 'AG07') ?? tabela.colunas.find((c) => c.chave === 'COTAS') ?? tabela.colunas[0])?.chave ?? '';
+  const coluna0 = ['AG07', 'COTAS', 'TOTAL'].map((k) => tabela.colunas.find((c) => c.chave === k)).find((c) => c) ?? tabela.colunas[0];
+  const padrao = coluna0?.chave ?? '';
   const [coluna, setColuna] = useState(padrao);
   const [digitados, setDigitados] = useState<Record<string, Record<string, string>>>({});
   const daColuna = digitados[coluna] ?? {};
@@ -924,12 +928,15 @@ export function TabelaDoLegado({ tabela }: { tabela: TabelaConferencia }) {
   );
 }
 
-/** Os avisos decididos na aplicação (os conflitos de vaga dos agendamentos de hoje em diante, as unidades externas criadas...). */
-function AvisosDaAplicacao({ avisos }: { avisos: AvisoMigracao[] }) {
+/**
+ * Os avisos decididos na aplicação (os conflitos de vaga dos agendamentos de hoje em diante, as unidades externas
+ * criadas, o atendimento sem a ligação com o agendamento, o que mudou no OmniSaúde...).
+ */
+function AvisosDaAplicacao({ avisos, entidade }: { avisos: AvisoMigracao[]; entidade: EntidadeMigracao }) {
   const lista = useMostrar(avisos.length);
   return (
     <Card>
-      <CardHeader title={`Avisos da aplicação (${fmt(avisos.length)})`} description="Entraram com ressalva: confira na agenda (os conflitos aparecem nos afetados). Também estão no CSV das pendências." />
+      <CardHeader title={`Avisos da aplicação (${fmt(avisos.length)})`} description={avisoDaAplicacao(entidade)} />
       <Table>
         <caption className="sr-only">Avisos decididos na aplicação, por linha do arquivo</caption>
         <THead>
@@ -1076,7 +1083,7 @@ export function EtapaConferencia({ imp, onAtualizada, onRecomecar }: { imp: Deta
       {c.tabelas?.map((tab) => (
         <TabelaDoLegado key={tab.chave} tabela={tab} />
       ))}
-      {!!r?.avisosNaAplicacao?.length && <AvisosDaAplicacao avisos={r.avisosNaAplicacao} />}
+      {!!r?.avisosNaAplicacao?.length && <AvisosDaAplicacao avisos={r.avisosNaAplicacao} entidade={imp.entidade} />}
       <p className="text-xs text-slate-600">PDF e Excel da conferência chegam com o motor de relatórios (entrega 4). Por enquanto, o CSV abre no Excel.</p>
       <Acoes>
         <Button variant="ghost" onClick={onRecomecar}>

@@ -190,14 +190,19 @@ describe('arquivo e mapeamento', () => {
     expect(html).toContain('Reconhecido pelos nomes das colunas');
   });
 
-  it('etapa da entidade: escolha por rádio; as entidades das próximas entregas aparecem travadas, com a entrega', () => {
+  it('etapa da entidade: escolha por rádio; a entidade de uma entrega que ainda não chegou aparece travada, com a entrega', () => {
     const entidades: EntidadeMigracaoInfo[] = (Object.keys(ENTIDADES_MIGRACAO) as EntidadeMigracao[]).map((e) => ({ entidade: e, ...ENTIDADES_MIGRACAO[e], colunas: [] }));
-    const html = renderToStaticMarkup(createElement(EtapaEntidade, { entidades, valor: 'PESSOAS', onEscolher: () => {}, onContinuar: () => {} }));
-    // Pessoas (entrega 1) e as agendas, as cotas do dia e os agendamentos (entrega 2) abertas; atendimentos e encaminhamentos, da entrega 3.
-    expect(html.match(/type="radio"/g)).toHaveLength(6);
-    expect(html.match(/disabled=""/g)).toHaveLength(2);
+    // Pessoas (entrega 1), as agendas, as cotas do dia e os agendamentos (entrega 2), os atendimentos e os encaminhamentos (entrega 3): todas abertas.
+    const abertas = renderToStaticMarkup(createElement(EtapaEntidade, { entidades, valor: 'PESSOAS', onEscolher: () => {}, onContinuar: () => {} }));
+    expect(abertas.match(/type="radio"/g)).toHaveLength(6);
+    expect(abertas).not.toContain('disabled=""');
+    expect(abertas).toContain('<legend');
+    // A que a API ainda não oferecer fica travada, com a entrega em que chega e sem o "Depois de".
+    const futura = entidades.map((e) => (e.entidade === 'ENCAMINHAMENTOS' ? { ...e, disponivel: false } : e));
+    const html = renderToStaticMarkup(createElement(EtapaEntidade, { entidades: futura, valor: 'PESSOAS', onEscolher: () => {}, onContinuar: () => {} }));
+    expect(html.match(/disabled=""/g)).toHaveLength(1);
     expect(html).toContain('Entrega 3');
-    expect(html).toContain('<legend');
+    expect(html).not.toContain('Depois de: Atendimentos');
   });
 });
 

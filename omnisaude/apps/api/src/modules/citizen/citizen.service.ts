@@ -72,7 +72,8 @@ export class CitizenService {
     if (!unitId) {
       // Prefere uma UBS (porta de entrada); UPA e hospital só se não houver outra passagem pela rede.
       const [encs, appts] = await Promise.all([
-        c.db.encounter.findMany({ where: { patientId: p.id }, orderBy: { startedAt: 'desc' }, take: 10, select: { unit: { select: { id: true, type: true } } } }),
+        // O atendimento cancelado (aberto por engano) não é passagem pela unidade.
+        c.db.encounter.findMany({ where: { patientId: p.id, status: { not: 'CANCELADO' } }, orderBy: { startedAt: 'desc' }, take: 10, select: { unit: { select: { id: true, type: true } } } }),
         c.db.appointment.findMany({ where: { patientId: p.id }, orderBy: { startsAt: 'desc' }, take: 10, select: { schedule: { select: { unit: { select: { id: true, type: true } } } } } }),
       ]);
       const vistas = [...encs.map((e) => e.unit), ...appts.map((a) => a.schedule.unit)];

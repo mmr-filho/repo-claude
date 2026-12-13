@@ -13,13 +13,25 @@ const PASSWORD = 'OmniSaude2026';
 mkdirSync(OUT, { recursive: true });
 
 const journeys = [
-  { cpf: '100.000.001-08', unit: 'UBS Centro', role: 'Recepção', pages: ['/recepcao', '/agenda', '/pessoas', '/pessoas/nova'] },
+  // `mobile`: as telas conferidas também a 375 px, sem rolagem lateral da página.
+  {
+    cpf: '100.000.001-08',
+    unit: 'UBS Centro',
+    role: 'Recepção',
+    pages: ['/recepcao', '/agenda', '/pessoas', '/pessoas/nova', '/atendimentos/gerar', '/encaminhamentos'],
+    mobile: ['/atendimentos/gerar', '/encaminhamentos'],
+  },
   { cpf: '100.000.002-80', unit: 'UPA 24h Norte', role: 'Enfermagem', pages: ['/triagem'] },
-  { cpf: '100.000.003-61', unit: 'UPA 24h Norte', role: 'Médico', pages: ['/atendimentos', '/pessoas'] },
+  { cpf: '100.000.003-61', unit: 'UPA 24h Norte', role: 'Médico', pages: ['/atendimentos', '/atendimentos/validacao', '/encaminhamentos', '/pessoas'] },
   { cpf: '100.000.007-95', unit: 'Hospital Municipal São Lucas', role: 'Farmácia', pages: ['/farmacia'] },
   { cpf: '100.000.006-04', unit: null, role: 'NIR', pages: ['/leitos'] },
   { cpf: '100.000.008-76', unit: 'UPA 24h Norte', role: 'Faturamento', pages: ['/faturamento'] },
-  { cpf: '100.000.009-57', unit: 'UBS Centro', role: 'Gestor', pages: ['/gestao', '/bi', '/auditoria', '/administracao', '/territorio', '/agenda/gerar', '/agenda/manutencao'] },
+  {
+    cpf: '100.000.009-57',
+    unit: 'UBS Centro',
+    role: 'Gestor',
+    pages: ['/gestao', '/bi', '/auditoria', '/administracao', '/territorio', '/agenda/gerar', '/agenda/manutencao', '/atendimentos/gerar', '/encaminhamentos'],
+  },
   { cpf: '100.000.005-23', unit: 'UBS Centro', role: 'Serviço Social', pages: ['/servico-social'] },
   { cpf: '100.000.011-71', unit: 'UBS Centro', role: 'Agente', pages: ['/acs', '/territorio'] },
   { cpf: '100.000.014-14', unit: null, role: 'Vigilância', pages: ['/vigilancia', '/endemias'] },
@@ -57,6 +69,20 @@ for (const j of journeys) {
       const crashed = await page.getByText(/Application error|Unhandled Runtime Error/).count();
       if (crashed) throw new Error(`Tela quebrada em ${path}`);
       console.log(`ok  ${j.role.padEnd(15)} ${path}`);
+    }
+    // No celular (375 px), as telas de `mobile` não rolam para o lado (as tabelas viram cartões).
+    if (j.mobile?.length) {
+      await page.setViewportSize({ width: 375, height: 812 });
+      for (const path of j.mobile) {
+        await page.goto(`${WEB}${path}`);
+        await page.waitForLoadState('load');
+        await page.waitForTimeout(2500);
+        const shot = `${OUT}/${String(++step).padStart(2, '0')}-${j.role.replace(/\W+/g, '_')}${path.replace(/\//g, '_')}-375.png`;
+        await page.screenshot({ path: shot, fullPage: true });
+        const lateral = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        if (lateral > 1) throw new Error(`Rolagem lateral de ${lateral} px em ${path} a 375 px`);
+        console.log(`ok  ${j.role.padEnd(15)} ${path} (375 px)`);
+      }
     }
     if (errors.length) throw new Error(`Erros de JavaScript: ${errors.join(' | ')}`);
   } catch (err) {

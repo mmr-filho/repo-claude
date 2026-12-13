@@ -32,6 +32,11 @@ export interface DocumentModel {
   /** Linhas pequenas no fim (hash da trilha de auditoria, instruções de verificação). */
   footer: string[];
   signer: { name: string; cpf: string };
+  /**
+   * O texto das seções um pouco menor e mais junto, para caber numa folha com a assinatura e o rodapé (a guia de
+   * referência do encaminhamento). Sem ele, o documento sai como sempre saiu.
+   */
+  compacto?: boolean;
 }
 
 const PAGE = { width: 595.28, height: 841.89, margin: 50 } as const;
@@ -96,6 +101,9 @@ export function formatDate(d: Date, timeZone = 'UTC'): string {
   }).format(d);
 }
 export const maskCpf = (cpf: string) => (cpf.length === 11 ? `${cpf.slice(0, 3)}.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-${cpf.slice(9)}` : cpf);
+/** CPF com só os dígitos do meio (***.982.247-**), como na trilha da plataforma: o documento sem certificado sai das mãos
+ * da recepção para a pessoa, e quem emitiu continua identificado pelo nome e pela auditoria. */
+export const cpfParcial = (cpf: string) => (cpf.length === 11 ? `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**` : '***');
 
 class Writer {
   page!: PDFPage;
@@ -192,9 +200,9 @@ export async function renderDocument(model: DocumentModel, placeholder?: { reaso
   w.text(`${model.professional.roleLabel} · CBO ${model.professional.cbo} · emitido em ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9.5, color: [0.3, 0.3, 0.3] });
   w.rule();
   for (const section of model.sections) {
-    if (section.heading) w.text(section.heading, { bold: true, size: 11, gap: 2 });
-    for (const p of section.paragraphs) w.text(p, { gap: 4 });
-    w.space(6);
+    if (section.heading) w.text(section.heading, { bold: true, size: model.compacto ? 10.5 : 11, gap: 2 });
+    for (const p of section.paragraphs) w.text(p, model.compacto ? { size: 9.5, gap: 2 } : { gap: 4 });
+    w.space(model.compacto ? 4 : 6);
   }
   w.space(10);
   w.rule(6);
@@ -211,7 +219,7 @@ export async function renderDocument(model: DocumentModel, placeholder?: { reaso
     );
   } else {
     w.text('DOCUMENTO SEM ASSINATURA DIGITAL', { bold: true, size: 9, color: [0.45, 0.3, 0.05] });
-    w.text(`Emitido pelo sistema por ${model.signer.name} · CPF ${maskCpf(model.signer.cpf)} · ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9 });
+    w.text(`Emitido pelo sistema por ${model.signer.name} · CPF ${cpfParcial(model.signer.cpf)} · ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9 });
   }
   for (const line of model.footer) w.text(line, { size: 7.5, color: [0.4, 0.4, 0.4] });
 

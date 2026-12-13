@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { AgendadosHoje } from '@/components/agenda/agendamentos-lista';
 import { agendadosDoAcolhimento, consultaDaRecepcao, linkParaAgendar, textoDoAcolhimento, type AgendadoDoAcolhimento } from '@/components/agenda/agendamentos-regras';
+import { ComprovantesDeHoje } from '@/components/atendimento/comprovantes';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { PrintPortal, printSoon } from '@/components/patients/print-portal';
 import { PatientSearch, PersonStatusBadges } from '@/components/patients/patient-search';
@@ -43,6 +44,8 @@ export default function ReceptionPage() {
   const fuso = useFuso();
   // A contagem da aba (a lista vem do componente da aba, com as ações).
   const today = useApi<ListaAgendamentos>(session.can('agenda.ler') ? consultaDaRecepcao(localDateString(new Date(), fuso)) : null);
+  // O comprovante de comparecimento dos atendimentos de hoje (quem emite a senha; a lista pede atendimento.gerar).
+  const comprovantes = session.can('fila.emitir') && session.can('atendimento.gerar');
 
   function escolherPaciente(p: PatientSummary | null) {
     setPatient(p);
@@ -109,6 +112,7 @@ export default function ReceptionPage() {
             { value: 'atendimento', label: 'Acolhimento' },
             { value: 'cadastro', label: 'Novo cadastro' },
             ...(session.can('agenda.ler') ? [{ value: 'agenda', label: `Agendados hoje${today.data ? ` (${today.data.total})` : ''}` }] : []),
+            ...(comprovantes ? [{ value: 'comprovantes', label: 'Comprovantes' }] : []),
           ]}
         >
           <TabPanel value="atendimento" className="flex flex-col gap-4">
@@ -223,6 +227,16 @@ export default function ReceptionPage() {
               <Card>
                 <CardBody>
                   <AgendadosHoje onMudou={() => void today.reload()} />
+                </CardBody>
+              </Card>
+            </TabPanel>
+          )}
+          {comprovantes && (
+            <TabPanel value="comprovantes">
+              <Card>
+                <CardHeader title="Comprovante de comparecimento" description="Os atendimentos de hoje nesta unidade: busque a pessoa e imprima o comprovante (com o nome do acompanhante, se pedir)." />
+                <CardBody>
+                  <ComprovantesDeHoje />
                 </CardBody>
               </Card>
             </TabPanel>

@@ -23,7 +23,7 @@ import { useToast } from '@/components/ui/toast';
 import { useDataHora } from '@/components/consolidacao/fuso';
 import { api, ApiError, errorMessage, saveBlob } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { colunasNaoLidas, conferirArquivoMigracao, consultaDoEnvio, dependenciaPendente, descricaoDoArquivo, encerrada, errosDaApiNoMapeamento, fmtBytes, gravadoAteAgora, rotuloDaColuna } from './regras';
+import { avisoDoModelo, colunasNaoLidas, conferirArquivoMigracao, consultaDoEnvio, dependenciaPendente, descricaoDoArquivo, encerrada, errosDaApiNoMapeamento, fmtBytes, gravadoAteAgora, rotuloDaColuna } from './regras';
 
 /** As colunas da entidade por grupo, na ordem do modelo (o modelo e o mapeamento mostram por grupo). */
 function porGrupo(colunas: readonly ColunaModelo[]) {
@@ -49,7 +49,8 @@ export function EtapaEntidade({ entidades, valor, onEscolher, onContinuar }: { e
     >
       <fieldset>
         <legend className="mb-3 text-sm text-slate-700">
-          Cada arquivo traz uma parte do sistema anterior. A ordem é pessoas, agendas (e as cotas do dia, se houver) e agendamentos: cada parte acha os códigos do sistema anterior nas importadas antes.
+          Cada arquivo traz uma parte do sistema anterior. A ordem é pessoas, agendas (e as cotas do dia, se houver), agendamentos, atendimentos e encaminhamentos: cada parte acha os códigos do sistema anterior nas
+          importadas antes.
         </legend>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {entidades.map((e) => (
@@ -156,16 +157,9 @@ export function EtapaModelo({ info, onVoltar, onContinuar }: { info: EntidadeMig
           </section>
         ))}
       </div>
-      {info.entidade === 'PESSOAS' ? (
-        <Alert tone="info" title="Campos do Assessor Público">
-          Este é o modelo genérico. Os campos exatos do sistema anterior serão conferidos com os prints da tela Pessoa: um campo que faltar entra no modelo, sem mudar o que já foi importado.
-        </Alert>
-      ) : (
-        <Alert tone="info" title="Campos do Assessor Público">
-          Este é o modelo genérico, montado com os relatórios da agenda do sistema anterior. Os valores das tabelas de lá (o tipo de vaga, a situação, o dia da semana) são ligados aos do OmniSaúde no de-para da prévia, e
-          o de-para fica guardado para os próximos arquivos. Um campo que faltar entra no modelo, sem mudar o que já foi importado.
-        </Alert>
-      )}
+      <Alert tone="info" title="Campos do Assessor Público">
+        {avisoDoModelo(info.entidade)}
+      </Alert>
       <Acoes>
         <Button variant="ghost" onClick={onVoltar}>
           <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar
