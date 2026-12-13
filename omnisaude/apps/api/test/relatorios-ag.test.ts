@@ -299,20 +299,7 @@ describe('AG09 na tela: cada grupo aparece numa página, a do grupo de fora (gru
         grupo(2, id('UBS', 'Paula'), 60, tot(60, 0, 0)),
         grupo(3, id('UBS', 'Paula', '2031-03-18'), 60, tot(60, 0, 0)),
       ]),
-    ).toEqual([
-      '1 Policlínica: 1',
-      '2 Marcos: 1',
-      '3 2031-03-14: 1',
-      '2 Zuleide: 1',
-      '3 2031-03-16: 1',
-      '1 UBS: 2 e 3',
-      '2 Carlos: 2',
-      '3 2031-03-15: 2',
-      '2 Olga: 3',
-      '3 2031-03-17: 3',
-      '2 Paula: 3',
-      '3 2031-03-18: 3',
-    ]);
+    ).toEqual(['1 Policlínica: 1', '2 Marcos: 1', '3 2031-03-14: 1', '2 Zuleide: 1', '3 2031-03-16: 1', '1 UBS: 2 e 3', '2 Carlos: 2', '3 2031-03-15: 2', '2 Olga: 3', '3 2031-03-17: 3', '2 Paula: 3', '3 2031-03-18: 3']);
   });
 });
 
@@ -873,8 +860,8 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     ]);
     const decisoes = await conferirArquivos(gestora, AG07, { periodo: DECISOES });
     expect(decisoes.texto).toContain('Total Geral por Especialidade: 7     Total Geral não Executados: 1     Total Geral Executados: 1');
-    // No XLSX e no CSV, os títulos das colunas dos totais são os do legado.
-    expect(decisoes.cabecalhosXlsx.slice(-3)).toEqual(['Qtde Agendamentos', 'Não Executados', 'Executados']);
+    // No XLSX e no CSV, os títulos da data e das colunas dos totais são os do legado.
+    expect(decisoes.cabecalhosXlsx.slice(-4)).toEqual(['Data Agendada', 'Qtde Agendamentos', 'Não Executados', 'Executados']);
     expect(decisoes.totais[0]!.slice(-3)).toEqual(['Qtde Agendamentos', 'Não Executados', 'Executados']);
   });
 

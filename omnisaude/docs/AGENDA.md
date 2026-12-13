@@ -1037,17 +1037,17 @@ usuário digita do relatório do legado. Os números reais de conferência não 
 | Data agendada, horário, hora inicial e final (AG02, AG03, AG05) | `appointments.date`, `starts_at` e `ends_at` no fuso da instituição (a ficha é a posição de 1 minuto, como no legado) |
 | Data de digitação (AG02) | `appointments.created_at` (o importado: a do legado) |
 | Usuário que agendou (AG02) | `appointments.created_by` → `users` (CPF e nome); o importado sem usuário: `legacy_data.usuario`; o marcado pelo cidadão (WhatsApp, aplicativo), sem usuário: o canal |
-| Cotas (AG04) | `schedule_days.offered` (agenda e data) |
+| Cotas (AG04) | `schedule_days.offered` (agenda e data), só nos dias de agenda: a linha do dia existe para todo dia do horizonte, e o AG04 lista o dia com turno na grade (`capacity > 0`, mesmo que tenha fechado depois) ou com agendado que ocupa vaga (`dia_de_agenda` em `bi.rel_agenda_dias`, na `0039_relatorios_ag`) |
 | Utilizadas (AG04) | Agendamentos da agenda e data em situação que ocupa (`AGENDADO`, `CONFIRMADO`, `ATENDIDO`, `FALTOU`), sem encaixe (os encaixes à parte) |
 | Unidades Solicitantes (AG04) | `schedule_day_requesters` do dia (sem linha: aberto a todas) |
-| Restante, Total Diário Restante (AG04) | Cotas − Utilizadas, por linha e por data (fica negativo quando um fechamento ou uma grade nova deixou agendados acima das cotas e ninguém os remanejou: pergunta na seção 15; a tela da agenda mostra 0 e os afetados à parte) |
-| Qtde Agendamentos (AG07) | Agendamentos da data, sem os cancelados e remarcados (a confirmar com o PDF na entrega 4) |
-| Executados (AG07) | Agendamento com atendimento realizado: `encounters.appointment_id` com o atendimento encerrado (a entrega 3 define "realizado") |
+| Restante, Total Diário Restante (AG04) | Cotas − Utilizadas, por linha e por data; fica negativo quando um fechamento ou uma grade nova deixou agendados acima das cotas e ninguém os remanejou, e o AG04 mostra o negativo (decisão da entrega 4; a tela da agenda mostra 0 e os afetados à parte) |
+| Qtde Agendamentos (AG07) | Agendamentos da data, com o cancelado, como o legado (resposta do usuário na entrega 4: "Sim, como o legado"); o remarcado conta só na data nova (a definição tira a situação `REMARCADO`) |
+| Executados (AG07) | Agendamento com atendimento realizado: `encounters.appointment_id` com `realized_at` (a regra da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md), seção 11; as visões dos relatórios a seguem desde a `0039_relatorios_ag`); o atendimento cancelado não conta |
 | Não Executados (AG07) | `status = FALTOU` (`no_show_at`). No legado vem 0 (ninguém lança a falta), e os agendamentos do passado importados entram como estão (também 0); com a baixa de faltas do OmniSaúde, passa a ter número |
-| Não Compareceram (AG09) | `status = FALTOU`, ou o agendado sem atendimento: o modelo tem os dois (a situação e o vínculo único com o atendimento), e a entrega 4 escolhe (pergunta na seção 15) |
+| Não Compareceram (AG09) | O agendado (fora o cancelado e o remarcado) que não virou atendimento realizado: a falta lançada, o agendado sem baixa, a chegada desfeita e o atendimento que existe e não foi realizado (resposta do usuário na entrega 4: "Agendado que não virou atendimento"; campo `nao_compareceu_sem_atendimento`) |
 | Reagendamento: data, de, para, motivo, canal, usuário (AG08) | `appointment_events` `REMARCADO` e `REMANEJADO` (`at`, `data.de`, `data.novoInicio`, `reason`, `channel`, `user_id`, `role`, `unit_id`) |
-| Código do Atendimento, Situação (AG09) | `encounters` pelo vínculo único `appointment_id` (o código de exibição do atendimento é da entrega 3) |
-| Sem Agenda (AG09) | `encounters` com `appointment_id` nulo no dia, profissional (`responsible_id`) e unidade (inclui a segunda chegada que a `0036` desligou) |
+| Código do Atendimento, Situação (AG09) | `encounters.code` pelo vínculo único `appointment_id`, sem o cancelado (vazio sem atendimento); a Situação é "Atendido" (realizado), "Não Atendido" (o atendimento existe e não foi realizado) ou em branco |
+| Sem Agenda (AG09) | `encounters` com `appointment_id` nulo no dia, profissional (`responsible_id`) e unidade, de todo tipo, fora o cancelado (inclui a segunda chegada que a `0036` desligou e a chegada desfeita que manteve o atendimento) |
 | Hora Agendamento (AG09) | `appointments.starts_at` |
 
 ## 14. Decisões
@@ -1139,16 +1139,17 @@ usuário digita do relatório do legado. Os números reais de conferência não 
 - O prazo de 7 dias para desfazer a falta serve?
 - No AG04, "Unidades Solicitantes" é a lista das que têm reserva no dia ou uma linha por solicitante? "Utilizadas"
   inclui os encaixes? O "Restante" mostra o negativo (agendados que ficaram num fechamento e não foram remanejados) ou
-  zero?
-- A remarcação depois da falta entra no AG08?
+  zero? _Decidido na entrega 4 (13/12/2026): a lista das reservas do dia, na linha da agenda; as "Utilizadas" sem o
+  encaixe (que não ocupa cota), o cancelado e o remarcado; o "Restante" mostra o negativo._
+- A remarcação depois da falta entra no AG08? _Decidido na entrega 4: entra (a falta fica na data antiga)._
 - O prontuário do legado é por unidade ou por pessoa? A unidade numera os novos?
 - Outras unidades da rede marcam direto na agenda da UNIRG (com a sessão delas), ou só pela regulação?
 - Os relatórios precisam de código numérico do paciente e do profissional para quem não veio do legado?
 - Os filtros e a regra do AG02 e do AG03 (que parecem listar só os pendentes na hora da emissão) ficam para a
-  entrega 4.
+  entrega 4. _Respondida na entrega 4: "Filtro de situação, padrão pendentes" (abrem com Agendado e Confirmado)._
 - O legado exporta as cotas por dia (o AG04 em planilha) para a conferência do passado?
 - No AG09, "Não Compareceram" é a falta lançada (como "Não Executados" do AG07, que vem 0 no legado) ou o agendado
-  que não virou atendimento? (O modelo guarda os dois; a entrega 4 escolhe.)
+  que não virou atendimento? _Respondida na entrega 4: o "Agendado que não virou atendimento" (realizado)._
 - O óbito registrado com data passada cancela os agendamentos do passado (como hoje, desde o dia do óbito, o que muda o
   AG04 daqueles dias) ou só os de hoje em diante?
 - Quais feriados estaduais (Tocantins), municipais (Gurupi) e pontos facultativos a UNIRG segue? Precisam estar

@@ -14,7 +14,9 @@ seções marcadas "(etapa da API)" descrevem o que está no código. A tela é d
 (entrega 2, 09/12/2026), as views e o catálogo passaram a ler o modelo da `0036_agenda` (decisões 33 a 41, no fim; a
 correção da integração, em 10/12/2026, decidiu de 42 a 49). Na entrega 4 (13/12/2026), as views passaram a ler o
 atendimento da entrega 3 (migração `0039_relatorios_ag`) e o motor ganhou o que os AG pediam: os filtros do detalhe, o
-texto do grupo sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60). O
+texto do grupo sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60); as
+definições dos sete AG estão nas decisões 61 a 66, e a correção da entrega 4 (a página dos grupos vazios na tela, os
+dias de agenda do AG04, as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. O
 BI (`/bi`) continua como está: o motor reaproveita peças dele (pool só de leitura, `validateBiQuery`), sem mudar o
 comportamento.
 
@@ -28,7 +30,7 @@ comportamento.
 | Permissões `relatorios.*`                                                                                                  | `packages/shared/src/roles.ts`                                                                  | contrato  |
 | Testes do contrato e dos sete AG                                                                                           | `packages/shared/test/relatorios.test.ts`                                                       | contrato  |
 | Banco: tabelas `report_models` e `report_runs`, views `bi.rel_*`, grants e índices                                         | migração `0037_relatorios` e `schema.prisma`                                                    | API       |
-| Banco: as views de agendamentos, atendimentos e conferência sobre o atendimento da entrega 3                               | migração `0039_relatorios_ag`                                                                   | entrega 4 |
+| Banco: as views de agendamentos, atendimentos e conferência sobre o atendimento da entrega 3; o dia de agenda do AG04      | migração `0039_relatorios_ag`                                                                   | entrega 4 |
 | API: catálogo SQL, compilador, execução, exportação, modelos, histórico                                                    | `apps/api/src/modules/relatorios`                                                               | API       |
 | Testes da API (segurança, permissões, escopo, totais, fuso, exportações, modelos, registro dos fixos, os sete AG, motor)   | `apps/api/test/relatorios-*.test.ts` e `apps/api/test/helpers/relatorios.ts`                    | API       |
 | Tela: abas Relatórios e Relatórios Personalizados (com busca), construtor, resultado, histórico                            | `apps/web/src/app/(app)/relatorios` e `apps/web/src/components/relatorios`                      | web       |
@@ -298,9 +300,11 @@ salvos").
   dia).
 - Período obrigatório: `data` (data civil).
 - Uma linha por **agenda e dia**: view `bi.rel_agenda_dias`, da linha do dia que a agenda grava (`schedule_days`: o
-  retrato do dia, que não muda depois que ele passa; o dia que a agenda ainda não gerou não aparece). As utilizadas
-  seguem a regra da agenda: os agendamentos da agenda e da data nas situações que ocupam a vaga (`AGENDADO`,
-  `CONFIRMADO`, `ATENDIDO`, `FALTOU`), sem os encaixes, que saem à parte.
+  retrato do dia, que não muda depois que ele passa; o dia que a agenda ainda não gerou não aparece). A agenda grava a
+  linha de **todo** dia do horizonte (`VagasService.garantirDias`), com 0 vaga no fim de semana e no dia fora do turno:
+  `dia_de_agenda` (desde a `0039`) separa o dia com turno na grade ou com agendado que ocupa vaga, e o AG04 lista só
+  esses. As utilizadas seguem a regra da agenda: os agendamentos da agenda e da data nas situações que ocupam a vaga
+  (`AGENDADO`, `CONFIRMADO`, `ATENDIDO`, `FALTOU`), sem os encaixes, que saem à parte.
 
 | Campo                                                         | Tipo                         | Origem                                                                                                                                                                                                              |
 | ------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -312,6 +316,7 @@ salvos").
 | `utilizadas`, `encaixes`                                      | número                       | os agendamentos que ocupam a vaga, sem o encaixe; os encaixes nas mesmas situações                                                                                                                                  |
 | `restante`                                                    | número                       | `cotas − utilizadas` (negativo quando um fechamento ou uma grade nova deixou agendados acima das cotas)                                                                                                             |
 | `dia_fechado`, `motivo_fechamento`                            | booleano, enumeração         | `closed_reason` preenchido; a categoria do fechamento do dia inteiro (feriado ou ponto facultativo, ausência, bloqueio, agenda encerrada, profissional desativado), sem o motivo digitado do bloqueio e da ausência |
+| `dia_de_agenda` ("Dia de agenda")                             | booleano                     | `capacity > 0` (turno na grade, mesmo que o dia tenha fechado depois) ou agendado que ocupa vaga no dia (o que ficou de uma grade antiga); o fim de semana e o dia fora da grade, sem agendado, ficam com Não       |
 | `unidades_solicitantes`, `vagas_reservadas`                   | texto, número                | `schedule_day_requesters`: `<código>-<nome> (<vagas>)` de cada unidade, separados por vírgula (vazio: o dia é aberto a qualquer solicitante); a soma das reservas                                                   |
 | `origem`                                                      | enumeração                   | `source` (`GRADE`, `LEGADO` ou `MIGRACAO`)                                                                                                                                                                          |
 
@@ -381,24 +386,27 @@ não é lida por fonte nenhuma: a linha do dia já desconta os bloqueios; fica p
   atendimento), como o "Sem Agenda" da seção 13 do [AGENDA.md](AGENDA.md) e o legado, e, desde a `0039`, os dias de
   agenda (`registro = DIA_AGENDA`: uma linha por agenda e dia com vaga oferecida, de `schedule_days`, com a agenda, o
   profissional e a unidade, sem pessoa e sem horário), para o grupo do profissional no dia aparecer no AG09 mesmo sem
-  ninguém marcado. O tipo sai em `atendimento_tipo`: se a UNIRG quiser só alguns tipos, é filtro na definição, sem
+  ninguém marcado. O dia de agenda **só entra a pedido**: quando um filtro `igual` do `registro` traz `DIA_AGENDA` (o
+  AG09 pede os três registros). Sem esse filtro, a fonte continua como antes da `0039` (os agendamentos e os
+  atendimentos): a especificação v1 salva antes não muda de sentido (decisão 54; `FonteSql.sobPedido`, no Compilador).
+  O tipo sai em `atendimento_tipo`: se a UNIRG quiser só alguns tipos, é filtro na definição, sem
   migração (correção da integração). A data e a hora saem do início no fuso (o atendimento sem agendamento não tem data
   civil gravada); o dia de agenda não tem instante, e a `data` dele sai da data civil do dia (`dia_agenda`), com a hora
   vazia (`semHorario`, no Compilador).
 
-| Campo                                                              | Tipo               | Origem                                                                                                                   |
-| ------------------------------------------------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `registro`                                                         | enumeração         | `AGENDAMENTO`, `SEM_AGENDAMENTO` ou `DIA_AGENDA` ("Agendamento", "Atendimento sem agendamento", "Dia de agenda")         |
-| `data`, `hora`                                                     | data, hora         | início agendado (ou do atendimento sem agendamento) no fuso; no dia de agenda, a data do dia e a hora vazia              |
-| `unidade`, `profissional`, `especialidade`, `cbo` (com os códigos) |                    | da agenda (também no dia de agenda); no atendimento sem agendamento, a unidade, o responsável e a lotação dele           |
-| `agenda`, `agenda_codigo`, `agendamento_codigo`, `encaixe`         |                    | vazios no atendimento sem agendamento; no dia de agenda, só a agenda                                                     |
-| campos do paciente (pessoais, sem telefones)                       |                    | `patient_id` (vazios no dia de agenda)                                                                                   |
-| `situacao_agendamento`                                             | enumeração         | `appointments.status` (vazio sem agendamento e no dia de agenda)                                                         |
-| `atendimento_situacao`, `atendimento_codigo`                       | enumeração, código | o atendimento (vazio sem chegada e no dia de agenda)                                                                     |
-| `atendimento_tipo`                                                 | enumeração         | `encounters.kind` (`ROTULOS_TIPO_ATENDIMENTO`; vazio sem chegada)                                                        |
-| `resultado_atendimento`                                            | enumeração         | "Atendido", "Não Atendido" ou vazio, como em Agendamentos (o atendimento sem agendamento também tem)                     |
-| `chegada_registrada`, `executado`, `nao_compareceu`                | booleano           | há atendimento; atendimento realizado; `FALTOU` (vazios no dia de agenda)                                                |
-| `nao_compareceu_sem_atendimento`                                   | booleano           | o agendado (fora o cancelado e o remarcado) sem atendimento realizado (falso no sem agendamento, vazio no dia de agenda) |
+| Campo                                                              | Tipo               | Origem                                                                                                                     |
+| ------------------------------------------------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `registro`                                                         | enumeração         | `AGENDAMENTO`, `SEM_AGENDAMENTO` ou `DIA_AGENDA` ("Agendamento", "Atendimento sem agendamento", "Dia de agenda", a pedido) |
+| `data`, `hora`                                                     | data, hora         | início agendado (ou do atendimento sem agendamento) no fuso; no dia de agenda, a data do dia e a hora vazia                |
+| `unidade`, `profissional`, `especialidade`, `cbo` (com os códigos) |                    | da agenda (também no dia de agenda); no atendimento sem agendamento, a unidade, o responsável e a lotação dele             |
+| `agenda`, `agenda_codigo`, `agendamento_codigo`, `encaixe`         |                    | vazios no atendimento sem agendamento; no dia de agenda, só a agenda                                                       |
+| campos do paciente (pessoais, sem telefones)                       |                    | `patient_id` (vazios no dia de agenda)                                                                                     |
+| `situacao_agendamento`                                             | enumeração         | `appointments.status` (vazio sem agendamento e no dia de agenda)                                                           |
+| `atendimento_situacao`, `atendimento_codigo`                       | enumeração, código | o atendimento (vazio sem chegada e no dia de agenda)                                                                       |
+| `atendimento_tipo`                                                 | enumeração         | `encounters.kind` (`ROTULOS_TIPO_ATENDIMENTO`; vazio sem chegada)                                                          |
+| `resultado_atendimento`                                            | enumeração         | "Atendido", "Não Atendido" ou vazio, como em Agendamentos (o atendimento sem agendamento também tem)                       |
+| `chegada_registrada`, `executado`, `nao_compareceu`                | booleano           | há atendimento; atendimento realizado; `FALTOU` (vazios no dia de agenda)                                                  |
+| `nao_compareceu_sem_atendimento`                                   | booleano           | o agendado (fora o cancelado e o remarcado) sem atendimento realizado (falso no sem agendamento, vazio no dia de agenda)   |
 
 ## Escopo (o relatório nunca mostra o que a tela não mostraria)
 
@@ -560,6 +568,12 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
     calculado na base, e os totalizadores continuam sobre todas as linhas do grupo. Assim o grupo sem linha visível
     aparece com os totais, e a página não conta a linha escondida. O construtor do compilador recusa os filtros do
     detalhe no sintético ou com limite (a validação já barra antes).
+14. **Linhas a pedido** (`FonteSql.sobPedido { campo, valores }`, entrega 4): a view que ganha linhas novas depois de
+    publicada não muda o sentido da especificação gravada (a `v: 1` nunca muda de sentido). As linhas com esses valores
+    só entram quando um filtro `igual` de `filtros` do mesmo campo traz o valor; sem o pedido, `onde()` acrescenta
+    `NOT (<campo> = ANY($n::text[]))` com os valores não pedidos. O filtro do detalhe e a condição do totalizador não
+    pedem (filtram dentro do que entrou). Hoje só a conferência: `{ registro, ['DIA_AGENDA'] }` (a parte do dia de
+    agenda que a `0039` acrescentou), que o AG09 pede no filtro do Registro.
 
 ## Execução (etapa da API)
 
@@ -584,7 +598,11 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
    (c) a página (`TAMANHO_PAGINA_RELATORIO` = 200, `LIMIT/OFFSET` com a ordem estável) ou todas as linhas (exportação,
    em lotes: `DECLARE ... NO SCROLL CURSOR` e `FETCH 1000` até o fim, cada lote passado ao escritor do arquivo); (d)
    grupos e totais de todas as linhas, com `inicio` e `linhas` de cada grupo (contagens acumuladas na ordem dos grupos),
-   em pré-ordem (cada grupo antes dos de dentro) — a tela recebe os grupos que tocam a página.
+   em pré-ordem (cada grupo antes dos de dentro) — a tela recebe os grupos que tocam a página (`gruposDaPagina`). O
+   grupo sem linha visível vai na página da linha em que fica: a do fim do grupo de fora, quando é o último dele (o
+   rodapé vem depois das linhas), e a do grupo de fora quando este também não tem linha (o "Sem profissional" do AG09,
+   com o dia de agenda dentro, vai junto com ele na mesma página; antes, o de dentro podia cair numa página e o de
+   fora noutra, e a tela não mostrava nenhum dos dois).
 4. **Segunda barreira**: todo SQL gerado passa por `validateBiQuery` antes de rodar, com `allowedRelations` = as views
    `bi.rel_*`, a lista de funções do compilador, `maxRows` = teto + 1 e `maxLength` próprio (200.000 caracteres,
    `TAMANHO_MAXIMO_SQL`; o padrão, 20.000, é o do BI, e a maior especificação passa dele). Do resultado só vale o `ok`:
@@ -648,7 +666,10 @@ arquivo pronto vai na resposta inteiro (o teto do formato limita a memória: o m
 errado no meio, nada é enviado: a resposta é o erro, e `report_runs` e a trilha registram a falha.
 
 As colunas do arquivo são as de `colunasDoResultado(spec)`: os campos dos grupos (com os exibidos), por nível, sem
-repetir as colunas do detalhe, e depois as do detalhe; no sintético, os campos dos grupos e os totalizadores. Valores
+repetir as colunas do detalhe, e depois as do detalhe; no sintético, os campos dos grupos e os totalizadores. O título
+da coluna do totalizador (no sintético e na aba Totais do XLSX) é o `rotulo` dele; sem rótulo, o gerado
+(`rotuloTotalizador`: "Quantidade", com as condições entre parênteses, "Total de ..."). Nos AG, o rótulo do totalizador é o título do legado ("Qtde
+Agendamentos", "Cotas", "Utilizadas", "Restante", "Total de Agendados"), o mesmo do rodapé do PDF. Valores
 formatados como na tela (`formatarValor`): data dd/mm/aaaa (mm/aaaa e aaaa no grupo por mês e ano), data e hora
 dd/mm/aaaa hh:mm no fuso, enumeração pelo rótulo, booleano "Sim"/"Não", máscaras de CPF, CNS e telefone.
 
@@ -670,8 +691,10 @@ dd/mm/aaaa hh:mm no fuso, enumeração pelo rótulo, booleano "Sim"/"Não", más
   (`filtrosNoCabecalho`, com os `filtrosDescritos`: o formulário no fixo, os filtros nos outros) em até 2 linhas; com
   mais, a segunda termina em "… (lista completa na 1ª página)", e a lista inteira sai uma vez, no corpo da primeira
   página. Assim sobra página para as linhas com qualquer filtro. Rodapé `Usuário: <nome>`. Cabeçalho de grupo pelas
-  `ParteTexto` (valor achado por `chaveDaParte`; prefixo e sufixo só com valor; `juntoAoAnterior` na mesma linha do
-  nível de fora; o grupo sem valor sai com o texto de `LayoutGrupo.semValor` no lugar do cabeçalho, como
+  `ParteTexto` (valor achado por `chaveDaParte`; prefixo e sufixo só com valor, como a unidade em "30 anos"; o
+  `separador` vai entre a parte e a seguinte e só sai quando a parte e alguma parte de campo ou totalizador depois dela
+  têm valor: o "<fixo> / <celular>" sem o celular fica só com o fixo, e o "<código>-<nome>" sem o nome, só com o código;
+  `juntoAoAnterior` na mesma linha do nível de fora; o grupo sem valor sai com o texto de `LayoutGrupo.semValor` no lugar do cabeçalho, como
   "Profissional: Sem profissional" no AG09, ou, sem ele, com "Não informado" depois do texto fixo), repetido com "(continuação)" quando o grupo passa de página (sem pedir espaço: com o cabeçalho
   limitado, sempre cabe), também quando a página nova só recebe o rodapé do grupo (o subtotal sai depois do cabeçalho
   dele); `quebraPagina` começa página nova; subtotais no rodapé do grupo com os rótulos de `LayoutTotal`; grupo vazio
@@ -1046,26 +1069,28 @@ repositório (dados sintéticos num banco de rascunho); para refazer, basta carr
 
 Nova, escrita à mão no padrão da `0037` (comentário no topo, por view e nas colunas novas), depois da
 `0038_atendimento`; entra em `migracoes-publicadas.json` só na publicação. Só views e o GRANT: `CREATE OR REPLACE VIEW`
-de `bi.rel_agendamentos`, `bi.rel_atendimentos` e `bi.rel_conferencia`, com as colunas de antes na mesma ordem e com os
-mesmos tipos e as novas no fim (o `CREATE OR REPLACE` não deixa mudar o que existe, e `bi.rel_conferencia` depende de
-`bi.rel_agendamentos`), e o `GRANT SELECT ... TO omni_bi` de novo. Nenhuma tabela, coluna, índice, restrição ou linha
-muda. As regras são as da seção 11 do [ATENDIMENTO.md](ATENDIMENTO.md) e as da entrega 4 (em "Os AG do legado" e nas
-decisões 50 a 60):
+de `bi.rel_agendamentos`, `bi.rel_atendimentos`, `bi.rel_conferencia` e `bi.rel_agenda_dias`, com as colunas de antes
+na mesma ordem e com os mesmos tipos e as novas no fim (o `CREATE OR REPLACE` não deixa mudar o que existe, e
+`bi.rel_conferencia` depende de `bi.rel_agendamentos`), e o `GRANT SELECT ... TO omni_bi` de novo. Nenhuma tabela,
+coluna, índice, restrição ou linha muda. As regras são as da seção 11 do [ATENDIMENTO.md](ATENDIMENTO.md) e as da entrega 4 (em "Os AG do legado" e nas
+decisões 50 a 60, 68 e 69):
 
-| View                  | O que muda                                                                                                                                                                                                                                                                                                   | Colunas novas (no fim)                                                                                                                                                                                                                |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bi.rel_agendamentos` | o atendimento ligado é o que não foi cancelado (o cancelado antes da `0038` ainda tem o `appointment_id`); `executado` = atendimento realizado (`realized_at`); `nao_compareceu_sem_atendimento` = situação fora de Cancelado e Remarcado, sem atendimento realizado; `nao_compareceu` continua `FALTOU`     | `atendimento_numero` (`encounters.code`), `atendimento_codigo` (o mesmo, em texto), `resultado_atendimento` (`ATENDIDO`, `NAO_ATENDIDO` ou nulo sem atendimento)                                                                      |
-| `bi.rel_atendimentos` | sem o atendimento cancelado                                                                                                                                                                                                                                                                                  | `codigo_numero`, `codigo`, `realizado`                                                                                                                                                                                                |
-| `bi.rel_conferencia`  | a parte dos agendamentos herda as regras acima; a do atendimento sem agendamento conta o realizado como executado (fora o cancelado, como antes); a parte nova `DIA_AGENDA` (`schedule_days` com `offered > 0`, com a agenda, o profissional e a unidade, sem pessoa, sem instante e com os booleanos nulos) | `atendimento_numero`, `atendimento_codigo`, `resultado_atendimento`, `dia_agenda` (a data civil do dia de agenda; nula nas outras partes), `sem_horario` (verdadeiro só no dia de agenda: constante em cada parte, para o compilador) |
+| View                  | O que muda                                                                                                                                                                                                                                                                                                                                                   | Colunas novas (no fim)                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bi.rel_agendamentos` | o atendimento ligado é o que não foi cancelado (o cancelado antes da `0038` ainda tem o `appointment_id`); `executado` = atendimento realizado (`realized_at`); `nao_compareceu_sem_atendimento` = situação fora de Cancelado e Remarcado, sem atendimento realizado; `nao_compareceu` continua `FALTOU`                                                     | `atendimento_numero` (`encounters.code`), `atendimento_codigo` (o mesmo, em texto), `resultado_atendimento` (`ATENDIDO`, `NAO_ATENDIDO` ou nulo sem atendimento)                                                                      |
+| `bi.rel_atendimentos` | sem o atendimento cancelado                                                                                                                                                                                                                                                                                                                                  | `codigo_numero`, `codigo`, `realizado`                                                                                                                                                                                                |
+| `bi.rel_conferencia`  | a parte dos agendamentos herda as regras acima; a do atendimento sem agendamento conta o realizado como executado (fora o cancelado, como antes); a parte nova `DIA_AGENDA` (`schedule_days` com `offered > 0`, com a agenda, o profissional e a unidade, sem pessoa, sem instante e com os booleanos nulos), que o compilador só traz a pedido (decisão 54) | `atendimento_numero`, `atendimento_codigo`, `resultado_atendimento`, `dia_agenda` (a data civil do dia de agenda; nula nas outras partes), `sem_horario` (verdadeiro só no dia de agenda: constante em cada parte, para o compilador) |
+| `bi.rel_agenda_dias`  | a agenda grava a linha do dia para todo dia do horizonte (capacidade 0 no fim de semana e no dia fora do turno): o dia de agenda é o dia com turno na grade (`capacity > 0`, mesmo que tenha fechado depois) ou com agendado que ocupa vaga (o AG04 lista só ele); as outras colunas, como na `0037`                                                         | `dia_de_agenda`                                                                                                                                                                                                                       |
 
 O teste `apps/api/test/migracao-0039.test.ts` aplica a `0039` num banco na `0038` com dados sintéticos (o atendimento
 realizado, o aberto, o encerrado só com atestado, o cancelado antes da `0038` com o vínculo, o importado com o
 realizado do sistema anterior, a falta, o agendado, o cancelado e o remarcado; sem agendamento, o odontológico
-realizado, a evasão da urgência, o cancelado e o domiciliar encerrado sem registro; um dia de agenda fechado) e confere:
-só a `0039` aplicada; o retrato das tabelas (agendamentos, atendimentos, registros, agendas, dias e histórico), as
-colunas, os índices e as restrições iguais antes e depois; só as três views mudam, com as colunas de antes na mesma
-ordem e as novas no fim; as linhas de cada view antes e depois; o papel `omni_bi` lendo as colunas novas e sem ler as
-tabelas; e do zero, num banco vazio (e de novo, sem nada a aplicar).
+realizado, a evasão da urgência, o cancelado e o domiciliar encerrado sem registro; um dia de agenda fechado e um
+sábado sem turno) e confere: só a `0039` aplicada; o retrato das tabelas (agendamentos, atendimentos, registros,
+agendas, dias e histórico), as colunas, os índices e as restrições iguais antes e depois; só as quatro views mudam, com
+as colunas de antes na mesma ordem e as novas no fim; as linhas de cada view antes e depois (no dia de agenda: o com
+turno, o fechado, o sábado sem turno e o agendado num dia sem cota); o papel `omni_bi` lendo as colunas novas e sem
+ler as tabelas; e do zero, num banco vazio (e de novo, sem nada a aplicar).
 
 **Índices: nenhum novo.** Medido com `EXPLAIN (ANALYZE, BUFFERS)` nas consultas que o compilador gera para os rascunhos
 do AG09, AG05, AG07 e AG02 (o resumo, a página da tela e todas as linhas, como `omni_bi` na transação do motor;
@@ -1111,7 +1136,9 @@ Comum a todos:
   `relatorios.rede`) e RECEPCAO (a unidade da sessão); baixar pede `relatorios.exportar` (os dois papéis). Nenhum campo
   clínico. A recepção vê o AG02 sem o CPF de quem marcou.
 - Os **números** são os mesmos na tela, no PDF, no XLSX e no CSV: o mesmo resumo (grupos e totais) e as mesmas linhas,
-  num retrato só do banco.
+  num retrato só do banco. Os totais têm o título do legado também nos arquivos: o rótulo de cada totalizador é o da
+  coluna no XLSX e no CSV ("Agendamentos" no AG02, no AG03 e no AG05; "Reagendamentos" no AG08; os do AG04, do AG07 e
+  do AG09 abaixo).
 - **Regras de contagem**: o atendimento cancelado (aberto por engano) não conta em nada; a chegada desfeita devolve o
   agendamento (o atendimento que ela manteve vai para o "Sem Agenda"; o outro é cancelado); o remarcado conta só na data
   nova (as definições tiram a situação Remarcado; a remarcação depois da falta deixa a falta na data antiga, onde conta
@@ -1124,22 +1151,23 @@ Comum a todos:
 
 O que os AG pedem do motor e onde está no contrato:
 
-| Necessidade                                                                | Contrato                                                                                         |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Até 4 níveis de grupo com cabeçalho `<código> <nome>`                      | `agrupamentos` (até 4) com `exibir`; `LayoutGrupo.cabecalho` com `ParteTexto` (prefixo e sufixo) |
-| Subtotais por grupo e totais gerais com rótulos próprios                   | `LayoutGrupo.rodape` e `totaisGerais` (`LayoutTotal { rotulo, totalizador }`)                    |
-| Contagens condicionais                                                     | totalizador `contagem` com `condicoes`                                                           |
-| Medidas derivadas (restante = cotas − utilizadas) por linha, grupo e total | totalizador `derivado` (`subtracao`); no sintético, também na linha                              |
-| Quebra de página por grupo; cabeçalho na mesma linha do nível de fora      | `quebraPagina`; `juntoAoAnterior`                                                                |
-| Linhas que contam nos totais e não aparecem no detalhe (AG09)              | `filtrosDoDetalhe`                                                                               |
-| Grupo do profissional no dia com agenda e sem ninguém (AG09)               | registro `DIA_AGENDA` da conferência, escondido do detalhe                                       |
-| Grupo sem valor com texto próprio ("Sem profissional")                     | `LayoutGrupo.semValor`                                                                           |
-| Filtro de lista que abre com vários valores (os pendentes)                 | `CampoFormulario.padrao` com lista                                                               |
-| Detalhe em uma linha ou em duas                                            | `detalhe.modo` `colunas` ou `linhas`                                                             |
-| Códigos numéricos de exibição                                              | campos `*_codigo`, `paciente_codigo`, `prontuario`, `atendimento_codigo`                         |
-| Filtro pela data agendada e pela data de digitação                         | período em `data_agendada`; formulário `datas` em `marcado_em`                                   |
-| Retrato ou paisagem por relatório                                          | `layout.orientacao`                                                                              |
-| Sexo como "M"/"F"                                                          | `ParteTexto` com `formato: 'valor'`                                                              |
+| Necessidade                                                                | Contrato                                                                                                    |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Até 4 níveis de grupo com cabeçalho `<código> <nome>`                      | `agrupamentos` (até 4) com `exibir`; `LayoutGrupo.cabecalho` com `ParteTexto` (prefixo, sufixo e separador) |
+| Subtotais por grupo e totais gerais com rótulos próprios                   | `LayoutGrupo.rodape` e `totaisGerais` (`LayoutTotal { rotulo, totalizador }`)                               |
+| Contagens condicionais                                                     | totalizador `contagem` com `condicoes`                                                                      |
+| Medidas derivadas (restante = cotas − utilizadas) por linha, grupo e total | totalizador `derivado` (`subtracao`); no sintético, também na linha                                         |
+| Quebra de página por grupo; cabeçalho na mesma linha do nível de fora      | `quebraPagina`; `juntoAoAnterior`                                                                           |
+| Linhas que contam nos totais e não aparecem no detalhe (AG09)              | `filtrosDoDetalhe`                                                                                          |
+| Grupo do profissional no dia com agenda e sem ninguém (AG09)               | registro `DIA_AGENDA` da conferência, pedido no filtro do registro e escondido do detalhe                   |
+| Só os dias com turno, sem as linhas de capacidade 0 do horizonte (AG04)    | campo `dia_de_agenda` da fonte `vagas`, em filtro fixo                                                      |
+| Grupo sem valor com texto próprio ("Sem profissional")                     | `LayoutGrupo.semValor`                                                                                      |
+| Filtro de lista que abre com vários valores (os pendentes)                 | `CampoFormulario.padrao` com lista                                                                          |
+| Detalhe em uma linha ou em duas                                            | `detalhe.modo` `colunas` ou `linhas`                                                                        |
+| Códigos numéricos de exibição                                              | campos `*_codigo`, `paciente_codigo`, `prontuario`, `atendimento_codigo`                                    |
+| Filtro pela data agendada e pela data de digitação                         | período em `data_agendada`; formulário `datas` em `marcado_em`                                              |
+| Retrato ou paisagem por relatório                                          | `layout.orientacao`                                                                                         |
+| Sexo como "M"/"F"                                                          | `ParteTexto` com `formato: 'valor'`                                                                         |
 
 ### AG02 — Relatório de Agendamentos por Unidade - Analítico (paisagem)
 
@@ -1175,7 +1203,10 @@ O que os AG pedem do motor e onde está no contrato:
 ### AG04 — Relatório de Cotas para Agendamentos - Analítico (retrato)
 
 - **Fonte**: `vagas` (a linha do dia da agenda, `schedule_days`), sintético. Retrato, sem quebra de página.
-- **Filtro**: "Período Solicitado" (`data`, obrigatório, padrão este mês).
+- **Filtro**: "Período Solicitado" (`data`, obrigatório, padrão este mês). Filtro fixo: só os dias de agenda
+  (`dia_de_agenda`: o dia com turno na grade, mesmo que tenha fechado depois, ou com agendado que ocupa vaga). A agenda
+  guarda uma linha para todo dia do horizonte, com capacidade 0 no fim de semana e fora do turno: sem o filtro, o AG04
+  listava esses dias com 0 cotas (decisão 68). O dia fechado depois continua, com 0 cotas e os agendados que ficaram.
 - **Grupos**: (1) `unidade` + código: `Unidade Realizadora  <código> - <nome>`; (2) `data` (dia, sem cabeçalho); (3)
   `agenda` com o código, o profissional (com o código) e as unidades solicitantes: é a linha.
 - **Linha**: Data | Agenda (código) | Profissional (`<código>-<nome>`) | Cotas | Utilizadas | Unidades Solicitantes (as
@@ -1185,7 +1216,8 @@ O que os AG pedem do motor e onde está no contrato:
   descrição do campo diz isso, e ele sai no campo Encaixes). **Restante** = cotas − utilizadas, que pode ser negativo
   (agendados que ficaram num dia fechado depois).
 - **Totais**: no fim de cada data, "Total Diário Restante: N"; no fim da unidade, "Total Cotas: N", "Total Cotas
-  Utilizadas: N" e "Total por Unidade Restante: N", nesta ordem. Sem total geral.
+  Utilizadas: N" e "Total por Unidade Restante: N", nesta ordem. Sem total geral. No XLSX e no CSV, as colunas dos
+  totais são "Cotas", "Utilizadas" e "Restante".
 - **Ordem**: unidade, data e, no dia, a agenda (pelo nome).
 
 ### AG05 — Relatório de Agendamentos por Data e Hora (retrato)
@@ -1208,7 +1240,7 @@ O que os AG pedem do motor e onde está no contrato:
 - **Filtro**: "Período" (`data_agendada`, obrigatório, padrão este mês). Filtro fixo: situação diferente de Remarcado.
 - **Grupos**: (1) `unidade_solicitante` + código: `Unidade Solicitante: <código> <nome>`; (2) `especialidade` + CBO:
   `Especialidade: <CBO> <ocupação>`; (3) `data_agendada` (dia): é a linha.
-- **Linha**: Data Agendada | Qtde Agendamentos | Não Executados | Executados.
+- **Linha**: Data Agendada | Qtde Agendamentos | Não Executados | Executados (os mesmos títulos no XLSX e no CSV).
 - **Totalizadores**: "Qtde Agendamentos" conta todos, com o cancelado (como o legado; o remarcado só na data nova); "Não
   Executados" é a falta lançada (`nao_compareceu`, "Falta lançada"); "Executados" é o agendamento com atendimento
   realizado (`executado`). A quantidade não é a soma dos outros dois (o cancelado, quem não veio sem a falta lançada e o
@@ -1244,7 +1276,8 @@ produção).
 - **Fonte**: `conferencia`, analítico. Retrato.
 - **Filtro**: "Período" (`data`, obrigatório, padrão este mês). Filtro fixo: situação do agendamento diferente de
   Cancelado e Remarcado (o atendimento sem agendamento e o dia de agenda ficam: o `diferente` inclui a situação
-  vazia). Filtro do detalhe: registro igual a Agendamento.
+  vazia) e registro igual a Agendamento, Sem agendamento ou Dia de agenda (o dia de agenda só entra a pedido: decisões
+  54 e 69). Filtro do detalhe: registro igual a Agendamento.
 - **Grupos**: (1) `unidade` + código: `Unidade Realizadora: <código> <nome>`; (2) `profissional` + código, com **quebra
   de página**: `Profissional: <código> <nome>` (o atendimento sem responsável: "Profissional: Sem profissional",
   `semValor`); (3) `data` (dia), com **quebra de página**: `Data Agendamento: dd/mm/aaaa`.
@@ -1260,7 +1293,8 @@ produção).
 - **Totais** (rodapé de cada profissional e dia, nesta ordem): "Total de Agendados: N" (os agendados do detalhe), "Total
   Não Compareceram: N" (os agendados sem atendimento realizado: os "Não Atendido" e os sem atendimento, com a falta
   lançada ou não) e "Total Sem Agenda: N" (os atendimentos do profissional no dia sem agendamento, de todo tipo, fora o
-  cancelado; não aparecem como linha). Sem rodapé da unidade e do profissional; sem total geral.
+  cancelado; não aparecem como linha). Sem rodapé da unidade e do profissional; sem total geral. Na aba Totais do XLSX,
+  os títulos são "Total de Agendados", "Total Não Compareceram" e "Total Sem Agenda".
 - **Ordem**: unidade, profissional (pelo nome; "Sem profissional" por último), data e, no dia, a hora.
 - O agendado de hoje ou de depois ainda sem atendimento conta em "Não Compareceram": o relatório confere o que já
   passou.
@@ -1308,6 +1342,13 @@ produção).
   2", "Filtro 1", "Grupo, nível 1", "Total 1, condição 2", "Ordem, critério 1"), porque o mesmo campo dá a mesma
   mensagem em cada lugar; o tipo de vaga da instituição escolhido no filtro sai pelo nome nos chips e na descrição dos
   filtros; a lista de unidades não traz a externa (ela só aparece na lista das solicitantes, marcada).
+- **Correção da entrega 4** (13/12/2026): abrir um relatório da aba Relatórios leva o foco ao título do formulário (com
+  o código, como "AG02"); voltar à lista leva o foco ao botão Abrir do relatório de onde veio. Repetir um relatório
+  fixo pelo histórico abre o formulário com o período da execução e, quando ele tem outros filtros, avisa que estes
+  estão no padrão ("confira antes de gerar"): o histórico guarda a especificação, não os valores do formulário
+  (pendência). A tabela mostra o texto do `semValor` no grupo sem valor ("Profissional: Sem profissional") e, quando as
+  linhas só estão escondidas pelos filtros do detalhe, avisa "os grupos aparecem só com os totais". O separador entre
+  partes do cabeçalho só sai quando vem valor depois dele (`textoDasPartes`, igual na tela e nos arquivos).
 - Tudo com os componentes de `apps/web/src/components/ui` e no tom das outras telas.
 - **Peso do zod na web.** `relatorios.ts` é o único arquivo do shared que importa o zod (~550 KB minificado, ~104 KB com
   gzip, medido com esbuild). Ele fica fora do barril, no subcaminho `@omnisaude/shared/relatorios` (`exports` do
@@ -1337,14 +1378,14 @@ A IA gera uma especificação estruturada (fonte, colunas, filtros, agrupamento)
 
 ## Pendências
 
-| Entrega         | Pendência                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2 (agenda)      | resolvidas na integração com a agenda (09/12/2026): unidade solicitante, códigos de exibição, prontuário, remarcação com motivo, canal e autor (fonte Remarcações; a remarcação pelo WhatsApp fica sem usuário, com o canal), cotas do dia e reservas por unidade solicitante (fonte Vagas, da linha do dia), teto no motivo do cancelamento (500 caracteres na agenda, 300 no aplicativo do cidadão, 2.000 na regulação); a unidade solicitante não vê o que pediu a outra unidade (decisão: como a lista da agenda)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela (etapa da web): o construtor ainda não lê `filtrosDoDetalhe` (abrir nele um modelo com esses filtros os perderia; o construtor não os cria), a tabela do resultado mostra "Não informado" no grupo sem valor em vez do `semValor` (o PDF já usa), e o aviso "os grupos aparecem com os totais zerados" (sem linha no detalhe) não vale quando as linhas só estão escondidas (o AG09 com só o "Sem Agenda" no período); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
-| Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e o teste regular confere o código); o "hoje" do catálogo é o da abertura da tela (com a tela aberta depois da meia-noite, vale o de ontem até recarregar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas; PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências, sem aviso no construtor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Entrega         | Pendência                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 (agenda)      | resolvidas na integração com a agenda (09/12/2026): unidade solicitante, códigos de exibição, prontuário, remarcação com motivo, canal e autor (fonte Remarcações; a remarcação pelo WhatsApp fica sem usuário, com o canal), cotas do dia e reservas por unidade solicitante (fonte Vagas, da linha do dia), teto no motivo do cancelamento (500 caracteres na agenda, 300 no aplicativo do cidadão, 2.000 na regulação); a unidade solicitante não vê o que pediu a outra unidade (decisão: como a lista da agenda)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela: o construtor ainda não lê `filtrosDoDetalhe` (abrir nele um modelo com esses filtros os perderia; o construtor não os cria); repetir um relatório fixo pelo histórico traz só o período, e os outros filtros do formulário voltam ao padrão, com um aviso (o histórico guarda a especificação: refazer o formulário a partir dela é o caminho inverso de `aplicarFormulario`, e a referência escolhida sairia sem o nome); a especialidade com CBO fora das 27 sugestões (`CBO_SUGESTOES`) sai com o código no lugar da ocupação ("Especialidade: 225275 225275" no AG07; também no AG02 e no AG08): falta a tabela de CBO (ou o nome que vem na importação); na aba Totais do XLSX, o grupo "Sem profissional" do AG09 sai com a célula vazia (a tela e o PDF usam o `semValor`); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
+| Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e o teste regular confere o código); o "hoje" do catálogo é o da abertura da tela (com a tela aberta depois da meia-noite, vale o de ontem até recarregar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas; PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências, sem aviso no construtor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Decisões
 
@@ -1496,7 +1537,8 @@ REPLACE`, as colunas novas no fim, o GRANT de novo; nenhuma tabela, índice ou l
     Nenhum campo fica pendente; o mecanismo da pendência continua.
 54. O grupo do profissional no dia do AG09 aparece pelo dia de agenda (registro `DIA_AGENDA` da conferência, da linha
     do dia com vaga oferecida), e não pelos grupos vazios, que dariam todo dia do período (também o fim de semana). O
-    dia fechado (sem vaga oferecida) só aparece com agendado ou atendimento sem agenda.
+    dia fechado (sem vaga oferecida) só aparece com agendado ou atendimento sem agenda. _Na correção da entrega 4
+    (69), o dia de agenda só entra quando o filtro do registro o pede, como o AG09._
 55. A linha sem instante (o dia de agenda) entra no período, no grupo e na ordem pela data civil
     (`CampoSql.semHorario`): o compilador separa as partes pelo marcador constante `sem_horario`, e o período de cada
     parte continua no índice dela (conferido com `EXPLAIN`).
@@ -1535,4 +1577,40 @@ Decisões da entrega 4 (13/12/2026, as definições dos AG):
     profissionais), pela API: a tela responde em até 0,2 s; o PDF mais pesado, o AG02 do ano com todas as situações
     (6.864 linhas, 204 páginas), em 2,2 s; o do AG09 (1.661 páginas) em 1,9 s e o do AG05 (364) em 1,1 s; o XLSX e o
     CSV, em menos de 0,7 s. O maior caso fica abaixo do teto da tela (10.000 linhas). Nenhum ajuste nas definições. O
-    PDF guarda o documento inteiro na memória (de 16 a 22 KB por linha): fica nas pendências.
+    PDF guarda o documento inteiro na memória (de 16 a 22 KB por linha): fica nas pendências. _Na correção (68): com a
+    linha de todo dia do horizonte, como a agenda grava, o AG04 de um ano passava do teto da tela; com só os dias de
+    agenda, fica abaixo dele._
+
+Decisões da correção da entrega 4 (13/12/2026, achados da verificação):
+
+67. A tela põe o grupo sem linha visível na página da linha em que ele fica (`gruposDaPagina`): o último grupo de
+    dentro vai na página do fim do grupo de fora, e o grupo de dentro de um grupo também sem linha vai na página dele.
+    Antes, o AG09 da recepção numa semana perdia da tela o "Sem profissional" e o dia de agenda dentro dele (cada um
+    caía numa página), e a aba Totais do XLSX tinha um grupo a mais que a tela. O teste confere, em cada AG, que a aba
+    Totais tem os grupos da tela.
+68. AG04: só os dias de agenda. A agenda grava a linha do dia para todo dia do horizonte (capacidade 0 no fim de semana
+    e fora do turno), e o AG04 listava esses dias com 0 cotas (36 agendas num ano: 13.140 linhas, acima do teto da
+    tela, com a tela truncada). A `0039` refaz `bi.rel_agenda_dias` com `dia_de_agenda` (o dia com turno na grade,
+    mesmo que tenha fechado depois, ou com agendado que ocupa vaga), e o AG04 filtra por ele. Os totais não mudam (o
+    dia de fora não tem cota nem utilizada). No teste de volume, as 36 agendas num ano ficam com 936 linhas, abaixo do
+    teto, e o PDF com menos de 25 páginas.
+69. A especificação gravada não muda de sentido com as linhas novas de uma view (a `v: 1` nunca muda de sentido): o dia
+    de agenda da conferência (`DIA_AGENDA`, da `0039`) só entra quando um filtro `igual` do registro o pede
+    (`FonteSql.sobPedido`, no compilador); o AG09 pede. Sem isso, o modelo salvo da conferência e o histórico passavam
+    a contar o dia de agenda (na contagem de linhas, no total geral e no grupo pelo registro) depois da `0039`. O BI do
+    OmniSaúde não lê as views dos relatórios; quem as lê direto com o papel `omni_bi`, fora do motor, vê o dia de
+    agenda na view, marcado pelo `registro` (`DIA_AGENDA`) e por `sem_horario`, e tira essa parte para contar como antes.
+70. Nos AG, o rótulo de cada totalizador é o título do legado ("Agendamentos", "Cotas", "Utilizadas", "Restante", "Qtde
+    Agendamentos", "Não Executados", "Executados", "Reagendamentos", "Total de Agendados", "Total Não Compareceram",
+    "Total Sem Agenda"), que é o título da coluna no XLSX e no CSV. Antes saía o rótulo gerado, com as condições. A
+    data do AG07 também leva o título do legado ("Data Agendada", o `rotulo` do agrupamento). A tabela da conferência
+    da importação do legado (`conferencia-agenda.ts`) passa a contar o "Agendamentos (AG07)" como o AG07: com os
+    cancelados e sem os remarcados ([`MIGRACAO.md`](MIGRACAO.md)).
+71. A parte do texto ganhou o `separador` (`ParteTexto.separador`), que vai entre a parte e a seguinte e só sai quando a
+    parte e alguma parte de campo ou totalizador depois dela têm valor (`textoDasPartes`, igual na tela e nos
+    arquivos). O "Telefone/Cel" do AG02 e o "<código>-<nome>" dos AG e dos grupos do construtor passam a usá-lo: o fixo
+    sem o celular sai sem a barra, e o código sem o nome, sem o traço. O prefixo e o sufixo continuam só com o valor da
+    própria parte (o sufixo serve à unidade, como "30 anos").
+72. Foco e repetição na aba Relatórios: abrir um relatório leva o foco ao título do formulário, e voltar, ao botão
+    Abrir de onde veio. Repetir um relatório fixo pelo histórico abre com o período da execução e avisa quando os
+    outros filtros voltaram ao padrão; refazer o formulário inteiro a partir da especificação fica nas pendências.

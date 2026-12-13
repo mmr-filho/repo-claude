@@ -1592,11 +1592,15 @@ export type OrientacaoPagina = 'retrato' | 'paisagem';
 
 /**
  * Pedaço de texto do cabeçalho, do rodapé ou do detalhe: texto fixo, valor de campo (com prefixo e sufixo impressos só
- * quando o valor existe; `formato: 'valor'` mostra o código da enumeração, como o "M"/"F" do legado) ou valor de
- * totalizador. O sufixo é o separador da parte seguinte: sai só quando alguma parte de campo ou totalizador depois dela
- * tem valor (o "<fixo> / <celular>" sem o celular fica só com o fixo).
+ * quando o valor existe, como a unidade em "30 anos"; `formato: 'valor'` mostra o código da enumeração, como o "M"/"F"
+ * do legado) ou valor de totalizador. O `separador` vai entre a parte e a seguinte: sai só quando a parte e alguma parte
+ * de campo ou totalizador depois dela têm valor (o "<fixo> / <celular>" sem o celular fica só com o fixo; o
+ * "<código>-<nome>" sem o nome, só com o código).
  */
-export type ParteTexto = { texto: string } | { campo: string; prefixo?: string; sufixo?: string; formato?: 'rotulo' | 'valor' } | { totalizador: string; prefixo?: string; sufixo?: string };
+export type ParteTexto =
+  | { texto: string }
+  | { campo: string; prefixo?: string; sufixo?: string; separador?: string; formato?: 'rotulo' | 'valor' }
+  | { totalizador: string; prefixo?: string; sufixo?: string; separador?: string };
 
 export interface LayoutColuna {
   titulo: string;
@@ -1725,7 +1729,7 @@ const LARGURA_POR_TIPO: Record<TipoCampo, number> = { texto: 3, numero: 1, data:
 function partesDoGrupo(g: AgrupamentoNormalizado, fonte: Pick<FonteCatalogo, 'campos'> | undefined): ParteTexto[] {
   const codigos = g.exibir.filter((x) => campoDaFonte(fonte, x)?.tipo === 'codigo');
   const outros = g.exibir.filter((x) => !codigos.includes(x));
-  return [...codigos.map((campo): ParteTexto => ({ campo, sufixo: '-' })), { campo: g.campo }, ...outros.map((campo): ParteTexto => ({ campo, prefixo: ' · ' }))];
+  return [...codigos.map((campo): ParteTexto => ({ campo, separador: '-' })), { campo: g.campo }, ...outros.map((campo): ParteTexto => ({ campo, prefixo: ' · ' }))];
 }
 
 /**
@@ -1961,7 +1965,7 @@ export interface DefinicaoRelatorioFixo {
   layout: LayoutRelatorio;
   /**
    * Campos que saem do relatório (das colunas e dos exibidos nos grupos) para quem não pode vê-los ou enquanto estão
-   * pendentes, em vez de recusar: as partes do layout que os usam ficam vazias (prefixo e sufixo também). Ex.: o CPF de
+   * pendentes, em vez de recusar: as partes do layout que os usam ficam vazias (prefixo, sufixo e separador também). Ex.: o CPF de
    * quem marcou, que a recepção não vê.
    */
   camposOpcionais?: readonly string[];

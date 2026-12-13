@@ -332,9 +332,9 @@ a tela avisa antes do envio. Os testes estão em `apps/api/test/migracao-agenda.
   (agendas), por mês e unidade (cotas do dia) e por mês, situação e unidade (agendamentos). A situação mudada depois
   pela recepção é explicada como "em outra categoria".
 - **Tabelas para os relatórios do legado** (`conferencia.tabelas`, também no CSV): **agendamentos por mês e situação**,
-  com o total e o "Agendamentos (AG07)" (o total sem os cancelados e os remarcados), e **cotas e utilizadas por mês
-  (AG04)**, das agendas e do período da importação: dias com linha, cotas (as vagas oferecidas), utilizadas (os que
-  ocupam vaga, sem os encaixes), restante e encaixes. Na tela, ao lado de cada mês, o campo para o número do relatório
+  com o total e o "Agendamentos (AG07)" (o total sem os remarcados, com os cancelados, como o AG07 desde a entrega 4),
+  e **cotas e utilizadas por mês (AG04)**, das agendas e do período da importação: dias com linha, cotas (as vagas
+  oferecidas), utilizadas (os que ocupam vaga, sem os encaixes), restante e encaixes. Na tela, ao lado de cada mês, o campo para o número do relatório
   do legado e a diferença na hora (o digitado não é guardado). Os números reais da conferência não vão para o
   repositório.
 
@@ -515,8 +515,9 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   se o legado guarda a via do encaminhamento (sem a coluna, vale a via do destino no catálogo); e os campos que a
   exportação traz além destes (hora em coluna própria, CBO, CID, quem encaminhou). O registro clínico (as anotações e
   os CIDs secundários) não é importado.
-- Da agenda, a confirmar com o legado (os campos exatos virão com os prints e os PDFs dos AG): o que o "Qtde
-  Agendamentos" do AG07 conta (aqui, o total sem os cancelados e os remarcados); se o agendamento de hoje em diante com
+- Da agenda, a confirmar com o legado (os campos exatos virão com os prints e os PDFs dos AG): o "Qtde Agendamentos"
+  do AG07 já foi respondido na entrega 4 (conta os cancelados, como o legado; o remarcado só na data nova, e a tabela
+  da conferência segue isso); se o agendamento de hoje em diante com
   conflito deve entrar com pendência (como está, pelo desenho) ou ser recusado; os valores das tabelas do legado
   (situação, tipo de vaga, números do dia da semana), que ficam no de-para; a numeração das fichas (a coluna `ficha`
   ou o minuto do horário); se o legado exporta as cotas do dia (o AG04) em planilha; e se a situação da reimportação

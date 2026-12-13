@@ -44,8 +44,8 @@ export function tituloComUnidade(titulo: string, coluna: Formato | undefined): s
 
 /**
  * Texto das partes do layout: texto fixo, valor do campo (prefixo e sufixo só com valor; `formato: 'valor'` mostra o
- * código da enumeração) ou valor do totalizador. O sufixo separa a parte da seguinte: sai só quando alguma parte de
- * campo ou totalizador depois dela tem valor (o fixo sem o celular, "(63) 3333-4444", sem o " / "). `nivel` como em
+ * código da enumeração) ou valor do totalizador. O separador vai entre a parte e a seguinte: sai só quando alguma parte
+ * de campo ou totalizador depois dela tem valor (o fixo sem o celular, "(63) 3333-4444", sem o " / "). `nivel` como em
  * `chaveDaParte`: null no detalhe, 1 a 4 no grupo. Igual ao do arquivo (apps/api, exportacao/apresentacao.ts).
  */
 export function textoDasPartes(
@@ -55,7 +55,7 @@ export function textoDasPartes(
   ler: (chave: string) => ValorCelula | undefined,
   formato: (chave: string) => Formato | undefined,
 ): { texto: string; temValor: boolean } {
-  const vazio = { texto: '', sufixo: '', valor: false };
+  const vazio = { texto: '', separador: '', valor: false };
   const pedacos = partes.map((p) => {
     if ('texto' in p) return { ...vazio, texto: p.texto };
     const chave = chaveDaParte(p, spec, nivel);
@@ -66,9 +66,9 @@ export function textoDasPartes(
     const comoValor = 'campo' in p && p.formato === 'valor';
     const textoValor = 'totalizador' in p ? formatarCelula(valor, col) : formatarValor(valor, col ?? { tipo: 'texto' }, { comoValor });
     if (!textoValor) return vazio;
-    return { texto: `${p.prefixo ?? ''}${textoValor}`, sufixo: p.sufixo ?? '', valor: true };
+    return { texto: `${p.prefixo ?? ''}${textoValor}${p.sufixo ?? ''}`, separador: p.separador ?? '', valor: true };
   });
-  const texto = pedacos.map((x, i) => (x.sufixo && pedacos.slice(i + 1).some((y) => y.valor) ? x.texto + x.sufixo : x.texto)).join('');
+  const texto = pedacos.map((x, i) => (x.separador && pedacos.slice(i + 1).some((y) => y.valor) ? x.texto + x.separador : x.texto)).join('');
   return { texto, temValor: pedacos.some((x) => x.valor) };
 }
 

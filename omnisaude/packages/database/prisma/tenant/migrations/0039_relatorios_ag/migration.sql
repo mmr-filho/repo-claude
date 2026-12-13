@@ -190,11 +190,12 @@ COMMENT ON VIEW bi.rel_atendimentos IS 'Relatórios, fonte atendimentos, sem o c
 -- Três registros: o agendamento (todos; o AG09 filtra o cancelado e o remarcado), o atendimento sem agendamento (o "Sem
 -- Agenda": de todo tipo, fora o cancelado; inclui o registro com data passada, o avulso e a chegada desfeita que
 -- manteve o atendimento) e o dia de agenda aberta (DIA_AGENDA: uma linha por agenda e dia com vaga oferecida, sem
--- pessoa nem horário, para o grupo do profissional e do dia aparecer mesmo sem ninguém marcado; o AG09 não a mostra no
--- detalhe e ela não entra nas contagens dele). O dia de agenda não tem instante: a data dele vai em dia_agenda (data
--- civil, já no fuso) e sem_horario o marca (constante em cada parte, para o compilador separar o período pelo instante
--- do período pela data sem perder o índice de nenhuma). Novas no fim: o código e o resultado do atendimento, dia_agenda
--- e sem_horario.
+-- pessoa nem horário, para o grupo do profissional e do dia aparecer mesmo sem ninguém marcado; o compilador só a traz
+-- quando o filtro do registro a pede, e a especificação gravada antes desta migração não a vê; o AG09 pede, não a
+-- mostra no detalhe e ela não entra nas contagens dele). O dia de agenda não tem instante: a data dele vai em
+-- dia_agenda (data civil, já no fuso) e sem_horario o marca (constante em cada parte, para o compilador separar o
+-- período pelo instante do período pela data sem perder o índice de nenhuma). Novas no fim: o código e o resultado do
+-- atendimento, dia_agenda e sem_horario.
 CREATE OR REPLACE VIEW bi.rel_conferencia AS
 SELECT
   a.id,

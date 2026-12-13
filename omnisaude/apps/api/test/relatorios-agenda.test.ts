@@ -334,10 +334,7 @@ describe.runIf(enabled)('relatórios sobre a agenda da entrega 2', () => {
     expect(r[5]).toMatchObject({ data: '2031-03-19', agenda_codigo: String(CODIGOS.agendas.manha), profissional_codigo: CODIGOS.alice, resultado_atendimento: null });
     // Só o dia de agenda; e o "diferente" não pede (o dia de agenda continua fora).
     expect((await linhas(gestora, { ...especificacao, filtros: [{ campo: 'registro', operador: 'igual', valores: ['DIA_AGENDA'] }] })).map((l) => l.registro)).toEqual(['DIA_AGENDA']);
-    expect((await linhas(gestora, { ...especificacao, filtros: [{ campo: 'registro', operador: 'diferente', valores: ['SEM_AGENDAMENTO'] }] })).map((l) => l.registro)).toEqual([
-      'AGENDAMENTO',
-      'AGENDAMENTO',
-    ]);
+    expect((await linhas(gestora, { ...especificacao, filtros: [{ campo: 'registro', operador: 'diferente', valores: ['SEM_AGENDAMENTO'] }] })).map((l) => l.registro)).toEqual(['AGENDAMENTO', 'AGENDAMENTO']);
     // Sem atendimento realizado, os dois agendados "não compareceram" (a leitura do usuário); falta lançada, nenhuma. O
     // resultado do atendimento sem agendamento: realizado (encerrado com registro assinado) ou não (o domiciliar aberto).
     expect(r.map((l) => `${l.nao_compareceu}/${l.nao_compareceu_sem_atendimento}/${l.resultado_atendimento}`)).toEqual([

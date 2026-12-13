@@ -46,8 +46,8 @@ const colunas = (...campos: string[]) => campos.map((campo) => ({ campo }));
 const coluna = (titulo: string, partes: ParteTexto[], largura: number, alinhamento?: LayoutColuna['alinhamento']): LayoutColuna => ({ titulo, partes, largura, ...(alinhamento ? { alinhamento } : {}) });
 const total = (rotulo: string, totalizador: string) => ({ rotulo, totalizador });
 
-/** "<código>-<nome>" (o separador só sai com o código): unidade e profissional do AG02, do AG03 e do AG08. */
-const codigoNome = (codigo: string, nome: string, separador = '-'): ParteTexto[] => [{ campo: codigo, sufixo: separador }, { campo: nome }];
+/** "<código>-<nome>" (o separador só sai entre os dois: sem o código ou sem o nome, fica o outro): unidade e profissional do AG02, do AG03 e do AG08. */
+const codigoNome = (codigo: string, nome: string, separador = '-'): ParteTexto[] => [{ campo: codigo, separador }, { campo: nome }];
 
 /** Remarcado só na data nova: o anterior (situação Remarcado) sai; o novo, na data dele, fica. */
 const SEM_REMARCADO = { campo: 'situacao', operador: 'diferente' as const, valores: ['REMARCADO'] };
@@ -124,7 +124,7 @@ export const AG02: DefinicaoRelatorioFixo = {
         coluna('Dt. Agendada', [{ campo: 'data_agendada' }], 1.4),
         coluna('Sexo', [{ campo: 'paciente_sexo', formato: 'valor' }], 0.6),
         coluna('Dt. Nasc.', [{ campo: 'paciente_data_nascimento' }], 1.4),
-        coluna('Telefone/Cel', [{ campo: 'paciente_telefone_fixo', sufixo: ' / ' }, { campo: 'paciente_telefone' }], 3),
+        coluna('Telefone/Cel', [{ campo: 'paciente_telefone_fixo', separador: ' / ' }, { campo: 'paciente_telefone' }], 3),
         coluna('Município', [{ campo: 'paciente_municipio' }, { campo: 'paciente_uf', prefixo: ' - ' }], 1.9),
         coluna('Usuário', codigoNome('marcado_por_cpf', 'marcado_por'), 3.5),
       ],
@@ -307,7 +307,12 @@ export const AG07: DefinicaoRelatorioFixo = {
     fonte: 'agendamentos',
     modo: 'sintetico',
     filtros: [SEM_REMARCADO],
-    agrupamentos: [{ campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] }, { campo: 'especialidade', exibir: ['cbo'] }, { campo: 'data_agendada' }],
+    // A data com o título do legado, como a coluna do PDF (é o título da coluna no XLSX e no CSV).
+    agrupamentos: [
+      { campo: 'unidade_solicitante', exibir: ['unidade_solicitante_codigo'] },
+      { campo: 'especialidade', exibir: ['cbo'] },
+      { campo: 'data_agendada', rotulo: 'Data Agendada' },
+    ],
     totalizadores: [
       { id: 'agendamentos', funcao: 'contagem', rotulo: 'Qtde Agendamentos' },
       { id: 'nao_executados', funcao: 'contagem', condicoes: [{ campo: 'nao_compareceu', operador: 'igual', valores: [true] }], rotulo: 'Não Executados' },

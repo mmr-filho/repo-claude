@@ -165,6 +165,8 @@ describe('lista dos relatórios prontos', () => {
     const html = renderToStaticMarkup(createElement(ListaDeFixos, { podePersonalizar: true, onAbrir: () => undefined }));
     expect(html).toContain('7 relatórios');
     for (const def of RELATORIOS_FIXOS) expect(html).toContain(`aria-label="Abrir ${def.codigo} ${def.titulo}"`);
+    // O "Abrir" de cada um tem id: na volta do relatório, o foco vai para o dele (e não fica perdido na página).
+    for (const def of RELATORIOS_FIXOS) expect(html).toContain(`id="fixo-abrir-${def.id}"`);
     expect(html).toContain('Grupos: Unidade Realizadora, Profissional e Data Agendamento');
     expect(html).toContain('Pelo código, título, descrição ou assunto');
     expect(html).not.toContain('ainda não chegaram');
@@ -235,6 +237,8 @@ describe('formulário de cada AG', () => {
     expect(html).toMatch(/aria-pressed="false"[^>]*>Qualquer situação</);
     expect(html).toContain('Abre com os pendentes');
     expect(html).toContain('aria-label="Baixar com estes filtros"');
+    // O título recebe o foco quando o relatório abre (tabindex -1, com o contorno do foco do teclado).
+    expect(html).toMatch(/<h2 tabindex="-1"[^>]*focus-visible:ring-2[^>]*><span[^>]*>AG02<\/span>/);
     // Nos padrões, sem o "Voltar aos padrões".
     expect(html).not.toContain('Voltar aos padrões');
   });
@@ -307,7 +311,7 @@ describe('resultado com a estrutura do PDF', () => {
     expect(montarTabela(r).linhas.find((l) => l.tipo === 'detalhe')).toMatchObject({ celulas: expect.arrayContaining(['Maria Recepcao']) });
   });
 
-  it('AG02: o telefone fixo sem o celular sai sem a barra e o código sem o nome, sem o traço (o sufixo separa da parte seguinte)', () => {
+  it('AG02: o telefone fixo sem o celular sai sem a barra e o código sem o nome, sem o traço (o separador só sai entre dois valores)', () => {
     const r = resultadoDe(AG02, {
       linhas: [{ ...ambulatorio, hora_inicial: '08:00', paciente_codigo: '5001', paciente: null, paciente_telefone_fixo: '6333334444', paciente_telefone: null, marcado_por: 'Maria Recepcao' }],
     });

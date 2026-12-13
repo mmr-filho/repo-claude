@@ -692,7 +692,7 @@ describe('layout', () => {
     );
     const layout = layoutPadrao(spec, 'Agendamentos do mês');
     expect(layout.orientacao).toBe('retrato');
-    expect(layout.grupos[0]?.cabecalho).toEqual([{ texto: 'Profissional: ' }, { campo: 'cbo', sufixo: '-' }, { campo: 'profissional' }, { campo: 'especialidade', prefixo: ' · ' }]);
+    expect(layout.grupos[0]?.cabecalho).toEqual([{ texto: 'Profissional: ' }, { campo: 'cbo', separador: '-' }, { campo: 'profissional' }, { campo: 'especialidade', prefixo: ' · ' }]);
     expect(layout.grupos[0]?.rodape).toEqual([{ rotulo: 'Agendamentos', totalizador: 'qtd' }]);
     expect(layout.detalhe.modo === 'colunas' && layout.detalhe.colunas.map((c) => [c.titulo, c.alinhamento ?? 'esquerda'])).toEqual([
       ['Paciente', 'esquerda'],
@@ -956,7 +956,7 @@ describe('relatórios fixos: os sete AG', () => {
     // O AG09 em duas linhas por agendado.
     expect(AG09.layout.detalhe.modo).toBe('linhas');
     const linhas = AG09.layout.detalhe.modo === 'linhas' ? AG09.layout.detalhe.linhas : [];
-    expect(linhas.map((l) => l.map((p) => ('texto' in p ? p.texto : 'campo' in p ? `${p.prefixo ?? ''}<${p.campo}>${p.sufixo ?? ''}` : '')).join(''))).toEqual([
+    expect(linhas.map((l) => l.map((p) => ('texto' in p ? p.texto : 'campo' in p ? `${p.prefixo ?? ''}<${p.campo}>${p.sufixo ?? ''}${p.separador ?? ''}` : '')).join(''))).toEqual([
       'Paciente: <paciente_codigo> <paciente>',
       'Hora Agendamento: <hora>   Código da Agenda: <agenda_codigo>   Código do Atendimento: <atendimento_codigo>   Situação: <resultado_atendimento>',
     ]);

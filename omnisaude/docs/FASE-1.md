@@ -22,7 +22,7 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Gerar Atendimentos | parcial (**feito** e publicado na entrega 3, 12/12/2026) | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
 | Atendimento | parcial (**feito** e publicado na entrega 3, 12/12/2026) | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
 | Encaminhamentos | parcial (**feito** e publicado na entrega 3, 12/12/2026, menos a contrarreferência do interno, que foi para o backlog) | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
-| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os AG na entrega 4) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
+| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** na entrega 4, 13/12/2026, falta publicar) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
 
 ### Relatórios do grupo Agenda
 
@@ -30,21 +30,21 @@ Nenhum existe hoje. Os dados dos agendamentos existem; o esforço supõe o motor
 
 | Relatório | Situação | O que falta além do motor | Esforço |
 |---|---|---|---|
-| AG02 Agendamentos por Unidade | faltando | Consulta por período e várias unidades; se "unidade" for a que marcou, gravá-la na marcação | P |
-| AG03 Agendamentos por Data | faltando | Agrupar por dia no fuso da instituição (hoje há cálculo em UTC) | P |
-| AG04 Cotas para Agendamentos | faltando | Vagas ofertadas, usadas, bloqueadas e livres por período; histórico da grade (sem ele, o passado muda quando a grade muda) | M |
-| AG05 Agendamentos por Data e Hora | faltando | Lista nominal por data e hora, com colunas de identificação conforme a permissão e exportação auditada | P |
-| AG07 Agendamentos Marcados / Realizados | faltando | Definir "realizado" (hoje ATENDIDO é a chegada, não o atendimento encerrado); período com o último dia incluído | M |
-| AG08 Reagendamento de Pacientes | faltando | Motivo, canal e autor da remarcação (hoje não gravados ou gravados errado pelo WhatsApp) | M |
-| AG09 Conferência Agendamentos e Atendimentos | faltando | Vínculo único e indexado entre agendamento e atendimento; regras de divergência | M |
+| AG02 Agendamentos por Unidade | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Consulta por período e várias unidades; se "unidade" for a que marcou, gravá-la na marcação | P |
+| AG03 Agendamentos por Data | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Agrupar por dia no fuso da instituição (hoje há cálculo em UTC) | P |
+| AG04 Cotas para Agendamentos | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Vagas ofertadas, usadas, bloqueadas e livres por período; histórico da grade (sem ele, o passado muda quando a grade muda) | M |
+| AG05 Agendamentos por Data e Hora | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Lista nominal por data e hora, com colunas de identificação conforme a permissão e exportação auditada | P |
+| AG07 Agendamentos Marcados / Realizados | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Definir "realizado" (hoje ATENDIDO é a chegada, não o atendimento encerrado); período com o último dia incluído | M |
+| AG08 Reagendamento de Pacientes | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Motivo, canal e autor da remarcação (hoje não gravados ou gravados errado pelo WhatsApp) | M |
+| AG09 Conferência Agendamentos e Atendimentos | faltando (**feito** na entrega 4, 13/12/2026; falta publicar) | Vínculo único e indexado entre agendamento e atendimento; regras de divergência | M |
 
 O que os relatórios pediam dos dados da agenda existe desde a entrega 2 ([`AGENDA.md`](AGENDA.md), seção 13): a
 unidade solicitante gravada na marcação (AG02), a data no fuso da instituição (AG03), a linha do dia com as cotas e a
 grade versionada (AG04), o motivo, o canal e o autor da remarcação (AG08) e o vínculo único entre agendamento e
-atendimento (AG09). O motor já lê esses dados (seção "Motor de relatórios", abaixo, publicado em 10/12/2026); os
-relatórios fixos continuam na entrega 4. O atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem
-desde a entrega 3 ([`ATENDIMENTO.md`](ATENDIMENTO.md), seção 11), publicada em 12/12/2026; as visões dos relatórios passam a
-lê-los na entrega 4.
+atendimento (AG09). O motor já lê esses dados (seção "Motor de relatórios", abaixo, publicado em 10/12/2026). O
+atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem desde a entrega 3
+([`ATENDIMENTO.md`](ATENDIMENTO.md), seção 11), publicada em 12/12/2026; as visões dos relatórios passam a lê-los na
+`0039_relatorios_ag`. Os sete AG foram feitos na entrega 4 (13/12/2026; falta publicar): seção "Entrega 4", abaixo.
 
 ### Critérios de aceite
 
@@ -83,7 +83,7 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 | 1. Pessoa (**feita** e publicada em 08/12/2026, sem os campos que dependem dos prints) | Campos que faltarem (pelos prints), óbito, situação, responsável legal e código do legado; busca global (Ctrl+K); busca de pessoa pelo teclado e por nascimento, mãe, telefone e código; lista com filtros; duplicidade ao digitar; validação no campo. Motor de importação do legado (prévia, aplicação idempotente, de-para e conferência de totais), começando pelas pessoas | Cadastro e busca de pessoas; base de pessoas do legado importada e conferida |
 | 2. Agenda (**feita** e publicada em 09/12/2026; [`AGENDA.md`](AGENDA.md)) | Gerar Agenda com vigência, versões, vagas por horário, tipos de vaga, cópia, prévia e feriados; Manutenção da Agenda com bloqueios editáveis, ausências, remanejamento e cancelamento em lote, encaixe; Agendamentos com trava de marcação dupla, autoria e canal, motivo da remarcação, agendar a partir do paciente e próximo horário livre, visão semanal e comprovante. Importação das agendas e dos agendamentos | Montar e manter agendas e marcar pacientes |
 | 3. Atendimento e encaminhamentos (**feita** e publicada em 12/12/2026; [`ATENDIMENTO.md`](ATENDIMENTO.md)) | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
-| 4. Relatórios fixos | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
+| 4. Relatórios fixos (**feita** em 13/12/2026; falta publicar; [`RELATORIOS.md`](RELATORIOS.md), "Os AG do legado") | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
 | 5. Construtor dinâmico | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
 | 6. IA para saída de dados | Pedido em linguagem natural vira especificação do construtor (só o esquema vai ao modelo, com CPF e CNS mascarados), validada pela camada segura; saída em tela, PDF, XLSX e CSV; ajustar e salvar como modelo; auditoria encadeada; fim do SQL vindo do navegador no BI | Pedir um relatório em português e ajustá-lo |
 
@@ -353,3 +353,54 @@ acadêmica, também a 375 px. A `0038` entrou em `migracoes-publicadas.json`.
 - Criar a UNIRG em produção com o roteiro atualizado, que já desliga a regulação própria (`regulacaoEnabled: false`).
 - Antes do primeiro atendimento: a carga da CID-10 do DATASUS, os destinos internos do catálogo, os preceptores
   habilitados e as lotações dos acadêmicos; antes de importar o histórico, as visões da entrega 4.
+
+### Entrega 4, Relatórios fixos AG02 a AG09 (feita em 13/12/2026; falta publicar)
+
+Feita em três etapas (o modelo e o motor, as definições dos sete AG e a tela) sobre o motor publicado em 10/12/2026,
+com as respostas do usuário (o que muda e o que fica em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração
+`0039_relatorios_ag` (nova, escrita à mão, só views e o GRANT; fora de `migracoes-publicadas.json` até a publicação).
+Verificada em três frentes (dados, telas e paridade com o legado) e corrigida no mesmo dia. O desenho de cada AG está
+em [`RELATORIOS.md`](RELATORIOS.md) ("Os AG do legado").
+
+**O que passa a ser usado (depois de publicar):**
+
+- Aba **Relatórios** de `/relatorios`, com busca (pelo código, pelo título e pelos nomes que a recepção usa:
+  "pendentes", "faltosos", "cotas", "reagendamento", "conferência"): os sete AG do "Gestão da Saúde", AG02
+  (Agendamentos por Unidade), AG03 (por Data), AG04 (Cotas), AG05 (por Data e Hora), AG07 (Marcadas x Realizadas),
+  AG08 (Reagendamento, desenhado nesta fase) e AG09 (Conferência de Agendamentos e Atendimentos), com os filtros, os
+  grupos, as colunas, os subtotais, os totais, as quebras de página e a orientação do legado.
+- O formulário de cada um com os rótulos do legado ("Dt. Agendamento", "Dt. Digitação", "Período", "Período
+  Solicitado"); o AG02 e o AG03 abrem nos pendentes (Agendado e Confirmado).
+- O resultado na tela e em PDF (cabeçalho com a instituição, o título, os filtros, a emissão e "Página X de Y"; rodapé
+  com o usuário), XLSX e CSV, com os mesmos números; a gestão vê a rede, e a recepção, a unidade da sessão (o AG02 sem
+  o CPF de quem marcou).
+- As regras de contagem: o remarcado conta só na data nova; o executado é o atendimento realizado; o "Não
+  Compareceram" do AG09 é o agendado que não virou atendimento; o AG05 e a "Qtde Agendamentos" do AG07 contam o
+  cancelado, como o legado; o AG04 lista os dias de agenda, com as utilizadas sem o cancelado, o remarcado e o encaixe,
+  e o restante, que pode ficar negativo. O construtor passa a contar o executado pelo atendimento realizado e ganha o
+  código e o resultado do atendimento.
+
+**Correções da verificação (13/12/2026):** 3 achados graves, corrigidos, cada um com teste regular que falha no código
+de antes e passa no de agora: o AG09 na tela perdia o grupo sem linha visível dentro de outro sem linha (o "Sem
+profissional" com o dia de agenda) quando os dois caíam em páginas diferentes; o AG04 listava todo dia do horizonte da
+agenda, com o fim de semana e o dia fora da grade a 0 cotas (um ano de 36 agendas passava do teto da tela); e a
+especificação gravada da conferência mudava de sentido com a `0039` (o modelo salvo e o histórico passavam a contar o
+dia de agenda). Dos menores, corrigidos os títulos dos totais e da data no XLSX e no CSV (os do legado), o separador do
+telefone e do código sem o valor seguinte, o foco ao abrir e ao voltar do relatório, o aviso ao repetir um AG pelo
+histórico, a conferência da importação do legado com a regra do AG07 e a documentação com a regra antiga
+([`AGENDA.md`](AGENDA.md), [`ATENDIMENTO.md`](ATENDIMENTO.md) e [`MIGRACAO.md`](MIGRACAO.md)). Ficaram, em
+[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 4): repetir um AG com todos os filtros, o nome da especialidade com CBO fora
+das sugestões, o "Sem profissional" na aba Totais do XLSX, os filtros do detalhe no construtor e a memória do PDF
+grande.
+
+**Verificação das correções (13/12/2026, das 2h45 às 2h54 de Brasília, cluster de testes UTF8):** tipos dos pacotes, da
+API e da web sem erro; formatação conferida nos arquivos de código novos e alterados; suítes completas: bibliotecas 64
+arquivos e 688 testes, web 58 arquivos e 903 testes, API 132 arquivos e 1.163 testes, todos passando.
+
+**O que falta para o uso real dos relatórios:**
+
+- Publicar: a `0039_relatorios_ag` entra em `migracoes-publicadas.json` no commit da publicação, antes de importar o
+  histórico dos atendimentos ou de o primeiro acadêmico atender.
+- Conferir os AG com quem usa os relatórios nas primeiras semanas (o AG08 em especial) e responder às perguntas que
+  ficaram em [`PENDENCIAS.md`](PENDENCIAS.md) (o código de quem não veio do legado e o escopo da unidade que pede o
+  agendamento).

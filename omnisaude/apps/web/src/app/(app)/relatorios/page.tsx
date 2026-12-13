@@ -1,6 +1,6 @@
 'use client';
 
-import type { ExecucaoRelatorio, ModeloRelatorio, RespostaCatalogo } from '@omnisaude/shared/relatorios';
+import { relatorioFixo, type ExecucaoRelatorio, type ModeloRelatorio, type RespostaCatalogo } from '@omnisaude/shared/relatorios';
 import { History } from 'lucide-react';
 import { useState } from 'react';
 import { useConsulta } from '@/components/consolidacao/consulta';
@@ -82,6 +82,9 @@ export default function RelatoriosPage() {
     if (r.tipo === 'fixo') {
       setAba('relatorios');
       setFixo({ id: r.id, periodo: r.periodo, chave: proxima() });
+      // Só o período volta da execução (o histórico guarda a especificação, não o formulário): os outros filtros abrem no
+      // padrão, e a pessoa confere antes de gerar.
+      if (relatorioFixo(r.id)?.formulario.some((f) => f.tipo !== 'periodo')) toast.info('O relatório abriu com o período da execução; os outros filtros estão no padrão: confira antes de gerar.');
     } else if (r.tipo === 'modelo') {
       setAba('personalizados');
       setModelos({ tipo: 'modelo', id: r.id, chave: proxima(), doHistorico: e });
