@@ -193,8 +193,15 @@ describe.runIf(enabled)('Migração 0039: as views dos AG sobre a instituição 
     conferenciaAntes = await conferencia();
     agendaDiasAntes = (await db.query(`SELECT * FROM bi.rel_agenda_dias ORDER BY data`)).rows;
     atendimentosAntes = (await db.query(`SELECT count(*)::int AS n FROM bi.rel_atendimentos`)).rows[0].n;
-    aplicadas = await applyMigrations(conexao, 'tenant', { fuso: FUSO });
+    // A 0039 sozinha (o retrato de depois é o dela); as posteriores, quando houver, vêm em seguida, como na publicação.
+    const m = loadMigrations('tenant').find((x) => x.name === MIGRACAO)!;
+    await db.query('BEGIN');
+    await db.query(`SELECT set_config('omni.fuso', $1, true)`, [FUSO]);
+    await db.query(m.sql);
+    await db.query('INSERT INTO _omni_migrations (name, checksum) VALUES ($1, $2)', [m.name, m.checksum]);
+    await db.query('COMMIT');
     depois = await retrato();
+    aplicadas = [MIGRACAO, ...(await applyMigrations(conexao, 'tenant', { fuso: FUSO }))];
   }, 180_000);
 
   afterAll(async () => {

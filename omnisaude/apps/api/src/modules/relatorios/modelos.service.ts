@@ -3,13 +3,13 @@ import { canonicalJson, sha256, type TenantModels, type TenantPrisma } from '@om
 import {
   ACOES_AUDITORIA_RELATORIO,
   campoDaFonte,
-  catalogoPermitido,
   chaveDeBusca,
   correspondeBusca,
   erroDaValidacao,
   LIMITES_RELATORIO,
   mensagemDosErros,
   validarEspecificacao,
+  type ChavesDoCatalogo,
   type EspecificacaoNormalizada,
   type FiltroNormalizado,
   type FontePermitida,
@@ -27,7 +27,7 @@ import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { DomainError, forbidden } from '../../core/errors';
 import { uuidv7 } from '../migracao/pessoas-banco';
-import { hojeDe, permissoesDe, UUID, ValidacaoRelatorios } from './acesso';
+import { catalogoDoUsuario, chavesDoCatalogo, hojeDe, permissoesDe, UUID, ValidacaoRelatorios } from './acesso';
 import { erroRelatorio } from './motor';
 
 /**
@@ -44,6 +44,8 @@ type Tx = TenantPrisma.TransactionClient;
 interface Leitor {
   fontes: FontePermitida[];
   hoje: string;
+  /** As chaves da instituição: o modelo de fonte desligada fica indisponível, com a mensagem da chave. */
+  chaves: ChavesDoCatalogo;
 }
 
 const especificacaoDe = (m: LinhaModelo) => m.spec as unknown as EspecificacaoNormalizada;
@@ -110,7 +112,7 @@ export class ModelosRelatorios {
 
   async criar(ctx: RequestContext, body: PedidoCriarModelo): Promise<ModeloRelatorio> {
     if (body.compartilhado && !permissoesDe(ctx).includes('relatorios.compartilhar')) throw forbidden('Seu papel não pode compartilhar modelos com a instituição.');
-    const { spec } = await this.validacao.validar(ctx, body.especificacao, { origem: 'MODELO', relatorioId: null, modeloId: null }, catalogoPermitido(permissoesDe(ctx)), hojeDe(ctx));
+    const { spec } = await this.validacao.validar(ctx, body.especificacao, { origem: 'MODELO', relatorioId: null, modeloId: null }, catalogoDoUsuario(ctx), hojeDe(ctx));
     const agora = new Date();
     const id = uuidv7();
     const criado = await this.gravarComNome(() =>
@@ -142,8 +144,7 @@ export class ModelosRelatorios {
   async alterar(ctx: RequestContext, id: string, body: PedidoAlterarModelo): Promise<ModeloRelatorio> {
     const atual = await this.doDono(ctx, id);
     if (atual.version !== body.versao) throw erroRelatorio('MODELO_ALTERADO', { versao: atual.version });
-    const spec =
-      body.especificacao === undefined ? null : (await this.validacao.validar(ctx, body.especificacao, { origem: 'MODELO', relatorioId: null, modeloId: id }, catalogoPermitido(permissoesDe(ctx)), hojeDe(ctx))).spec;
+    const spec = body.especificacao === undefined ? null : (await this.validacao.validar(ctx, body.especificacao, { origem: 'MODELO', relatorioId: null, modeloId: id }, catalogoDoUsuario(ctx), hojeDe(ctx))).spec;
     const alterado = await this.gravarComNome(() =>
       ctx.db.$transaction(async (tx) => {
         if (body.nome !== undefined && chaveDeBusca(body.nome) !== atual.nameKey) await this.nomeLivre(tx, ctx.session.userId, body.nome);
@@ -175,8 +176,8 @@ export class ModelosRelatorios {
   async duplicar(ctx: RequestContext, id: string, body: PedidoDuplicarModelo): Promise<ModeloRelatorio> {
     const origem = await this.visivel(ctx, id);
     const spec = especificacaoDe(origem);
-    const v = validarEspecificacao(spec, catalogoPermitido(permissoesDe(ctx)), { hoje: hojeDe(ctx) });
-    if (!v.ok && erroDaValidacao(v.erros).status === 403) await this.validacao.validar(ctx, spec, { origem: 'MODELO', relatorioId: null, modeloId: id }, catalogoPermitido(permissoesDe(ctx)), hojeDe(ctx));
+    const v = validarEspecificacao(spec, catalogoDoUsuario(ctx), { hoje: hojeDe(ctx), chaves: chavesDoCatalogo(ctx) });
+    if (!v.ok && erroDaValidacao(v.erros).status === 403) await this.validacao.validar(ctx, spec, { origem: 'MODELO', relatorioId: null, modeloId: id }, catalogoDoUsuario(ctx), hojeDe(ctx));
     const agora = new Date();
     const novoId = uuidv7();
     const copia = await this.gravarComNome(() =>
@@ -282,7 +283,7 @@ export class ModelosRelatorios {
   }
 
   private leitor(ctx: RequestContext): Leitor {
-    return { fontes: catalogoPermitido(permissoesDe(ctx)), hoje: hojeDe(ctx) };
+    return { fontes: catalogoDoUsuario(ctx), hoje: hojeDe(ctx), chaves: chavesDoCatalogo(ctx) };
   }
 
   /** Nome de cada dono e de quem alterou por último. */
@@ -295,7 +296,7 @@ export class ModelosRelatorios {
 
   private resumo(ctx: RequestContext, m: LinhaModelo, nomes: Map<string, string>, leitor: Leitor): ResumoModeloRelatorio {
     const spec = especificacaoDe(m);
-    const v = validarEspecificacao(spec, leitor.fontes, { hoje: leitor.hoje });
+    const v = validarEspecificacao(spec, leitor.fontes, { hoje: leitor.hoje, chaves: leitor.chaves });
     return {
       id: m.id,
       nome: m.name,

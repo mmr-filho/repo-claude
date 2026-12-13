@@ -17,7 +17,7 @@ import type { TenantsService } from '../src/core/database';
 import { BI_RELATIONS } from '../src/modules/bi/catalog';
 import { CATALOGO_SQL, colunasDoCampo, RELACOES_RELATORIOS } from '../src/modules/relatorios/catalogo';
 import { CompiladorRelatorio, FUNCOES_RELATORIOS, type ConsultaSql, type ContextoCompilacao } from '../src/modules/relatorios/compilador';
-import { ExecucaoRelatorios, INICIO_TRANSACAO, LOTE_EXPORTACAO, NOS_MAXIMOS_SQL, RELATORIOS_SIMULTANEOS, TAMANHO_MAXIMO_SQL } from '../src/modules/relatorios/execucao';
+import { ExecucaoRelatorios, INICIO_TRANSACAO, LOTE_EXPORTACAO, NOS_MAXIMOS_SQL, RELATORIOS_SIMULTANEOS, SEM_JIT, TAMANHO_MAXIMO_SQL } from '../src/modules/relatorios/execucao';
 
 /**
  * Segurança do motor sem banco: o compilador nunca põe texto da especificação no SQL (os valores vão como parâmetros,
@@ -339,13 +339,14 @@ describe('relatórios: execução só de leitura, com fila e tempo limite', () =
     vi.useRealTimers();
   });
 
-  it('abre a transação READ ONLY num retrato só (REPEATABLE READ), põe o tempo que resta (SET LOCAL), roda o SQL com os valores e confirma', async () => {
+  it('abre a transação READ ONLY num retrato só (REPEATABLE READ), desliga o JIT, põe o tempo que resta (SET LOCAL), roda o SQL com os valores e confirma', async () => {
     const f = execucaoFalsa((t) => (t.startsWith('SELECT') ? [{ c1: 'Ana' }] : []));
     const linhas = await f.execucao.executar('t1', 'tela', 10, (s) => s.consultar({ sql: SQL_OK, valores: [UNIDADE] }));
     expect(linhas).toEqual([{ c1: 'Ana' }]);
-    expect(textos(f)).toEqual([INICIO_TRANSACAO, 'SET LOCAL statement_timeout = N', SQL_OK, 'COMMIT']);
-    expect(f.chamadas[2]!.valores).toEqual([UNIDADE]);
-    const ms = Number(/statement_timeout = (\d+)/.exec(f.chamadas[1]!.texto)![1]);
+    expect(textos(f)).toEqual([INICIO_TRANSACAO, SEM_JIT, 'SET LOCAL statement_timeout = N', SQL_OK, 'COMMIT']);
+    expect(SEM_JIT).toBe('SET LOCAL jit = off');
+    expect(f.chamadas[3]!.valores).toEqual([UNIDADE]);
+    const ms = Number(/statement_timeout = (\d+)/.exec(f.chamadas[2]!.texto)![1]);
     expect(ms).toBeGreaterThan(0);
     expect(ms).toBeLessThanOrEqual(TEMPO_LIMITE_RELATORIO_MS.tela);
     expect(f.soltas()).toBe(1);
@@ -363,7 +364,7 @@ describe('relatórios: execução só de leitura, com fila e tempo limite', () =
       const f = execucaoFalsa();
       const erro = await f.execucao.executar('t1', 'tela', 10, (s) => s.consultar({ sql, valores: [] })).catch((e: unknown) => e);
       expect(erro, sql).toMatchObject({ code: 'CONSULTA_FALHOU', status: 422, message: ERROS_RELATORIO.CONSULTA_FALHOU.mensagem });
-      expect(textos(f)).toEqual([INICIO_TRANSACAO, 'ROLLBACK']);
+      expect(textos(f)).toEqual([INICIO_TRANSACAO, SEM_JIT, 'ROLLBACK']);
       expect(f.soltas()).toBe(1);
     }
   });
@@ -448,12 +449,13 @@ describe('relatórios: execução só de leitura, com fila e tempo limite', () =
     expect(recebidos).toEqual([LOTE_EXPORTACAO, LOTE_EXPORTACAO, 5]);
     expect(textos(f)).toEqual([
       INICIO_TRANSACAO,
+      SEM_JIT,
       'SET LOCAL statement_timeout = N',
       `DECLARE relatorio NO SCROLL CURSOR FOR ${SQL_OK}`,
       ...Array.from({ length: 3 }, () => ['SET LOCAL statement_timeout = N', `FETCH ${LOTE_EXPORTACAO} FROM relatorio`]).flat(),
       'CLOSE relatorio',
       'COMMIT',
     ]);
-    expect(f.chamadas[2]!.valores).toEqual([UNIDADE]);
+    expect(f.chamadas[3]!.valores).toEqual([UNIDADE]);
   });
 });

@@ -1,10 +1,20 @@
 'use client';
 
-import { FORMATOS_EXPORTACAO, formatarNumero, TETO_LINHAS_RELATORIO, type FormatoExportacao, type ResultadoRelatorio } from '@omnisaude/shared/relatorios';
-import { Download, FileSearch } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FORMATOS_EXPORTACAO,
+  formatarNumero,
+  listasDoCadastro,
+  TETO_LINHAS_RELATORIO,
+  type CadastroDasListas,
+  type EspecificacaoNormalizada,
+  type FormatoExportacao,
+  type RespostaOpcoes,
+  type ResultadoRelatorio,
+} from '@omnisaude/shared/relatorios';
+import { AlertTriangle, Download, FileSearch, Loader2 } from 'lucide-react';
+import { forwardRef, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
-import { Button } from '@/components/ui/button';
+import { Button, type ButtonProps } from '@/components/ui/button';
 import { Card, EmptyState } from '@/components/ui/card';
 import { Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
@@ -13,6 +23,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, saveBlob } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fmtDateTimeTz } from '@/lib/format';
+import { useApi } from '@/lib/hooks';
 import { anuncioDoResultado, erroDoRelatorio, faixaDasLinhas, nomeDoArquivo, type ErroRelatorio } from './relatorios-regras';
 import { montarTabela, segmentosDoTexto, type Alinhamento, type Segmento } from './resultado-tabela';
 
@@ -87,41 +98,90 @@ export function useExportacao(hoje: string) {
   return { baixando, erro, baixar, limparErro: () => setErro(null) };
 }
 
+/**
+ * O cadastro da instituição que o PDF da API mede pelo nome (os tipos de vaga que ela cadastrou), para o aviso das colunas
+ * no PDF (`avisoDoPdf`) contar o mesmo que o PDF: a lista de opções dos tipos de vaga (a mesma rota dos filtros), só
+ * quando o relatório tem a coluna ou o grupo do tipo (`listasDoCadastro`). Enquanto a lista não chega, ou se não vier, o
+ * aviso conta só os valores do catálogo. `spec` null: não lê (sem PDF para avisar).
+ */
+export function useCadastroDoPdf(spec: EspecificacaoNormalizada | null | undefined): CadastroDasListas {
+  const tipos = !!spec && listasDoCadastro(spec).includes('tipos_vaga');
+  const lista = useApi<RespostaOpcoes>(tipos ? '/relatorios/opcoes/tipos_vaga?limite=200' : null);
+  const itens = tipos ? lista.data?.itens : undefined;
+  return useMemo(() => (itens ? { tipos_vaga: itens } : {}), [itens]);
+}
+
+/**
+ * Botão de uma ação demorada (gerar, baixar) que guarda o foco enquanto trabalha. O `loading` do Button desabilita o
+ * botão, e o navegador manda o foco para o começo da página: quem usa o teclado perdia o lugar (e, na recusa da API, não
+ * sabia onde estava). Ocupado, ele mostra o giro, avisa o leitor de tela (aria-busy e aria-disabled) e ignora o clique e
+ * o Enter (no botão de enviar, também o envio do formulário).
+ */
+export const BotaoOcupavel = forwardRef<HTMLButtonElement, Omit<ButtonProps, 'loading'> & { ocupado: boolean }>(({ ocupado, onClick, className, children, ...props }, ref) => (
+  <Button
+    ref={ref}
+    {...props}
+    aria-busy={ocupado || undefined}
+    aria-disabled={ocupado || undefined}
+    className={cn(ocupado && 'cursor-wait', className)}
+    onClick={(e) => {
+      if (ocupado) e.preventDefault();
+      else onClick?.(e);
+    }}
+  >
+    {ocupado && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+    {children}
+  </Button>
+));
+BotaoOcupavel.displayName = 'BotaoOcupavel';
+
 const CURTO: Record<FormatoExportacao, string> = { pdf: 'PDF', xlsx: 'Excel', csv: 'CSV' };
 
-/** Botões de baixar, só com os formatos que o catálogo libera ao papel. `rotulo`: o nome do grupo para o leitor de tela. */
+/**
+ * Botões de baixar, só com os formatos que o catálogo libera ao papel. `rotulo`: o nome do grupo para o leitor de tela.
+ * `avisoPdf`: o id do aviso das colunas no PDF (`avisoDoPdf`): o botão do PDF ganha o sinal e o aviso como descrição, e
+ * continua baixando. O botão do arquivo que está baixando fica ocupado com o foco (BotaoOcupavel); os outros esperam.
+ */
 export function BotoesExportar({
   formatos,
   baixando,
   onBaixar,
   desabilitado,
   rotulo = 'Baixar o relatório',
+  avisoPdf,
 }: {
   formatos: readonly FormatoExportacao[];
   baixando: FormatoExportacao | null;
   onBaixar: (f: FormatoExportacao) => void;
   desabilitado?: boolean;
   rotulo?: string;
+  avisoPdf?: string | null;
 }) {
   if (!formatos.length) return null;
   return (
     <div role="group" aria-label={rotulo} className="flex flex-wrap items-center gap-2">
       <span className="text-sm font-medium text-slate-700">Baixar:</span>
-      {formatos.map((f) => (
-        <Button
-          key={f}
-          variant="secondary"
-          size="sm"
-          loading={baixando === f}
-          disabled={desabilitado || (baixando !== null && baixando !== f)}
-          onClick={() => onBaixar(f)}
-          aria-label={`Baixar em ${FORMATOS_EXPORTACAO[f].rotulo}`}
-          title={FORMATOS_EXPORTACAO[f].rotulo}
-        >
-          {baixando !== f && <Download className="h-4 w-4" aria-hidden />}
-          {CURTO[f]}
-        </Button>
-      ))}
+      {formatos.map((f) => {
+        const aviso = f === 'pdf' && avisoPdf ? avisoPdf : undefined;
+        const ocupado = baixando === f;
+        return (
+          <BotaoOcupavel
+            key={f}
+            variant="secondary"
+            size="sm"
+            ocupado={ocupado}
+            disabled={desabilitado || (baixando !== null && !ocupado)}
+            onClick={() => onBaixar(f)}
+            aria-label={`Baixar em ${FORMATOS_EXPORTACAO[f].rotulo}`}
+            aria-describedby={aviso}
+            title={aviso ? `${FORMATOS_EXPORTACAO[f].rotulo}: veja o aviso das colunas` : FORMATOS_EXPORTACAO[f].rotulo}
+          >
+            {!ocupado && <Download className="h-4 w-4" aria-hidden />}
+            {CURTO[f]}
+            {aviso && <AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden />}
+          </BotaoOcupavel>
+        );
+      })}
     </div>
   );
 }

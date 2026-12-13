@@ -65,6 +65,9 @@ describe.runIf(enabled)('Complemento da demonstração na partida', () => {
     expect(feito.unidades).toHaveLength(UNITS.length - 2);
     expect(feito.profissionais).toHaveLength(STAFF.length - 1);
     expect(feito.lotacoes).toEqual([`${nir.name} (NIR)`]);
+    // Sem as pessoas da demonstração não há encaminhamento de exemplo, e os destinos dele não ficam sozinhos no catálogo.
+    expect([feito.destinos, feito.encaminhamentos]).toEqual([[], []]);
+    expect((await db.query('SELECT 1 FROM referral_destinations WHERE created_by IS NOT NULL UNION ALL SELECT 1 FROM referrals')).rowCount).toBe(0);
 
     const unidades = (await db.query<{ cnes: string }>('SELECT cnes FROM units')).rows.map((r) => r.cnes).sort();
     expect(unidades).toEqual(UNITS.map((u) => u.cnes).sort());
@@ -83,7 +86,7 @@ describe.runIf(enabled)('Complemento da demonstração na partida', () => {
 
     // Segunda rodada: nada a fazer, e a lotação desativada pela gestão não volta.
     await db.query(`UPDATE user_assignments SET active = false WHERE user_id = $1 AND unit_id = $2`, [fabio, ids.hosp]);
-    expect(await completarDemoNoBanco(conexao)).toEqual({ unidades: [], profissionais: [], lotacoes: [] });
+    expect(await completarDemoNoBanco(conexao)).toEqual({ unidades: [], profissionais: [], lotacoes: [], destinos: [], encaminhamentos: [] });
     expect((await db.query('SELECT 1 FROM user_assignments WHERE user_id = $1 AND unit_id = $2 AND active', [fabio, ids.hosp])).rowCount).toBe(0);
   }, 60_000);
 });

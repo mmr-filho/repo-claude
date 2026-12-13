@@ -28,12 +28,8 @@ export function textoTotal(valor: ValorCelula, coluna: Formato | undefined): str
   return unidade === '%' ? `${texto}%` : `${texto} ${unidade}`;
 }
 
-/** Título com a unidade do número ("Idade (anos)"). `percentual`: também o "(%)" (no arquivo de planilha, o valor sai sem ele). */
-export function tituloComUnidade(titulo: string, coluna: Formato | undefined, opcoes: { percentual?: boolean } = {}): string {
-  const unidade = coluna?.unidadeMedida;
-  if (!unidade || coluna?.tipo !== 'numero' || (unidade === '%' && !opcoes.percentual) || titulo.includes(`(${unidade})`)) return titulo;
-  return `${titulo} (${unidade})`;
-}
+/** Título com a unidade do número ("Idade (anos)"): o do pacote compartilhado, que o PDF também usa na conta das colunas (`colunasNoPdf`). */
+export { tituloComUnidade } from '@omnisaude/shared/relatorios';
 
 /** As partes do layout como a tela (`textoDasPartes` da web): o separador só sai quando alguma parte depois tem valor. */
 export function textoDasPartes(

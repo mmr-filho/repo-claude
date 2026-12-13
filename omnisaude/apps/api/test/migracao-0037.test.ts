@@ -361,7 +361,8 @@ describe.runIf(enabled)('Migração 0037: os relatórios sobre a instituição q
     expect(await comoBi(`SELECT * FROM report_runs`)).toEqual({ ok: false, code: '42501' });
     expect(await comoBi(`SELECT * FROM appointments`)).toEqual({ ok: false, code: '42501' });
     const views = (await db.query(`SELECT table_name FROM information_schema.views WHERE table_schema = 'bi' AND table_name LIKE 'rel\\_%' ORDER BY table_name`)).rows.map((r) => r.table_name);
-    expect(views).toEqual(VIEWS);
+    // Desde a 0040 (construtor), também a dos encaminhamentos da entrega 3.
+    expect(views).toEqual([...VIEWS, 'rel_referencias'].sort());
     await db.query(
       `INSERT INTO report_models (id, owner_id, name, name_key, source, spec, shared, version, created_at, updated_at, updated_by) VALUES ($1, $2, 'Teste', 'teste', 'agendamentos', '{}', false, 1, now(), now(), $2)`,
       [id(), R1],

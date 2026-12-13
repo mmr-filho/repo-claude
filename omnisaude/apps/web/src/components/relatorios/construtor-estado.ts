@@ -1,6 +1,7 @@
 import {
   ARIDADE_OPERADOR,
   campoDaFonte,
+  fonteDoCatalogo,
   FUNCOES_POR_TIPO,
   FUNCOES_TOTALIZADOR,
   LIMITES_RELATORIO,
@@ -12,12 +13,14 @@ import {
   validarEspecificacao,
   VERSAO_ESPECIFICACAO,
   type CampoCatalogo,
+  type ChavesDoCatalogo,
   type DirecaoOrdenacao,
   type EspecificacaoNormalizada,
   type EspecificacaoRelatorio,
   type ErroEspecificacao,
   type FiltroRelatorio,
   type FonteCatalogo,
+  type FonteRelatorio,
   type FuncaoTotalizador,
   type Granularidade,
   type ModoRelatorio,
@@ -92,6 +95,11 @@ export interface EstadoConstrutor {
   modo: ModoRelatorio;
   colunas: ColunaTela[];
   filtros: FiltroTela[];
+  /**
+   * As linhas que aparecem no detalhe (as outras contam só nos grupos e nos totais). A tela não cria: mostra, mantém
+   * ao salvar e deixa tirar os que vêm de um modelo ou de uma execução (os relatórios fixos usam).
+   */
+  filtrosDoDetalhe: FiltroTela[];
   periodo: PeriodoTela;
   agrupamentos: GrupoTela[];
   totalizadores: TotalizadorTela[];
@@ -116,14 +124,102 @@ export const camposDoTotal = (fonte: Pick<FonteCatalogo, 'campos'>, funcao: Func
 /** Campos de data aceitos no período que o papel vê. */
 export const camposDePeriodo = (fonte: Pick<FonteCatalogo, 'campos' | 'camposPeriodo'>) => fonte.camposPeriodo.map((c) => campoDaFonte(fonte, c)).filter((c): c is CampoCatalogo => !!c);
 
+// ─── Grupos de campos ─────────────────────────────────────────────────────────
+
+/**
+ * Grupo do campo nas listas do construtor (colunas, filtros, grupos, totais e ordem): as fontes têm de 24 a 63 campos, e
+ * os grupos ajudam a achar. O catálogo não tem seção; o grupo sai das convenções dele (RELATORIOS.md, "Campos
+ * repetidos"): a sensibilidade, a chave, a lista de opções e o tipo.
+ */
+export type GrupoDeCampo = 'registro' | 'datas' | 'unidades' | 'equipe' | 'paciente' | 'clinico';
+
+const ORDEM_DOS_GRUPOS: readonly GrupoDeCampo[] = ['registro', 'datas', 'unidades', 'equipe', 'paciente', 'clinico'];
+
+/** O grupo dos campos do próprio registro (o que a linha é) tem o nome da fonte no singular. */
+const ROTULO_DO_REGISTRO: Record<FonteRelatorio, string> = {
+  pessoas: 'Pessoa',
+  agendamentos: 'Agendamento',
+  remarcacoes: 'Remarcação',
+  vagas: 'Agenda e vagas',
+  atendimentos: 'Atendimento',
+  referencias: 'Encaminhamento',
+  encaminhamentos: 'Solicitação',
+  conferencia: 'Agenda e atendimento',
+};
+
+const ROTULOS_DOS_GRUPOS: Record<Exclude<GrupoDeCampo, 'registro'>, string> = {
+  datas: 'Datas e prazos',
+  unidades: 'Unidades',
+  equipe: 'Profissionais e usuários',
+  paciente: 'Paciente',
+  clinico: 'Dados clínicos',
+};
+
+type CampoDoGrupo = Pick<CampoCatalogo, 'chave' | 'tipo' | 'sensibilidade' | 'lista' | 'unidadeMedida'>;
+
+/**
+ * O grupo de um campo. `pessoas`: as chaves dos campos de profissional e de usuário da fonte ("marcado_por"), para os
+ * campos que os acompanham ("marcado_por_cpf", "profissional_codigo") irem junto.
+ */
+export function grupoDoCampo(c: CampoDoGrupo, pessoas: ReadonlySet<string>): GrupoDeCampo {
+  if (c.sensibilidade === 'clinico') return 'clinico';
+  if (c.chave === 'paciente' || c.chave.startsWith('paciente_') || c.chave === 'prontuario') return 'paciente';
+  if (c.chave.startsWith('unidade') || c.lista === 'unidades' || c.lista === 'unidades_solicitantes') return 'unidades';
+  if (c.lista === 'profissionais' || c.lista === 'usuarios' || c.chave.startsWith('cbo_') || [...pessoas].some((p) => c.chave.startsWith(`${p}_`))) return 'equipe';
+  if (c.tipo === 'data' || c.tipo === 'data_hora' || c.tipo === 'hora' || c.chave === 'dia_semana' || (c.tipo === 'numero' && (c.unidadeMedida === 'dias' || c.unidadeMedida === 'min'))) return 'datas';
+  return 'registro';
+}
+
+export interface GrupoDeCampos<C> {
+  grupo: GrupoDeCampo;
+  rotulo: string;
+  campos: C[];
+}
+
+/** Os campos em grupos, na ordem fixa dos grupos e, dentro de cada um, na ordem do catálogo (o grupo vazio não sai). */
+export function gruposDeCampos<C extends CampoDoGrupo>(campos: readonly C[], fonte: string): GrupoDeCampos<C>[] {
+  const completa = fonteDoCatalogo(fonte);
+  const pessoas = new Set((completa?.campos ?? campos).filter((c) => c.lista === 'profissionais' || c.lista === 'usuarios').map((c) => c.chave));
+  const porGrupo = new Map<GrupoDeCampo, C[]>();
+  for (const c of campos) {
+    const g = grupoDoCampo(c, pessoas);
+    porGrupo.set(g, [...(porGrupo.get(g) ?? []), c]);
+  }
+  return ORDEM_DOS_GRUPOS.flatMap((grupo) => {
+    const doGrupo = porGrupo.get(grupo);
+    if (!doGrupo) return [];
+    const rotulo = grupo === 'registro' ? (ROTULO_DO_REGISTRO[fonte as FonteRelatorio] ?? completa?.rotulo ?? 'Registro') : ROTULOS_DOS_GRUPOS[grupo];
+    return [{ grupo, rotulo, campos: doGrupo }];
+  });
+}
+
+/** Opção de seletor com o grupo (a tela põe em `optgroup` quando há mais de um). */
+export interface OpcaoDoSeletor {
+  valor: string;
+  rotulo: string;
+  grupo?: string;
+}
+
+/** As opções de um seletor de campo, na ordem dos grupos. */
+export function opcoesDeCampos(campos: readonly (CampoDoGrupo & Pick<CampoCatalogo, 'rotulo'>)[], fonte: string): OpcaoDoSeletor[] {
+  return gruposDeCampos(campos, fonte).flatMap((g) => g.campos.map((c) => ({ valor: c.chave, rotulo: c.rotulo, grupo: g.rotulo })));
+}
+
 /** Funções de totalizador que a fonte permite (a contagem sempre; o cálculo pede dois totais numéricos). */
 export function funcoesDisponiveis(fonte: Pick<FonteCatalogo, 'campos'>): FuncaoTotalizador[] {
   return FUNCOES_TOTALIZADOR.filter((f) => f === 'contagem' || f === 'derivado' || camposDoTotal(fonte, f).length > 0);
 }
 
-/** Opções de ordenação: no analítico, os campos que ordenam; no sintético, os campos dos grupos e os totalizadores. */
-export function opcoesDeOrdem(e: Pick<EstadoConstrutor, 'modo' | 'agrupamentos' | 'totalizadores'>, fonte: Pick<FonteCatalogo, 'campos'>): { valor: string; rotulo: string }[] {
-  if (e.modo === 'analitico') return fonte.campos.filter((c) => c.ordena).map((c) => ({ valor: c.chave, rotulo: c.rotulo }));
+/**
+ * Opções de ordenação: no analítico, os campos que ordenam (em grupos); no sintético, os campos dos grupos e os
+ * totalizadores.
+ */
+export function opcoesDeOrdem(e: Pick<EstadoConstrutor, 'modo' | 'agrupamentos' | 'totalizadores'>, fonte: Pick<FonteCatalogo, 'chave' | 'campos'>): OpcaoDoSeletor[] {
+  if (e.modo === 'analitico')
+    return opcoesDeCampos(
+      fonte.campos.filter((c) => c.ordena),
+      fonte.chave,
+    );
   const grupos = e.agrupamentos.map((g) => ({ valor: g.campo, rotulo: campoDaFonte(fonte, g.campo)?.rotulo ?? g.campo }));
   const totais = e.totalizadores.length
     ? e.totalizadores.map((t) => ({ valor: t.id, rotulo: t.rotulo.trim() || rotuloPadraoDoTotal(t, e.totalizadores, fonte) }))
@@ -294,7 +390,21 @@ export function estadoInicial(fonte: FonteDoConstrutor): EstadoConstrutor {
   const colunas = (padrao.length ? padrao : fonte.campos.slice(0, 4)).map((c) => ({ uid: novoUid('c'), campo: c.chave, rotulo: '' }));
   const campoPeriodo = camposDePeriodo(fonte).some((c) => c.chave === fonte.campoPeriodo) ? fonte.campoPeriodo : (camposDePeriodo(fonte)[0]?.chave ?? fonte.campoPeriodo);
   const periodo: PeriodoTela = fonte.periodoObrigatorio ? (periodoDoAtalho('este_mes', campoPeriodo) as PeriodoTela) : { tipo: 'nenhum', campo: campoPeriodo };
-  return { fonte: fonte.chave, titulo: fonte.rotulo, modo: 'analitico', colunas, filtros: [], periodo, agrupamentos: [], totalizadores: [], subtotais: true, totalGeral: true, ordenacao: [], limite: '' };
+  return {
+    fonte: fonte.chave,
+    titulo: fonte.rotulo,
+    modo: 'analitico',
+    colunas,
+    filtros: [],
+    filtrosDoDetalhe: [],
+    periodo,
+    agrupamentos: [],
+    totalizadores: [],
+    subtotais: true,
+    totalGeral: true,
+    ordenacao: [],
+    limite: '',
+  };
 }
 
 /** Limite digitado: vazio é sem limite; o resto precisa ser um inteiro (a validação local diz). */
@@ -316,6 +426,8 @@ export function especificacaoDoEstado(e: EstadoConstrutor, fonte: Pick<FonteCata
     modo: e.modo,
     colunas: e.modo === 'sintetico' ? [] : e.colunas.map((c) => ({ campo: c.campo, rotulo: rotulo(c.rotulo) })),
     filtros: e.filtros.map(filtro),
+    // Só quando há: sem eles, a especificação fica igual à de antes (o modelo salvo não muda à toa).
+    ...(e.filtrosDoDetalhe.length ? { filtrosDoDetalhe: e.filtrosDoDetalhe.map(filtro) } : {}),
     periodo: periodoDaTela(e.periodo),
     agrupamentos: e.agrupamentos.map((g) => {
       const data = temporal(campoDaFonte(fonte, g.campo));
@@ -363,6 +475,7 @@ export function estadoDaEspecificacao(spec: EspecificacaoRelatorio | Especificac
     modo: spec.modo ?? 'analitico',
     colunas: (spec.colunas ?? []).map((c) => ({ uid: novoUid('c'), campo: c.campo, rotulo: c.rotulo ?? '' })),
     filtros: (spec.filtros ?? []).map(filtro),
+    filtrosDoDetalhe: (spec.filtrosDoDetalhe ?? []).map(filtro),
     periodo,
     agrupamentos,
     totalizadores: (spec.totalizadores ?? []).map((t) => ({
@@ -404,8 +517,11 @@ export interface Conferencia {
   avisos: string[];
 }
 
-/** Confere o construtor como a API confere (`validarEspecificacao` com o catálogo do usuário e o hoje da instituição). */
-export function conferirConstrutor(e: EstadoConstrutor, fontes: readonly FonteCatalogo[], hoje: string): Conferencia {
+/**
+ * Confere o construtor como a API confere (`validarEspecificacao` com o catálogo do usuário, o hoje e as chaves da
+ * instituição: a fonte desligada dá a mensagem da chave, não a de falta de acesso).
+ */
+export function conferirConstrutor(e: EstadoConstrutor, fontes: readonly FonteCatalogo[], hoje: string, chaves?: ChavesDoCatalogo): Conferencia {
   const fonte = fontes.find((f) => f.chave === e.fonte);
   const especificacao = especificacaoDoEstado(e, fonte);
   const locais = errosLocais(e);
@@ -413,7 +529,7 @@ export function conferirConstrutor(e: EstadoConstrutor, fontes: readonly FonteCa
     const erros: ErroEspecificacao[] = [{ codigo: 'FONTE_DESCONHECIDA', caminho: 'fonte', mensagem: 'Escolha a fonte de dados.' }];
     return { especificacao, resultado: { ok: false, erros }, erros: [...erros, ...locais], normalizada: null, avisos: [] };
   }
-  const resultado = validarEspecificacao(especificacao, fontes, { hoje });
+  const resultado = validarEspecificacao(especificacao, fontes, { hoje, chaves });
   const erros = [...(resultado.ok ? [] : resultado.erros.map((x) => comoNaTela(x, e))), ...locais];
   return { especificacao, resultado, erros, normalizada: resultado.ok && !locais.length ? resultado.especificacao : null, avisos: resultado.ok ? resultado.avisos : [] };
 }
@@ -469,7 +585,7 @@ export function mensagemNoCampo(mensagem: string, rotulo?: string): string {
 }
 
 /** Bloco da tela de um caminho ("filtro:f3", "periodo"): o erro aparece depois que a pessoa mexe no bloco. */
-export function blocoDoCaminho(caminho: string, e: Pick<EstadoConstrutor, 'colunas' | 'filtros' | 'agrupamentos' | 'totalizadores' | 'ordenacao'>): string {
+export function blocoDoCaminho(caminho: string, e: Pick<EstadoConstrutor, 'colunas' | 'filtros' | 'filtrosDoDetalhe' | 'agrupamentos' | 'totalizadores' | 'ordenacao'>): string {
   const [raiz, indice] = caminho.split('.');
   const i = Number(indice);
   const uid = (lista: readonly { uid: string }[]) => (Number.isInteger(i) ? lista[i]?.uid : undefined);
@@ -478,6 +594,8 @@ export function blocoDoCaminho(caminho: string, e: Pick<EstadoConstrutor, 'colun
       return uid(e.colunas) ? `coluna:${uid(e.colunas)}` : 'colunas';
     case 'filtros':
       return uid(e.filtros) ? `filtro:${uid(e.filtros)}` : 'filtros';
+    case 'filtrosDoDetalhe':
+      return uid(e.filtrosDoDetalhe) ? `detalhe:${uid(e.filtrosDoDetalhe)}` : 'filtrosDoDetalhe';
     case 'agrupamentos':
       return uid(e.agrupamentos) ? `grupo:${uid(e.agrupamentos)}` : 'agrupamentos';
     case 'totalizadores':
@@ -496,7 +614,8 @@ const alvoDoFiltro = (f: FiltroTela, resto: readonly string[]) => {
 
 /**
  * Onde fica o item do erro, para o resumo "Corrija N itens" (o campo que saiu do catálogo dá a mesma mensagem em cada
- * lugar que o usa): "Coluna 3", "Filtro 1", "Grupo, nível 2", "Total 1", "Total 1, condição 2" e "Ordem, critério 1".
+ * lugar que o usa): "Coluna 3", "Filtro 1", "Filtro do detalhe 1", "Grupo, nível 2", "Total 1", "Total 1, condição 2" e
+ * "Ordem, critério 1".
  * Os outros caminhos (fonte, período, título, limite) já se explicam pela mensagem.
  */
 export function lugarDoErro(caminho: string): string | null {
@@ -508,6 +627,8 @@ export function lugarDoErro(caminho: string): string | null {
       return `Coluna ${n}`;
     case 'filtros':
       return `Filtro ${n}`;
+    case 'filtrosDoDetalhe':
+      return `Filtro do detalhe ${n}`;
     case 'agrupamentos':
       return `Grupo, nível ${n}`;
     case 'totalizadores':
@@ -540,6 +661,10 @@ export function alvoDoCaminho(caminho: string, e: EstadoConstrutor): string {
     case 'filtros': {
       const f = e.filtros[i];
       return f ? alvoDoFiltro(f, partes.slice(2)) : 'construtor-filtros';
+    }
+    case 'filtrosDoDetalhe': {
+      const f = e.filtrosDoDetalhe[i];
+      return f ? alvoDoFiltro(f, partes.slice(2)) : 'construtor-detalhe';
     }
     case 'agrupamentos': {
       const g = e.agrupamentos[i];

@@ -11,12 +11,26 @@
  */
 import { z } from 'zod';
 import { CANAIS_AGENDAMENTO, MOTIVOS_FECHAMENTO, SITUACOES_AGENDAMENTO as SITUACOES_DA_AGENDA, TIPOS_VAGA_SISTEMA } from './agenda';
+import { SITUACOES_EXIBIDAS_ATENDIMENTO, SITUACOES_EXIBIDAS_ENCAMINHAMENTO, SITUACOES_REGISTRO, TIPOS_DESTINO } from './atendimento';
 import { CBO_SUGESTOES } from './cbo';
 import { RACA_COR } from './clinical';
+import { ESCOLARIDADE, SITUACAO_TRABALHO } from './esus';
 import { FAIXAS_ETARIAS } from './migracao';
-import { mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
+import { FONTE_OBITO, mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, NACIONALIDADE_BRASILEIRA, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
 import { ESPECIALIDADES, PRIORIDADES, PROCEDIMENTOS_REGULADOS, STATUS_SOLICITACAO } from './regulacao';
 import { RELATORIOS_AG } from './relatorios-ag';
+import {
+  cortarTextoPdf,
+  larguraSemColisaoPdf,
+  largurasDasColunasPdf,
+  medirTextoPdf,
+  minimasDaColunaPdf,
+  PAGINA_PDF,
+  textoWinAnsi,
+  type MedidaTextoPdf,
+  type MinimasDoTextoPdf,
+  type MinimasUsadasPdf,
+} from './relatorios-pdf';
 import { ROLE_LABELS, type Permission } from './roles';
 
 // ─── Versão, limites e tetos ──────────────────────────────────────────────────
@@ -260,6 +274,50 @@ export const ROTULOS_REGISTRO_CONFERENCIA = { AGENDAMENTO: 'Agendamento', SEM_AG
  * existe e não foi realizado: aberto, com o preceptor, encerrado sem registro ou evasão); sem atendimento, vazio.
  */
 export const ROTULOS_RESULTADO_ATENDIMENTO = { ATENDIDO: 'Atendido', NAO_ATENDIDO: 'Não Atendido' } as const;
+/**
+ * A situação que a lista de atendimentos mostra (situacaoExibidaDoAtendimento, os chips da tela), sem o cancelado (fora
+ * da fonte): o encerrado aparece como realizado, aguardando o preceptor ou encerrado sem registro.
+ */
+export const ROTULOS_SITUACAO_TELA_ATENDIMENTO = {
+  ABERTO: SITUACOES_EXIBIDAS_ATENDIMENTO.ABERTO,
+  TRIADO: SITUACOES_EXIBIDAS_ATENDIMENTO.TRIADO,
+  EM_ATENDIMENTO: SITUACOES_EXIBIDAS_ATENDIMENTO.EM_ATENDIMENTO,
+  REALIZADO: SITUACOES_EXIBIDAS_ATENDIMENTO.REALIZADO,
+  AGUARDANDO_PRECEPTOR: SITUACOES_EXIBIDAS_ATENDIMENTO.AGUARDANDO_PRECEPTOR,
+  ENCERRADO_SEM_REGISTRO: SITUACOES_EXIBIDAS_ATENDIMENTO.ENCERRADO_SEM_REGISTRO,
+  EVADIU: SITUACOES_EXIBIDAS_ATENDIMENTO.EVADIU,
+} as const;
+/**
+ * Os registros do acadêmico no atendimento, como a fila do preceptor os vê (situacaoDoRegistro): algum aguardando o
+ * preceptor; senão algum devolvido para correção; senão algum que ele ainda escreve (o rascunho que não enviou, ou o
+ * atendimento que conduz sem registro); senão validado. Sem acadêmico nenhum: "Sem acadêmico".
+ */
+export const ROTULOS_REVISAO_PRECEPTOR = {
+  SEM_ACADEMICO: 'Sem acadêmico',
+  COM_ACADEMICO: 'Com o acadêmico',
+  AGUARDANDO_PRECEPTOR: SITUACOES_REGISTRO.AGUARDANDO_PRECEPTOR,
+  DEVOLVIDO: SITUACOES_REGISTRO.DEVOLVIDO,
+  VALIDADO: SITUACOES_REGISTRO.VALIDADO,
+} as const;
+/**
+ * A situação do encaminhamento que a tela mostra (situacaoExibidaDoEncaminhamento), na ordem dos chips da lista: o
+ * interno agendado segue o agendamento no fim da cadeia das remarcações.
+ */
+export const ROTULOS_SITUACAO_ENCAMINHAMENTO = {
+  AGUARDANDO_VAGA: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.AGUARDANDO_VAGA,
+  EMITIDO: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.EMITIDO,
+  AGENDADO: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.AGENDADO,
+  NAO_COMPARECEU: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.NAO_COMPARECEU,
+  AGENDAMENTO_CANCELADO: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.AGENDAMENTO_CANCELADO,
+  REALIZADO: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.REALIZADO,
+  CONTRARREFERENCIA: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.CONTRARREFERENCIA,
+  CANCELADO: SITUACOES_EXIBIDAS_ENCAMINHAMENTO.CANCELADO,
+} as const;
+/** A via do encaminhamento com o rótulo curto da lista (o interno marca na agenda da instituição; o externo sai com a guia). */
+export const ROTULOS_VIA_ENCAMINHAMENTO = { INTERNO: 'Interno', EXTERNO: 'Externo' } as const;
+export const ROTULOS_TIPO_DESTINO = TIPOS_DESTINO;
+/** De onde veio a informação do óbito (patients.deceased_source; as observações não saem no relatório). */
+export const ROTULOS_FONTE_OBITO = FONTE_OBITO;
 
 const opcoesDe = (mapa: Readonly<Record<string, string>>): ValorEnumeracao[] => Object.entries(mapa).map(([valor, rotulo]) => ({ valor, rotulo }));
 
@@ -278,10 +336,12 @@ const PRIORIDADES_REGULACAO = Object.entries(PRIORIDADES).map(([valor, p]) => ({
 // ─── Catálogo ─────────────────────────────────────────────────────────────────
 
 /**
- * Fontes de dados. As chaves ficam gravadas nos modelos salvos e no histórico: não se renomeiam. Cada fonte tem, na API,
- * as views próprias (bi.rel_*, migração 0037_relatorios) e o SQL fixo de cada campo; a especificação nunca leva SQL.
+ * Fontes de dados. As chaves ficam gravadas nos modelos salvos e no histórico: não se renomeiam nem mudam de sentido
+ * (`encaminhamentos` continua sendo as solicitações à regulação; os encaminhamentos do atendimento, da entrega 3, são
+ * `referencias`). Cada fonte tem, na API, as views próprias (bi.rel_*, migrações 0037, 0039 e 0040) e o SQL fixo de cada
+ * campo; a especificação nunca leva SQL.
  */
-export const FONTES_RELATORIO = ['pessoas', 'agendamentos', 'remarcacoes', 'vagas', 'atendimentos', 'encaminhamentos', 'conferencia'] as const;
+export const FONTES_RELATORIO = ['pessoas', 'agendamentos', 'remarcacoes', 'vagas', 'atendimentos', 'referencias', 'encaminhamentos', 'conferencia'] as const;
 export type FonteRelatorio = (typeof FONTES_RELATORIO)[number];
 
 /**
@@ -333,6 +393,12 @@ export interface CampoCatalogo {
   /** Na referência: a lista de opções do filtro. Na enumeração aberta: a lista que completa as sugestões (os tipos de vaga). */
   lista?: ListaOpcoes;
   mascara?: MascaraCampo;
+  /**
+   * O maior valor do código de formato fixo (o protocolo, "ENC-0000-000000"; o código SIGTAP, "0000000000"): no PDF do
+   * construtor, a coluna fica com a largura dele quando a página tem espaço, e o código não sai cortado (cortado no fim,
+   * dois protocolos saem iguais).
+   */
+  maiorValor?: string;
   casasDecimais?: number;
   /** Unidade do número ("anos", "min", "dias"), para o título da coluna. */
   unidadeMedida?: string;
@@ -362,7 +428,22 @@ export interface FonteCatalogo {
   camposPeriodo: readonly string[];
   periodoObrigatorio: boolean;
   campos: readonly CampoCatalogo[];
+  /**
+   * Chave da instituição que a fonte pede ligada (CHAVES_DO_CATALOGO). Desligada, a fonte sai do catálogo do usuário e o
+   * motor a trata como fonte sem permissão (FONTE_NAO_PERMITIDA, com a mensagem da chave).
+   */
+  exigeChave?: ChaveDoCatalogo;
 }
+
+/**
+ * Chaves da instituição que mudam o catálogo, com o motivo que a tela e o erro mostram. `regulacao`: a regulação própria
+ * (settings.regulacaoEnabled; ausente, ligada). A UNIRG não usa: com ela desligada, a fonte Solicitações à regulação sai
+ * do catálogo.
+ */
+export const CHAVES_DO_CATALOGO = { regulacao: 'a regulação própria está desligada na instituição' } as const;
+export type ChaveDoCatalogo = keyof typeof CHAVES_DO_CATALOGO;
+/** O estado das chaves da instituição (a API lê dos settings); a chave ausente conta como ligada. */
+export type ChavesDoCatalogo = Partial<Record<ChaveDoCatalogo, boolean>>;
 
 const PERMISSAO_DA_SENSIBILIDADE: Record<SensibilidadeCampo, readonly Permission[]> = { administrativo: [], pessoal: ['paciente.ler'], clinico: ['prontuario.ler'] };
 const AGRUPA_POR_TIPO: Record<TipoCampo, boolean> = {
@@ -430,10 +511,11 @@ function camposAgenda(descricao: string, opcoes: { padrao?: boolean } = {}): Cam
   ];
 }
 
-function camposEspecialidade(descricao: string): CampoCatalogo[] {
+/** A especialidade (o nome do CBO, pela lista de sugestões) e o código. `cbo`: o rótulo e a descrição do código, quando a fonte tem mais de um CBO. */
+function camposEspecialidade(descricao: string, cbo: { rotulo: string; descricao: string } = { rotulo: 'CBO', descricao: 'Código da ocupação (CBO 2002).' }): CampoCatalogo[] {
   return [
     novoCampo('especialidade', 'Especialidade', 'enumeracao', `${descricao} Fora da lista de sugestões, aparece só o código.`, { valores: CBOS, valoresAbertos: true }),
-    novoCampo('cbo', 'CBO', 'codigo', 'Código da ocupação (CBO 2002).'),
+    novoCampo('cbo', cbo.rotulo, 'codigo', cbo.descricao),
   ];
 }
 
@@ -502,7 +584,7 @@ const PESSOAS: FonteCatalogo = {
   escopoUnidade: [],
   redeTambemCom: [],
   campoPeriodo: 'cadastrado_em',
-  camposPeriodo: ['cadastrado_em', 'atualizado_em', 'data_obito'],
+  camposPeriodo: ['cadastrado_em', 'atualizado_em', 'data_obito', 'situacao_alterada_em'],
   periodoObrigatorio: false,
   campos: [
     novoCampo('codigo', 'Código', 'codigo', 'Código do cadastro no sistema anterior, quando veio da migração.', { padrao: true }),
@@ -516,6 +598,12 @@ const PESSOAS: FonteCatalogo = {
     novoCampo('faixa_etaria', 'Faixa etária', 'enumeracao', 'Faixa etária hoje (as mesmas da conferência da migração).', { sensibilidade: 'pessoal', valores: FAIXAS }),
     novoCampo('sexo', 'Sexo', 'enumeracao', 'Sexo do cadastro.', { sensibilidade: 'pessoal', valores: SEXOS, padrao: true }),
     novoCampo('raca_cor', 'Raça/cor', 'enumeracao', 'Raça/cor (classificação do IBGE).', { sensibilidade: 'pessoal', valores: RACAS }),
+    novoCampo('etnia', 'Etnia', 'codigo', 'Código da etnia (4 dígitos da tabela do SUS), quando a raça/cor é indígena.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('nacionalidade', 'Nacionalidade', 'enumeracao', 'Nacionalidade do cadastro: 010 é a brasileira; a estrangeira aparece pelo código de 3 dígitos.', {
+      sensibilidade: 'pessoal',
+      valores: [{ valor: NACIONALIDADE_BRASILEIRA, rotulo: 'Brasileira' }],
+      valoresAbertos: true,
+    }),
     novoCampo('nome_mae', 'Nome da mãe', 'texto', 'Nome da mãe do cadastro.', { sensibilidade: 'pessoal' }),
     novoCampo('telefone', 'Celular', 'texto', 'Celular do cadastro.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
     novoCampo('telefone_fixo', 'Telefone fixo', 'texto', 'Telefone fixo do cadastro.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
@@ -524,9 +612,18 @@ const PESSOAS: FonteCatalogo = {
     novoCampo('uf', 'UF', 'codigo', 'UF do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
     novoCampo('municipio_ibge', 'Código IBGE do município', 'codigo', 'Código IBGE do município do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
     novoCampo('bairro', 'Bairro', 'texto', 'Bairro do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('situacao_rua', 'Em situação de rua', 'booleano', 'Pessoa em situação de rua, pelo cadastro.', { sensibilidade: 'pessoal' }),
+    novoCampo('escolaridade', 'Escolaridade', 'enumeracao', 'Escolaridade do cadastro (a tabela do e-SUS).', { sensibilidade: 'pessoal', valores: opcoesDe(ESCOLARIDADE) }),
+    novoCampo('situacao_trabalho', 'Situação no mercado de trabalho', 'enumeracao', 'Situação no mercado de trabalho do cadastro (a tabela do e-SUS).', {
+      sensibilidade: 'pessoal',
+      valores: opcoesDe(SITUACAO_TRABALHO),
+    }),
+    novoCampo('ocupacao', 'Ocupação (CBO)', 'codigo', 'Ocupação da pessoa (CBO 2002, 6 dígitos), como o cadastro registra.', { sensibilidade: 'pessoal', agrupa: true }),
     novoCampo('situacao_cadastro', 'Situação do cadastro', 'enumeracao', 'Ativo ou inativo.', { valores: SITUACOES_CADASTRO }),
+    novoCampo('situacao_alterada_em', 'Situação alterada em', 'data_hora', 'Quando o cadastro foi inativado ou reativado pela última vez (vazio se nunca mudou; o motivo não sai).'),
     novoCampo('falecido', 'Falecido', 'booleano', 'O cadastro tem data de óbito.', { sensibilidade: 'pessoal' }),
     novoCampo('data_obito', 'Data do óbito', 'data', 'Data do óbito, quando registrada.', { sensibilidade: 'pessoal' }),
+    novoCampo('fonte_obito', 'Fonte do óbito', 'enumeracao', 'De onde veio a informação do óbito (as observações não saem).', { sensibilidade: 'pessoal', valores: opcoesDe(ROTULOS_FONTE_OBITO) }),
     novoCampo('bolsa_familia', 'Bolsa Família', 'booleano', 'Beneficiário do Bolsa Família, pelo cadastro.', { sensibilidade: 'pessoal' }),
     novoCampo('sistema_origem', 'Sistema de origem', 'enumeracao', 'Sistema anterior de onde o cadastro veio (vazio: cadastrado no OmniSaúde).', { valores: SISTEMAS }),
     novoCampo('cadastrado_em', 'Cadastrado em', 'data_hora', 'Quando o cadastro foi criado (no OmniSaúde ou pela migração).'),
@@ -599,7 +696,7 @@ const AGENDAMENTOS: FonteCatalogo = {
     novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento ligado ao agendamento (vazio sem chegada).', { valores: SITUACOES_ATENDIMENTO }),
     ...camposDoAtendimentoLigado(),
     novoCampo('veio_da_regulacao', 'Veio da regulação', 'booleano', 'O agendamento atende a uma solicitação da regulação.'),
-    novoCampo('protocolo_regulacao', 'Protocolo da regulação', 'codigo', 'Protocolo da solicitação atendida pelo agendamento.'),
+    novoCampo('protocolo_regulacao', 'Protocolo da regulação', 'codigo', 'Protocolo da solicitação atendida pelo agendamento.', { maiorValor: 'REG-0000-000000' }),
   ],
 };
 
@@ -684,42 +781,139 @@ const VAGAS: FonteCatalogo = {
 const ATENDIMENTOS: FonteCatalogo = {
   chave: 'atendimentos',
   rotulo: 'Atendimentos',
-  descricao: 'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos; os dados clínicos pedem acesso ao prontuário. O cancelado (aberto por engano) não entra.',
+  descricao:
+    'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos, o acadêmico e a revisão do preceptor e os procedimentos registrados; os dados clínicos pedem acesso ao prontuário. O cancelado (aberto por engano) não entra.',
   permissoes: ['agenda.ler', 'prontuario.ler'],
   telaEquivalente: 'Agenda (chegada) e Atendimentos (/agenda, /atendimentos)',
   escopoUnidade: ['unidade'],
   redeTambemCom: [],
   campoPeriodo: 'data',
-  camposPeriodo: ['data', 'fim'],
+  camposPeriodo: ['data', 'fim', 'realizado_em', 'lancado_em'],
   periodoObrigatorio: true,
   campos: [
     novoCampo('data', 'Data', 'data', 'Dia do início do atendimento.', { padrao: true }),
     novoCampo('hora', 'Hora', 'hora', 'Hora do início do atendimento.', { padrao: true }),
     novoCampo('inicio', 'Início', 'data_hora', 'Data e hora do início.', { agrupa: false }),
     novoCampo('fim', 'Fim', 'data_hora', 'Data e hora do encerramento.'),
+    novoCampo('encerrado_por', 'Encerrado por', 'referencia', 'Usuário que encerrou o atendimento (o profissional, o acadêmico ou quem fechou o dia).', { lista: 'usuarios' }),
     novoCampo('duracao_min', 'Duração', 'numero', 'Minutos entre o início e o encerramento.', { unidadeMedida: 'min', casasDecimais: 0 }),
     ...camposUnidade('unidade', 'Unidade', 'Unidade do atendimento.', { padrao: true }),
     novoCampo('tipo', 'Tipo', 'enumeracao', 'Tipo do atendimento.', { valores: opcoesDe(ROTULOS_TIPO_ATENDIMENTO), padrao: true }),
     novoCampo('situacao', 'Situação', 'enumeracao', 'Situação do atendimento.', { valores: SITUACOES_ATENDIMENTO, padrao: true }),
+    novoCampo(
+      'situacao_tela',
+      'Situação na tela',
+      'enumeracao',
+      'A situação que a lista de atendimentos mostra: o encerrado aparece como Realizado, Aguardando o preceptor (registro do acadêmico enviado e ainda não validado) ou Encerrado sem registro.',
+      { valores: opcoesDe(ROTULOS_SITUACAO_TELA_ATENDIMENTO) },
+    ),
     novoCampo('realizado', 'Realizado', 'booleano', 'Encerrado com registro assinado (o atestado sozinho não conta) e nada com o preceptor; o importado traz o do sistema anterior.'),
-    ...camposProfissional('profissional', 'Profissional', 'Profissional responsável pelo atendimento.', { padrao: true }),
+    novoCampo('realizado_em', 'Realizado em', 'data_hora', 'Quando o atendimento ficou realizado: o encerramento ou a última assinatura (com acadêmico, a validação), o que vier depois.'),
+    ...camposProfissional('profissional', 'Profissional', 'Profissional responsável pelo atendimento (com acadêmico, o preceptor).', { padrao: true }),
     ...camposEspecialidade('Ocupação (CBO) da agenda, no atendimento agendado, ou da lotação do responsável na unidade.'),
+    novoCampo('academico', 'Acadêmico', 'referencia', 'Acadêmico (estágio supervisionado) que conduziu o atendimento.', { lista: 'profissionais' }),
+    novoCampo(
+      'revisao_preceptor',
+      'Revisão do preceptor',
+      'enumeracao',
+      'Os registros do acadêmico como a fila do preceptor os vê: algum aguardando o preceptor; senão algum devolvido para correção; senão algum que o acadêmico ainda escreve (ou o atendimento que ele conduz sem registro); senão validado.',
+      { valores: opcoesDe(ROTULOS_REVISAO_PRECEPTOR) },
+    ),
+    novoCampo('validado_por', 'Validado por', 'referencia', 'Preceptor que validou o registro do acadêmico (o da última validação).', { lista: 'profissionais' }),
+    novoCampo('validado_em', 'Validado em', 'data_hora', 'Quando o preceptor validou o registro do acadêmico (a última validação).'),
     novoCampo('agendado', 'Veio da agenda', 'booleano', 'O atendimento foi aberto na chegada de um agendamento.'),
     novoCampo('agendamento_data_hora', 'Data e hora agendadas', 'data_hora', 'Horário do agendamento, quando veio da agenda.', { agrupa: false }),
     novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento, quando veio da agenda.'),
+    ...camposAgenda('Agenda do agendamento, quando veio da agenda.'),
     ...camposPaciente('na data do atendimento'),
     novoCampo('registrado_por', 'Registrado por', 'referencia', 'Usuário que abriu o atendimento.', { lista: 'usuarios' }),
+    novoCampo('lancado_em', 'Lançado em', 'data_hora', 'Quando o atendimento foi registrado no sistema (no lançado com data passada, depois do início).'),
+    novoCampo('data_passada', 'Lançado com data passada', 'booleano', 'O atendimento foi registrado depois, com a data em que aconteceu (o motivo não sai).'),
     novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Código do atendimento (sequencial na instituição; o importado guarda o do sistema anterior quando ele estava livre).'),
+    novoCampo('importado', 'Importado do sistema anterior', 'booleano', 'O atendimento veio do sistema anterior (a importação dos atendimentos).'),
+    novoCampo(
+      'procedimentos',
+      'Procedimentos registrados',
+      'numero',
+      'Soma das quantidades dos procedimentos informados nos registros assinados do atendimento (o do acadêmico depois da validação); a consulta que a assinatura lança sozinha não entra, e o importado do sistema anterior não tem registro (0).',
+      { casasDecimais: 0 },
+    ),
     novoCampo('desfecho', 'Desfecho', 'enumeracao', 'Desfecho do atendimento.', { sensibilidade: 'clinico', valores: opcoesDe(ROTULOS_DESFECHO_ATENDIMENTO) }),
     novoCampo('cid_principal', 'CID principal', 'codigo', 'CID-10 principal do atendimento.', { sensibilidade: 'clinico', agrupa: true }),
     novoCampo('classificacao_risco', 'Classificação de risco', 'enumeracao', 'Cor da última classificação de risco do atendimento.', { sensibilidade: 'clinico', valores: opcoesDe(ROTULOS_COR_RISCO) }),
   ],
 };
 
+/**
+ * Os encaminhamentos do atendimento (entrega 3), com a permissão e o escopo da tela de Encaminhamentos: quem lê ou
+ * registra encaminhamentos; sem a rede, os enviados pela unidade e os recebidos nela (o interno marcado numa agenda da
+ * unidade). A situação é a da tela. Sem texto clínico nem justificativa: o motivo, os critérios, as pendências do
+ * protocolo (só se houve), as orientações do destino e os textos da contrarreferência e do cancelamento ficam de fora;
+ * o CID é clínico.
+ */
+const REFERENCIAS: FonteCatalogo = {
+  chave: 'referencias',
+  rotulo: 'Encaminhamentos',
+  descricao:
+    'Encaminhamentos feitos no atendimento (o interno, marcado na agenda da instituição, e o externo, com a guia de referência), com a situação da tela, o destino, a prioridade, o agendamento, a realização e a contrarreferência; sem o motivo, os critérios e os textos.',
+  permissoes: ['encaminhamento.ler', 'encaminhamento.registrar'],
+  telaEquivalente: 'Encaminhamentos (/encaminhamentos)',
+  escopoUnidade: ['unidade_solicitante', 'unidade_destino'],
+  redeTambemCom: [],
+  campoPeriodo: 'encaminhado_em',
+  camposPeriodo: ['encaminhado_em', 'agendado_para', 'realizado_em', 'contrarreferencia_em', 'cancelado_em'],
+  periodoObrigatorio: true,
+  campos: [
+    novoCampo('protocolo', 'Protocolo', 'codigo', 'Protocolo do encaminhamento (ENC-AAAA-NNNNNN).', { padrao: true, maiorValor: 'ENC-0000-000000' }),
+    novoCampo('encaminhado_em', 'Encaminhado em', 'data_hora', 'Quando o encaminhamento foi feito (no importado, a data do sistema anterior).', { padrao: true }),
+    novoCampo('destino', 'Destino', 'texto', 'Especialidade ou serviço de destino, com o nome gravado no encaminhamento.', { agrupa: true, padrao: true }),
+    novoCampo('destino_codigo', 'Código do destino', 'codigo', 'Código do destino no catálogo de destinos.', { agrupa: true }),
+    novoCampo('tipo_destino', 'Tipo do destino', 'enumeracao', 'Especialidade ou serviço.', { valores: opcoesDe(ROTULOS_TIPO_DESTINO) }),
+    novoCampo('via', 'Via', 'enumeracao', 'Interno (marcado na agenda da instituição) ou externo (a guia de referência para a regulação do município).', {
+      valores: opcoesDe(ROTULOS_VIA_ENCAMINHAMENTO),
+      padrao: true,
+    }),
+    ...camposEspecialidade('Ocupação (CBO) do destino, gravada no encaminhamento.', { rotulo: 'CBO do destino', descricao: 'Código da ocupação (CBO 2002) do destino, gravado no encaminhamento.' }),
+    ...camposUnidade('unidade_destino', 'Unidade de destino', 'Unidade da agenda em que o encaminhamento interno foi marcado (vazio no externo e no que aguarda vaga).'),
+    novoCampo('prioridade', 'Prioridade', 'enumeracao', 'Prioridade do encaminhamento, com as cores da tela.', { valores: PRIORIDADES_REGULACAO, padrao: true }),
+    novoCampo('situacao', 'Situação', 'enumeracao', 'A situação que a tela mostra: o interno agendado segue o agendamento (realizado, não compareceu ou agendamento cancelado, pelo fim da cadeia das remarcações).', {
+      valores: opcoesDe(ROTULOS_SITUACAO_ENCAMINHAMENTO),
+      padrao: true,
+    }),
+    ...camposUnidade('unidade_solicitante', 'Unidade solicitante', 'Unidade que encaminhou.'),
+    ...camposProfissional('profissional_solicitante', 'Profissional solicitante', 'Profissional que encaminhou (vazio no importado sem o profissional).'),
+    novoCampo('cbo_solicitante', 'CBO do solicitante', 'codigo', 'Ocupação (CBO 2002) de quem encaminhou.', { agrupa: true }),
+    ...camposPaciente('na data do encaminhamento'),
+    novoCampo('cid', 'CID', 'codigo', 'CID-10 informado no encaminhamento.', { sensibilidade: 'clinico', agrupa: true }),
+    novoCampo('agendado_para', 'Agendado para', 'data_hora', 'Data e hora do atendimento: no interno, a do agendamento (o do fim da cadeia das remarcações); no externo, a marcada pela regulação do município.', {
+      padrao: true,
+    }),
+    novoCampo('local_externo', 'Local (externo)', 'texto', 'Onde o externo foi marcado, como a recepção registrou.', { agrupa: true }),
+    novoCampo('codigo_externo', 'Código externo', 'codigo', 'Código da marcação na regulação do município (externo).'),
+    novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento do interno (o do fim da cadeia das remarcações).'),
+    ...camposAgenda('Agenda do agendamento do interno (o do fim da cadeia das remarcações; vazio no externo e no que aguarda vaga).'),
+    ...camposProfissional('profissional_agendamento', 'Profissional do agendamento', 'Profissional do agendamento do interno (o do fim da cadeia das remarcações).'),
+    novoCampo('atendimento_origem_codigo', 'Atendimento de origem', 'codigo', 'Código do atendimento em que o encaminhamento foi feito (vazio no importado sem o atendimento).'),
+    novoCampo('realizado_em', 'Realizado em', 'data_hora', 'Quando foi realizado: a data registrada no acompanhamento (externo e importado) ou, no interno, quando o atendimento do agendamento ficou realizado.'),
+    novoCampo('contrarreferencia_em', 'Contrarreferência em', 'data_hora', 'Quando a contrarreferência foi registrada (o texto não sai).'),
+    novoCampo('cancelado_em', 'Cancelado em', 'data_hora', 'Quando o encaminhamento foi cancelado (o motivo não sai).'),
+    novoCampo('cancelado_por', 'Cancelado por', 'referencia', 'Usuário que cancelou.', { lista: 'usuarios' }),
+    novoCampo('dias_ate_agendamento', 'Dias até o agendamento', 'numero', 'Dias entre o encaminhamento e a data marcada.', { unidadeMedida: 'dias', casasDecimais: 0 }),
+    novoCampo('dias_ate_realizacao', 'Dias até a realização', 'numero', 'Dias entre o encaminhamento e a realização.', { unidadeMedida: 'dias', casasDecimais: 0 }),
+    novoCampo('pendencia_protocolo', 'Com pendência do protocolo', 'booleano', 'O encaminhamento saiu com pendência do protocolo de encaminhamento (critério ou exame que faltava na emissão; o texto não sai).'),
+    novoCampo('importado', 'Importado do sistema anterior', 'booleano', 'O encaminhamento veio do sistema anterior.'),
+    novoCampo('registrado_por', 'Registrado por', 'referencia', 'Usuário que registrou o encaminhamento (vazio no importado).', { lista: 'usuarios' }),
+  ],
+};
+
+/**
+ * As solicitações à regulação própria (a chave `encaminhamentos` é a de antes, gravada nos modelos: só o rótulo mudou).
+ * Sai do catálogo com a regulação desligada na instituição (a UNIRG).
+ */
 const ENCAMINHAMENTOS: FonteCatalogo = {
   chave: 'encaminhamentos',
-  rotulo: 'Encaminhamentos',
-  descricao: 'Solicitações da regulação (consultas, exames e procedimentos), sem o resumo clínico, os critérios e as justificativas.',
+  rotulo: 'Solicitações à regulação',
+  descricao: 'Solicitações à regulação própria (consultas, exames e procedimentos), sem o resumo clínico, os critérios e as justificativas. Os encaminhamentos feitos no atendimento estão na fonte Encaminhamentos.',
   permissoes: ['regulacao.ler'],
   telaEquivalente: 'Regulação (/regulacao)',
   escopoUnidade: ['unidade_solicitante'],
@@ -727,11 +921,12 @@ const ENCAMINHAMENTOS: FonteCatalogo = {
   campoPeriodo: 'solicitado_em',
   camposPeriodo: ['solicitado_em', 'decidido_em', 'agendado_para', 'encerrado_em'],
   periodoObrigatorio: true,
+  exigeChave: 'regulacao',
   campos: [
-    novoCampo('protocolo', 'Protocolo', 'codigo', 'Número da solicitação na regulação.', { padrao: true }),
+    novoCampo('protocolo', 'Protocolo', 'codigo', 'Número da solicitação na regulação.', { padrao: true, maiorValor: 'REG-0000-000000' }),
     novoCampo('tipo', 'Tipo', 'enumeracao', 'Consulta, exame ou procedimento.', { valores: opcoesDe(ROTULOS_TIPO_SOLICITACAO), padrao: true }),
     novoCampo('especialidade', 'Especialidade ou procedimento', 'enumeracao', 'O que foi pedido (protocolo de encaminhamento).', { valores: PEDIDOS_REGULACAO, valoresAbertos: true, padrao: true }),
-    novoCampo('procedimento_codigo', 'Código SIGTAP', 'codigo', 'Procedimento SIGTAP pedido.', { agrupa: true }),
+    novoCampo('procedimento_codigo', 'Código SIGTAP', 'codigo', 'Procedimento SIGTAP pedido.', { agrupa: true, maiorValor: '0000000000' }),
     novoCampo('procedimento', 'Procedimento', 'texto', 'Nome do procedimento pedido.', { agrupa: true }),
     novoCampo('prioridade', 'Prioridade', 'enumeracao', 'Prioridade atual (a da regulação, depois da decisão).', { valores: PRIORIDADES_REGULACAO, padrao: true }),
     novoCampo('prioridade_solicitada', 'Prioridade pedida', 'enumeracao', 'Prioridade pedida pela unidade solicitante.', { valores: PRIORIDADES_REGULACAO }),
@@ -793,7 +988,7 @@ const CONFERENCIA: FonteCatalogo = {
 };
 
 /** Catálogo completo (todas as fontes e campos, inclusive os pendentes). O do usuário sai de `catalogoPermitido`. */
-export const CATALOGO_RELATORIOS: readonly FonteCatalogo[] = [PESSOAS, AGENDAMENTOS, REMARCACOES, VAGAS, ATENDIMENTOS, ENCAMINHAMENTOS, CONFERENCIA];
+export const CATALOGO_RELATORIOS: readonly FonteCatalogo[] = [PESSOAS, AGENDAMENTOS, REMARCACOES, VAGAS, ATENDIMENTOS, REFERENCIAS, ENCAMINHAMENTOS, CONFERENCIA];
 
 const NA_FONTE_REMARCACOES = 'a remarcação tem fonte própria, Remarcações (com quem remarcou, o motivo e o canal).';
 const POR_DIA = 'a fonte agora tem uma linha por agenda e dia, sem turno.';
@@ -868,13 +1063,41 @@ export function escopoDaFonte(fonte: FonteCatalogo, permissoes: readonly Permiss
 
 /**
  * Catálogo do usuário: as fontes que as permissões dele abrem, cada uma com os campos que ele pode ver e o escopo. Os
- * campos pendentes ficam de fora (só os testes e a conferência das definições fixas pedem `incluirPendentes`).
+ * campos pendentes ficam de fora (só os testes e a conferência das definições fixas pedem `incluirPendentes`). A fonte
+ * que pede uma chave da instituição desligada em `chaves` também fica de fora (sem `chaves`, todas contam como ligadas).
  */
-export function catalogoPermitido(permissoes: readonly Permission[], opcoes: { incluirPendentes?: boolean } = {}): FontePermitida[] {
-  return CATALOGO_RELATORIOS.filter((f) => temAlgumaPermissao(permissoes, f.permissoes)).map((f) => ({
+export function catalogoPermitido(permissoes: readonly Permission[], opcoes: { incluirPendentes?: boolean; chaves?: ChavesDoCatalogo } = {}): FontePermitida[] {
+  return CATALOGO_RELATORIOS.filter((f) => temAlgumaPermissao(permissoes, f.permissoes) && fonteLigada(f, opcoes.chaves)).map((f) => ({
     ...f,
     escopo: escopoDaFonte(f, permissoes),
     campos: f.campos.filter((c) => (opcoes.incluirPendentes || !c.pendencia) && temAlgumaPermissao(permissoes, c.permissoes)),
+  }));
+}
+
+/** A fonte não pede chave da instituição ou a chave dela está ligada (a ausente conta como ligada). */
+export function fonteLigada(fonte: Pick<FonteCatalogo, 'exigeChave'>, chaves: ChavesDoCatalogo = {}): boolean {
+  return !fonte.exigeChave || chaves[fonte.exigeChave] !== false;
+}
+
+/** Fonte que as permissões do usuário abririam e que uma chave desligada da instituição tirou do catálogo dele. */
+export interface FonteDesligada {
+  chave: FonteRelatorio;
+  rotulo: string;
+  /** A mensagem para a tela (a mesma do erro FONTE_NAO_PERMITIDA e do aviso do modelo salvo). */
+  motivo: string;
+}
+
+/** A mensagem de quem pede uma fonte desligada pela instituição. */
+export function mensagemDaFonteDesligada(fonte: Pick<FonteCatalogo, 'rotulo' | 'exigeChave'>): string {
+  return `A fonte ${fonte.rotulo} não está disponível: ${fonte.exigeChave ? CHAVES_DO_CATALOGO[fonte.exigeChave] : 'a instituição a desligou'}.`;
+}
+
+/** As fontes que o papel abriria e que as chaves desligadas tiraram do catálogo (a tela avisa os modelos salvos delas). */
+export function fontesDesligadas(permissoes: readonly Permission[], chaves: ChavesDoCatalogo = {}): FonteDesligada[] {
+  return CATALOGO_RELATORIOS.filter((f) => temAlgumaPermissao(permissoes, f.permissoes) && !fonteLigada(f, chaves)).map((f) => ({
+    chave: f.chave,
+    rotulo: f.rotulo,
+    motivo: mensagemDaFonteDesligada(f),
   }));
 }
 
@@ -1224,6 +1447,11 @@ export interface OpcoesValidacao {
    * catálogo inteiro) no lugar do catálogo do usuário.
    */
   incluirPendentes?: boolean;
+  /**
+   * As chaves da instituição (a API passa as dos settings): a fonte que pede uma chave desligada dá FONTE_NAO_PERMITIDA
+   * com a mensagem da chave (`mensagemDaFonteDesligada`), mesmo que esteja em `fontes`.
+   */
+  chaves?: ChavesDoCatalogo;
 }
 
 const TIPOS_ESQUEMA: Record<string, string> = { string: 'texto', number: 'número', boolean: 'sim ou não', array: 'lista', object: 'objeto', int: 'número inteiro' };
@@ -1362,6 +1590,7 @@ export function validarEspecificacao(entrada: unknown, fontes: readonly FonteCat
 
   const completa = fonteDoCatalogo(spec.fonte);
   if (!completa) return { ok: false, erros: [{ codigo: 'FONTE_DESCONHECIDA', caminho: 'fonte', mensagem: `Fonte de dados desconhecida: ${spec.fonte}.` }] };
+  if (!fonteLigada(completa, opcoes.chaves)) return { ok: false, erros: [{ codigo: 'FONTE_NAO_PERMITIDA', caminho: 'fonte', mensagem: mensagemDaFonteDesligada(completa) }] };
   const fonte = fontes.find((f) => f.chave === spec.fonte);
   if (!fonte) return { ok: false, erros: [{ codigo: 'FONTE_NAO_PERMITIDA', caminho: 'fonte', mensagem: `Seu papel não tem acesso à fonte ${completa.rotulo}.` }] };
 
@@ -1608,6 +1837,13 @@ export interface LayoutColuna {
   /** Peso da largura (as colunas dividem a linha na proporção dos pesos). */
   largura: number;
   alinhamento?: 'esquerda' | 'centro' | 'direita';
+  /**
+   * No PDF, a coluna de texto pede a largura do valor quando a página tem espaço (`colunasNoPdf`): a enumeração, a do
+   * maior rótulo (até um quarto da página) e, no mínimo, a em que dois rótulos não saem iguais; o código de formato
+   * conhecido (`CampoCatalogo.maiorValor`), a dele inteiro; o texto livre, a de umas 8 letras. Só o layout do construtor
+   * (`layoutPadrao`) marca: os relatórios fixos dividem a página só pelos pesos, como o validado com o legado.
+   */
+  valorInteiro?: boolean;
 }
 
 /** Total com o rótulo próprio ("Total por Unidade Realizadora: 15"). */
@@ -1734,7 +1970,8 @@ function partesDoGrupo(g: AgrupamentoNormalizado, fonte: Pick<FonteCatalogo, 'ca
 
 /**
  * Layout padrão de uma especificação (o construtor usa este; o relatório fixo traz o dele). Paisagem com mais de 6
- * colunas; um cabeçalho e um rodapé por nível; no sintético, o último nível vira linha.
+ * colunas; um cabeçalho e um rodapé por nível; no sintético, o último nível vira linha. As colunas pedem, no PDF, a
+ * largura do valor de texto (`valorInteiro`).
  */
 export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): LayoutRelatorio {
   const fonte = fonteDoCatalogo(spec.fonte);
@@ -1743,8 +1980,8 @@ export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): La
   const grupos = spec.agrupamentos.map((g, i): LayoutGrupo => {
     if (spec.modo === 'sintetico' && i === ultimo) {
       const linha: LayoutColuna[] = [
-        { titulo: rotuloAgrupamento(g, fonte), partes: partesDoGrupo(g, fonte), largura: 3 },
-        ...totais.map((t): LayoutColuna => ({ titulo: t.rotulo, partes: [{ totalizador: t.totalizador }], largura: 1, alinhamento: 'direita' })),
+        { titulo: rotuloAgrupamento(g, fonte), partes: partesDoGrupo(g, fonte), largura: 3, valorInteiro: true },
+        ...totais.map((t): LayoutColuna => ({ titulo: t.rotulo, partes: [{ totalizador: t.totalizador }], largura: 1, alinhamento: 'direita', valorInteiro: true })),
       ];
       return { cabecalho: null, rodape: [], linha };
     }
@@ -1758,7 +1995,13 @@ export function layoutPadrao(spec: EspecificacaoNormalizada, titulo: string): La
           colunas: spec.colunas.map((c): LayoutColuna => {
             const campo = campoDaFonte(fonte, c.campo);
             const tipo = campo?.tipo ?? 'texto';
-            return { titulo: c.rotulo ?? campo?.rotulo ?? c.campo, partes: [{ campo: c.campo }], largura: LARGURA_POR_TIPO[tipo], ...(tipo === 'numero' ? { alinhamento: 'direita' as const } : {}) };
+            return {
+              titulo: c.rotulo ?? campo?.rotulo ?? c.campo,
+              partes: [{ campo: c.campo }],
+              largura: LARGURA_POR_TIPO[tipo],
+              ...(tipo === 'numero' ? { alinhamento: 'direita' as const } : {}),
+              valorInteiro: true,
+            };
           }),
         };
   const largura = spec.modo === 'sintetico' ? spec.agrupamentos.length + spec.totalizadores.length : spec.colunas.length;
@@ -1860,13 +2103,50 @@ export function totalizadoresDoResultado(spec: EspecificacaoNormalizada): Coluna
 }
 
 /**
+ * O cadastro da instituição nas listas de opções (`RespostaOpcoes.itens` de cada lista): os tipos de vaga que ela
+ * cadastrou, que a enumeração aberta do tipo de vaga mostra pelo nome.
+ */
+export type CadastroDasListas = Partial<Record<ListaOpcoes, readonly ValorEnumeracao[]>>;
+
+/** A lista de opções cujo cadastro entra nos valores da coluna: a da enumeração aberta que lê a lista (o tipo de vaga). */
+const listaDoCadastro = (coluna: ColunaResultado, fonte: FonteCatalogo | undefined): ListaOpcoes | undefined =>
+  coluna.tipo === 'enumeracao' && coluna.origem !== 'totalizador' ? campoDaFonte(fonte, coluna.chave)?.lista : undefined;
+
+/**
  * Colunas do resultado, na ordem da tabela da tela, do XLSX e do CSV: primeiro as dos grupos, nível a nível (o campo do
  * grupo, com a chave de `chaveDoGrupo`, e os exibidos), sem repetir as que já são colunas do detalhe; depois as colunas
  * do detalhe (analítico) ou os totalizadores (sintético). Cada linha traz o valor de todas (as de grupo repetem o grupo
  * da linha, para o arquivo abrir como tabela). A data agrupada por mês ou ano, a data e hora agrupada por dia e a data
  * que também é coluna do detalhe levam a granularidade no rótulo: "Data agendada (mês)".
+ *
+ * `cadastro`: o da instituição nas listas (`listasDoCadastro`), que entra nos valores da enumeração aberta que lê a lista,
+ * depois dos do catálogo (o tipo de vaga cadastrado sai pelo nome na célula, no grupo e nos arquivos). A API monta o
+ * resultado e os arquivos com ele, e o construtor, para o aviso das colunas no PDF medir os mesmos nomes (`colunasNoPdf`).
  */
-export function colunasDoResultado(spec: EspecificacaoNormalizada): ColunaResultado[] {
+export function colunasDoResultado(spec: EspecificacaoNormalizada, cadastro: CadastroDasListas = {}): ColunaResultado[] {
+  const colunas = colunasSemCadastro(spec);
+  if (!Object.values(cadastro).some((itens) => itens?.length)) return colunas;
+  const fonte = fonteDoCatalogo(spec.fonte);
+  return colunas.map((c) => {
+    const lista = listaDoCadastro(c, fonte);
+    const doCadastro = lista ? cadastro[lista] : undefined;
+    if (!doCadastro?.length) return c;
+    const doCatalogo = new Set((c.valores ?? []).map((v) => v.valor));
+    return { ...c, valores: [...(c.valores ?? []), ...doCadastro.filter((v) => !doCatalogo.has(v.valor)).map(({ valor, rotulo }) => ({ valor, rotulo }))] };
+  });
+}
+
+/**
+ * As listas de opções cujo cadastro entra nas colunas do resultado (`colunasDoResultado`): a do tipo de vaga quando o
+ * relatório tem a coluna ou o grupo dele. O construtor lê só essas, para o aviso das colunas no PDF.
+ */
+export function listasDoCadastro(spec: EspecificacaoNormalizada): ListaOpcoes[] {
+  const fonte = fonteDoCatalogo(spec.fonte);
+  return [...new Set(colunasSemCadastro(spec).flatMap((c) => listaDoCadastro(c, fonte) ?? []))];
+}
+
+/** As colunas do resultado com os valores das enumerações só do catálogo (`colunasDoResultado` sem o cadastro). */
+function colunasSemCadastro(spec: EspecificacaoNormalizada): ColunaResultado[] {
   const fonte = fonteDoCatalogo(spec.fonte);
   const detalhe = new Set(spec.modo === 'analitico' ? spec.colunas.map((c) => c.campo) : []);
   const colunas: ColunaResultado[] = [];
@@ -1907,6 +2187,220 @@ export function chaveDaParte(parte: ParteTexto, spec: EspecificacaoNormalizada, 
   if (nivel === null && spec.colunas.some((c) => c.campo === parte.campo)) return parte.campo;
   const grupo = spec.agrupamentos.slice(0, nivel ?? spec.agrupamentos.length).find((g) => g.campo === parte.campo);
   return grupo ? chaveDoGrupo(grupo) : parte.campo;
+}
+
+/** Título com a unidade do número ("Idade (anos)"). `percentual`: também o "(%)" (no arquivo de planilha, o valor sai sem ele). */
+export function tituloComUnidade(titulo: string, coluna: (Pick<FormatoValor, 'tipo'> & { unidadeMedida?: string }) | undefined, opcoes: { percentual?: boolean } = {}): string {
+  const unidade = coluna?.unidadeMedida;
+  if (!unidade || coluna?.tipo !== 'numero' || (unidade === '%' && !opcoes.percentual) || titulo.includes(`(${unidade})`)) return titulo;
+  return `${titulo} (${unidade})`;
+}
+
+// ─── Colunas no PDF ───────────────────────────────────────────────────────────
+
+export {
+  amostrasDoValorPdf,
+  cortarTextoPdf,
+  larguraDoTituloPdf,
+  larguraSemColisaoPdf,
+  largurasDasColunasPdf,
+  medirTextoPdf,
+  minimasDaColunaPdf,
+  PAGINA_PDF,
+  textoWinAnsi,
+  type FontePdf,
+  type FormatoColunaPdf,
+  type MedidaTextoPdf,
+  type MinimasColunaPdf,
+  type MinimasDoTextoPdf,
+  type MinimasUsadasPdf,
+} from './relatorios-pdf';
+
+/**
+ * Como as colunas saem no PDF, da melhor à pior: todas cabem com o título inteiro e o texto legível; algum título não
+ * cabe em duas linhas e sai cortado; o texto de alguma coluna sai cortado a ponto de valores diferentes saírem iguais
+ * (dois rótulos de uma enumeração, "Ensino fundamental EJA…", ou o protocolo, "ENC-2026-00…"); alguma coluna de texto
+ * livre fica com menos de umas 8 letras e o texto sai cortado em poucas letras ("Pesso…"); colunas demais até para as
+ * mínimas dos valores, e as datas e os números também saem cortados (o PDF divide a página só pelos pesos).
+ */
+export type SituacaoColunasPdf = 'cabem' | 'titulos_cortados' | 'valores_iguais' | 'espremidas' | 'colunas_demais';
+
+/** Uma coluna no PDF (larguras em pontos). */
+export interface ColunaNoPdf {
+  layout: LayoutColuna;
+  /** A chave do valor da coluna de uma parte só (campo ou totalizador, `chaveDaParte`); null na de várias partes ou de texto fixo. */
+  chave: string | null;
+  /** O título impresso (com a unidade do número: "Idade (anos)"). */
+  titulo: string;
+  /** A largura na página (as colunas somam `ColunasNoPdf.util`). */
+  largura: number;
+  /** A mínima pelo valor de formato fixo (data, data e hora, hora, sim ou não, número, máscara); no texto livre, o piso (20). */
+  minimaDoValor: number;
+  /** A mínima com o título inteiro em duas linhas. */
+  minimaComTitulo: number;
+  /** Texto livre (nome, enumeração, código sem máscara, várias partes): segue o peso e corta com reticências. */
+  textoLivre: boolean;
+  /** Texto livre mais estreito que umas 8 letras (a enumeração, que o maior texto dela): o texto sai cortado em poucas letras. */
+  espremida: boolean;
+  /**
+   * Valores diferentes saem iguais (cortados): dois rótulos da enumeração ("Ensino fundamental EJA…") ou o código de
+   * formato conhecido que não cabe inteiro (`CampoCatalogo.maiorValor`: o protocolo cortado no fim, "ENC-2026-00…").
+   */
+  valoresIguais: boolean;
+  /** O título não cabe em duas linhas e sai cortado com reticências. */
+  tituloCortado: boolean;
+  /** O valor de formato fixo não cabe inteiro (só com colunas demais). */
+  valorCortado: boolean;
+}
+
+export interface ColunasNoPdf {
+  orientacao: OrientacaoPagina;
+  /** A largura útil da página (sem as margens), em pontos. */
+  util: number;
+  /** As mínimas que valeram (`largurasDasColunasPdf`). */
+  minimas: MinimasUsadasPdf;
+  situacao: SituacaoColunasPdf;
+  colunas: ColunaNoPdf[];
+}
+
+/**
+ * A coluna de texto livre mais estreita que isto (umas 8 letras, com o espaço da célula) sai espremida: o texto cortado
+ * mostra de 2 a 5 letras e as reticências ("Ag…", "Pesso…").
+ */
+const AMOSTRA_LEGIVEL = 'nnnnnnnn';
+
+/**
+ * Na coluna com `valorInteiro` (o layout do construtor), a enumeração pede a largura do maior rótulo até esta fração da
+ * largura útil da página: o rótulo mais longo que isso sai cortado, mas nunca igual a outro (a largura sem colisão vale
+ * acima do teto).
+ */
+const TETO_DO_ROTULO = 0.25;
+
+/**
+ * As colunas de uma especificação no PDF, com a conta do PDF da API (apps/api/src/modules/relatorios/exportacao/pdf.ts
+ * usa esta função): as colunas do detalhe ou, no sintético, as da linha do último grupo; a largura de cada uma pelos
+ * pesos e pelas mínimas (`largurasDasColunasPdf`; na coluna com `valorInteiro`, também as do valor de texto); a
+ * situação, para o construtor avisar antes de exportar. null: o relatório não sai em colunas no PDF (o detalhe em
+ * linhas de texto ou o sintético sem grupo).
+ *
+ * `layout`: o do relatório (padrão: `layoutPadrao`, o do construtor). `colunas` e `totalizadores`: as do resultado, para
+ * os formatos (padrão: `colunasDoResultado`, com o `cadastro`, e `totalizadoresDoResultado`; o PDF da API passa as do
+ * resultado, que já têm o cadastro da instituição). `cadastro`: o da instituição nas listas (os tipos de vaga que ela
+ * cadastrou, que o PDF mede pelo nome); o construtor lê da lista de opções. `medir`: a medida do texto (padrão:
+ * `medirTextoPdf`, a do pdf-lib sem o pdf-lib; o PDF da API passa a do próprio pdf-lib, que dá o mesmo número).
+ */
+export function colunasNoPdf(
+  spec: EspecificacaoNormalizada,
+  opcoes: { layout?: LayoutRelatorio; colunas?: readonly ColunaResultado[]; totalizadores?: readonly ColunaResultado[]; cadastro?: CadastroDasListas; medir?: MedidaTextoPdf } = {},
+): ColunasNoPdf | null {
+  const layout = opcoes.layout ?? layoutPadrao(spec, '');
+  const medir = opcoes.medir ?? medirTextoPdf;
+  const fonte = fonteDoCatalogo(spec.fonte);
+  const resultado = opcoes.colunas ?? colunasDoResultado(spec, opcoes.cadastro);
+  const formatos = new Map<string, ColunaResultado>([...resultado, ...(opcoes.totalizadores ?? totalizadoresDoResultado(spec))].map((c) => [c.chave, c]));
+  const niveis = spec.agrupamentos.length;
+  const sintetico = spec.modo === 'sintetico';
+  const nivel = sintetico ? niveis : null;
+  const doResultado = (): LayoutColuna[] => resultado.map((c) => ({ titulo: c.rotulo, partes: [c.origem === 'totalizador' ? { totalizador: c.chave } : { campo: c.chave }], largura: 1 }));
+  const colunas = layout.detalhe.modo === 'colunas' ? layout.detalhe.colunas : sintetico && niveis > 0 ? (layout.grupos[niveis - 1]?.linha ?? doResultado()) : null;
+  if (!colunas?.length) return null;
+
+  const { a4, margem, corpo, espacoCelula, folgaAmostra } = PAGINA_PDF;
+  const util = (layout.orientacao === 'paisagem' ? a4.maior : a4.menor) - 2 * margem;
+  const larguraNoCorpo = (texto: string) => medir(texto, 'regular', corpo);
+  const legivel = larguraNoCorpo(AMOSTRA_LEGIVEL) + 2 * espacoCelula;
+  const medidas = colunas.map((c) => {
+    const unica = c.partes.length === 1 ? c.partes[0] : undefined;
+    const chave = unica ? chaveDaParte(unica, spec, nivel) : null;
+    const formato = chave ? formatos.get(chave) : undefined;
+    const titulo = chave ? tituloComUnidade(c.titulo, formato) : c.titulo;
+    const parte = unica && !('texto' in unica) ? unica : undefined;
+    const minimas = minimasDaColunaPdf(parte && chave ? { titulo, formato, prefixo: parte.prefixo, sufixo: parte.sufixo } : { titulo }, medir);
+    const naCelula = (valor: string) => textoWinAnsi(`${parte?.prefixo ?? ''}${valor}${parte?.sufixo ?? ''}`);
+    // Os textos da enumeração (pelo rótulo ou, com `formato: 'valor'`, pelo código) e o maior valor do código de formato
+    // conhecido (o protocolo), como a célula mostra.
+    const rotulos = parte && 'campo' in parte && formato?.tipo === 'enumeracao' && formato.valores?.length ? formato.valores.map((v) => naCelula(parte.formato === 'valor' ? v.valor : v.rotulo)) : null;
+    const doCatalogo = parte && 'campo' in parte && chave === parte.campo && formato?.tipo === 'codigo' && !formato.mascara ? campoDaFonte(fonte, parte.campo)?.maiorValor : undefined;
+    const maiorValor = doCatalogo ? naCelula(doCatalogo) : null;
+    const maiorRotulo = rotulos ? Math.max(...rotulos.map(larguraNoCorpo)) + 2 * espacoCelula : 0;
+    // A enumeração não fica espremida enquanto couber o maior texto dela.
+    const precisa = rotulos ? Math.min(legivel, maiorRotulo) : legivel;
+    // Com `valorInteiro`, as mínimas do valor de texto: a enumeração sem dois rótulos iguais e, se a página deixa, com o
+    // maior rótulo (até o teto); o código de formato conhecido inteiro; o texto livre legível. A legível é a da coluna que
+    // cede quando o valor sem colisão dela não cabe (`largurasDasColunasPdf`).
+    const texto: MinimasDoTextoPdf = {};
+    if (c.valorInteiro && minimas.valor === 0) {
+      if (rotulos) {
+        texto.distinto = Math.max(precisa, larguraSemColisaoPdf(rotulos, medir) + 2 * espacoCelula + folgaAmostra);
+        texto.inteiro = Math.max(texto.distinto, Math.min(maiorRotulo + folgaAmostra, util * TETO_DO_ROTULO));
+      } else texto.inteiro = texto.distinto = maiorValor ? Math.max(precisa, larguraNoCorpo(maiorValor) + 2 * espacoCelula + folgaAmostra) : precisa;
+      texto.legivel = precisa;
+    }
+    return { c, chave, titulo, minimas, precisa, rotulos, maiorValor, texto };
+  });
+  const { larguras, minimas } = largurasDasColunasPdf(
+    medidas.map((m) => ({ peso: m.c.largura, minimas: m.minimas, texto: m.texto })),
+    util,
+  );
+  const resultadoPdf = medidas.map((m, i): ColunaNoPdf => {
+    const largura = larguras[i]!;
+    const textoLivre = m.minimas.valor === 0;
+    const max = largura - 2 * espacoCelula;
+    const valoresIguais = textoLivre && (m.rotulos ? new Set(m.rotulos.map((r) => cortarTextoPdf(r, max, larguraNoCorpo))).size < new Set(m.rotulos).size : m.maiorValor !== null && larguraNoCorpo(m.maiorValor) > max);
+    return {
+      layout: m.c,
+      chave: m.chave,
+      titulo: m.titulo,
+      largura,
+      minimaDoValor: m.minimas.doValor,
+      minimaComTitulo: m.minimas.comTitulo,
+      textoLivre,
+      espremida: textoLivre && largura < m.precisa,
+      valoresIguais,
+      tituloCortado: largura - 2 * espacoCelula < m.minimas.titulo,
+      valorCortado: !textoLivre && largura - 2 * espacoCelula < m.minimas.valor,
+    };
+  });
+  const situacao: SituacaoColunasPdf =
+    minimas === 'nenhuma'
+      ? 'colunas_demais'
+      : resultadoPdf.some((c) => c.espremida)
+        ? 'espremidas'
+        : resultadoPdf.some((c) => c.valoresIguais)
+          ? 'valores_iguais'
+          : resultadoPdf.some((c) => c.tituloCortado)
+            ? 'titulos_cortados'
+            : 'cabem';
+  return { orientacao: layout.orientacao, util, minimas, situacao, colunas: resultadoPdf };
+}
+
+/** Teto dos nomes de coluna no aviso (o resto sai como "e mais N"). */
+const TETO_COLUNAS_NO_AVISO = 4;
+
+/**
+ * O aviso do construtor para o PDF (null quando as colunas cabem), com os títulos das colunas que saem cortadas:
+ * "No PDF, Paciente e Unidade realizadora ficam estreitas: o texto sai cortado em poucas letras. Tire colunas ou exporte
+ * em XLSX ou CSV."; "No PDF, o texto de Escolaridade e Protocolo sai cortado, e valores diferentes podem sair iguais.
+ * Tire colunas ou exporte em XLSX ou CSV."
+ */
+export function avisoDasColunasNoPdf(pdf: Pick<ColunasNoPdf, 'situacao' | 'colunas'> | null): string | null {
+  if (!pdf || pdf.situacao === 'cabem') return null;
+  const lista = (cs: readonly ColunaNoPdf[]) => {
+    const nomes = cs.slice(0, TETO_COLUNAS_NO_AVISO).map((c) => c.titulo);
+    if (cs.length > TETO_COLUNAS_NO_AVISO) nomes.push(`mais ${cs.length - TETO_COLUNAS_NO_AVISO}`);
+    return nomes.length <= 1 ? (nomes[0] ?? '') : `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
+  };
+  const saida = 'Tire colunas ou exporte em XLSX ou CSV.';
+  if (pdf.situacao === 'colunas_demais') return `No PDF, as ${pdf.colunas.length} colunas não cabem na página: as datas e os números também saem cortados. ${saida}`;
+  if (pdf.situacao === 'espremidas') {
+    const cs = pdf.colunas.filter((c) => c.espremida);
+    const iguais = pdf.colunas.filter((c) => c.valoresIguais && !c.espremida);
+    const tambem = iguais.length ? ` O de ${lista(iguais)} também sai cortado, e valores diferentes podem sair iguais.` : '';
+    return `No PDF, ${lista(cs)} ${cs.length === 1 ? 'fica estreita' : 'ficam estreitas'}: o texto sai cortado em poucas letras.${tambem} ${saida}`;
+  }
+  if (pdf.situacao === 'valores_iguais') return `No PDF, o texto de ${lista(pdf.colunas.filter((c) => c.valoresIguais))} sai cortado, e valores diferentes podem sair iguais. ${saida}`;
+  const cs = pdf.colunas.filter((c) => c.tituloCortado);
+  return `No PDF, ${cs.length === 1 ? `o título de ${lista(cs)} sai cortado` : `os títulos de ${lista(cs)} saem cortados`}.`;
 }
 
 // ─── Relatórios fixos (definição em código) ───────────────────────────────────
@@ -2013,13 +2507,14 @@ export type SituacaoRelatorioFixo = { visivel: false } | { visivel: true; dispon
 
 /**
  * Situação do relatório fixo para quem tem estas permissões (a lista, o detalhe e a execução usam). Invisível sem
- * relatorios.ler, sem uma das `permissoes` da definição ou sem acesso à fonte (a lista não mostra; o detalhe e a
- * execução dão 404). Visível e indisponível quando usa, fora dos campos opcionais, campo pendente ("Código do
- * atendimento: previsto na entrega 3.") ou campo que o papel não vê; os motivos vão para `ResumoRelatorioFixo.motivos`.
+ * relatorios.ler, sem uma das `permissoes` da definição ou sem acesso à fonte (também a fonte que uma chave desligada da
+ * instituição tirou do catálogo; a lista não mostra; o detalhe e a execução dão 404). Visível e indisponível quando
+ * usa, fora dos campos opcionais, campo pendente ("Código do atendimento: previsto na entrega 3.") ou campo que o papel
+ * não vê; os motivos vão para `ResumoRelatorioFixo.motivos`.
  */
-export function situacaoDoFixo(def: DefinicaoRelatorioFixo, permissoes: readonly Permission[]): SituacaoRelatorioFixo {
+export function situacaoDoFixo(def: DefinicaoRelatorioFixo, permissoes: readonly Permission[], opcoes: { chaves?: ChavesDoCatalogo } = {}): SituacaoRelatorioFixo {
   if (!permissoes.includes('relatorios.ler') || !temAlgumaPermissao(permissoes, def.permissoes)) return { visivel: false };
-  const doUsuario = catalogoPermitido(permissoes, { incluirPendentes: true }).find((f) => f.chave === def.especificacao.fonte);
+  const doUsuario = catalogoPermitido(permissoes, { incluirPendentes: true, chaves: opcoes.chaves }).find((f) => f.chave === def.especificacao.fonte);
   if (!doUsuario) return { visivel: false };
   const completa = fonteDoCatalogo(def.especificacao.fonte);
   const motivos = camposDaDefinicao(def).flatMap((chave) => {
@@ -2525,6 +3020,13 @@ export interface RespostaCatalogo {
   /** Unidade da sessão (o escopo `unidade` usa esta). */
   unidade: { id: string; nome: string };
   fontes: FontePermitida[];
+  /**
+   * As fontes que o papel abriria e que uma chave desligada da instituição tirou do catálogo (a regulação própria
+   * desligada tira as Solicitações à regulação), com a mensagem: a tela avisa os modelos salvos e o histórico delas.
+   */
+  fontesDesligadas: FonteDesligada[];
+  /** As chaves da instituição, para a tela validar igual à API (`validarEspecificacao(..., { hoje, chaves })`). */
+  chaves: ChavesDoCatalogo;
   /** Formatos que o usuário pode baixar (vazio sem relatorios.exportar). */
   formatos: FormatoExportacao[];
   pode: { personalizar: boolean; compartilhar: boolean; exportar: boolean; rede: boolean };

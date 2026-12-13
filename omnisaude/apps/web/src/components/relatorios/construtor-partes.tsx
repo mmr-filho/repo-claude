@@ -26,19 +26,22 @@ import {
   camposDeGrupo,
   camposDoTotal,
   funcoesDisponiveis,
+  gruposDeCampos,
   novoFiltro,
+  opcoesDeCampos,
   podeIncluirVazios,
   rotuloPadraoDoTotal,
   totaisDoCalculo,
   totalComFuncao,
   type ColunaTela,
   type GrupoTela,
+  type OpcaoDoSeletor,
   type OrdemTela,
   type PeriodoTela,
   type TotalizadorTela,
 } from './construtor-estado';
 import { SeletorOpcoes } from './controles';
-import { LinhaFiltro, type ErroNoCampo, type NomesDasOpcoes } from './filtro';
+import { LinhaFiltro, OpcoesEmGrupos, type ErroNoCampo, type NomesDasOpcoes } from './filtro';
 
 const SENSIBILIDADE: Record<CampoCatalogo['sensibilidade'], { rotulo: string; tom: 'amber' | 'red' } | null> = {
   administrativo: null,
@@ -74,12 +77,30 @@ export function BotoesDaLista({ id, nome, indice, total, onMover, onRemover }: {
   );
 }
 
-/** Diálogo de escolher colunas: busca e caixas de marcar; as escolhidas entram no fim da lista. */
-export function EscolherColunas({ aberto, onFechar, fonte, usadas, onAdicionar }: { aberto: boolean; onFechar: () => void; fonte: FontePermitida; usadas: readonly string[]; onAdicionar: (campos: string[]) => void }) {
+/**
+ * Diálogo de escolher colunas: busca e caixas de marcar; as escolhidas entram no fim da lista. `focoSemOBotao`: para onde
+ * o foco vai ao fechar quando o "Adicionar colunas" ficou desabilitado (a lista chegou ao limite).
+ */
+export function EscolherColunas({
+  aberto,
+  onFechar,
+  focoSemOBotao,
+  fonte,
+  usadas,
+  onAdicionar,
+}: {
+  aberto: boolean;
+  onFechar: () => void;
+  focoSemOBotao?: () => HTMLElement | null;
+  fonte: FontePermitida;
+  usadas: readonly string[];
+  onAdicionar: (campos: string[]) => void;
+}) {
   const [busca, setBusca] = useState('');
   const [marcados, setMarcados] = useState<string[]>([]);
   const livres = fonte.campos.filter((c) => !usadas.includes(c.chave));
   const visiveis = livres.filter((c) => correspondeBusca([c.rotulo, c.descricao], busca));
+  const grupos = gruposDeCampos(visiveis, fonte.chave);
   const sobra = LIMITES_RELATORIO.colunas - usadas.length;
   const fechar = () => {
     setBusca('');
@@ -93,6 +114,7 @@ export function EscolherColunas({ aberto, onFechar, fonte, usadas, onAdicionar }
       title="Adicionar colunas"
       description={`${fonte.rotulo}: as colunas escolhidas entram no fim da lista (até ${LIMITES_RELATORIO.colunas}).`}
       size="lg"
+      returnFocusFallback={focoSemOBotao}
       footer={
         <>
           <Button variant="secondary" onClick={fechar}>
@@ -116,32 +138,44 @@ export function EscolherColunas({ aberto, onFechar, fonte, usadas, onAdicionar }
       <p className="mt-2 text-xs text-slate-600" role="status">
         {visiveis.length} {visiveis.length === 1 ? 'campo' : 'campos'}
         {marcados.length ? ` · ${marcados.length} ${marcados.length === 1 ? 'escolhido' : 'escolhidos'}` : ''}
+        {/* As caixas que sobram ficam desabilitadas: o motivo aqui (e no leitor de tela, pelo status). */}
+        {livres.length > 0 && marcados.length >= sobra ? ` · chegou ao limite de ${LIMITES_RELATORIO.colunas} colunas` : ''}
       </p>
-      <ul className="mt-2 flex flex-col gap-0.5" aria-label="Campos da fonte">
-        {visiveis.map((c) => {
-          const marcado = marcados.includes(c.chave);
-          return (
-            <li key={c.chave}>
-              <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 hover:bg-slate-50">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-brand-700"
-                  checked={marcado}
-                  disabled={!marcado && marcados.length >= sobra}
-                  onChange={(e) => setMarcados((m) => (e.target.checked ? [...m, c.chave] : m.filter((x) => x !== c.chave)))}
-                />
-                <span className="min-w-0">
-                  <span className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
-                    {c.rotulo} <SeloSensibilidade campo={c} />
-                  </span>
-                  <span className="block text-xs text-slate-600">{c.descricao}</span>
-                </span>
-              </label>
-            </li>
-          );
-        })}
-        {visiveis.length === 0 && <li className="px-2 py-3 text-sm text-slate-600">{livres.length ? 'Nenhum campo com esse nome.' : 'Todas as colunas da fonte já estão no relatório.'}</li>}
-      </ul>
+      {/* Em grupos (o registro, datas, unidades, profissionais, paciente, dados clínicos), na ordem do catálogo dentro de cada um. */}
+      <div className="mt-2 flex flex-col gap-3">
+        {grupos.map((g) => (
+          <div key={g.grupo} className="min-w-0">
+            <h3 id={`colunas-grupo-${g.grupo}`} className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-600">
+              {g.rotulo}
+            </h3>
+            <ul className="flex flex-col gap-0.5" aria-labelledby={`colunas-grupo-${g.grupo}`}>
+              {g.campos.map((c) => {
+                const marcado = marcados.includes(c.chave);
+                return (
+                  <li key={c.chave}>
+                    <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-brand-700"
+                        checked={marcado}
+                        disabled={!marcado && marcados.length >= sobra}
+                        onChange={(e) => setMarcados((m) => (e.target.checked ? [...m, c.chave] : m.filter((x) => x !== c.chave)))}
+                      />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+                          {c.rotulo} <SeloSensibilidade campo={c} />
+                        </span>
+                        <span className="block text-xs text-slate-600">{c.descricao}</span>
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+        {visiveis.length === 0 && <p className="px-2 py-3 text-sm text-slate-600">{livres.length ? 'Nenhum campo com esse nome.' : 'Todas as colunas da fonte já estão no relatório.'}</p>}
+      </div>
     </Dialog>
   );
 }
@@ -255,11 +289,7 @@ export function LinhaGrupo({
           <Field label="Agrupar por" htmlFor={`${id}-campo`} error={erro(`${prefixo}.campo`, true)}>
             <Select id={`${id}-campo`} value={grupo.campo} onChange={(e) => onChange({ ...grupo, campo: e.target.value, granularidade: 'dia', exibir: [], incluirVazios: false })}>
               {!opcoes.some((c) => c.chave === grupo.campo) && <option value={grupo.campo}>{nome} (indisponível)</option>}
-              {opcoes.map((c) => (
-                <option key={c.chave} value={c.chave}>
-                  {c.rotulo}
-                </option>
-              ))}
+              <OpcoesEmGrupos opcoes={opcoesDeCampos(opcoes, fonte.chave)} />
             </Select>
           </Field>
           {temporal ? (
@@ -373,11 +403,7 @@ export function LinhaTotal({
             <Field label="Campo" htmlFor={`${id}-campo`} error={erro(`${prefixo}.campo`, true)}>
               <Select id={`${id}-campo`} value={total.campo} onChange={(e) => onChange({ ...total, campo: e.target.value })}>
                 {!campos.some((c) => c.chave === total.campo) && <option value={total.campo}>{total.campo ? `${rotuloDoCampo(fonte, total.campo)} (não serve)` : 'Escolha…'}</option>}
-                {campos.map((c) => (
-                  <option key={c.chave} value={c.chave}>
-                    {c.rotulo}
-                  </option>
-                ))}
+                <OpcoesEmGrupos opcoes={opcoesDeCampos(campos, fonte.chave)} />
               </Select>
             </Field>
           )}
@@ -479,7 +505,7 @@ export function LinhaOrdem({
   onRemover,
 }: {
   ordem: OrdemTela;
-  opcoes: readonly { valor: string; rotulo: string }[];
+  opcoes: readonly OpcaoDoSeletor[];
   /** Para o rótulo do campo que saiu do catálogo (o que ele tinha). */
   fonte: FontePermitida | undefined;
   indice: number;
@@ -497,11 +523,7 @@ export function LinhaOrdem({
       <Field label={`${indice + 1}º critério`} htmlFor={`${id}-campo`} error={erro(`${prefixo}.campo`, true)}>
         <Select id={`${id}-campo`} value={ordem.campo} onChange={(e) => onChange({ ...ordem, campo: e.target.value })}>
           {!opcoes.some((o) => o.valor === ordem.campo) && <option value={ordem.campo}>{nome} (indisponível)</option>}
-          {opcoes.map((o) => (
-            <option key={o.valor} value={o.valor}>
-              {o.rotulo}
-            </option>
-          ))}
+          <OpcoesEmGrupos opcoes={opcoes} />
         </Select>
       </Field>
       <Field label="Direção" htmlFor={`${id}-direcao`}>

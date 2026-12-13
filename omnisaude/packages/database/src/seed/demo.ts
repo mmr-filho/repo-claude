@@ -47,6 +47,7 @@ import { hashPassword } from '../passwords';
 import { provisionTenant } from '../provision';
 import { DEFAULT_TENANT_SETTINGS } from '../settings';
 import { connectionUrl, type CredentialsResolver } from '../tenancy';
+import { criarEncaminhamentosDemo } from './encaminhamentos';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/tenant/client';
 import {
@@ -102,6 +103,12 @@ export interface SeedOptions {
    * testes da API não a carregam.
    */
   consolidacaoDemo?: boolean;
+  /**
+   * Destinos de encaminhamento (internos, ligados às agendas da UBS Centro e da Policlínica, e externos) e encaminhamentos
+   * sintéticos em todas as situações (entrega 3), para a fonte "Encaminhamentos" do construtor de relatórios (entrega 5).
+   * Ligados pela linha de comando; os testes da API constroem os próprios.
+   */
+  encaminhamentosDemo?: boolean;
 }
 
 const DAY = 86_400_000;
@@ -2054,6 +2061,9 @@ export async function seedDemo(opts: SeedOptions) {
 
     // ── Consolidação e detecção de surto (VIG-1c): depende da malha para o bairro e a localidade ──
     if (opts.consolidacaoDemo ?? opts.territorioDemo) await consolidacaoDemo(db, { now, timeZone: DEMO_TENANT.timeZone, ibgeCode: DEMO_TENANT.ibgeCode, uf: DEMO_TENANT.uf, unit, staff, patient });
+
+    // ── Encaminhamentos (entrega 3) da fonte "Encaminhamentos" do construtor (entrega 5): depende das agendas e das pessoas ──
+    if (opts.encaminhamentosDemo) await criarEncaminhamentosDemo(db, { agora: now, fuso: DEMO_TENANT.timeZone });
 
     return { tenantId, dbName, skipped: false };
   } finally {

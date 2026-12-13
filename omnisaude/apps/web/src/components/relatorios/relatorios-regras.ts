@@ -1,7 +1,9 @@
 import { DEFAULT_TIME_ZONE, localDateString, type Permission } from '@omnisaude/shared';
 import {
+  avisoDasColunasNoPdf,
   campoDaFonte,
   chaveDeBusca,
+  colunasNoPdf,
   correspondeBusca,
   ERROS_RELATORIO,
   fonteDoCatalogo,
@@ -13,10 +15,13 @@ import {
   relatorioFixo,
   resolverPeriodo,
   ROTULOS_MODO_RELATORIO,
+  type CadastroDasListas,
   type CampoFormulario,
   type DefinicaoRelatorioFixo,
   type ErroEspecificacao,
+  type EspecificacaoNormalizada,
   type ExecucaoRelatorio,
+  type FonteDesligada,
   type FormatoExportacao,
   type OrientacaoPagina,
   type OrigemExecucao,
@@ -24,6 +29,8 @@ import {
   type ResultadoRelatorio,
   type ResumoModeloRelatorio,
   type ResumoRelatorioFixo,
+  type ColunasNoPdf,
+  type SituacaoColunasPdf,
   type UnidadePeriodo,
   type ValorFormulario,
 } from '@omnisaude/shared/relatorios';
@@ -44,6 +51,18 @@ export function hojeDaInstituicao(fuso: string | null | undefined, agora: Date =
   } catch {
     return localDateString(agora, DEFAULT_TIME_ZONE);
   }
+}
+
+/**
+ * O hoje da tela, que vira à meia-noite sem recarregar a página: o do catálogo (o da API, no fuso da instituição) e,
+ * depois da meia-noite, o dia novo pelo relógio do aparelho no mesmo fuso. `leitura`: o hoje do catálogo e o do aparelho
+ * na hora em que ele chegou; quando não batiam, o relógio do aparelho está errado e fica o da API (a tela não mostra um
+ * dia que a API não mostraria). Sem catálogo, o do aparelho.
+ */
+export function hojeDaTela(leitura: { hoje: string; aparelho: string } | null, aparelhoAgora: string): string {
+  if (!leitura) return aparelhoAgora;
+  if (leitura.aparelho !== leitura.hoje) return leitura.hoje;
+  return aparelhoAgora > leitura.hoje ? aparelhoAgora : leitura.hoje;
 }
 
 /** Atalhos em destaque nos campos de período; os demais de PERIODOS_RAPIDOS ficam em "Outros períodos". */
@@ -111,26 +130,38 @@ export interface AcoesDoModelo {
   exportar: boolean;
 }
 
-/** Ações de um modelo da lista, pelas regras de docs/RELATORIOS.md (Modelos salvos). */
-export function acoesDoModelo(m: Pick<ResumoModeloRelatorio, 'meu' | 'compartilhado' | 'disponivel'>, pode: PodeRelatorios): AcoesDoModelo {
+/**
+ * Ações de um modelo da lista, pelas regras de docs/RELATORIOS.md (Modelos salvos). `desligada`: a fonte do modelo, quando
+ * a instituição a desligou (`fonteDesligada`): o modelo não roda, e alterar ou duplicar não adianta (o construtor não
+ * abre a fonte); excluir e o compartilhamento continuam.
+ */
+export function acoesDoModelo(m: Pick<ResumoModeloRelatorio, 'meu' | 'compartilhado' | 'disponivel'>, pode: PodeRelatorios, desligada?: FonteDesligada | null): AcoesDoModelo {
   const leitura = pode.ler || pode.personalizar;
+  const roda = m.disponivel && !desligada;
   let compartilhamento: AcoesDoModelo['compartilhamento'] = null;
   if (pode.compartilhar && (m.meu || m.compartilhado)) compartilhamento = m.compartilhado ? 'descompartilhar' : 'compartilhar';
   return {
-    executar: leitura && m.disponivel,
-    alterar: m.meu && pode.personalizar,
-    duplicar: pode.personalizar,
+    executar: leitura && roda,
+    alterar: m.meu && pode.personalizar && !desligada,
+    duplicar: pode.personalizar && !desligada,
     compartilhamento,
     excluir: m.meu ? pode.personalizar || pode.compartilhar : m.compartilhado && pode.compartilhar,
-    exportar: leitura && m.disponivel && pode.exportar,
+    exportar: leitura && roda && pode.exportar,
   };
 }
 
+/** A fonte desligada pela instituição que o modelo ou a execução usa (null quando a fonte está ligada). */
+export function fonteDesligada(catalogo: { fontesDesligadas?: readonly FonteDesligada[] | null } | null | undefined, fonte: string | null | undefined): FonteDesligada | null {
+  return (fonte && catalogo?.fontesDesligadas?.find((f) => f.chave === fonte)) || null;
+}
+
 /**
- * Aviso do modelo que não roda: o de acesso (fonte ou campo que o papel não vê) e o de ajuste (campo que saiu ou mudou
- * no catálogo: o dono edita o modelo; quem não é o dono pede a ele). Nulo quando roda.
+ * Aviso do modelo que não roda: o da fonte desligada pela instituição (o modelo fica salvo e volta a rodar quando ela
+ * voltar; editar não resolve), o de acesso (fonte ou campo que o papel não vê) e o de ajuste (campo que saiu ou mudou no
+ * catálogo: o dono edita o modelo; quem não é o dono pede a ele). Nulo quando roda.
  */
-export function avisoDoModelo(m: Pick<ResumoModeloRelatorio, 'disponivel' | 'motivo' | 'impedimento'>, podeAlterar: boolean): { titulo: string; texto: string; acesso: boolean } | null {
+export function avisoDoModelo(m: Pick<ResumoModeloRelatorio, 'disponivel' | 'motivo' | 'impedimento'>, podeAlterar: boolean, desligada?: FonteDesligada | null): { titulo: string; texto: string; acesso: boolean } | null {
+  if (desligada) return { titulo: 'A fonte deste modelo está desligada', texto: `${desligada.motivo} O modelo continua salvo e volta a rodar se a instituição ligar a fonte de novo.`, acesso: true };
   if (m.disponivel) return null;
   if (m.impedimento === 'ajuste') {
     const motivo = m.motivo ?? 'O modelo tem um item a corrigir.';
@@ -391,9 +422,72 @@ export function situacaoDaExecucao(e: Pick<ExecucaoRelatorio, 'ok' | 'erro' | 'l
 /** Como repetir a execução: abrir o relatório pronto, o modelo ou a especificação no construtor. */
 export type Repeticao = { tipo: 'fixo'; id: string; periodo: { de: string; ate: string } | null } | { tipo: 'modelo'; id: string } | { tipo: 'construtor' } | { tipo: 'nenhuma'; motivo: string };
 
-export function comoRepetir(e: Pick<ExecucaoRelatorio, 'origem' | 'relatorioId' | 'modeloId' | 'periodo'>, pode: PodeRelatorios): Repeticao {
+/** `desligadas`: as fontes que a instituição desligou (a execução de uma delas não se repete: a mensagem diz por quê). */
+export function comoRepetir(e: Pick<ExecucaoRelatorio, 'origem' | 'relatorioId' | 'modeloId' | 'periodo'> & { fonte?: string }, pode: PodeRelatorios, desligadas: readonly FonteDesligada[] = []): Repeticao {
+  const desligada = e.fonte ? desligadas.find((f) => f.chave === e.fonte) : undefined;
+  if (desligada) return { tipo: 'nenhuma', motivo: desligada.motivo };
   if (e.origem === 'FIXO' && e.relatorioId) return { tipo: 'fixo', id: e.relatorioId, periodo: e.periodo };
   if (e.origem === 'MODELO' && e.modeloId) return { tipo: 'modelo', id: e.modeloId };
   if (pode.personalizar) return { tipo: 'construtor' };
   return { tipo: 'nenhuma', motivo: 'Abrir no construtor pede a permissão de personalizar relatórios.' };
+}
+
+// ─── PDF ──────────────────────────────────────────────────────────────────────
+
+export interface AvisoDoPdf {
+  situacao: Exclude<SituacaoColunasPdf, 'cabem'>;
+  /** O aviso inteiro, com o que fazer (perto da prévia e da exportação). */
+  texto: string;
+  /** A versão curta, para a barra dos botões (com "Ver o que fazer" levando ao aviso inteiro). */
+  curto: string;
+}
+
+/** A versão curta do aviso, com a conta das colunas. */
+function avisoCurtoDoPdf(pdf: Pick<ColunasNoPdf, 'situacao' | 'colunas'>): string {
+  if (pdf.situacao === 'colunas_demais') return `No PDF, as ${pdf.colunas.length} colunas não cabem na página.`;
+  if (pdf.situacao === 'espremidas') {
+    const n = pdf.colunas.filter((c) => c.espremida).length;
+    return n === 1 ? 'No PDF, uma coluna fica estreita demais.' : `No PDF, ${n} colunas ficam estreitas demais.`;
+  }
+  if (pdf.situacao === 'valores_iguais') {
+    const n = pdf.colunas.filter((c) => c.valoresIguais).length;
+    return n === 1 ? 'No PDF, o texto de uma coluna sai cortado.' : `No PDF, o texto de ${n} colunas sai cortado.`;
+  }
+  const n = pdf.colunas.filter((c) => c.tituloCortado).length;
+  return n === 1 ? 'No PDF, o título de uma coluna sai cortado.' : `No PDF, ${n} títulos de coluna saem cortados.`;
+}
+
+/**
+ * Quem não muda as colunas (o modelo de outra pessoa, sem personalizar): o que fazer é baixar em outro formato, no lugar
+ * do "Tire colunas" do contrato.
+ */
+const TIRE_COLUNAS = / ?Tire colunas ou exporte em XLSX ou CSV\.$/;
+const SO_OUTRO_FORMATO = 'As colunas são as do modelo: baixe em XLSX ou CSV.';
+
+/**
+ * O aviso das colunas no PDF, antes de exportar: a conta do PDF da API (`colunasNoPdf`, com o layout padrão do construtor)
+ * e o texto do contrato (`avisoDasColunasNoPdf`); nos títulos cortados, a tela soma o que fazer. Não impede baixar. Null
+ * quando as colunas cabem ou o relatório não sai em colunas no PDF. `mudaColunas: false`: a pessoa não muda as colunas
+ * (o modelo que ela só roda). `cadastro`: o da instituição nas listas (os tipos de vaga que ela cadastrou, da lista de
+ * opções: `useCadastroDoPdf`), que o PDF da API mede pelo nome; sem ele, a conta usa só os valores do catálogo.
+ */
+export function avisoDoPdf(spec: EspecificacaoNormalizada | null | undefined, opcoes: { mudaColunas?: boolean; cadastro?: CadastroDasListas } = {}): AvisoDoPdf | null {
+  if (!spec) return null;
+  try {
+    return avisoDasColunas(colunasNoPdf(spec, { cadastro: opcoes.cadastro }), opcoes);
+  } catch {
+    return null;
+  }
+}
+
+/** O aviso a partir da conta das colunas (`colunasNoPdf`). */
+export function avisoDasColunas(pdf: Pick<ColunasNoPdf, 'situacao' | 'colunas'> | null, { mudaColunas = true }: { mudaColunas?: boolean } = {}): AvisoDoPdf | null {
+  const texto = avisoDasColunasNoPdf(pdf);
+  if (!pdf || !texto || pdf.situacao === 'cabem') return null;
+  const curto = avisoCurtoDoPdf(pdf);
+  if (!mudaColunas) return { situacao: pdf.situacao, texto: `${texto.replace(TIRE_COLUNAS, '')} ${SO_OUTRO_FORMATO}`, curto };
+  if (pdf.situacao !== 'titulos_cortados') return { situacao: pdf.situacao, texto, curto };
+  const uma = pdf.colunas.filter((c) => c.tituloCortado).length === 1;
+  const oQueFazer = uma ? 'Dê um título mais curto à coluna, tire colunas ou exporte em XLSX ou CSV.' : 'Dê títulos mais curtos às colunas, tire colunas ou exporte em XLSX ou CSV.';
+  return { situacao: pdf.situacao, texto: `${texto} ${oQueFazer}`, curto };
 }

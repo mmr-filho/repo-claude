@@ -7,7 +7,32 @@ import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { useApi } from '@/lib/hooks';
-import { ATALHOS_EM_DESTAQUE, atalhoDoPeriodo } from './relatorios-regras';
+import { ATALHOS_EM_DESTAQUE, atalhoDoPeriodo, hojeDaInstituicao, hojeDaTela } from './relatorios-regras';
+
+/** Intervalo da conferência do relógio do aparelho (a virada do dia aparece em até um minuto). */
+const CONFERIR_O_DIA_MS = 60_000;
+
+/**
+ * O hoje da tela (`hojeDaTela`): o do catálogo e, depois da meia-noite, o dia novo, sem recarregar a página. Confere o
+ * relógio a cada minuto e quando a aba volta a aparecer (o navegador segura o intervalo da aba escondida).
+ */
+export function useHojeDaTela(hojeDoCatalogo: string | null | undefined, fuso: string | null | undefined): string {
+  const [aparelho, setAparelho] = useState(() => hojeDaInstituicao(fuso));
+  const [leitura, setLeitura] = useState<{ hoje: string; aparelho: string } | null>(null);
+  // O par (o hoje da API e o do aparelho) é guardado quando o catálogo chega ou muda.
+  if (hojeDoCatalogo && leitura?.hoje !== hojeDoCatalogo) setLeitura({ hoje: hojeDoCatalogo, aparelho: hojeDaInstituicao(fuso) });
+  useEffect(() => {
+    const conferir = () => setAparelho(hojeDaInstituicao(fuso));
+    conferir();
+    const intervalo = window.setInterval(conferir, CONFERIR_O_DIA_MS);
+    document.addEventListener('visibilitychange', conferir);
+    return () => {
+      window.clearInterval(intervalo);
+      document.removeEventListener('visibilitychange', conferir);
+    };
+  }, [fuso]);
+  return hojeDaTela(leitura, aparelho);
+}
 
 /** Espera a pessoa parar de digitar (a lista não busca a cada tecla). */
 export function useAtrasado<T>(valor: T, ms = 350): T {

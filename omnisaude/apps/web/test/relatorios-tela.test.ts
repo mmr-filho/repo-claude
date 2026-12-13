@@ -468,8 +468,8 @@ describe('menu, busca global e a página', () => {
     expect(pagina).toContain("session.can('relatorios.ler', 'relatorios.personalizar')");
     expect(pagina).toContain("moduloLigado(me, 'relatorios')");
     expect(pagina).toContain('Seu papel não tem acesso aos relatórios.');
-    // O hoje da tela é o da instituição que o catálogo traz (o relógio do aparelho só até ele chegar).
-    expect(pagina).toContain('catalogo.data?.hoje ?? hojeDaInstituicao(');
+    // O hoje da tela é o da instituição que o catálogo traz (o relógio do aparelho até ele chegar e na virada do dia).
+    expect(pagina).toContain('useHojeDaTela(catalogo.data?.hoje, catalogo.data?.fusoHorario');
     // Repetir um modelo do histórico com o construtor aberto pergunta antes, como abrir outro relatório nele.
     expect(pagina).toContain("r.tipo === 'modelo' && !podeSairDoConstrutor(");
   });

@@ -2,13 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { localDateString, ROLE_PERMISSIONS, zonedParts, type Permission } from '@omnisaude/shared';
 import {
   ACOES_AUDITORIA_RELATORIO,
+  catalogoPermitido,
   erroDaValidacao,
   isFonteRelatorio,
   podeUsarRota,
   ROTAS_RELATORIOS,
   validarEspecificacao,
+  type ChavesDoCatalogo,
   type EspecificacaoNormalizada,
   type FonteCatalogo,
+  type FontePermitida,
   type NomeRotaRelatorio,
   type OrigemExecucao,
   type RecusaAuditoriaRelatorio,
@@ -18,14 +21,25 @@ import type { RequestContext } from '../../core/context';
 import { DomainError, forbidden } from '../../core/errors';
 
 /**
- * Acesso aos relatórios (docs/RELATORIOS.md, "Escopo" e "Permissões"): as permissões do papel da sessão, o "hoje" da
- * instituição, a conferência a mais das rotas (`exigeTambem`) e a validação da especificação com o catálogo do usuário,
- * que grava a recusa (403) na trilha.
+ * Acesso aos relatórios (docs/RELATORIOS.md, "Escopo" e "Permissões"): as permissões do papel da sessão, as chaves da
+ * instituição que tiram fontes do catálogo, o "hoje" da instituição, a conferência a mais das rotas (`exigeTambem`) e a
+ * validação da especificação com o catálogo do usuário, que grava a recusa (403) na trilha.
  */
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const permissoesDe = (ctx: RequestContext): readonly Permission[] => ROLE_PERMISSIONS[ctx.session.role];
+
+/**
+ * As chaves do catálogo pela configuração da instituição: a regulação própria (settings.regulacaoEnabled, a mesma que o
+ * /auth/me entrega em `features`; ausente, ligada). Desligada, a fonte Solicitações à regulação sai do catálogo do
+ * usuário, e a especificação dela (avulsa, de modelo salvo ou do histórico) dá 403 FONTE_NAO_PERMITIDA com a mensagem
+ * da chave, como a fonte sem permissão.
+ */
+export const chavesDoCatalogo = (ctx: RequestContext): ChavesDoCatalogo => ({ regulacao: ctx.tenant.settings.regulacaoEnabled !== false });
+
+/** O catálogo do usuário: as fontes e os campos que o papel abre, sem as fontes que uma chave da instituição desligou. */
+export const catalogoDoUsuario = (ctx: RequestContext): FontePermitida[] => catalogoPermitido(permissoesDe(ctx), { chaves: chavesDoCatalogo(ctx) });
 
 /** Hoje (AAAA-MM-DD) no fuso da instituição: resolve o período relativo e a idade "hoje". */
 export const hojeDe = (ctx: RequestContext, agora = new Date()) => localDateString(agora, ctx.tenant.timeZone);
@@ -56,12 +70,12 @@ export class ValidacaoRelatorios {
   constructor(private readonly audit: AuditService) {}
 
   /**
-   * `validarEspecificacao` com o catálogo do usuário. Recusada: 400 ESPECIFICACAO_INVALIDA (nada é gravado: não houve
-   * leitura) ou 403 FONTE_NAO_PERMITIDA / CAMPO_NAO_PERMITIDO, gravado na trilha como relatorio.recusado (só os erros de
-   * acesso, sem report_runs). Os detalhes levam todos os erros, cada um com o caminho.
+   * `validarEspecificacao` com o catálogo do usuário e as chaves da instituição. Recusada: 400 ESPECIFICACAO_INVALIDA
+   * (nada é gravado: não houve leitura) ou 403 FONTE_NAO_PERMITIDA / CAMPO_NAO_PERMITIDO, gravado na trilha como
+   * relatorio.recusado (só os erros de acesso, sem report_runs). Os detalhes levam todos os erros, cada um com o caminho.
    */
   async validar(ctx: RequestContext, entrada: unknown, quem: QuemPede, fontes: readonly FonteCatalogo[], hoje: string): Promise<{ spec: EspecificacaoNormalizada; avisos: string[] }> {
-    const r = validarEspecificacao(entrada, fontes, { hoje });
+    const r = validarEspecificacao(entrada, fontes, { hoje, chaves: chavesDoCatalogo(ctx) });
     if (r.ok) return { spec: r.especificacao, avisos: r.avisos };
     const e = erroDaValidacao(r.erros);
     const fonte = (entrada as { fonte?: unknown } | null)?.fonte;

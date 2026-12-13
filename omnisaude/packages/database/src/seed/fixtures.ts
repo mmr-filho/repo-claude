@@ -906,3 +906,411 @@ export function gravesDemo(provaveis: number): { graves: number; sinaisAlarme: n
   const graves = Math.floor(total / 3);
   return { graves, sinaisAlarme: total - graves };
 }
+
+// ── Encaminhamentos (Fase 1, entrega 3): os dados da fonte "Encaminhamentos" do construtor de relatórios (entrega 5) ──
+
+/** Um instante do roteiro: o n-ésimo dia útil antes (n < 0) ou depois (n > 0) de hoje, no horário local. */
+export type MomentoDemo = readonly [diaUtil: number, horario: string];
+
+/** Quem faz: o profissional (chave de STAFF) e a unidade da sessão; o papel e o CBO são os da lotação dele nela. */
+export type AtorDemo = readonly [profissional: string, unidade: UnitKey];
+
+export interface SoapDemo {
+  s: string;
+  o: string;
+  a: string;
+  p: string;
+}
+
+/**
+ * Destinos que a gestão da demonstração cadastrou além do catálogo da migração 0038 (que já traz as especialidades do
+ * protocolo como externas): três internos, ligados às agendas da UBS Centro e da Policlínica, e dois serviços externos.
+ */
+export interface DestinoDemo {
+  code: string;
+  name: string;
+  kind: 'ESPECIALIDADE' | 'SERVICO';
+  route: 'INTERNO' | 'EXTERNO';
+  cbo: string;
+  /** Interno: a unidade das agendas e o tipo de vaga marcado. */
+  unit?: UnitKey;
+  slotType?: string;
+  protocol?: string;
+  instructions: string;
+  sortOrder: number;
+}
+
+export const DESTINOS_DEMO: DestinoDemo[] = [
+  {
+    code: 'CLINICA_MEDICA_UBS',
+    name: 'Clínica médica (UBS Centro)',
+    kind: 'ESPECIALIDADE',
+    route: 'INTERNO',
+    cbo: '225125',
+    unit: 'ubs',
+    slotType: 'PRIMEIRA_CONSULTA',
+    instructions: 'Trazer as receitas em uso e os exames recentes.',
+    sortOrder: 1,
+  },
+  {
+    code: 'CARDIOLOGIA_POLI',
+    name: 'Cardiologia (Policlínica)',
+    kind: 'ESPECIALIDADE',
+    route: 'INTERNO',
+    cbo: '225120',
+    unit: 'poli',
+    slotType: 'PRIMEIRA_CONSULTA',
+    protocol: 'CARDIOLOGIA',
+    instructions: 'Trazer o eletrocardiograma e os exames de sangue dos últimos 12 meses.',
+    sortOrder: 2,
+  },
+  {
+    code: 'OFTALMOLOGIA_POLI',
+    name: 'Oftalmologia (Policlínica)',
+    kind: 'ESPECIALIDADE',
+    route: 'INTERNO',
+    cbo: '225265',
+    unit: 'poli',
+    slotType: 'PRIMEIRA_CONSULTA',
+    protocol: 'OFTALMOLOGIA',
+    instructions: 'Trazer os óculos em uso. A pupila pode ser dilatada: venha com acompanhante.',
+    sortOrder: 3,
+  },
+  {
+    code: 'FISIOTERAPIA',
+    name: 'Fisioterapia',
+    kind: 'SERVICO',
+    route: 'EXTERNO',
+    cbo: '223605',
+    instructions: 'Levar a guia à Secretaria de Saúde para a marcação na clínica conveniada.',
+    sortOrder: 140,
+  },
+  { code: 'NUTRICAO', name: 'Nutrição', kind: 'SERVICO', route: 'EXTERNO', cbo: '223710', instructions: 'Levar a guia e a caderneta da gestante, se houver.', sortOrder: 150 },
+];
+
+/**
+ * O que acontece com o encaminhamento depois da emissão, na ordem. Externo: a marcação fora, a realização e a
+ * contrarreferência (o acompanhamento da equipe). Interno marcado: a chegada (10 minutos antes do horário, com o
+ * atendimento do profissional da agenda encerrado e assinado), a falta (3 horas depois do horário) e o cancelamento do
+ * agendamento pela pessoa no WhatsApp. Os dois: o cancelamento do encaminhamento (o interno desmarca junto).
+ */
+export type PassoEncaminhamentoDemo =
+  | { acao: 'MARCADO_FORA'; em: MomentoDemo; por: AtorDemo; marcadoPara: MomentoDemo; local: string; codigoExterno: string }
+  | { acao: 'REALIZADO'; em: MomentoDemo; por: AtorDemo; realizadoEm: MomentoDemo }
+  | { acao: 'CONTRARREFERENCIA'; em: MomentoDemo; por: AtorDemo; texto: string }
+  | { acao: 'CHEGADA'; por: AtorDemo; soap: SoapDemo }
+  | { acao: 'FALTA'; por: AtorDemo }
+  | { acao: 'CANCELADO_PELO_PACIENTE'; em: MomentoDemo }
+  | { acao: 'CANCELADO'; em: MomentoDemo; por: AtorDemo; motivo: string };
+
+export interface EncaminhamentoDemo {
+  chave: string;
+  paciente: string;
+  /** Quem encaminha (MEDICO ou ENFERMAGEM) e a unidade do atendimento de origem. */
+  por: AtorDemo;
+  /** Código do destino: os de DESTINOS_DEMO ou os externos da migração 0038. */
+  destino: string;
+  prioridade: 'VERMELHA' | 'AMARELA' | 'VERDE' | 'AZUL';
+  cid: string | null;
+  criterios: string[];
+  motivo: string;
+  emitido: MomentoDemo;
+  /** O atendimento de origem (consulta na UBS, urgência na UPA), encerrado com o registro assinado. */
+  soap: SoapDemo;
+  /** Interno marcado na emissão: o primeiro horário livre do destino a partir deste instante. */
+  marcarAPartirDe?: MomentoDemo;
+  passos?: PassoEncaminhamentoDemo[];
+  /** A situação que a tela mostra no fim (situacaoExibidaDoEncaminhamento de @omnisaude/shared). */
+  situacao: 'AGUARDANDO_VAGA' | 'EMITIDO' | 'AGENDADO' | 'NAO_COMPARECEU' | 'AGENDAMENTO_CANCELADO' | 'REALIZADO' | 'CONTRARREFERENCIA' | 'CANCELADO';
+}
+
+/**
+ * Encaminhamentos sintéticos em todas as situações, da UBS Centro e da UPA 24h Norte, para destinos internos (a clínica
+ * médica da UBS Centro e a cardiologia e a oftalmologia da Policlínica) e externos, com as quatro prioridades.
+ */
+export const ENCAMINHAMENTOS_DEMO: EncaminhamentoDemo[] = [
+  {
+    chave: 'fisioterapia-contrarreferencia',
+    paciente: 'thiago',
+    por: ['medica', 'ubs'],
+    destino: 'FISIOTERAPIA',
+    prioridade: 'VERDE',
+    cid: 'M545',
+    criterios: [],
+    motivo: 'Lombalgia mecânica há 3 meses, sem sinais de alarme, sem melhora com analgésico e orientação postural. Solicito reabilitação.',
+    emitido: [-15, '10:20'],
+    soap: {
+      s: 'Dor lombar há 3 meses, pior ao carregar peso no trabalho. Nega perda de força, formigamento ou alteração urinária.',
+      o: 'Marcha normal. Dor à palpação da musculatura paravertebral. Lasègue negativo; força e reflexos preservados.',
+      a: 'Lombalgia mecânica crônica, sem sinais de alarme.',
+      p: 'Analgesia, orientação postural e exercícios. Encaminhado à fisioterapia.',
+    },
+    passos: [
+      { acao: 'MARCADO_FORA', em: [-13, '14:00'], por: ['recepcao', 'ubs'], marcadoPara: [-11, '08:00'], local: 'Clínica de fisioterapia conveniada', codigoExterno: 'FIS-2291' },
+      { acao: 'REALIZADO', em: [-10, '09:00'], por: ['recepcao', 'ubs'], realizadoEm: [-11, '08:00'] },
+      {
+        acao: 'CONTRARREFERENCIA',
+        em: [-1, '16:00'],
+        por: ['medica', 'ubs'],
+        texto: 'Concluídas 10 sessões de fisioterapia, com melhora da dor e da mobilidade. Mantém os exercícios em casa; reavaliar em 3 meses.',
+      },
+    ],
+    situacao: 'CONTRARREFERENCIA',
+  },
+  {
+    chave: 'ortopedia-marcado-fora',
+    paciente: 'francisco',
+    por: ['medica', 'ubs'],
+    destino: 'ORTOPEDIA',
+    prioridade: 'AZUL',
+    cid: 'M171',
+    criterios: ['ARTROSE_LIMITANTE'],
+    motivo: 'Gonartrose do joelho direito com dor e limitação para caminhar apesar de 6 meses de tratamento conservador.',
+    emitido: [-14, '08:30'],
+    soap: {
+      s: 'Dor no joelho direito há 2 anos; hoje caminha uma quadra e para. Fez fisioterapia e usa analgésico, sem melhora.',
+      o: 'Crepitação e limitação da flexão do joelho direito, sem derrame articular. Marcha antálgica.',
+      a: 'Gonartrose do joelho direito com limitação funcional.',
+      p: 'Manter analgesia e perda de peso orientada. Encaminhado à ortopedia pela regulação do município.',
+    },
+    passos: [{ acao: 'MARCADO_FORA', em: [-10, '15:00'], por: ['recepcao', 'ubs'], marcadoPara: [6, '14:00'], local: 'Hospital Regional, ambulatório de ortopedia', codigoExterno: 'AMB-118734' }],
+    situacao: 'AGENDADO',
+  },
+  {
+    chave: 'otorrino-realizado',
+    paciente: 'pedro',
+    por: ['medica', 'ubs'],
+    destino: 'OTORRINOLARINGOLOGIA',
+    prioridade: 'AZUL',
+    cid: 'J353',
+    criterios: ['HIPERTROFIA_AMIGDALAS'],
+    motivo: 'Roncos e pausas respiratórias durante o sono, com amigdalites de repetição (5 episódios no último ano).',
+    emitido: [-13, '09:40'],
+    soap: {
+      s: 'A mãe relata roncos e pausas na respiração durante o sono e cinco amigdalites no último ano.',
+      o: 'Amígdalas grau IV, sem exsudato. Respiração bucal. Peso e altura adequados para a idade.',
+      a: 'Hipertrofia de amígdalas e adenoides com suspeita de apneia do sono.',
+      p: 'Encaminhado à otorrinolaringologia. Mãe orientada sobre os sinais de alarme.',
+    },
+    passos: [
+      {
+        acao: 'MARCADO_FORA',
+        em: [-12, '10:30'],
+        por: ['recepcao', 'ubs'],
+        marcadoPara: [-4, '10:00'],
+        local: 'Hospital Regional, ambulatório de otorrinolaringologia',
+        codigoExterno: 'AMB-118802',
+      },
+      { acao: 'REALIZADO', em: [-3, '09:15'], por: ['recepcao', 'ubs'], realizadoEm: [-4, '10:00'] },
+    ],
+    situacao: 'REALIZADO',
+  },
+  {
+    chave: 'clinica-realizado',
+    paciente: 'jose',
+    por: ['medica', 'upa'],
+    destino: 'CLINICA_MEDICA_UBS',
+    prioridade: 'AMARELA',
+    cid: 'I10',
+    criterios: [],
+    motivo: 'Crise hipertensiva atendida na UPA, controlada com medicação. Precisa de reavaliação do tratamento na unidade de referência em até 7 dias.',
+    emitido: [-12, '21:30'],
+    soap: {
+      s: 'Cefaleia e tontura desde a tarde. Parou de tomar a losartana há uma semana.',
+      o: 'PA 190 x 110 mmHg na chegada e 150 x 95 mmHg após a medicação. Sem déficit neurológico.',
+      a: 'Crise hipertensiva sem lesão de órgão-alvo.',
+      p: 'Captopril e observação por 2 horas; retomar a losartana. Encaminhado à clínica médica da UBS Centro.',
+    },
+    marcarAPartirDe: [-7, '07:00'],
+    passos: [
+      {
+        acao: 'CHEGADA',
+        por: ['recepcao', 'ubs'],
+        soap: {
+          s: 'Retorno após a crise hipertensiva atendida na UPA. Voltou a tomar a losartana todos os dias.',
+          o: 'PA 136 x 86 mmHg, FC 72 bpm. Sem edema.',
+          a: 'Hipertensão arterial em controle após a retomada do tratamento.',
+          p: 'Manter losartana 50 mg duas vezes ao dia. Retorno em 30 dias com exames.',
+        },
+      },
+    ],
+    situacao: 'REALIZADO',
+  },
+  {
+    chave: 'clinica-faltou',
+    paciente: 'raimunda',
+    por: ['medica', 'upa'],
+    destino: 'CLINICA_MEDICA_UBS',
+    prioridade: 'VERDE',
+    cid: 'E11',
+    criterios: [],
+    motivo: 'Hiperglicemia sem cetose atendida na UPA. Precisa de ajuste do tratamento do diabetes na unidade de referência.',
+    emitido: [-11, '20:10'],
+    soap: {
+      s: 'Sede, urina em excesso e cansaço há 4 dias. Esqueceu a metformina na viagem.',
+      o: 'Glicemia capilar 320 mg/dL, sem cetonúria. Hidratada, sinais vitais estáveis.',
+      a: 'Diabetes tipo 2 descompensado, sem cetoacidose.',
+      p: 'Hidratação e insulina regular conforme o protocolo. Encaminhada à clínica médica da UBS Centro para ajuste do tratamento.',
+    },
+    marcarAPartirDe: [-6, '08:00'],
+    passos: [{ acao: 'FALTA', por: ['recepcao', 'ubs'] }],
+    situacao: 'NAO_COMPARECEU',
+  },
+  {
+    chave: 'cardiologia-desmarcado-pela-pessoa',
+    paciente: 'maria',
+    por: ['medica', 'ubs'],
+    destino: 'CARDIOLOGIA_POLI',
+    prioridade: 'VERDE',
+    cid: 'I10',
+    criterios: ['HAS_RESISTENTE'],
+    motivo: 'Hipertensão acima da meta com três medicamentos em dose otimizada, incluindo diurético. Avaliar hipertensão resistente.',
+    emitido: [-10, '08:15'],
+    soap: {
+      s: 'Pressão alta nas medidas de casa apesar dos três remédios em dose máxima. Nega dor no peito.',
+      o: 'PA 162 x 98 mmHg nas duas medidas. FC 78 bpm. Sem sopros.',
+      a: 'Hipertensão resistente (três fármacos, incluindo diurético).',
+      p: 'Mantida a prescrição. Encaminhada à cardiologia da Policlínica; pedir eletrocardiograma e creatinina.',
+    },
+    marcarAPartirDe: [5, '08:00'],
+    passos: [{ acao: 'CANCELADO_PELO_PACIENTE', em: [-2, '19:00'] }],
+    situacao: 'AGENDAMENTO_CANCELADO',
+  },
+  {
+    chave: 'cardiologia-agendado',
+    paciente: 'carlos',
+    por: ['medica', 'upa'],
+    destino: 'CARDIOLOGIA_POLI',
+    prioridade: 'AMARELA',
+    cid: 'I48',
+    criterios: ['ARRITMIA_SINTOMATICA'],
+    motivo: 'Fibrilação atrial com palpitações e frequência elevada, controlada na UPA. Precisa de avaliação do cardiologista.',
+    emitido: [-2, '23:10'],
+    soap: {
+      s: 'Palpitações e cansaço desde a manhã. Usa varfarina.',
+      o: 'FC 128 bpm irregular, PA 128 x 82 mmHg. Eletrocardiograma com fibrilação atrial de resposta rápida.',
+      a: 'Fibrilação atrial com resposta ventricular rápida, estável.',
+      p: 'Controle da frequência com metoprolol (88 bpm na alta). Encaminhado à cardiologia da Policlínica.',
+    },
+    marcarAPartirDe: [1, '08:00'],
+    situacao: 'AGENDADO',
+  },
+  {
+    chave: 'oftalmologia-aguardando-vaga',
+    paciente: 'fernanda',
+    por: ['medica', 'ubs'],
+    destino: 'OFTALMOLOGIA_POLI',
+    prioridade: 'VERDE',
+    cid: 'E113',
+    criterios: ['RETINOPATIA_DM'],
+    motivo: 'Diabetes há mais de 5 anos sem fundoscopia no último ano. Rastreio de retinopatia diabética.',
+    emitido: [-1, '09:20'],
+    soap: {
+      s: 'Diabetes há 9 anos. Não lembra de ter feito exame de fundo de olho.',
+      o: 'Acuidade visual sem correção 20/30 nos dois olhos. Glicemia capilar 180 mg/dL.',
+      a: 'Diabetes tipo 2 sem rastreio de retinopatia há mais de um ano.',
+      p: 'Encaminhada à oftalmologia da Policlínica para a fundoscopia. Reforçada a adesão à dieta.',
+    },
+    situacao: 'AGUARDANDO_VAGA',
+  },
+  {
+    chave: 'oftalmologia-cancelado',
+    paciente: 'sebastiao',
+    por: ['medica', 'ubs'],
+    destino: 'OFTALMOLOGIA_POLI',
+    prioridade: 'AZUL',
+    cid: 'H269',
+    criterios: ['CATARATA'],
+    motivo: 'Baixa acuidade visual progressiva nos dois olhos, com dificuldade para ler e caminhar à noite. Suspeita de catarata.',
+    emitido: [-9, '10:40'],
+    soap: {
+      s: 'Visão embaçada nos dois olhos há um ano, pior para ler e para dirigir à noite.',
+      o: 'Acuidade visual 20/80 nos dois olhos, sem melhora com o furo estenopeico. Reflexo vermelho diminuído.',
+      a: 'Baixa acuidade visual bilateral, provável catarata.',
+      p: 'Encaminhado à oftalmologia da Policlínica.',
+    },
+    marcarAPartirDe: [8, '09:00'],
+    passos: [{ acao: 'CANCELADO', em: [-3, '11:00'], por: ['medica', 'ubs'], motivo: 'A pessoa fará a consulta pelo plano de saúde e pediu o cancelamento no retorno.' }],
+    situacao: 'CANCELADO',
+  },
+  {
+    chave: 'nutricao-emitido',
+    paciente: 'luana',
+    por: ['enfermeiro', 'ubs'],
+    destino: 'NUTRICAO',
+    prioridade: 'AZUL',
+    cid: null,
+    criterios: [],
+    motivo: 'Gestante com ganho de peso acima do esperado para a idade gestacional. Solicito orientação nutricional.',
+    emitido: [-6, '14:30'],
+    soap: {
+      s: 'Gestante de 22 semanas na consulta de pré-natal. Refere muita fome e lanches frequentes.',
+      o: 'Ganho de 9 kg desde o início da gestação. PA 110 x 70 mmHg. Altura uterina compatível.',
+      a: 'Ganho de peso acima do esperado para a idade gestacional.',
+      p: 'Orientações gerais de alimentação. Encaminhada à nutrição.',
+    },
+    situacao: 'EMITIDO',
+  },
+  {
+    chave: 'endocrinologia-emitido',
+    paciente: 'jose',
+    por: ['medica', 'ubs'],
+    destino: 'ENDOCRINOLOGIA',
+    prioridade: 'VERDE',
+    cid: 'E11',
+    criterios: ['DM2_DESCOMPENSADO'],
+    motivo: 'Diabetes tipo 2 com glicemias altas apesar de insulina NPH em dose otimizada. Avaliar a intensificação do tratamento.',
+    emitido: [-5, '10:15'],
+    soap: {
+      s: 'Glicemias de jejum acima de 250 mg/dL no último mês, mesmo com a insulina NPH ajustada.',
+      o: 'Glicemia capilar 284 mg/dL. Peso estável. Pés sem lesões.',
+      a: 'Diabetes tipo 2 descompensado com insulina em dose otimizada.',
+      p: 'Mantida a insulina. Encaminhado à endocrinologia; pedir hemoglobina glicada e creatinina.',
+    },
+    situacao: 'EMITIDO',
+  },
+  {
+    chave: 'ortopedia-cancelado',
+    paciente: 'juliana',
+    por: ['medica', 'upa'],
+    destino: 'ORTOPEDIA',
+    prioridade: 'VERMELHA',
+    cid: 'S934',
+    criterios: ['FRATURA_LESAO_AGUDA'],
+    motivo: 'Entorse grave do tornozelo direito com edema importante e dor para apoiar. Radiografia sem fratura; suspeita de lesão ligamentar.',
+    emitido: [-4, '18:40'],
+    soap: {
+      s: 'Torceu o tornozelo direito ao descer a escada há 2 horas; não consegue apoiar o pé.',
+      o: 'Edema e equimose no maléolo lateral direito. Radiografia sem fratura. Instabilidade ao exame.',
+      a: 'Entorse grave do tornozelo direito, suspeita de lesão ligamentar.',
+      p: 'Imobilização, gelo e analgesia. Encaminhada à ortopedia com prioridade.',
+    },
+    passos: [
+      {
+        acao: 'CANCELADO',
+        em: [-2, '10:00'],
+        por: ['medica', 'upa'],
+        motivo: 'Avaliada pelo ortopedista de plantão do hospital de referência no dia seguinte; o encaminhamento não é mais necessário.',
+      },
+    ],
+    situacao: 'CANCELADO',
+  },
+  {
+    chave: 'neurologia-emitido',
+    paciente: 'antonia',
+    por: ['medica', 'ubs'],
+    destino: 'NEUROLOGIA',
+    prioridade: 'AZUL',
+    cid: 'G629',
+    criterios: ['NEUROPATIA'],
+    motivo: 'Formigamento e queimação nos pés há 8 meses, sem diabetes e com exames iniciais normais. Investigar neuropatia periférica.',
+    emitido: [-3, '08:50'],
+    soap: {
+      s: 'Formigamento e queimação nos dois pés há 8 meses, pior à noite. Sem diabetes.',
+      o: 'Sensibilidade dolorosa diminuída em bota nos dois pés. Reflexos aquileus diminuídos. Glicemia e vitamina B12 normais.',
+      a: 'Polineuropatia periférica sem causa definida.',
+      p: 'Encaminhada à neurologia para investigação.',
+    },
+    situacao: 'EMITIDO',
+  },
+];

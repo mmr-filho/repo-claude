@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { completeCpf, PERMISSIONS, ROLE_PERMISSIONS, type Permission } from '../src';
+import { completeCpf, PERMISSIONS, PRIORIDADES, ROLE_PERMISSIONS, SITUACOES_EXIBIDAS_ENCAMINHAMENTO, type Permission } from '../src';
 import {
   ACOES_AUDITORIA_RELATORIO,
   AG02,
@@ -21,6 +21,7 @@ import {
   camposUsados,
   CATALOGO_RELATORIOS,
   catalogoPermitido,
+  CHAVES_DO_CATALOGO,
   celulaCsv,
   chaveDaParte,
   chaveDeBusca,
@@ -35,11 +36,14 @@ import {
   especificacaoSchema,
   fonteDoCatalogo,
   FONTES_RELATORIO,
+  fontesDesligadas,
   formatarData,
   formatarValor,
   FUNCOES_POR_TIPO,
+  largurasDasColunasPdf,
   layoutPadrao,
   LIMITES_RELATORIO,
+  mensagemDaFonteDesligada,
   mensagemDoCampoDesconhecido,
   mensagemDosErros,
   montarCsv,
@@ -179,9 +183,21 @@ describe('catálogo', () => {
     const todos = CATALOGO_RELATORIOS.flatMap((f) => f.campos);
     for (const c of todos.filter((c) => c.sensibilidade === 'clinico')) expect(c.permissoes).toEqual(['prontuario.ler']);
     for (const c of todos.filter((c) => c.sensibilidade === 'pessoal')) expect(c.permissoes.length, c.chave).toBeGreaterThan(0);
-    expect(todos.filter((c) => c.sensibilidade === 'clinico').map((c) => c.chave)).toEqual(['desfecho', 'cid_principal', 'classificacao_risco', 'cid']);
+    expect(CATALOGO_RELATORIOS.flatMap((f) => f.campos.filter((c) => c.sensibilidade === 'clinico').map((c) => `${f.chave}.${c.chave}`))).toEqual([
+      'atendimentos.desfecho',
+      'atendimentos.cid_principal',
+      'atendimentos.classificacao_risco',
+      'referencias.cid',
+      'encaminhamentos.cid',
+    ]);
     const chaves = todos.map((c) => c.chave);
     for (const proibido of ['resumo_clinico', 'justificativa', 'motivo_decisao', 'criterios', 'observacoes', 'notas', 'anotacoes']) expect(chaves).not.toContain(proibido);
+    // Os textos que as fontes da entrega 5 deixam de fora (o motivo da remarcação e o do cancelamento do agendamento
+    // são da agenda, de antes).
+    const da = (fonte: string) => CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.map((c) => c.chave);
+    for (const proibido of ['motivo', 'motivo_cancelamento', 'contrarreferencia', 'pendencias_protocolo', 'orientacoes', 'codigo_legado']) expect(da('referencias')).not.toContain(proibido);
+    for (const proibido of ['motivo_data_passada', 'comentario_devolucao', 'motivo_cancelamento']) expect(da('atendimentos')).not.toContain(proibido);
+    for (const proibido of ['observacoes_obito', 'motivo_situacao']) expect(da('pessoas')).not.toContain(proibido);
   });
 
   it('o atendimento ligado (0039): código, resultado, executado e as duas leituras da falta, com os rótulos novos', () => {
@@ -210,6 +226,38 @@ describe('catálogo', () => {
     expect(fonte('agendamentos').permissoes).toEqual(['agenda.ler']);
     expect(fonte('encaminhamentos').redeTambemCom).toEqual(['regulacao.regular']);
     expect(fonte('pessoas').escopoUnidade).toEqual([]);
+    // Os encaminhamentos da entrega 3: a permissão e o escopo da tela de Encaminhamentos (os enviados e os recebidos).
+    expect(fonte('referencias')).toMatchObject({ rotulo: 'Encaminhamentos', permissoes: ['encaminhamento.ler', 'encaminhamento.registrar'], escopoUnidade: ['unidade_solicitante', 'unidade_destino'], redeTambemCom: [] });
+    // A chave de antes continua (modelos salvos e histórico), com o nome do que ela é; sai com a regulação desligada.
+    expect(fonte('encaminhamentos')).toMatchObject({ rotulo: 'Solicitações à regulação', permissoes: ['regulacao.ler'], exigeChave: 'regulacao' });
+    expect(CATALOGO_RELATORIOS.filter((f) => f.exigeChave).map((f) => f.chave)).toEqual(['encaminhamentos']);
+  });
+
+  it('o que as telas mostram e entrou na correção da entrega 5: os campos codificados da pessoa, o importado e a agenda', () => {
+    const campo = (fonte: string, chave: string) => CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.find((c) => c.chave === chave);
+    // Pessoas: os campos codificados que o cadastro pede (os textos livres, o endereço completo e o responsável, não).
+    expect(campo('pessoas', 'etnia')).toMatchObject({ tipo: 'codigo', sensibilidade: 'pessoal', agrupa: true });
+    expect(campo('pessoas', 'nacionalidade')).toMatchObject({ tipo: 'enumeracao', sensibilidade: 'pessoal', valoresAbertos: true, valores: [{ valor: '010', rotulo: 'Brasileira' }] });
+    expect(formatarValor('010', campo('pessoas', 'nacionalidade')!)).toBe('Brasileira');
+    expect(formatarValor('045', campo('pessoas', 'nacionalidade')!)).toBe('045');
+    expect(campo('pessoas', 'escolaridade')).toMatchObject({ tipo: 'enumeracao', rotulo: 'Escolaridade', sensibilidade: 'pessoal' });
+    expect(formatarValor('15', campo('pessoas', 'escolaridade')!)).toBe('Nenhum');
+    expect(campo('pessoas', 'situacao_trabalho')).toMatchObject({ tipo: 'enumeracao', rotulo: 'Situação no mercado de trabalho', sensibilidade: 'pessoal' });
+    expect(formatarValor('07', campo('pessoas', 'situacao_trabalho')!)).toBe('Desempregado');
+    expect(campo('pessoas', 'ocupacao')).toMatchObject({ tipo: 'codigo', rotulo: 'Ocupação (CBO)', sensibilidade: 'pessoal' });
+    expect(campo('pessoas', 'situacao_rua')).toMatchObject({ tipo: 'booleano', rotulo: 'Em situação de rua', sensibilidade: 'pessoal' });
+    for (const fora of ['responsavel', 'ponto_referencia', 'logradouro', 'email']) expect(campo('pessoas', fora), fora).toBeUndefined();
+    // Atendimentos: o "Importado do sistema anterior" do painel e a agenda do agendamento.
+    expect(campo('atendimentos', 'importado')).toMatchObject({ tipo: 'booleano', rotulo: 'Importado do sistema anterior' });
+    expect(campo('atendimentos', 'agenda')).toMatchObject({ tipo: 'referencia', lista: 'agendas' });
+    expect(campo('atendimentos', 'agenda_codigo')).toMatchObject({ tipo: 'codigo' });
+    // Encaminhamentos: o CBO é o do destino (ao lado do CBO do solicitante); a agenda e o profissional do agendamento do interno.
+    expect(campo('referencias', 'cbo')).toMatchObject({ rotulo: 'CBO do destino', descricao: expect.stringMatching(/do destino/) });
+    expect(campo('referencias', 'cbo_solicitante')!.rotulo).toBe('CBO do solicitante');
+    expect(campo('agendamentos', 'cbo')!.rotulo).toBe('CBO');
+    expect(campo('referencias', 'agenda')).toMatchObject({ tipo: 'referencia', lista: 'agendas' });
+    expect(campo('referencias', 'profissional_agendamento')).toMatchObject({ tipo: 'referencia', lista: 'profissionais', rotulo: 'Profissional do agendamento' });
+    expect(campo('referencias', 'profissional_agendamento_codigo')).toMatchObject({ tipo: 'codigo' });
   });
 });
 
@@ -231,7 +279,16 @@ describe('permissões e catálogo do usuário', () => {
 
   it('recepção vê a unidade dela; a gestão, a rede; o cadastro de pessoas é da rede', () => {
     const escopo = (cat: FontePermitida[]) => Object.fromEntries(cat.map((f) => [f.chave, f.escopo]));
-    expect(escopo(RECEPCAO)).toEqual({ pessoas: 'rede', agendamentos: 'unidade', remarcacoes: 'unidade', vagas: 'unidade', atendimentos: 'unidade', encaminhamentos: 'unidade', conferencia: 'unidade' });
+    expect(escopo(RECEPCAO)).toEqual({
+      pessoas: 'rede',
+      agendamentos: 'unidade',
+      remarcacoes: 'unidade',
+      vagas: 'unidade',
+      atendimentos: 'unidade',
+      referencias: 'unidade',
+      encaminhamentos: 'unidade',
+      conferencia: 'unidade',
+    });
     expect(new Set(GESTOR.map((f) => f.escopo))).toEqual(new Set(['rede']));
   });
 
@@ -265,6 +322,90 @@ describe('permissões e catálogo do usuário', () => {
       expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { incluirPendentes: true }))).toContain('atendimento_codigo');
     });
     expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR))).toContain('atendimento_codigo');
+  });
+});
+
+describe('a fonte Encaminhamentos (referencias, entrega 3) e a chave da regulação', () => {
+  const campo = (chave: string) => fonteDoCatalogo('referencias').campos.find((c) => c.chave === chave)!;
+
+  it('a situação e a prioridade com os rótulos e a ordem da tela de Encaminhamentos; a via, o tipo do destino e as datas', () => {
+    expect(campo('situacao').valores).toEqual(
+      ['AGUARDANDO_VAGA', 'EMITIDO', 'AGENDADO', 'NAO_COMPARECEU', 'AGENDAMENTO_CANCELADO', 'REALIZADO', 'CONTRARREFERENCIA', 'CANCELADO'].map((valor) => ({
+        valor,
+        rotulo: SITUACOES_EXIBIDAS_ENCAMINHAMENTO[valor as keyof typeof SITUACOES_EXIBIDAS_ENCAMINHAMENTO],
+      })),
+    );
+    expect(campo('prioridade').valores).toEqual(
+      Object.entries(PRIORIDADES)
+        .sort(([, a], [, b]) => a.ordem - b.ordem)
+        .map(([valor, p]) => ({ valor, rotulo: p.label })),
+    );
+    expect(campo('via').valores).toEqual([
+      { valor: 'INTERNO', rotulo: 'Interno' },
+      { valor: 'EXTERNO', rotulo: 'Externo' },
+    ]);
+    expect(campo('tipo_destino').valores).toEqual([
+      { valor: 'ESPECIALIDADE', rotulo: 'Especialidade' },
+      { valor: 'SERVICO', rotulo: 'Serviço' },
+    ]);
+    const fonte = fonteDoCatalogo('referencias');
+    expect(fonte.campos.filter((c) => c.padrao).map((c) => c.chave)).toEqual(['protocolo', 'encaminhado_em', 'destino', 'via', 'prioridade', 'situacao', 'paciente', 'agendado_para']);
+    expect(fonte.camposPeriodo).toEqual(['encaminhado_em', 'agendado_para', 'realizado_em', 'contrarreferencia_em', 'cancelado_em']);
+    expect(fonte.periodoObrigatorio).toBe(true);
+    for (const chave of ['dias_ate_agendamento', 'dias_ate_realizacao']) expect(campo(chave)).toMatchObject({ tipo: 'numero', unidadeMedida: 'dias' });
+    for (const chave of ['pendencia_protocolo', 'importado']) expect(campo(chave).tipo).toBe('booleano');
+    // O CID é clínico: nem a recepção nem a gestão (sem prontuario.ler) o veem.
+    for (const cat of [RECEPCAO, GESTOR]) expect(cat.find((f) => f.chave === 'referencias')!.campos.map((c) => c.chave)).not.toContain('cid');
+    expect(
+      catalogoPermitido(['encaminhamento.ler', 'prontuario.ler'])
+        .find((f) => f.chave === 'referencias')!
+        .campos.map((c) => c.chave),
+    ).toContain('cid');
+  });
+
+  it('quem lê ou registra encaminhamentos vê a fonte (sem a rede, a unidade dela); quem só regula, não', () => {
+    expect(catalogoPermitido(['encaminhamento.ler']).map((f) => f.chave)).toEqual(['referencias']);
+    expect(catalogoPermitido(['encaminhamento.registrar']).map((f) => [f.chave, f.escopo])).toEqual([['referencias', 'unidade']]);
+    expect(catalogoPermitido(['encaminhamento.ler', 'relatorios.rede']).find((f) => f.chave === 'referencias')!.escopo).toBe('rede');
+    expect(catalogoPermitido(['regulacao.ler', 'regulacao.regular']).map((f) => f.chave)).toEqual(['encaminhamentos']);
+    expect(GESTOR.find((f) => f.chave === 'referencias')!.escopo).toBe('rede');
+  });
+
+  it('a regulação desligada tira as Solicitações à regulação do catálogo, da validação e dos fixos, com a mensagem; a chave ausente é ligada', () => {
+    const desligada = { regulacao: false };
+    const comChave = (ps: readonly Permission[], chaves?: { regulacao?: boolean }) => catalogoPermitido(ps, { chaves }).map((f) => f.chave);
+    expect(comChave(ROLE_PERMISSIONS.GESTOR)).toContain('encaminhamentos');
+    expect(comChave(ROLE_PERMISSIONS.GESTOR, { regulacao: true })).toContain('encaminhamentos');
+    expect(comChave(ROLE_PERMISSIONS.GESTOR, desligada)).toEqual(['pessoas', 'agendamentos', 'remarcacoes', 'vagas', 'atendimentos', 'referencias', 'conferencia']);
+    expect(comChave(ROLE_PERMISSIONS.RECEPCAO, desligada)).not.toContain('encaminhamentos');
+
+    const mensagem = 'A fonte Solicitações à regulação não está disponível: a regulação própria está desligada na instituição.';
+    expect(mensagemDaFonteDesligada(fonteDoCatalogo('encaminhamentos'))).toBe(mensagem);
+    expect(CHAVES_DO_CATALOGO.regulacao).toBe('a regulação própria está desligada na instituição');
+    expect(fontesDesligadas(ROLE_PERMISSIONS.GESTOR, desligada)).toEqual([{ chave: 'encaminhamentos', rotulo: 'Solicitações à regulação', motivo: mensagem }]);
+    expect(fontesDesligadas(ROLE_PERMISSIONS.GESTOR)).toEqual([]);
+    // Quem não teria a fonte (sem regulacao.ler) não é avisado dela.
+    expect(fontesDesligadas(['encaminhamento.ler'], desligada)).toEqual([]);
+
+    // Na validação, a chave vem antes da permissão: o mesmo erro (FONTE_NAO_PERMITIDA) com a mensagem da chave, mesmo
+    // com o catálogo inteiro.
+    const pedido = { v: 1, fonte: 'encaminhamentos', periodo: MES_PASSADO, colunas: [{ campo: 'protocolo' }] };
+    for (const fontes of [catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { chaves: desligada }), GESTOR, CATALOGO_RELATORIOS]) {
+      const r = validarEspecificacao(pedido, fontes, { hoje: HOJE, chaves: desligada });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.erros).toEqual([{ codigo: 'FONTE_NAO_PERMITIDA', caminho: 'fonte', mensagem }]);
+    }
+    expect(validarEspecificacao(pedido, GESTOR, { hoje: HOJE, chaves: { regulacao: true } }).ok).toBe(true);
+    // As outras fontes não pedem chave.
+    expect(validarEspecificacao({ ...pedido, fonte: 'referencias' }, GESTOR, { hoje: HOJE, chaves: desligada }).ok).toBe(true);
+
+    // O relatório fixo da fonte desligada some da lista (como a fonte sem permissão).
+    const fixo: DefinicaoRelatorioFixo = {
+      ...AG02,
+      codigo: 'TESTE_REGULACAO',
+      especificacao: { ...AG02.especificacao, fonte: 'encaminhamentos', colunas: [{ campo: 'protocolo' }], filtros: [], ordenacao: [], agrupamentos: [] } as never,
+    };
+    expect(situacaoDoFixo(fixo, ROLE_PERMISSIONS.GESTOR, { chaves: desligada })).toEqual({ visivel: false });
   });
 });
 
@@ -712,6 +853,28 @@ describe('layout', () => {
     expect(validarLayout(layout, spec)).toEqual([]);
   });
 
+  it('as colunas do layout do construtor pedem, no PDF, a largura do valor de texto; as dos relatórios fixos não (dividem a página como o validado com o legado)', () => {
+    const analitico = layoutPadrao(valida(base({ colunas: ['paciente', 'situacao', 'hora_inicial'].map((campo) => ({ campo })) })), 'Agendamentos');
+    expect(analitico.detalhe.modo === 'colunas' && analitico.detalhe.colunas.map((c) => c.valorInteiro)).toEqual([true, true, true]);
+    const sintetico = layoutPadrao(valida(base({ modo: 'sintetico', agrupamentos: [{ campo: 'situacao' }] })), 'Por situação');
+    expect(sintetico.grupos[0]?.linha?.map((c) => c.valorInteiro)).toEqual([true, true]);
+    for (const def of RELATORIOS_FIXOS) {
+      const colunas = [...(def.layout.detalhe.modo === 'colunas' ? def.layout.detalhe.colunas : []), ...def.layout.grupos.flatMap((g) => g.linha ?? [])];
+      expect(
+        colunas.filter((c) => c.valorInteiro).map((c) => c.titulo),
+        def.id,
+      ).toEqual([]);
+    }
+    // O protocolo (o do encaminhamento e o da regulação) e o código SIGTAP (char(10) no banco) têm formato fixo: o maior
+    // valor dá a largura da coluna.
+    expect(campoDaFonte(fonteDoCatalogo('referencias'), 'protocolo')?.maiorValor).toBe('ENC-0000-000000');
+    expect(campoDaFonte(fonteDoCatalogo('encaminhamentos'), 'protocolo')?.maiorValor).toBe('REG-0000-000000');
+    expect(campoDaFonte(fonteDoCatalogo('agendamentos'), 'protocolo_regulacao')?.maiorValor).toBe('REG-0000-000000');
+    expect(campoDaFonte(fonteDoCatalogo('encaminhamentos'), 'procedimento_codigo')?.maiorValor).toBe('0000000000');
+    const comMaiorValor = CATALOGO_RELATORIOS.flatMap((f) => f.campos.filter((c) => c.maiorValor).map((c) => `${f.chave}.${c.chave}`));
+    expect(comMaiorValor.sort()).toEqual(['agendamentos.protocolo_regulacao', 'encaminhamentos.procedimento_codigo', 'encaminhamentos.protocolo', 'referencias.protocolo']);
+  });
+
   it('o texto do grupo sem valor substitui um cabeçalho e não fica vazio', () => {
     const spec = valida(base({ agrupamentos: [{ campo: 'profissional' }, { campo: 'situacao' }] }));
     const grupo = (extra: object) => ({ cabecalho: [{ texto: 'Profissional: ' }, { campo: 'profissional' }], rodape: [], ...extra });
@@ -1150,6 +1313,61 @@ describe('chaves e colunas do resultado', () => {
     ]);
     expect(colunasDoResultado(spec).map((c) => c.chave)).toEqual(['unidade', 'qtd', 'pacientes', 'tempo', 'tempo_medio', 'primeiro', 'por_paciente', 'pct']);
     expect(formatarValor('2026-11-03T07:05', totalizadoresDoResultado(spec)[4]!)).toBe('03/11/2026 07:05');
+  });
+
+  it('com o cadastro da instituição, a enumeração aberta que lê a lista leva os valores dele (o tipo de vaga pelo nome), como a API monta o resultado', () => {
+    // Tipos inventados (o PRIMEIRA_CONSULTA do cadastro é o do sistema: fica o rótulo do catálogo).
+    const tipos = [
+      { valor: 'PRIMEIRA_CONSULTA', rotulo: 'Primeira consulta (cadastro)', detalhe: null },
+      { valor: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação', detalhe: null },
+      { valor: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão', detalhe: 'inativo' },
+    ];
+    const doCatalogo = campoDaFonte(fonteDoCatalogo('agendamentos'), 'tipo')!.valores!;
+    const analitico = valida(base({ colunas: colunas('data_agendada', 'tipo', 'situacao', 'tipo_nome') }));
+    const comCadastro = colunasDoResultado(analitico, { tipos_vaga: tipos });
+    expect(comCadastro.find((c) => c.chave === 'tipo')?.valores).toEqual([...doCatalogo, { valor: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação' }, { valor: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão' }]);
+    // As outras colunas (a situação é enumeração sem lista; o nome do tipo é texto) não mudam; sem cadastro, como antes.
+    expect(comCadastro.filter((c) => c.chave !== 'tipo')).toEqual(colunasDoResultado(analitico).filter((c) => c.chave !== 'tipo'));
+    expect(colunasDoResultado(analitico, {})).toEqual(colunasDoResultado(analitico));
+    expect(colunasDoResultado(analitico, { tipos_vaga: [] })).toEqual(colunasDoResultado(analitico));
+    // O grupo pelo tipo (no sintético, a linha do último nível) também.
+    const sintetico = valida(base({ modo: 'sintetico', colunas: [], agrupamentos: [{ campo: 'tipo' }], totalizadores: [{ id: 'qtd', funcao: 'contagem' }] }));
+    expect(colunasDoResultado(sintetico, { tipos_vaga: tipos }).find((c) => c.chave === 'tipo')?.valores).toHaveLength(doCatalogo.length + 2);
+  });
+});
+
+describe('a divisão da página do PDF entre as colunas', () => {
+  // Quatro colunas inventadas: uma de formato fixo, duas enumerações (uma pede muito para o valor sem colisão) e um texto.
+  const colunasDoTeste = (tituloDaData = 40) => [
+    { peso: 1, minimas: { doValor: 40, comTitulo: tituloDaData } },
+    { peso: 1, minimas: { doValor: 20, comTitulo: 30 }, texto: { inteiro: 120, distinto: 110, legivel: 40 } },
+    { peso: 0.5, minimas: { doValor: 20, comTitulo: 30 }, texto: { inteiro: 60, distinto: 50, legivel: 40 } },
+    { peso: 3, minimas: { doValor: 20, comTitulo: 30 }, texto: { inteiro: 40, distinto: 40, legivel: 40 } },
+  ];
+
+  it('quando o valor sem colisão de uma coluna não cabe, só ela cede (fica legível) e as outras ficam com a largura delas', () => {
+    // Sem a enumeração cara, tudo caberia com o valor sem colisão; com ela, não. Antes, a página inteira caía na divisão
+    // só com os títulos, e a outra enumeração ficava com 30 (abaixo dos 50 sem colisão) e o texto, pelo peso.
+    const r = largurasDasColunasPdf(colunasDoTeste(), 200);
+    expect(r.minimas).toBe('com_titulo');
+    expect(r.larguras).toEqual([40, 40, 50, 70]);
+  });
+
+  it('com o mesmo número de colunas cedendo, o título antes do valor; ceder mais uma coluna vem depois de cortar os títulos', () => {
+    // Em 180: com uma coluna cedendo, os títulos (60 na data) não cabem, e o valor sem colisão das outras cabe; cortar o
+    // título vem antes de a segunda enumeração também sair com valores iguais.
+    const r = largurasDasColunasPdf(colunasDoTeste(60), 180);
+    expect(r.minimas).toBe('do_valor');
+    expect(r.larguras[2]).toBeGreaterThanOrEqual(50);
+    expect(r.larguras[1]).toBeLessThan(110);
+    expect(r.larguras.reduce((s, l) => s + l, 0)).toBeCloseTo(180, 9);
+  });
+
+  it('sem as mínimas do valor de texto (o layout dos AG), a divisão é a de antes: o título e, sem espaço, só o valor de formato fixo', () => {
+    const semTexto = colunasDoTeste().map(({ peso, minimas }) => ({ peso, minimas }));
+    expect(largurasDasColunasPdf(semTexto, 200)).toEqual({ larguras: [40, 32.5, 30, 97.5], minimas: 'com_titulo' });
+    expect(largurasDasColunasPdf(semTexto, 100).minimas).toBe('do_valor');
+    expect(largurasDasColunasPdf(semTexto, 50).minimas).toBe('nenhuma');
   });
 });
 

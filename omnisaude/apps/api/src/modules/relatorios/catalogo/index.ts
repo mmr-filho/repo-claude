@@ -4,6 +4,7 @@ import { ATENDIMENTOS_SQL } from './atendimentos';
 import { CONFERENCIA_SQL } from './conferencia';
 import { ENCAMINHAMENTOS_SQL } from './encaminhamentos';
 import { PESSOAS_SQL } from './pessoas';
+import { REFERENCIAS_SQL } from './referencias';
 import { REMARCACOES_SQL } from './remarcacoes';
 import type { FonteSql } from './tipos';
 import { VAGAS_SQL } from './vagas';
@@ -17,6 +18,7 @@ export const CATALOGO_SQL: Readonly<Record<FonteRelatorio, FonteSql>> = {
   remarcacoes: REMARCACOES_SQL,
   vagas: VAGAS_SQL,
   atendimentos: ATENDIMENTOS_SQL,
+  referencias: REFERENCIAS_SQL,
   encaminhamentos: ENCAMINHAMENTOS_SQL,
   conferencia: CONFERENCIA_SQL,
 };

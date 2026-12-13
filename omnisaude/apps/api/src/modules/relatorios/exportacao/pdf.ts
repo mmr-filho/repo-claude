@@ -1,48 +1,39 @@
-import { chaveDaParte, type LayoutColuna, type LayoutGrupo, type MascaraCampo, type ParteTexto, type ValorCelula } from '@omnisaude/shared/relatorios';
+import { colunasNoPdf, cortarTextoPdf, PAGINA_PDF, type ColunaNoPdf, type LayoutColuna, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from 'pdf-lib';
 import { toWinAnsi } from '../../signatures/pdf';
 import type { LinhaResultado, ResumoRelatorio } from '../motor';
 import type { GrupoMontado } from '../resultado';
-import { formatosDoResultado, textoDasPartes, textoTotal, tituloComUnidade, type Formato } from './apresentacao';
+import { formatosDoResultado, textoDasPartes, textoTotal, type Formato } from './apresentacao';
 import type { DadosExportacao, EscritorArquivo } from './tipos';
 
 /**
  * PDF no `LayoutRelatorio` (pdf-lib, Helvetica com o texto passado por `toWinAnsi`): A4 retrato ou paisagem; em toda
  * página, o cabeçalho (instituição, título, "Gerado em", escopo, filtros e "Página X de Y", numerada na segunda passada)
  * e o rodapé com o usuário. O cabeçalho tem altura limitada (os filtros em até duas linhas; a lista que passa disso sai
- * inteira uma vez, no corpo da primeira página), para sobrar página para as linhas. Os grupos vêm em pré-ordem e as
- * linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas `ParteTexto` (o `juntoAoAnterior` na mesma linha
- * do de fora; o grupo sem valor com o `semValor` do layout ou "Não informado"; "(continuação)" quando o grupo passa de
- * página, também na página que só recebe o rodapé dele),
- * `quebraPagina`, o rodapé com os subtotais, o grupo vazio com os totais 0, o detalhe em colunas (pesos, com a largura
- * mínima do valor de formato fixo, título em até duas linhas, número à direita, texto cortado com reticências) ou em
- * linhas de texto, a linha do sintético e o total geral no fim.
+ * inteira uma vez, na primeira página: no construtor, numa faixa própria entre o cabeçalho e os títulos das colunas, que
+ * ficam logo acima das linhas; no relatório fixo, depois dos títulos, como o validado com o legado), para sobrar página
+ * para as linhas. Os grupos vêm em pré-ordem e as linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas
+ * `ParteTexto` (o `juntoAoAnterior` na mesma linha do de fora; o grupo sem valor com o `semValor` do layout ou "Não
+ * informado"; "(continuação)" quando o grupo passa de página, também na página que só recebe o rodapé dele),
+ * `quebraPagina`, o rodapé com os subtotais, o grupo vazio com os totais 0, o detalhe em colunas (as larguras de
+ * `colunasNoPdf`, do pacote compartilhado, que o construtor também usa para avisar: pesos, com a largura mínima do valor
+ * de formato fixo; título em até duas linhas, número à direita, texto cortado com reticências) ou em linhas de texto, a
+ * linha do sintético e o total geral no fim.
  */
 
-const A4 = { menor: 595.28, maior: 841.89 } as const;
-const MARGEM = 36;
-const TAM = { instituicao: 10, titulo: 13, info: 8, corpo: 8, grupo: 9, total: 8, rodape: 7 } as const;
+const A4 = PAGINA_PDF.a4;
+const MARGEM = PAGINA_PDF.margem;
+const TAM = { instituicao: 10, titulo: 13, info: 8, corpo: PAGINA_PDF.corpo, grupo: 9, total: 8, rodape: 7 } as const;
 const ENTRELINHA = 1.3;
 /** Linhas do título (e do "Gerado em") no cabeçalho; o que passa sai cortado com reticências. */
 const LINHAS_TITULO = 2;
 /** Linhas dos filtros no cabeçalho de cada página; com mais, a lista inteira sai uma vez, no corpo da primeira página. */
 const LINHAS_FILTROS = 2;
 const AVISO_FILTROS = ' (lista completa na 1ª página)';
-/**
- * Menor avanço de um caractere das fontes padrão, em fração do tamanho (o do apóstrofo seguido de espaço, com o ajuste
- * do par, é 0,152): o texto com mais caracteres do que cabem com esse avanço não cabe, e o corte nem mede o resto.
- */
-const MENOR_AVANCO = 0.15;
 const RECUO = 10;
-const ESPACO_CELULA = 3;
+const ESPACO_CELULA = PAGINA_PDF.espacoCelula;
 /** Linhas do título de uma coluna; o que passa sai cortado com reticências. */
-const LINHAS_TITULO_COLUNA = 2;
-/** Largura mínima de uma coluna de texto livre (o começo do texto, com as reticências, ainda aparece). */
-const PISO_COLUNA = 20;
-/** Folga na largura mínima do valor de formato fixo (a medida é a da amostra, e o par de letras com ajuste varia um pouco). */
-const FOLGA_AMOSTRA = 0.5;
-/** O maior texto do valor com máscara (para a coluna não cortá-lo). */
-const AMOSTRA_MASCARA: Record<MascaraCampo, string> = { cpf: '000.000.000-00', cns: '000 0000 0000 0000', telefone: '(00) 00000-0000', cep: '00000-000' };
+const LINHAS_TITULO_COLUNA = PAGINA_PDF.linhasTituloColuna;
 /** Entre os totais de um rodapé ("Total de Agendados: 4     Total Sem Agenda: 0"); a linha só quebra entre um e outro. */
 const SEPARADOR_TOTAIS = '     ';
 const CINZA = rgb(0.35, 0.35, 0.35);
@@ -87,6 +78,10 @@ export class EscritorPdf implements EscritorArquivo {
   /** O cabeçalho das páginas, quebrado e limitado uma vez (no início). */
   private cabecalho: LinhaCabecalho[] = [];
   private filtrosCortados = false;
+  /** Os títulos das colunas esperam a lista dos filtros (a primeira página do construtor com a lista longa). */
+  private titulosDepoisDosFiltros = false;
+  /** Altura dos títulos das colunas com os fios (0 sem colunas). */
+  private alturaDosTitulos = 0;
   /** Altura do corpo de uma página nova (sem as continuações dos grupos). */
   private areaUtil = 0;
   private resumo!: ResumoRelatorio;
@@ -117,32 +112,63 @@ export class EscritorPdf implements EscritorArquivo {
     this.italico = await this.doc.embedFont(StandardFonts.HelveticaOblique);
     [this.largura, this.altura] = layout.orientacao === 'paisagem' ? [A4.maior, A4.menor] : [A4.menor, A4.maior];
 
-    const sintetico = spec.modo === 'sintetico';
-    const niveis = spec.agrupamentos.length;
-    this.nivelDaLinha = sintetico ? niveis : null;
-    const colunas = layout.detalhe.modo === 'colunas' ? layout.detalhe.colunas : sintetico && niveis > 0 ? (layout.grupos[niveis - 1]?.linha ?? this.colunasDoResultado()) : null;
-    if (colunas?.length) {
-      const titulos = colunas.map((c) => this.titulo(c));
-      const larguras = this.larguras(colunas, titulos, this.largura - 2 * MARGEM);
+    this.nivelDaLinha = spec.modo === 'sintetico' ? spec.agrupamentos.length : null;
+    // As larguras pela conta do pacote compartilhado, com a medida do próprio pdf-lib (o mesmo número da tabela de lá).
+    const medir = (texto: string, fonte: 'regular' | 'negrito', tamanho: number) => (fonte === 'negrito' ? this.negrito : this.regular).widthOfTextAtSize(texto, tamanho);
+    const noPdf = colunasNoPdf(spec, { layout, colunas: this.dados.colunas, totalizadores: this.dados.totalizadores, medir });
+    if (noPdf) {
       let x = MARGEM;
-      this.colunas = colunas.map((c, i) => {
-        const largura = larguras[i]!;
-        const max = largura - 2 * ESPACO_CELULA;
-        const titulo = this.limitar(this.quebrar(titulos[i]!, this.negrito, TAM.corpo, max), LINHAS_TITULO_COLUNA, this.negrito, TAM.corpo, max);
-        const coluna: Coluna = { layout: c, x, largura, alinhamento: this.alinhamento(c), titulo };
-        x += largura;
+      this.colunas = noPdf.colunas.map((c) => {
+        const max = c.largura - 2 * ESPACO_CELULA;
+        const titulo = this.limitar(this.quebrar(c.titulo, this.negrito, TAM.corpo, max), LINHAS_TITULO_COLUNA, this.negrito, TAM.corpo, max);
+        const coluna: Coluna = { layout: c.layout, x, largura: c.largura, alinhamento: this.alinhamento(c), titulo };
+        x += c.largura;
         return coluna;
       });
+      this.alturaDosTitulos = Math.max(1, ...this.colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 4;
     }
     this.montarCabecalho();
+    // Os filtros que não cabem no cabeçalho saem inteiros na primeira página, uma vez (as páginas mostram o começo deles).
+    if (this.filtrosCortados && !this.dados.fixo) {
+      this.primeiraPaginaComOsFiltros();
+      return;
+    }
     this.novaPagina();
     if (this.filtrosCortados) {
-      // Os filtros que não cabem no cabeçalho saem inteiros aqui, uma vez (as páginas mostram o começo deles).
-      this.texto('Filtros', { fonte: this.negrito, tamanho: TAM.info });
-      for (const f of this.dados.filtrosDescritos) this.texto(f, { fonte: this.regular, tamanho: TAM.info, quebrar: true });
+      // O relatório fixo fica como o validado com o legado: a lista depois dos títulos das colunas.
+      this.listaDosFiltros();
       this.y -= 4;
       this.corpoNaPagina = false;
     }
+  }
+
+  /**
+   * A primeira página do construtor com a lista longa: a lista inteira numa faixa própria, logo abaixo do cabeçalho, e
+   * os títulos das colunas depois dela, logo acima das linhas. A faixa e os títulos só trocam de lugar (as linhas começam
+   * onde começavam); a lista que passa da página segue na seguinte, ainda sem os títulos.
+   */
+  private primeiraPaginaComOsFiltros() {
+    this.titulosDepoisDosFiltros = true;
+    this.novaPagina();
+    this.listaDosFiltros();
+    this.titulosDepoisDosFiltros = false;
+    if (this.colunas) {
+      // Os títulos e ao menos uma linha juntos; sem espaço, a página seguinte já vem com eles.
+      const pagina = this.pagina;
+      this.espaco(4 + this.alturaDosTitulos + TAM.corpo * ENTRELINHA);
+      if (this.pagina === pagina) {
+        this.y -= 2;
+        this.pagina.drawLine({ start: { x: MARGEM, y: this.y }, end: { x: this.largura - MARGEM, y: this.y }, thickness: 0.4, color: LINHA });
+        this.y = this.titulosDasColunas(this.colunas, this.y - 2);
+      }
+    } else this.y -= 4;
+    this.corpoNaPagina = false;
+  }
+
+  /** A lista inteira dos filtros descritos, com o título. */
+  private listaDosFiltros() {
+    this.texto('Filtros', { fonte: this.negrito, tamanho: TAM.info });
+    for (const f of this.dados.filtrosDescritos) this.texto(f, { fonte: this.regular, tamanho: TAM.info, quebrar: true });
   }
 
   linhas(lote: LinhaResultado[]) {
@@ -348,22 +374,25 @@ export class EscritorPdf implements EscritorArquivo {
     y -= 3;
     this.pagina.drawLine({ start: { x: MARGEM, y }, end: { x: this.largura - MARGEM, y }, thickness: 0.8, color: CINZA });
     y -= 4;
-    if (this.colunas) {
-      // Os títulos coluna a coluna, alinhados pelo topo (o de duas linhas desce mais).
-      for (const c of this.colunas)
-        c.titulo.forEach((t, i) => this.pagina.drawText(t, { x: this.xNaColuna(c, this.negrito.widthOfTextAtSize(t, TAM.corpo)), y: y - TAM.corpo - i * TAM.corpo * ENTRELINHA, size: TAM.corpo, font: this.negrito }));
-      y -= Math.max(1, ...this.colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 2;
-      this.pagina.drawLine({ start: { x: MARGEM, y: y + 1 }, end: { x: this.largura - MARGEM, y: y + 1 }, thickness: 0.4, color: LINHA });
-      y -= 2;
-    }
+    if (this.colunas && !this.titulosDepoisDosFiltros) y = this.titulosDasColunas(this.colunas, y);
     const usuario = toWinAnsi(`Usuário: ${dados.usuario}`);
     this.pagina.drawText(usuario, { x: MARGEM, y: MARGEM - TAM.rodape, size: TAM.rodape, font: this.regular, color: CINZA });
     this.y = y;
-    this.areaUtil = y - (MARGEM + TAM.rodape * 2.5);
+    // A área de uma página com os títulos (a da lista dos filtros também: eles vêm depois dela).
+    this.areaUtil = (this.titulosDepoisDosFiltros ? y - this.alturaDosTitulos : y) - (MARGEM + TAM.rodape * 2.5);
     // Os grupos abertos (já impressos) continuam nesta página, sem pedir espaço: com o cabeçalho limitado, sempre cabem
     // (pedir espaço aqui abriria outra página, e outra, sem fim).
     for (const a of this.pilha) if (a.impresso) this.faixaDeGrupo(`${a.impresso} (continuação)`, a.grupo.nivel);
     this.corpoNaPagina = false;
+  }
+
+  /** Os títulos coluna a coluna a partir de `y`, alinhados pelo topo (o de duas linhas desce mais), e o fio embaixo; devolve onde as linhas começam. */
+  private titulosDasColunas(colunas: Coluna[], y: number): number {
+    for (const c of colunas)
+      c.titulo.forEach((t, i) => this.pagina.drawText(t, { x: this.xNaColuna(c, this.negrito.widthOfTextAtSize(t, TAM.corpo)), y: y - TAM.corpo - i * TAM.corpo * ENTRELINHA, size: TAM.corpo, font: this.negrito }));
+    y -= Math.max(1, ...colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 2;
+    this.pagina.drawLine({ start: { x: MARGEM, y: y + 1 }, end: { x: this.largura - MARGEM, y: y + 1 }, thickness: 0.4, color: LINHA });
+    return y - 2;
   }
 
   /**
@@ -395,22 +424,11 @@ export class EscritorPdf implements EscritorArquivo {
   // ─── Texto ──────────────────────────────────────────────────────────────────
 
   /**
-   * Corta com reticências o que não cabe (como o legado): o maior começo que cabe com as reticências, por busca binária
-   * no comprimento, medindo no máximo o que cabe com o MENOR_AVANCO (um texto de 20.000 letras custa umas dez medidas
-   * curtas, e não uma medida do texto inteiro por letra tirada).
+   * Corta com reticências o que não cabe (como o legado), com a conta do pacote compartilhado (`cortarTextoPdf`, a mesma
+   * que o construtor usa para avisar quando dois valores saem iguais): o maior começo que cabe com as reticências.
    */
   private cortar(texto: string, fonte: PDFFont, tamanho: number, max: number): string {
-    const teto = Math.max(0, Math.floor(max / (MENOR_AVANCO * tamanho))) + 1;
-    const t = toWinAnsi(texto.length > 2 * teto ? texto.slice(0, 2 * teto) : texto).replace(/\n/g, ' ');
-    if (t.length <= teto && fonte.widthOfTextAtSize(t, tamanho) <= max) return t;
-    let cabe = 0;
-    let naoCabe = Math.min(t.length, teto) + 1;
-    while (naoCabe - cabe > 1) {
-      const meio = Math.floor((cabe + naoCabe) / 2);
-      if (fonte.widthOfTextAtSize(`${t.slice(0, meio)}…`, tamanho) <= max) cabe = meio;
-      else naoCabe = meio;
-    }
-    return cabe > 0 ? `${t.slice(0, cabe).trimEnd()}…` : '';
+    return cortarTextoPdf(texto, max, (t) => fonte.widthOfTextAtSize(t, tamanho), tamanho);
   }
 
   /** Os itens em linhas, com SEPARADOR_TOTAIS entre eles; o item que não cabe sozinho numa linha é cortado. */
@@ -448,92 +466,8 @@ export class EscritorPdf implements EscritorArquivo {
 
   // ─── Colunas ────────────────────────────────────────────────────────────────
 
-  /**
-   * Largura de cada coluna pelos pesos, com a mínima de cada uma: a do valor de formato fixo (data, data e hora, hora,
-   * sim ou não, número e máscara nunca saem cortados) e a do título inteiro em duas linhas; a do texto livre sem título
-   * que conte é PISO_COLUNA. A coluna que pelo peso fica abaixo da mínima fica na mínima, e o resto se divide pelos pesos
-   * entre as outras. Se as mínimas com o título não cabem na página, valem só as do valor (o título corta com
-   * reticências na segunda linha); se nem essas cabem (colunas demais), só os pesos.
-   */
-  private larguras(colunas: readonly LayoutColuna[], titulos: readonly string[], util: number): number[] {
-    const pesos = colunas.map((c) => Math.max(0.1, c.largura));
-    for (const comTitulo of [true, false]) {
-      const minimas = colunas.map((c, i) => this.larguraMinima(c, titulos[i]!, comTitulo));
-      if (minimas.reduce((s, m) => s + m, 0) > util) continue;
-      const fixas = new Set<number>();
-      for (;;) {
-        const livre = util - [...fixas].reduce((s, i) => s + minimas[i]!, 0);
-        const soma = pesos.reduce((s, p, i) => (fixas.has(i) ? s : s + p), 0);
-        const abaixo = pesos.flatMap((p, i) => (!fixas.has(i) && (livre * p) / soma < minimas[i]! ? [i] : []));
-        if (!abaixo.length) return pesos.map((p, i) => (fixas.has(i) ? minimas[i]! : (livre * p) / soma));
-        for (const i of abaixo) fixas.add(i);
-      }
-    }
-    const soma = pesos.reduce((s, p) => s + p, 0);
-    return pesos.map((p) => (util * p) / soma);
-  }
-
-  private larguraMinima(c: LayoutColuna, titulo: string, comTitulo: boolean): number {
-    const unica = c.partes.length === 1 ? c.partes[0] : undefined;
-    const parte = unica && !('texto' in unica) ? unica : undefined;
-    const chave = this.chaveUnica(c);
-    const amostras = parte && chave ? amostrasDoValor(this.formato_(chave)) : [];
-    const valor = Math.max(0, ...amostras.map((a) => this.regular.widthOfTextAtSize(toWinAnsi(`${parte?.prefixo ?? ''}${a}${parte?.sufixo ?? ''}`), TAM.corpo)));
-    const w = Math.max(valor, comTitulo ? this.larguraDoTitulo(titulo) : 0);
-    return w > 0 ? Math.max(PISO_COLUNA, w + 2 * ESPACO_CELULA + FOLGA_AMOSTRA) : PISO_COLUNA;
-  }
-
-  /** A menor largura em que o título cabe inteiro em duas linhas (LINHAS_TITULO_COLUNA), quebrando entre as palavras. */
-  private larguraDoTitulo(titulo: string): number {
-    const palavras = toWinAnsi(titulo).split(/ +/).filter(Boolean);
-    const medir = (ps: string[]) => this.negrito.widthOfTextAtSize(ps.join(' '), TAM.corpo);
-    let menor = medir(palavras);
-    for (let k = 1; k < palavras.length; k++) menor = Math.min(menor, Math.max(medir(palavras.slice(0, k)), medir(palavras.slice(k))));
-    return menor;
-  }
-
-  private colunasDoResultado(): LayoutColuna[] {
-    return this.dados.colunas.map((c) => ({ titulo: c.rotulo, partes: [c.origem === 'totalizador' ? { totalizador: c.chave } : { campo: c.chave }], largura: 1 }));
-  }
-
-  private chaveUnica(c: LayoutColuna): string | null {
-    const unica: ParteTexto | undefined = c.partes.length === 1 ? c.partes[0] : undefined;
-    return unica ? chaveDaParte(unica, this.dados.spec, this.nivelDaLinha) : null;
-  }
-
-  private alinhamento(c: LayoutColuna): Coluna['alinhamento'] {
-    if (c.alinhamento) return c.alinhamento;
-    const chave = this.chaveUnica(c);
-    return chave && this.formato_(chave)?.tipo === 'numero' ? 'direita' : 'esquerda';
-  }
-
-  private titulo(c: LayoutColuna): string {
-    const chave = this.chaveUnica(c);
-    return chave ? tituloComUnidade(c.titulo, this.formato_(chave)) : c.titulo;
-  }
-}
-
-/**
- * O maior texto do valor de formato fixo (as datas pela granularidade do grupo; o número até 99.999, com as casas e o
- * "%"); o texto livre (nome, enumeração, código sem máscara) não tem: a coluna dele segue o peso e corta com reticências.
- */
-function amostrasDoValor(f: Formato | undefined): string[] {
-  if (!f) return [];
-  const data = f.granularidade === 'ano' ? '0000' : f.granularidade === 'mes' ? '00/0000' : '00/00/0000';
-  switch (f.tipo) {
-    case 'data':
-      return [data];
-    case 'data_hora':
-      return [f.granularidade ? data : `${data} 00:00`];
-    case 'hora':
-      return ['00:00'];
-    case 'booleano':
-      return ['Sim', 'Não'];
-    case 'numero': {
-      const casas = f.casasDecimais ?? 0;
-      return [`00.000${casas > 0 ? `,${'0'.repeat(casas)}` : ''}${f.unidadeMedida === '%' ? '%' : ''}`];
-    }
-    default:
-      return f.mascara ? [AMOSTRA_MASCARA[f.mascara]] : [];
+  private alinhamento(c: ColunaNoPdf): Coluna['alinhamento'] {
+    if (c.layout.alinhamento) return c.layout.alinhamento;
+    return c.chave && this.formato_(c.chave)?.tipo === 'numero' ? 'direita' : 'esquerda';
   }
 }

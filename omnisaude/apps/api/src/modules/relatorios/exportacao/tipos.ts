@@ -18,6 +18,11 @@ export interface DadosExportacao {
   /** Data e hora da geração no fuso da instituição ("09/12/2026 14:30"). */
   geradoEm: string;
   usuario: string;
+  /**
+   * Relatório fixo (AG): o PDF fica como o validado com o legado (a lista longa dos filtros sai depois dos títulos das
+   * colunas da primeira página; no construtor, antes deles).
+   */
+  fixo?: boolean;
 }
 
 /** Escritor de um formato: recebe o resumo e as linhas (EscritorRelatorio) e devolve o arquivo no fim. */

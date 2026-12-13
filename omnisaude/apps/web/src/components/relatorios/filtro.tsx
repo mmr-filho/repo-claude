@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/input';
 import { useApi } from '@/lib/hooks';
-import { editorDoFiltro, filtroComCampo, filtroComOperador, opcoesDaEnumeracao, type FiltroTela } from './construtor-estado';
+import { editorDoFiltro, filtroComCampo, filtroComOperador, opcoesDaEnumeracao, opcoesDeCampos, type FiltroTela, type OpcaoDoSeletor } from './construtor-estado';
 import { SeletorOpcoes, useOpcoesDaLista } from './controles';
 import { ATALHOS_EM_DESTAQUE, atalhoDoPeriodo, intervaloDoAtalho } from './relatorios-regras';
 
@@ -14,6 +14,38 @@ import { ATALHOS_EM_DESTAQUE, atalhoDoPeriodo, intervaloDoAtalho } from './relat
 export type ErroNoCampo = (caminho: string, exato?: boolean, rotulo?: string) => string | undefined;
 
 const tipoDoInput = (c: CampoCatalogo) => (c.tipo === 'data' || c.tipo === 'data_hora' ? 'date' : c.tipo === 'hora' ? 'time' : 'text');
+
+/**
+ * As opções de um seletor; com mais de um grupo (os grupos de campos: o registro, datas, unidades, paciente...), em
+ * `optgroup`, que o leitor de tela anuncia e o celular mostra com o título do grupo.
+ */
+export function OpcoesEmGrupos({ opcoes }: { opcoes: readonly OpcaoDoSeletor[] }) {
+  const grupos: { rotulo: string; opcoes: OpcaoDoSeletor[] }[] = [];
+  for (const o of opcoes) {
+    const g = grupos.find((x) => x.rotulo === (o.grupo ?? ''));
+    if (g) g.opcoes.push(o);
+    else grupos.push({ rotulo: o.grupo ?? '', opcoes: [o] });
+  }
+  const opcao = (o: OpcaoDoSeletor) => (
+    <option key={o.valor} value={o.valor}>
+      {o.rotulo}
+    </option>
+  );
+  if (grupos.length <= 1) return <>{opcoes.map(opcao)}</>;
+  return (
+    <>
+      {grupos.map((g) =>
+        g.rotulo ? (
+          <optgroup key={g.rotulo} label={g.rotulo}>
+            {g.opcoes.map(opcao)}
+          </optgroup>
+        ) : (
+          g.opcoes.map(opcao)
+        ),
+      )}
+    </>
+  );
+}
 
 /** Nomes das referências escolhidas (id → nome), para os chips e a descrição dos filtros. */
 export interface NomesDasOpcoes {
@@ -203,11 +235,7 @@ export function LinhaFiltro({
             }}
           >
             {!campos.some((c) => c.chave === filtro.campo) && <option value={filtro.campo}>{campo?.rotulo ?? rotuloDoCampo(fonteDoCatalogo(fonte), filtro.campo)} (indisponível)</option>}
-            {campos.map((c) => (
-              <option key={c.chave} value={c.chave}>
-                {c.rotulo}
-              </option>
-            ))}
+            <OpcoesEmGrupos opcoes={opcoesDeCampos(campos, fonte)} />
           </Select>
         </Field>
         <Field label="Condição" htmlFor={ids.operador} error={erro(`${prefixo}.operador`, true, rotulo)}>

@@ -10,9 +10,9 @@ import type { Linha } from './resultado';
 
 /**
  * Execução dos relatórios (docs/RELATORIOS.md, "Execução"): pool só de leitura (papel omni_bi, search_path = bi),
- * transação READ ONLY num retrato só do banco (REPEATABLE READ), tempo limite da tela ou da exportação contado desde a
- * chegada (a espera pela vez entra), no máximo 2 relatórios por instituição ao mesmo tempo (o pool de 4 conexões é
- * dividido com o BI) e o validateBiQuery como segunda barreira de todo SQL gerado.
+ * transação READ ONLY num retrato só do banco (REPEATABLE READ) e sem JIT, tempo limite da tela ou da exportação
+ * contado desde a chegada (a espera pela vez entra), no máximo 2 relatórios por instituição ao mesmo tempo (o pool de 4
+ * conexões é dividido com o BI) e o validateBiQuery como segunda barreira de todo SQL gerado.
  */
 
 /** Relatórios rodando ao mesmo tempo por instituição; os outros esperam a vez (a espera conta no tempo limite). */
@@ -33,6 +33,13 @@ export const NOS_MAXIMOS_SQL = 20_000;
  * réplica (hot standby) aceita o REPEATABLE READ (só o SERIALIZABLE é recusado nela).
  */
 export const INICIO_TRANSACAO = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
+/**
+ * Sem JIT nos relatórios (só nesta transação): no volume de uma instituição, compilar a consulta custa mais que rodá-la.
+ * A cadeia de remarcações dos encaminhamentos (WITH RECURSIVE em bi.rel_referencias) e as subconsultas por linha inflam
+ * a estimativa de custo acima do limite do JIT, e a compilação levava de 200 a 970 ms em consultas que rodam em 30 a
+ * 190 ms (docs/RELATORIOS.md, "Migração 0040_construtor"). Não muda resultado nenhum.
+ */
+export const SEM_JIT = 'SET LOCAL jit = off';
 
 export type TipoExecucao = keyof typeof TEMPO_LIMITE_RELATORIO_MS;
 
@@ -126,6 +133,7 @@ export class ExecucaoRelatorios {
       try {
         await client.query(INICIO_TRANSACAO);
         aberta = true;
+        await client.query(SEM_JIT);
         const resultado = await trabalho(this.sessao(client, prazo, teto));
         await client.query('COMMIT');
         aberta = false;

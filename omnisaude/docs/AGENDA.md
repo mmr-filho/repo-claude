@@ -209,8 +209,9 @@ de agenda, com o evento `CRIADO` (`data.migrado`).
 unit_id, number, source, created_by, created_at)`: o número é único na unidade; a pessoa pode ter mais de um na mesma
 unidade depois de uma unificação de cadastros (vale o mais antigo).
 
-A visão `bi.agendamentos` sai e volta igual (dependia do enum), com o `GRANT` ao papel do BI; as colunas novas entram
-no BI com o construtor de relatórios (entrega 5).
+A visão `bi.agendamentos` sai e volta igual (dependia do enum), com o `GRANT` ao papel do BI. Ela não ganha as colunas
+novas: elas já estão em `bi.rel_agendamentos`, a view do construtor de relatórios (fonte Agendamentos), e o SQL vindo
+do navegador (`/bi`) sai na entrega 6 (decisão da entrega 5; [RELATORIOS.md](RELATORIOS.md), decisão 77).
 
 ### 3.10 Conversão do que existe (sem perda)
 

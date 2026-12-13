@@ -22,7 +22,7 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Gerar Atendimentos | parcial (**feito** e publicado na entrega 3, 12/12/2026) | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
 | Atendimento | parcial (**feito** e publicado na entrega 3, 12/12/2026) | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
 | Encaminhamentos | parcial (**feito** e publicado na entrega 3, 12/12/2026, menos a contrarreferência do interno, que foi para o backlog) | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
-| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** e publicados na entrega 4, 13/12/2026) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
+| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** e publicados na entrega 4, 13/12/2026; o construtor com as fontes das entregas 1 a 3 **feito** e publicado na entrega 5, 13/12/2026) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
 
 ### Relatórios do grupo Agenda
 
@@ -53,9 +53,9 @@ atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem de
 | 1. Aparência moderna | pronto | Menu agrupado e enxuto para a UNIRG; identidade da UNIRG no cabeçalho e nos PDFs; tabela com quebras, subtotais e totais |
 | 2. Usabilidade moderna | parcial | Busca global (não existe); busca de pessoa pelo teclado; agendar a partir do paciente; filtros rápidos; validação com mensagem no campo; contraste de dois selos; "pular para o conteúdo"; testes automáticos de acessibilidade e em tablet |
 | 3. Mesmos dados | faltando | Importação do legado (pessoas, agendas, agendamentos, atendimentos, encaminhamentos) com prévia, aplicação idempotente, de-para e relatório de conferência de totais. Há um molde reaproveitável (a importação da vigilância). Depende do formato dos dados do legado |
-| 4. Os 7 relatórios em tela, PDF e Excel | faltando | Motor, PDF tabular, Excel, catálogo e os 7 relatórios conferidos com os PDFs do legado |
-| 5. Construtor dinâmico | faltando | Especificação estruturada, compilador seguro com listas de campos e junções permitidas, escopo por perfil e unidade, modelos salvos e a tela do construtor |
-| 6. IA para saída de dados | parcial | A Claude já é usada com saída estruturada (`packages/ai-engine`), mas o BI de hoje gera SQL e a API aceita SQL vindo do navegador, o que a regra proíbe. Falta trocar por especificação validada, escopo por perfil, máscara de CPF e CNS no pedido, auditoria encadeada e um interruptor próprio |
+| 4. Os 7 relatórios em tela, PDF e Excel | pronto | Feitos e publicados na entrega 4 (13/12/2026), conferidos com os PDFs do legado; falta conferi-los com quem usa nas primeiras semanas de uso (o AG08 em especial) |
+| 5. Construtor dinâmico | pronto | Feito e publicado na entrega 5 (13/12/2026): especificação estruturada, compilador seguro, escopo por perfil e unidade, modelos salvos e compartilhados, a tela do construtor e as fontes do que as entregas 1 a 3 criaram (com a fonte nova dos encaminhamentos). O que as telas mostram e ficou de fora entra se a gestão pedir |
+| 6. IA para saída de dados | parcial | A Claude já é usada com saída estruturada (`packages/ai-engine`), mas o BI de hoje gera SQL e a API aceita SQL vindo do navegador, o que a regra proíbe. Desde a entrega 5, a base está pronta: o catálogo do usuário com rótulos e descrições (a IA escolhe o campo por eles), a validação e o compilador, sem SQL. Falta a entrega 6: o pedido em português vira especificação validada pela mesma camada, com o escopo de quem pede, máscara de CPF e CNS no pedido, auditoria encadeada, um interruptor próprio e o fim do SQL vindo do navegador no BI |
 
 ### Riscos para o uso real (corrigidos dentro das entregas)
 
@@ -84,7 +84,7 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 | 2. Agenda (**feita** e publicada em 09/12/2026; [`AGENDA.md`](AGENDA.md)) | Gerar Agenda com vigência, versões, vagas por horário, tipos de vaga, cópia, prévia e feriados; Manutenção da Agenda com bloqueios editáveis, ausências, remanejamento e cancelamento em lote, encaixe; Agendamentos com trava de marcação dupla, autoria e canal, motivo da remarcação, agendar a partir do paciente e próximo horário livre, visão semanal e comprovante. Importação das agendas e dos agendamentos | Montar e manter agendas e marcar pacientes |
 | 3. Atendimento e encaminhamentos (**feita** e publicada em 12/12/2026; [`ATENDIMENTO.md`](ATENDIMENTO.md)) | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
 | 4. Relatórios fixos (**feita** e publicada em 13/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "Os AG do legado") | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
-| 5. Construtor dinâmico | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
+| 5. Construtor dinâmico (**feita** e publicada em 13/12/2026; [`RELATORIOS.md`](RELATORIOS.md)) | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
 | 6. IA para saída de dados | Pedido em linguagem natural vira especificação do construtor (só o esquema vai ao modelo, com CPF e CNS mascarados), validada pela camada segura; saída em tela, PDF, XLSX e CSV; ajustar e salvar como modelo; auditoria encadeada; fim do SQL vindo do navegador no BI | Pedir um relatório em português e ajustá-lo |
 
 ### Material do legado que cada entrega precisa
@@ -419,3 +419,107 @@ recepção). A `0039` entrou em `migracoes-publicadas.json`.
 - Conferir os AG com quem usa os relatórios nas primeiras semanas (o AG08 em especial) e responder às perguntas que
   ficaram em [`PENDENCIAS.md`](PENDENCIAS.md) (o código de quem não veio do legado e o escopo da unidade que pede o
   agendamento).
+
+### Entrega 5, Construtor dinâmico (feita e publicada em 13/12/2026)
+
+Feita em três etapas (o modelo e o motor, a tela e a demonstração) sobre o construtor publicado em 10/12/2026, com as
+decisões do orquestrador (em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração `0040_construtor` (nova, escrita
+à mão, só views, o GRANT e os comentários; travada em `migracoes-publicadas.json` na publicação). Verificada em três
+frentes (dados, telas e cobertura das telas das entregas 1 a 3), corrigida no mesmo dia, reverificada e corrigida de
+novo (o PDF do construtor, duas vezes) e reverificada uma última vez, sem achado. O contrato está em
+[`RELATORIOS.md`](RELATORIOS.md) (decisões 73 a 85).
+
+**O que já pode ser usado:**
+
+- A fonte **Encaminhamentos** no construtor: os encaminhamentos feitos no atendimento (entrega 3), com a situação e a
+  ordem da tela (o interno segue o agendamento no fim da cadeia das remarcações), o destino, a via, a prioridade, os
+  prazos (dias até o agendamento e até a realização), o agendamento do interno (a data, o código, a agenda e o
+  profissional), a marcação fora e a contrarreferência, sem nenhum texto; o CID só para quem lê o prontuário. A unidade
+  vê os enviados por ela e os recebidos nela, como a tela de Encaminhamentos; a rede, só com a permissão da rede.
+- A fonte da regulação passa a se chamar **Solicitações à regulação** e some do catálogo com a regulação própria
+  desligada: os modelos salvos dela ficam na lista, com o aviso, e voltam a rodar quando a regulação volta.
+- **Atendimentos** com o acadêmico, a revisão do preceptor (com o acadêmico, aguardando, devolvido, validado), quem
+  validou e quando, a situação da lista, o realizado em, quem encerrou, o lançado com data passada, a soma dos
+  procedimentos, a agenda do agendamento e o importado. **Pessoas** com a fonte do óbito, quando a situação mudou e os
+  campos codificados do cadastro (etnia, nacionalidade, escolaridade, situação no mercado de trabalho, ocupação e
+  situação de rua).
+- Os relatórios que a gestão pede no dia a dia montados no construtor, salvos e compartilhados: encaminhamentos por
+  destino e situação, atendimentos por acadêmico e revisão do preceptor, faltas por profissional e pessoas por situação
+  do cadastro, na tela e em PDF, XLSX e CSV com os mesmos números.
+- Na tela: os campos em grupos (o registro, as datas, as unidades, os profissionais, o paciente e os dados clínicos);
+  o aviso antes de baixar em PDF quando as colunas não cabem ou quando valores diferentes sairiam iguais; os filtros do
+  detalhe dos modelos (mostrar, editar e tirar); o "hoje" que vira à meia-noite; e, no PDF, a lista longa dos filtros
+  numa faixa antes dos títulos das colunas e a enumeração e o protocolo com a largura do valor (inteiros, ou ao menos
+  sem dois valores iguais).
+- A demonstração com destinos internos e externos e encaminhamentos sintéticos nas oito situações: a carga do zero os
+  cria, e a complementação, a cada partida, só na demonstração que não tem encaminhamento nem destino da gestão.
+- Desempenho no volume da UNIRG (um ano de seis unidades: 45 mil agendamentos, 37 mil atendimentos, 12 mil
+  encaminhamentos e 30 mil pessoas): toda consulta medida abaixo de 0,3 s, sem índice novo (o motor desliga o JIT na
+  transação de cada relatório).
+
+**Correções da verificação (13/12/2026):** nenhum achado grave. Dos menores, corrigidos: o foco que caía no começo da
+página ao baixar pelo teclado, quando a API recusava a prévia e depois de Repetir pelo histórico; o CBO dos
+Encaminhamentos, que passa a se chamar "CBO do destino"; os campos que as telas mostram e as fontes não tinham (os
+campos codificados da pessoa, que um motivo errado nos documentos deixava de fora; a agenda e o importado nos
+atendimentos; a agenda e o profissional do agendamento nos encaminhamentos); e os documentos que ainda descreviam a tela
+de antes. Ficaram, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 5): o rótulo longo de enumeração e o código comprido
+cortados no PDF (resolvido na correção 2, abaixo), a realização antes da emissão aceita no acompanhamento do
+encaminhamento externo, o teste de navegador do foco e o que as telas mostram e ficou de fora das fontes (a gestão diz
+o que falta).
+
+**Verificação das correções (13/12/2026, das 9h14 às 9h23 de Brasília, cluster de testes UTF8):** tipos dos pacotes, da
+API e da web sem erro; formatação conferida nos 45 arquivos de código novos e alterados; suítes completas: bibliotecas
+64 arquivos e 692 testes, web 59 arquivos e 929 testes, API 137 arquivos e 1.203 testes, todos passando. A medida do
+desempenho, refeita com os campos da correção no volume da UNIRG, ficou abaixo de 0,3 s ([`RELATORIOS.md`](RELATORIOS.md),
+"Migração `0040_construtor`").
+
+**Reverificação e correção 2 (13/12/2026):** a reverificação achou um grave: o PDF do construtor e dos modelos cortava,
+sem aviso, valores dos campos e da fonte novos até saírem iguais ("Ensino fundamental EJA…" para as séries iniciais e as
+finais da escolaridade; "ENC-2026-00…" em todo protocolo de Encaminhamentos com 10 colunas). Corrigido: no layout do
+construtor, a enumeração pede a largura do maior rótulo (até 1/4 da página) e, no mínimo, a em que nenhum rótulo sai
+igual a outro, e o código de formato fixo (o protocolo, o código SIGTAP), a do maior valor; sem espaço nem para isso, o
+construtor avisa antes de baixar. O PDF dos AG saiu igual ao validado com o legado. Ficou em
+[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 5) o aviso, que não prevê os tipos de vaga cadastrados pela instituição
+(resolvido na correção 3, abaixo).
+Verificação (das 12h14 às 12h23 de Brasília): tipos dos pacotes, da API e da web sem erro; formatação conferida nos 45
+arquivos de código da entrega; suítes completas: bibliotecas 64 arquivos e 693 testes, web 59 arquivos e 930 testes,
+API 137 arquivos e 1.214 testes, todos passando.
+
+**Reverificação 2 e correção 3 (13/12/2026):** a reverificação 2 achou um grave: com tipos de vaga cadastrados pela
+instituição de nome longo e começo igual ("Fisioterapia - avaliação" e "Fisioterapia - sessão"), o PDF do construtor
+dividia a página inteira só pelos títulos (o tipo saía "Fisiote…" nos dois, e a situação e a faixa etária também
+saíam cortadas), e o aviso da tela, que contava só os tipos do sistema, dizia que as colunas cabiam. Corrigido: o
+construtor e a aba Modelos leem a lista dos tipos de vaga e contam o mesmo que o PDF da API; e, quando os valores sem
+colisão não cabem juntos, as colunas abrem mão deles uma a uma (a que pede mais largura primeiro): só essa sai
+cortada, com o aviso, e as outras ficam legíveis. O PDF dos AG saiu igual. Verificação (das 13h29 às 13h38 de
+Brasília): tipos dos pacotes, da API e da web sem erro; formatação conferida nos 45 arquivos de código da entrega;
+suítes completas: bibliotecas 64 arquivos e 697 testes, web 59 arquivos e 931 testes, API 137 arquivos e 1.217
+testes, todos passando.
+
+**Reverificação 3 (13/12/2026):** uma verificação independente da correção 3, sem achado. Em 36 relatórios sorteados
+com tipos de vaga da instituição (de 8 a 22 colunas), o PDF da API cortou exatamente o que a tela previu, com o aviso
+nos 14 em que valores saíam iguais; a fonte Encaminhamentos e os campos novos de Atendimentos bateram com a conta feita
+direto nas tabelas; com a regulação desligada, a fonte saiu do catálogo e a execução, a exportação e os modelos dela
+foram recusados; e a complementação da demonstração, rodada duas vezes seguidas e três ao mesmo tempo, não duplicou
+nada. Suítes completas: bibliotecas 64 arquivos e 697 testes, web 59 arquivos e 931 testes, API 137 arquivos e 1.217
+testes, todos passando.
+
+**Publicação (13/12/2026):** conferida antes de publicar, das 14h12 às 14h21 de Brasília: tipos sem erro; 2.845 testes
+em 260 arquivos (bibliotecas 697, web 931, API 1.217), todos passando; exportação estática gerada. Ensaio da partida
+como na publicação, com o retrato do banco antes e depois: a API nova aplicando a `0040` sobre a demonstração na `0039`
+mudou só as views de pessoas e atendimentos (as colunas de antes na mesma ordem e as novas no fim) e criou a dos
+encaminhamentos, com a leitura do BI só nela, sem mudar nenhuma linha das tabelas, índice ou restrição; a
+complementação da demonstração incluiu os 5 destinos e os 13 encaminhamentos sintéticos (com os agendamentos e os
+atendimentos deles) sem mudar nem apagar nenhuma linha, e a segunda partida não mudou nada. Conferência pela API, como
+no Worker: o catálogo da gestão com a fonte Encaminhamentos e as Solicitações à regulação; os 13 encaminhamentos nas
+oito situações, no sintético e no analítico, em PDF, XLSX e CSV (o CSV com as mesmas 13 linhas); os atendimentos pela
+revisão do preceptor; os sete AG na lista, na busca e gerados com um ano de período; a recepção com o AG02 da unidade
+dela; e a acadêmica sem acesso aos relatórios. Teste de fumaça com a API compilada e a exportação estática servida como
+no Worker: 44 telas, os seis AG gerados na tela e baixados em PDF e o construtor com as fontes Encaminhamentos (a
+375 px) e Atendimentos, com a prévia e o PDF baixado. A `0040` entrou em `migracoes-publicadas.json`.
+
+**O que falta para o uso real do construtor:**
+
+- Criar a UNIRG em produção e importar o histórico da agenda e dos atendimentos, que o construtor passa a mostrar.
+- A gestão dizer, nas primeiras semanas de uso, o que falta nos relatórios entre o que as telas mostram
+  ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5).

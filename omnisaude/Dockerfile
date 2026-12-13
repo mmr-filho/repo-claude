@@ -1,8 +1,8 @@
 # Imagens multi-stage em Debian-slim (glibc): evita falhas de compilação nativa comuns no Alpine.
 # Nenhuma dependência compila C++: senhas com scrypt nativo do Node, parser SQL em WASM, Prisma sem engine binária.
 # A imagem base é a oficial do Node pelo espelho público da AWS (public.ecr.aws/docker/library), sem o limite de
-# downloads anônimos do Docker Hub, que derrubou o build da Cloudflare (429 Too Many Requests); sem a linha "syntax",
-# o build usa o frontend embutido do BuildKit e não baixa outra imagem do Docker Hub.
+# downloads anônimos do Docker Hub (429 Too Many Requests, que parou a construção da imagem num ensaio em 13/12/2026);
+# sem a linha "syntax", o build usa o frontend embutido do BuildKit e não baixa outra imagem do Docker Hub.
 
 FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS deps
 WORKDIR /app
