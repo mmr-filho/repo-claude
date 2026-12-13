@@ -2208,7 +2208,8 @@ export function colunasNoPdf(
     const titulo = chave ? tituloComUnidade(c.titulo, formato) : c.titulo;
     const parte = unica && !('texto' in unica) ? unica : undefined;
     const minimas = minimasDaColunaPdf(parte && chave ? { titulo, formato, prefixo: parte.prefixo, sufixo: parte.sufixo } : { titulo }, medir);
-    // A enumeração (pelo rótulo ou, com `formato: 'valor'`, pelo código) não fica espremida enquanto couber o maior texto dela.
+    // A enumeração (pelo rótulo ou, com `formato: 'valor'`, pelo código) não fica espremida enquanto couber o maior
+    // texto dela.
     const rotulos = parte && 'campo' in parte && formato?.tipo === 'enumeracao' && formato.valores?.length ? formato.valores.map((v) => (parte.formato === 'valor' ? v.valor : v.rotulo)) : null;
     const precisa = rotulos ? Math.min(legivel, Math.max(...rotulos.map((r) => medir(textoWinAnsi(r), 'regular', corpo))) + 2 * espacoCelula) : legivel;
     return { c, chave, titulo, minimas, precisa };
@@ -2367,8 +2368,9 @@ export type SituacaoRelatorioFixo = { visivel: false } | { visivel: true; dispon
 /**
  * Situação do relatório fixo para quem tem estas permissões (a lista, o detalhe e a execução usam). Invisível sem
  * relatorios.ler, sem uma das `permissoes` da definição ou sem acesso à fonte (também a fonte que uma chave desligada da
- * instituição tirou do catálogo; a lista não mostra; o detalhe e a execução dão 404). Visível e indisponível quando usa, fora dos campos opcionais, campo pendente ("Código do
- * atendimento: previsto na entrega 3.") ou campo que o papel não vê; os motivos vão para `ResumoRelatorioFixo.motivos`.
+ * instituição tirou do catálogo; a lista não mostra; o detalhe e a execução dão 404). Visível e indisponível quando
+ * usa, fora dos campos opcionais, campo pendente ("Código do atendimento: previsto na entrega 3.") ou campo que o papel
+ * não vê; os motivos vão para `ResumoRelatorioFixo.motivos`.
  */
 export function situacaoDoFixo(def: DefinicaoRelatorioFixo, permissoes: readonly Permission[], opcoes: { chaves?: ChavesDoCatalogo } = {}): SituacaoRelatorioFixo {
   if (!permissoes.includes('relatorios.ler') || !temAlgumaPermissao(permissoes, def.permissoes)) return { visivel: false };
@@ -2883,6 +2885,8 @@ export interface RespostaCatalogo {
    * desligada tira as Solicitações à regulação), com a mensagem: a tela avisa os modelos salvos e o histórico delas.
    */
   fontesDesligadas: FonteDesligada[];
+  /** As chaves da instituição, para a tela validar igual à API (`validarEspecificacao(..., { hoje, chaves })`). */
+  chaves: ChavesDoCatalogo;
   /** Formatos que o usuário pode baixar (vazio sem relatorios.exportar). */
   formatos: FormatoExportacao[];
   pode: { personalizar: boolean; compartilhar: boolean; exportar: boolean; rede: boolean };

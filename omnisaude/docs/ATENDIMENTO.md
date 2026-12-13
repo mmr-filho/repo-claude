@@ -938,7 +938,10 @@ no catálogo.
 | Encaminhamentos | `referrals` e `referral_events`; a situação exibida do interno vem do agendamento no fim da cadeia das remarcações e do `realized_at` do atendimento dele |
 
 As visões de BI de hoje (`bi.atendimentos` da `0002`) não mostram as colunas novas; o construtor e os AG leem as
-visões `bi.rel_*` refeitas na `0039`, e a do BI ficou como está.
+visões `bi.rel_*` refeitas na `0039`, e a do BI ficou como está. Na entrega 5 (`0040_construtor`), o construtor ganhou
+a fonte dos encaminhamentos (`bi.rel_referencias`, com a situação exibida pela mesma regra) e, nos atendimentos, a
+situação da lista, o acadêmico, a revisão do preceptor, o lançado com data passada e os procedimentos
+([`RELATORIOS.md`](RELATORIOS.md)).
 
 ## 12. Decisões
 

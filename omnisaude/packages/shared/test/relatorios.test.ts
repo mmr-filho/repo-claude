@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { completeCpf, PERMISSIONS, ROLE_PERMISSIONS, type Permission } from '../src';
+import { completeCpf, PERMISSIONS, PRIORIDADES, ROLE_PERMISSIONS, SITUACOES_EXIBIDAS_ENCAMINHAMENTO, type Permission } from '../src';
 import {
   ACOES_AUDITORIA_RELATORIO,
   AG02,
@@ -21,6 +21,7 @@ import {
   camposUsados,
   CATALOGO_RELATORIOS,
   catalogoPermitido,
+  CHAVES_DO_CATALOGO,
   celulaCsv,
   chaveDaParte,
   chaveDeBusca,
@@ -35,11 +36,13 @@ import {
   especificacaoSchema,
   fonteDoCatalogo,
   FONTES_RELATORIO,
+  fontesDesligadas,
   formatarData,
   formatarValor,
   FUNCOES_POR_TIPO,
   layoutPadrao,
   LIMITES_RELATORIO,
+  mensagemDaFonteDesligada,
   mensagemDoCampoDesconhecido,
   mensagemDosErros,
   montarCsv,
@@ -179,9 +182,21 @@ describe('catálogo', () => {
     const todos = CATALOGO_RELATORIOS.flatMap((f) => f.campos);
     for (const c of todos.filter((c) => c.sensibilidade === 'clinico')) expect(c.permissoes).toEqual(['prontuario.ler']);
     for (const c of todos.filter((c) => c.sensibilidade === 'pessoal')) expect(c.permissoes.length, c.chave).toBeGreaterThan(0);
-    expect(todos.filter((c) => c.sensibilidade === 'clinico').map((c) => c.chave)).toEqual(['desfecho', 'cid_principal', 'classificacao_risco', 'cid']);
+    expect(CATALOGO_RELATORIOS.flatMap((f) => f.campos.filter((c) => c.sensibilidade === 'clinico').map((c) => `${f.chave}.${c.chave}`))).toEqual([
+      'atendimentos.desfecho',
+      'atendimentos.cid_principal',
+      'atendimentos.classificacao_risco',
+      'referencias.cid',
+      'encaminhamentos.cid',
+    ]);
     const chaves = todos.map((c) => c.chave);
     for (const proibido of ['resumo_clinico', 'justificativa', 'motivo_decisao', 'criterios', 'observacoes', 'notas', 'anotacoes']) expect(chaves).not.toContain(proibido);
+    // Os textos que as fontes da entrega 5 deixam de fora (o motivo da remarcação e o do cancelamento do agendamento
+    // são da agenda, de antes).
+    const da = (fonte: string) => CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.map((c) => c.chave);
+    for (const proibido of ['motivo', 'motivo_cancelamento', 'contrarreferencia', 'pendencias_protocolo', 'orientacoes', 'codigo_legado']) expect(da('referencias')).not.toContain(proibido);
+    for (const proibido of ['motivo_data_passada', 'comentario_devolucao', 'motivo_cancelamento']) expect(da('atendimentos')).not.toContain(proibido);
+    for (const proibido of ['observacoes_obito', 'motivo_situacao']) expect(da('pessoas')).not.toContain(proibido);
   });
 
   it('o atendimento ligado (0039): código, resultado, executado e as duas leituras da falta, com os rótulos novos', () => {
@@ -210,6 +225,11 @@ describe('catálogo', () => {
     expect(fonte('agendamentos').permissoes).toEqual(['agenda.ler']);
     expect(fonte('encaminhamentos').redeTambemCom).toEqual(['regulacao.regular']);
     expect(fonte('pessoas').escopoUnidade).toEqual([]);
+    // Os encaminhamentos da entrega 3: a permissão e o escopo da tela de Encaminhamentos (os enviados e os recebidos).
+    expect(fonte('referencias')).toMatchObject({ rotulo: 'Encaminhamentos', permissoes: ['encaminhamento.ler', 'encaminhamento.registrar'], escopoUnidade: ['unidade_solicitante', 'unidade_destino'], redeTambemCom: [] });
+    // A chave de antes continua (modelos salvos e histórico), com o nome do que ela é; sai com a regulação desligada.
+    expect(fonte('encaminhamentos')).toMatchObject({ rotulo: 'Solicitações à regulação', permissoes: ['regulacao.ler'], exigeChave: 'regulacao' });
+    expect(CATALOGO_RELATORIOS.filter((f) => f.exigeChave).map((f) => f.chave)).toEqual(['encaminhamentos']);
   });
 });
 
@@ -231,7 +251,16 @@ describe('permissões e catálogo do usuário', () => {
 
   it('recepção vê a unidade dela; a gestão, a rede; o cadastro de pessoas é da rede', () => {
     const escopo = (cat: FontePermitida[]) => Object.fromEntries(cat.map((f) => [f.chave, f.escopo]));
-    expect(escopo(RECEPCAO)).toEqual({ pessoas: 'rede', agendamentos: 'unidade', remarcacoes: 'unidade', vagas: 'unidade', atendimentos: 'unidade', encaminhamentos: 'unidade', conferencia: 'unidade' });
+    expect(escopo(RECEPCAO)).toEqual({
+      pessoas: 'rede',
+      agendamentos: 'unidade',
+      remarcacoes: 'unidade',
+      vagas: 'unidade',
+      atendimentos: 'unidade',
+      referencias: 'unidade',
+      encaminhamentos: 'unidade',
+      conferencia: 'unidade',
+    });
     expect(new Set(GESTOR.map((f) => f.escopo))).toEqual(new Set(['rede']));
   });
 
@@ -265,6 +294,90 @@ describe('permissões e catálogo do usuário', () => {
       expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { incluirPendentes: true }))).toContain('atendimento_codigo');
     });
     expect(campos(catalogoPermitido(ROLE_PERMISSIONS.GESTOR))).toContain('atendimento_codigo');
+  });
+});
+
+describe('a fonte Encaminhamentos (referencias, entrega 3) e a chave da regulação', () => {
+  const campo = (chave: string) => fonteDoCatalogo('referencias').campos.find((c) => c.chave === chave)!;
+
+  it('a situação e a prioridade com os rótulos e a ordem da tela de Encaminhamentos; a via, o tipo do destino e as datas', () => {
+    expect(campo('situacao').valores).toEqual(
+      ['AGUARDANDO_VAGA', 'EMITIDO', 'AGENDADO', 'NAO_COMPARECEU', 'AGENDAMENTO_CANCELADO', 'REALIZADO', 'CONTRARREFERENCIA', 'CANCELADO'].map((valor) => ({
+        valor,
+        rotulo: SITUACOES_EXIBIDAS_ENCAMINHAMENTO[valor as keyof typeof SITUACOES_EXIBIDAS_ENCAMINHAMENTO],
+      })),
+    );
+    expect(campo('prioridade').valores).toEqual(
+      Object.entries(PRIORIDADES)
+        .sort(([, a], [, b]) => a.ordem - b.ordem)
+        .map(([valor, p]) => ({ valor, rotulo: p.label })),
+    );
+    expect(campo('via').valores).toEqual([
+      { valor: 'INTERNO', rotulo: 'Interno' },
+      { valor: 'EXTERNO', rotulo: 'Externo' },
+    ]);
+    expect(campo('tipo_destino').valores).toEqual([
+      { valor: 'ESPECIALIDADE', rotulo: 'Especialidade' },
+      { valor: 'SERVICO', rotulo: 'Serviço' },
+    ]);
+    const fonte = fonteDoCatalogo('referencias');
+    expect(fonte.campos.filter((c) => c.padrao).map((c) => c.chave)).toEqual(['protocolo', 'encaminhado_em', 'destino', 'via', 'prioridade', 'situacao', 'paciente', 'agendado_para']);
+    expect(fonte.camposPeriodo).toEqual(['encaminhado_em', 'agendado_para', 'realizado_em', 'contrarreferencia_em', 'cancelado_em']);
+    expect(fonte.periodoObrigatorio).toBe(true);
+    for (const chave of ['dias_ate_agendamento', 'dias_ate_realizacao']) expect(campo(chave)).toMatchObject({ tipo: 'numero', unidadeMedida: 'dias' });
+    for (const chave of ['pendencia_protocolo', 'importado']) expect(campo(chave).tipo).toBe('booleano');
+    // O CID é clínico: nem a recepção nem a gestão (sem prontuario.ler) o veem.
+    for (const cat of [RECEPCAO, GESTOR]) expect(cat.find((f) => f.chave === 'referencias')!.campos.map((c) => c.chave)).not.toContain('cid');
+    expect(
+      catalogoPermitido(['encaminhamento.ler', 'prontuario.ler'])
+        .find((f) => f.chave === 'referencias')!
+        .campos.map((c) => c.chave),
+    ).toContain('cid');
+  });
+
+  it('quem lê ou registra encaminhamentos vê a fonte (sem a rede, a unidade dela); quem só regula, não', () => {
+    expect(catalogoPermitido(['encaminhamento.ler']).map((f) => f.chave)).toEqual(['referencias']);
+    expect(catalogoPermitido(['encaminhamento.registrar']).map((f) => [f.chave, f.escopo])).toEqual([['referencias', 'unidade']]);
+    expect(catalogoPermitido(['encaminhamento.ler', 'relatorios.rede']).find((f) => f.chave === 'referencias')!.escopo).toBe('rede');
+    expect(catalogoPermitido(['regulacao.ler', 'regulacao.regular']).map((f) => f.chave)).toEqual(['encaminhamentos']);
+    expect(GESTOR.find((f) => f.chave === 'referencias')!.escopo).toBe('rede');
+  });
+
+  it('a regulação desligada tira as Solicitações à regulação do catálogo, da validação e dos fixos, com a mensagem; a chave ausente é ligada', () => {
+    const desligada = { regulacao: false };
+    const comChave = (ps: readonly Permission[], chaves?: { regulacao?: boolean }) => catalogoPermitido(ps, { chaves }).map((f) => f.chave);
+    expect(comChave(ROLE_PERMISSIONS.GESTOR)).toContain('encaminhamentos');
+    expect(comChave(ROLE_PERMISSIONS.GESTOR, { regulacao: true })).toContain('encaminhamentos');
+    expect(comChave(ROLE_PERMISSIONS.GESTOR, desligada)).toEqual(['pessoas', 'agendamentos', 'remarcacoes', 'vagas', 'atendimentos', 'referencias', 'conferencia']);
+    expect(comChave(ROLE_PERMISSIONS.RECEPCAO, desligada)).not.toContain('encaminhamentos');
+
+    const mensagem = 'A fonte Solicitações à regulação não está disponível: a regulação própria está desligada na instituição.';
+    expect(mensagemDaFonteDesligada(fonteDoCatalogo('encaminhamentos'))).toBe(mensagem);
+    expect(CHAVES_DO_CATALOGO.regulacao).toBe('a regulação própria está desligada na instituição');
+    expect(fontesDesligadas(ROLE_PERMISSIONS.GESTOR, desligada)).toEqual([{ chave: 'encaminhamentos', rotulo: 'Solicitações à regulação', motivo: mensagem }]);
+    expect(fontesDesligadas(ROLE_PERMISSIONS.GESTOR)).toEqual([]);
+    // Quem não teria a fonte (sem regulacao.ler) não é avisado dela.
+    expect(fontesDesligadas(['encaminhamento.ler'], desligada)).toEqual([]);
+
+    // Na validação, a chave vem antes da permissão: o mesmo erro (FONTE_NAO_PERMITIDA) com a mensagem da chave, mesmo
+    // com o catálogo inteiro.
+    const pedido = { v: 1, fonte: 'encaminhamentos', periodo: MES_PASSADO, colunas: [{ campo: 'protocolo' }] };
+    for (const fontes of [catalogoPermitido(ROLE_PERMISSIONS.GESTOR, { chaves: desligada }), GESTOR, CATALOGO_RELATORIOS]) {
+      const r = validarEspecificacao(pedido, fontes, { hoje: HOJE, chaves: desligada });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.erros).toEqual([{ codigo: 'FONTE_NAO_PERMITIDA', caminho: 'fonte', mensagem }]);
+    }
+    expect(validarEspecificacao(pedido, GESTOR, { hoje: HOJE, chaves: { regulacao: true } }).ok).toBe(true);
+    // As outras fontes não pedem chave.
+    expect(validarEspecificacao({ ...pedido, fonte: 'referencias' }, GESTOR, { hoje: HOJE, chaves: desligada }).ok).toBe(true);
+
+    // O relatório fixo da fonte desligada some da lista (como a fonte sem permissão).
+    const fixo: DefinicaoRelatorioFixo = {
+      ...AG02,
+      codigo: 'TESTE_REGULACAO',
+      especificacao: { ...AG02.especificacao, fonte: 'encaminhamentos', colunas: [{ campo: 'protocolo' }], filtros: [], ordenacao: [], agrupamentos: [] } as never,
+    };
+    expect(situacaoDoFixo(fixo, ROLE_PERMISSIONS.GESTOR, { chaves: desligada })).toEqual({ visivel: false });
   });
 });
 

@@ -562,3 +562,47 @@ especialidade com CBO fora das 27 sugestões (sai o código no lugar do nome); o
 os filtros do detalhe no construtor; a memória do PDF grande no servidor de produção; e as perguntas que os AG não
 precisaram responder (o código de quem não veio do legado, o escopo da unidade que pede o agendamento e a conferência do
 AG08 com quem usa).
+
+### Entrega 5, Construtor dinâmico (13/12/2026)
+
+O construtor passa a cobrir o que as entregas 1 a 3 criaram. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (a
+fonte `referencias`, os campos novos, a chave da regulação, as colunas no PDF e a migração `0040_construtor`), e a lista
+numerada (decisões 73 a 80), em "Decisões".
+
+Do orquestrador:
+
+- Os encaminhamentos da entrega 3 entram numa fonte nova, "Encaminhamentos" (chave `referencias`, view
+  `bi.rel_referencias`), com a permissão e o escopo da tela de Encaminhamentos. A fonte antiga mantém a chave
+  `encaminhamentos`, passa a se chamar "Solicitações à regulação" e sai do catálogo com `settings.regulacaoEnabled =
+  false`: o motor a trata como fonte sem permissão.
+- Na fonte nova, nenhum texto clínico nem justificativa; o CID é clínico; a situação e a prioridade com os rótulos e a
+  ordem da tela.
+- Atendimentos ganham o acadêmico, o preceptor que validou e quando, a revisão do preceptor, o lançado em com o
+  "lançado com data passada", quem encerrou, o realizado em e a quantidade de procedimentos.
+- Migração `0040_construtor` à mão: só views (as colunas novas no fim), o GRANT ao `omni_bi` e os `COMMENT ON VIEW`;
+  tabela, dado ou índice só se o `EXPLAIN ANALYZE` pedisse (não pediu). Fora de `migracoes-publicadas.json` até a
+  publicação.
+- A view do BI `bi.agendamentos` não ganha coluna: o SQL vindo do navegador sai na entrega 6, e as colunas novas da
+  agenda já estão em `bi.rel_agendamentos` ([`AGENDA.md`](AGENDA.md), 3.9).
+- O teste de navegador do foco continua pendente; os destinos e encaminhamentos da carga de demonstração são de outra
+  etapa.
+- Outras ideias de fonte vão para o [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
+
+Da etapa do modelo e do motor (execução):
+
+- A situação da fonte nova é a exibida pela tela (as oito dos chips), não as seis gravadas: o interno agendado segue o
+  agendamento no fim da cadeia das remarcações, como a lista, que conta e filtra pela exibida. O "recebidos" segue a
+  unidade do agendamento gravado no encaminhamento, como o filtro da tela; o teste confere o relatório contra a lista
+  da tela, enviados e recebidos, nas duas unidades.
+- A chave da regulação é genérica (`exigeChave` na fonte, `CHAVES_DO_CATALOGO`): a tela recebe `chaves` e
+  `fontesDesligadas` no catálogo, o modelo salvo da fonte desligada fica na lista indisponível, com a mensagem, e volta
+  a rodar quando a regulação volta.
+- Sem índice novo, e com o JIT desligado na transação dos relatórios: no volume da UNIRG, a compilação do JIT levava de
+  200 a 970 ms em consultas que rodam em 30 a 190 ms (a cadeia recursiva infla o custo estimado). Sem ele, a pior
+  consulta de encaminhamentos de um ano leva uns 0,2 s. A view mantém a cadeia por encaminhamento (`LATERAL`), como a
+  tela; a variante num CTE único não escapava do JIT.
+- A medida das colunas do PDF foi para o contrato (`colunasNoPdf` e `avisoDasColunasNoPdf`), com a medida do Helvetica
+  copiada do pdf-lib e conferida em todos os caracteres: o PDF usa a mesma conta (os arquivos dos testes saíram iguais)
+  e a tela pode avisar antes de exportar, sem impedir.
+- Pessoas ganham a fonte do óbito e quando a situação do cadastro mudou; Agendamentos, Remarcações, Vagas e Conferência,
+  conferidas contra as telas, não precisaram de campo novo.

@@ -134,6 +134,7 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
       'remarcacoes:rede',
       'vagas:rede',
       'atendimentos:rede',
+      'referencias:rede',
       'encaminhamentos:rede',
       'conferencia:rede',
     ]);
@@ -155,6 +156,7 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
       'remarcacoes:unidade',
       'vagas:unidade',
       'atendimentos:unidade',
+      'referencias:unidade',
       'encaminhamentos:unidade',
       'conferencia:unidade',
     ]);

@@ -16,9 +16,12 @@ correção da integração, em 10/12/2026, decidiu de 42 a 49). Na entrega 4 (13
 atendimento da entrega 3 (migração `0039_relatorios_ag`) e o motor ganhou o que os AG pediam: os filtros do detalhe, o
 texto do grupo sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60); as
 definições dos sete AG estão nas decisões 61 a 66, e a correção da entrega 4 (a página dos grupos vazios na tela, os
-dias de agenda do AG04, as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. O
-BI (`/bi`) continua como está: o motor reaproveita peças dele (pool só de leitura, `validateBiQuery`), sem mudar o
-comportamento.
+dias de agenda do AG04, as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. Na
+entrega 5 (construtor dinâmico, 13/12/2026), o catálogo ganhou a fonte dos encaminhamentos feitos no atendimento
+(`referencias`), os campos da entrega 3 nos atendimentos e nas pessoas (migração `0040_construtor`), a chave da
+regulação (as Solicitações à regulação saem com a regulação própria desligada) e a medida das colunas no PDF para o
+aviso do construtor (decisões 73 a 80). O BI (`/bi`) continua como está: o motor reaproveita peças dele (pool só de
+leitura, `validateBiQuery`), sem mudar o comportamento.
 
 > **Nada de dado real aqui.** Os PDFs do legado têm dados de pacientes: não entram no repositório (que é público), nem
 > trechos deles. As seções dos AG abaixo descrevem só a estrutura. Os testes usam dados sintéticos (CPF com dígitos
@@ -31,6 +34,8 @@ comportamento.
 | Testes do contrato e dos sete AG                                                                                           | `packages/shared/test/relatorios.test.ts`                                                       | contrato  |
 | Banco: tabelas `report_models` e `report_runs`, views `bi.rel_*`, grants e índices                                         | migração `0037_relatorios` e `schema.prisma`                                                    | API       |
 | Banco: as views de agendamentos, atendimentos e conferência sobre o atendimento da entrega 3; o dia de agenda do AG04      | migração `0039_relatorios_ag`                                                                   | entrega 4 |
+| Banco: a view dos encaminhamentos do atendimento (`bi.rel_referencias`) e as colunas novas de atendimentos e pessoas       | migração `0040_construtor`                                                                      | entrega 5 |
+| Medida do texto no PDF (Helvetica, WinAnsi) e o encaixe das colunas (`colunasNoPdf`, `avisoDasColunasNoPdf`)               | `packages/shared/src/relatorios-pdf.ts` e `packages/shared/src/relatorios.ts`                   | entrega 5 |
 | API: catálogo SQL, compilador, execução, exportação, modelos, histórico                                                    | `apps/api/src/modules/relatorios`                                                               | API       |
 | Testes da API (segurança, permissões, escopo, totais, fuso, exportações, modelos, registro dos fixos, os sete AG, motor)   | `apps/api/test/relatorios-*.test.ts` e `apps/api/test/helpers/relatorios.ts`                    | API       |
 | Tela: abas Relatórios e Relatórios Personalizados (com busca), construtor, resultado, histórico                            | `apps/web/src/app/(app)/relatorios` e `apps/web/src/components/relatorios`                      | web       |
@@ -40,7 +45,7 @@ comportamento.
 ## Visão geral
 
 ```
-especificação (JSON v1) ──► validarEspecificacao(spec, catalogoPermitido(permissões), { hoje })
+especificação (JSON v1) ──► validarEspecificacao(spec, catalogoPermitido(permissões, { chaves }), { hoje, chaves })
                               │  erros com código e caminho (400/403) ─► tela mostra no campo; IA corrige
                               ▼
                        especificação normalizada ──► compilador (API): SQL parametrizado, só com o SQL do catálogo
@@ -96,7 +101,7 @@ o filtro, que se repete em `filtros` e nas `condicoes`, vira `$defs` com `$ref`,
 | Propriedade               | Regra                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `v`                       | Sempre `1` (`VERSAO_ESPECIFICACAO`). Uma mudança incompatível cria a `v: 2` com conversão dos modelos salvos; a `v: 1` nunca muda de sentido.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `fonte`                   | Chave de `FONTES_RELATORIO`: `pessoas`, `agendamentos`, `remarcacoes`, `vagas`, `atendimentos`, `encaminhamentos`, `conferencia`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `fonte`                   | Chave de `FONTES_RELATORIO`: `pessoas`, `agendamentos`, `remarcacoes`, `vagas`, `atendimentos`, `referencias`, `encaminhamentos`, `conferencia`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `modo`                    | `analitico` (padrão: uma linha por registro, com colunas) ou `sintetico` (uma linha por grupo do último nível; as colunas não entram e, sem totalizador, entra a contagem `quantidade`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `colunas`                 | Até 40, sem repetir; `rotulo` troca o título (até 80). Obrigatório no analítico.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `filtros`                 | Até 20. **E** entre filtros; **OU** entre os valores do mesmo filtro (até 50). `diferente` e `nao_contem` = nenhum dos valores.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -147,6 +152,19 @@ ele pode ver e o escopo (`rede` ou `unidade`). A tela e a IA recebem esse, nunca
 compartilhado**: o SQL de cada campo fica na API (`catalogo-sql.ts`, mapa chave → expressões; forma no
 [Compilador](#compilador-etapa-da-api)), e o teste da API confere que o mapa cobre exatamente os campos não pendentes de
 cada fonte.
+
+**Chaves da instituição** (`CHAVES_DO_CATALOGO`, entrega 5, decisão 75): a fonte com `exigeChave` só entra no catálogo
+do usuário com a chave ligada (`catalogoPermitido(permissões, { chaves })`; a chave ausente conta como ligada). Hoje há
+uma: `regulacao`, lida de `settings.regulacaoEnabled` da instituição (`chavesDoCatalogo(ctx)` na API), exigida pelas
+Solicitações à regulação (`encaminhamentos`). Com a chave desligada, o motor trata a fonte como sem permissão: a
+validação recusa com `FONTE_NAO_PERMITIDA` (403, caminho `fonte`, auditado como `relatorio.recusado`) e a mensagem
+`mensagemDaFonteDesligada` ("A fonte Solicitações à regulação não está disponível: a regulação própria está desligada
+na instituição."), antes de olhar a permissão; o modelo salvo da fonte continua na lista, indisponível
+(`impedimento: 'acesso'`, `motivo` com a mesma mensagem); o relatório fixo dela fica invisível (`situacaoDoFixo` com
+`chaves`). `GET /relatorios/catalogo` devolve `chaves` (o estado de cada chave) e `fontesDesligadas`
+(`fontesDesligadas(permissões, chaves)`: `{ chave, rotulo, motivo }` das fontes que o papel abriria e a chave tirou), para
+a tela marcar os modelos salvos e o histórico dessas fontes e validar com `validarEspecificacao(spec, catalogo.fontes,
+{ hoje, chaves: catalogo.chaves })`. Ligada de novo, tudo volta como era (o modelo e o histórico não mudam).
 
 | Tipo (`TIPOS_CAMPO`) | Operadores (`OPERADORES_POR_TIPO`; o campo pode restringir mais)                                | Agrupa por padrão   | Funções além da contagem (`FUNCOES_POR_TIPO`)  |
 | -------------------- | ----------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------- |
@@ -201,8 +219,9 @@ unidade e o do profissional são os do sistema anterior; o da agenda e o do agen
 
 - Permissão: `paciente.cadastrar`, `paciente.unificar` ou `prontuario.ler` (as da lista de Pessoas,
   `GET /patients/lista`). Escopo: **rede** (cadastro da rede, como a tela). Tela equivalente: Pessoas (`/pessoas`).
-- Período opcional: `cadastrado_em` (padrão), `atualizado_em`, `data_obito`.
-- View `bi.rel_pessoas`: `patients` sem os unificados (`merged_into_id is null`).
+- Período opcional: `cadastrado_em` (padrão), `atualizado_em`, `data_obito`, `situacao_alterada_em` (entrega 5).
+- View `bi.rel_pessoas`: `patients` sem os unificados (`merged_into_id is null`). Desde a `0040`, também a fonte do óbito
+  e quando a situação do cadastro mudou; as observações do óbito e o motivo da situação (texto livre) não entram.
 
 | Campo                                          | Tipo                                | Sensível | Origem (`patients`)                                                                            |
 | ---------------------------------------------- | ----------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
@@ -215,7 +234,9 @@ unidade e o do profissional são os do sistema anterior; o da agenda e o do agen
 | `telefone`, `telefone_fixo`, `telefone_recado` | texto (máscara; contém, começa com) | pessoal  | `phone`, `landline_phone`, `message_phone`                                                     |
 | `municipio`, `uf`, `municipio_ibge`, `bairro`  | texto, código (agrupam)             | pessoal  | `city`, `uf`, `ibge_code`, `district`                                                          |
 | `situacao_cadastro`                            | enumeração                          | —        | `status`                                                                                       |
+| `situacao_alterada_em`                         | data e hora                         | —        | `status_changed_at` (a última inativação ou reativação; vazio se nunca mudou; `0040`)          |
 | `falecido`, `data_obito`                       | booleano, data                      | pessoal  | `deceased_at is not null`, `deceased_at::date` (guardada à 00:00 UTC)                          |
+| `fonte_obito`                                  | enumeração (`FONTE_OBITO`)          | pessoal  | `deceased_source` (`0040`)                                                                     |
 | `bolsa_familia`                                | booleano                            | pessoal  | `bolsa_familia`                                                                                |
 | `sistema_origem`                               | enumeração (`SISTEMA_LEGADO`)       | —        | `legacy_source`                                                                                |
 | `cadastrado_em`, `atualizado_em`               | data e hora                         | —        | `created_at`, `updated_at`                                                                     |
@@ -330,29 +351,108 @@ não é lida por fonte nenhuma: a linha do dia já desconta os bloqueios; fica p
 
 - Permissão: `agenda.ler` ou `prontuario.ler`. Escopo: `unidade` (`encounters.unit_id`). Tela equivalente: Agenda
   (chegada) e Atendimentos. Sem `prontuario.ler`, só os campos administrativos (o desfecho, o CID e a classificação de
-  risco somem); nenhum texto clínico em caso nenhum.
-- Período obrigatório: `data` (início, padrão) ou `fim`.
+  risco somem); nenhum texto clínico em caso nenhum (nem o motivo da data passada, o comentário da devolução e o motivo
+  do cancelamento).
+- Período obrigatório: `data` (início, padrão), `fim`, `realizado_em` ou `lancado_em` (os dois últimos desde a `0040`).
 - View `bi.rel_atendimentos`: `encounters` com `units`, `patients`, o responsável (`users`), quem abriu, o agendamento e a
   agenda (quando veio da chegada, pelo vínculo único da `0036`), a lotação do responsável na unidade
   (`user_assignments`, para o CBO sem agenda) e a última classificação de risco (`triages.risk_color`). Desde a `0039`,
   sem o atendimento cancelado (aberto por engano: não conta em nada); a situação continua com o valor Cancelado na
-  lista, para o modelo salvo que o usa continuar válido (não traz linha).
+  lista, para o modelo salvo que o usa continuar válido (não traz linha). Desde a `0040` (entrega 5, decisão 76), os
+  campos da entrega 3: a situação que a lista de atendimentos mostra, quando ficou realizado, quem encerrou, o acadêmico,
+  a revisão do preceptor, quem validou e quando, o lançamento (e se foi com data passada) e a soma dos procedimentos.
 
 | Campo                                                     | Tipo                                  | Sensível    | Origem (`encounters`)                                                          |
 | --------------------------------------------------------- | ------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
 | `data`, `hora`, `inicio`, `fim`, `duracao_min`            | data, hora, data e hora, número (min) | —           | `started_at`, `ended_at` no fuso                                               |
+| `encerrado_por`                                           | referência (usuários)                 | —           | `ended_by`                                                                     |
 | `unidade`, `_cnes`, `_codigo`                             |                                       | —           | `unit_id`                                                                      |
 | `tipo`, `situacao`                                        | enumeração                            | —           | `kind`, `status`                                                               |
+| `situacao_tela`                                           | enumeração                            | —           | a da lista (`situacaoExibidaDoAtendimento`), abaixo                            |
+| `realizado_em`                                            | data e hora                           | —           | `realized_at` (o encerramento ou a última assinatura, o que vier depois)       |
 | `profissional`, `profissional_codigo`                     |                                       | —           | `responsible_id`                                                               |
+| `academico`                                               | referência (profissionais)            | —           | `academic_id`                                                                  |
+| `revisao_preceptor`                                       | enumeração                            | —           | os registros do acadêmico (`clinical_notes.academic_id`), abaixo               |
+| `validado_por`, `validado_em`                             | referência (profissionais), data e hora | —         | `validated_by` e `signed_at` da última validação                               |
 | `especialidade`, `cbo`                                    |                                       | —           | `schedules.cbo` (agendado) ou `user_assignments.cbo` do responsável na unidade |
 | `agendado`, `agendamento_data_hora`, `agendamento_codigo` | booleano, data e hora, código         | —           | `appointment_id`, `appointments.starts_at`, `appointments.code`                |
 | campos do paciente (sem telefones)                        |                                       | pessoal     | `patient_id`                                                                   |
 | `registrado_por`                                          | referência                            | —           | `created_by`                                                                   |
+| `lancado_em`, `data_passada`                              | data e hora, booleano                 | —           | `created_at`, `late_entry_reason is not null` (o motivo não sai)               |
 | `atendimento_codigo`                                      | código                                | —           | `code` (sequencial; filtra como texto, ordena pelo número)                     |
 | `realizado`                                               | booleano                              | —           | `realized_at` (encerrado com registro assinado que não é só o atestado)        |
+| `procedimentos`                                           | número (soma)                         | —           | `clinical_notes.data.procedimentos` dos registros assinados, abaixo            |
 | `desfecho`, `cid_principal`, `classificacao_risco`        | enumeração, código, enumeração        | **clínico** | `outcome`, `main_cid`, `triages.risk_color` (a última)                         |
 
-### Fonte `encaminhamentos` (Encaminhamentos)
+- **Situação na tela** (`situacao_tela`, `ROTULOS_SITUACAO_TELA_ATENDIMENTO`, na ordem): Aguardando (`ABERTO`),
+  Classificado (`TRIADO`), Em atendimento, Realizado, Aguardando o preceptor, Encerrado sem registro e Evasão
+  (`EVADIU`). O que não está encerrado mostra a situação gravada; o encerrado é Realizado (`realized_at`), senão
+  Aguardando o preceptor (algum registro rascunho enviado, `submitted_at`, como o filtro da lista), senão Encerrado sem
+  registro.
+- **Revisão do preceptor** (`revisao_preceptor`, `ROTULOS_REVISAO_PRECEPTOR`): Sem acadêmico, Com o acadêmico,
+  Aguardando o preceptor, Devolvido para correção e Validado pelo preceptor. Sobre os registros do acadêmico, como a
+  fila do preceptor (`situacaoDoRegistro`): algum enviado e não devolvido depois (aguardando); senão algum devolvido;
+  senão algum rascunho; senão algum validado. Sem registro do acadêmico, Com o acadêmico se o atendimento tem acadêmico,
+  senão Sem acadêmico.
+- **Procedimentos registrados** (`procedimentos`): a soma das quantidades dos itens com código em
+  `data.procedimentos` dos registros assinados (o do acadêmico só depois da validação); a quantidade que não é inteiro
+  de 1 a 999 (o limite da tela, `LIMITES_PROCEDIMENTOS`) conta 1, como a vazia ou zero em `procedimentosDe`. A consulta
+  que a assinatura lança sozinha na produção não está no registro e não entra; o atendimento sem registro dá 0.
+
+### Fonte `referencias` (Encaminhamentos)
+
+Os encaminhamentos feitos no atendimento (entrega 3), desde a `0040` (entrega 5, decisões 73 e 74). A chave é nova
+(`referencias`) porque `encaminhamentos` já era a regulação, com modelos salvos e histórico gravados.
+
+- Permissão: `encaminhamento.ler` ou `encaminhamento.registrar` (as da tela de Encaminhamentos). Escopo: a unidade
+  solicitante **ou** a de destino (`escopoUnidade: ['unidade_solicitante', 'unidade_destino']`, um OU no compilador),
+  como a tela: os enviados pela unidade (`referrals.unit_id`) e os recebidos nela (o interno marcado nas agendas dela:
+  a unidade do agendamento gravado no encaminhamento, `referrals.appointment_id`, como o filtro dos recebidos de
+  `GET /encaminhamentos`). Só `relatorios.rede` abre a rede. Tela equivalente: Encaminhamentos (`/encaminhamentos`).
+- Período obrigatório: `encaminhado_em` (padrão), `agendado_para`, `realizado_em`, `contrarreferencia_em`,
+  `cancelado_em`.
+- View `bi.rel_referencias`: `referrals` com `referral_destinations`, `units` (solicitante e a do agendamento),
+  `users` (solicitante, quem registrou e quem cancelou), `patients`, o atendimento de origem e, no interno agendado, o
+  agendamento no fim da cadeia das remarcações (`LATERAL` com `WITH RECURSIVE`: a cada passo, o filho mais novo por
+  `created_at`, até 50 passos, como `finsDaCadeia` da tela) com o atendimento dele. **Sem** `reason`, `criteria`,
+  `protocol_issues` (só se há pendência), `counter_referral`, `cancel_reason`, as orientações do destino e o código do
+  sistema anterior.
+
+| Campo                                                                   | Tipo                                          | Sensível    | Origem (`referrals`)                                                                                                          |
+| ----------------------------------------------------------------------- | --------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `protocolo`                                                             | código                                        | —           | `protocol` (ENC-AAAA-NNNNNN; ordena pelo `code`)                                                                              |
+| `encaminhado_em`                                                        | data e hora                                   | —           | `created_at`                                                                                                                  |
+| `destino`, `destino_codigo`, `tipo_destino`                             | texto (agrupa), código, enumeração            | —           | `destination_name` (o nome na emissão), `referral_destinations.code`, `.kind` (`ROTULOS_TIPO_DESTINO`)                         |
+| `via`                                                                   | enumeração                                    | —           | `route` (`ROTULOS_VIA_ENCAMINHAMENTO`: Interno, Externo)                                                                      |
+| `especialidade`, `cbo`                                                  |                                               | —           | `cbo` (o do destino, gravado na emissão)                                                                                      |
+| `unidade_destino` (+ `_cnes`, `_codigo`)                                |                                               | —           | a unidade do agendamento gravado (`appointments.unit_id`; vazio no externo e no que aguarda vaga)                              |
+| `prioridade`                                                            | enumeração                                    | —           | `priority` (`PRIORIDADES_REGULACAO`, os rótulos e a ordem da tela)                                                            |
+| `situacao`                                                              | enumeração                                    | —           | a situação exibida (`situacaoExibidaDoEncaminhamento`), abaixo                                                                |
+| `unidade_solicitante` (+ `_cnes`, `_codigo`)                            |                                               | —           | `unit_id`                                                                                                                     |
+| `profissional_solicitante` (+ `_codigo`), `cbo_solicitante`             |                                               | —           | `requester_id`, `requester_cbo`                                                                                               |
+| campos do paciente (sem telefones)                                      |                                               | pessoal     | `patient_id` (a idade na data do encaminhamento)                                                                              |
+| `cid`                                                                   | código                                        | **clínico** | `cid`                                                                                                                         |
+| `agendado_para`                                                         | data e hora                                   | —           | interno: `starts_at` do agendamento no fim da cadeia; externo: `external_scheduled_at`                                        |
+| `local_externo`, `codigo_externo`                                       | texto (agrupa), código                        | —           | `external_place`, `external_code`                                                                                             |
+| `agendamento_codigo`, `atendimento_origem_codigo`                       | código                                        | —           | o código do agendamento no fim da cadeia; o do atendimento de origem (`encounter_id`)                                         |
+| `realizado_em`                                                          | data e hora                                   | —           | `performed_at` (externo e importado) ou, no interno agendado e atendido, o `realized_at` do atendimento no fim da cadeia      |
+| `contrarreferencia_em`, `cancelado_em`, `cancelado_por`                 | data e hora, data e hora, referência          | —           | `counter_referral_at`, `cancelled_at`, `cancelled_by` (os textos não saem)                                                    |
+| `dias_ate_agendamento`, `dias_ate_realizacao`                           | número (dias)                                 | —           | data local de `agendado_para` (ou de `realizado_em`) menos a de `encaminhado_em`                                              |
+| `pendencia_protocolo`, `importado`                                      | booleano                                      | —           | `cardinality(protocol_issues) > 0`, `legacy_source is not null`                                                               |
+| `registrado_por`                                                        | referência (usuários)                         | —           | `created_by`                                                                                                                  |
+
+- **Situação** (`ROTULOS_SITUACAO_ENCAMINHAMENTO`, na ordem da tela): Aguardando vaga, Guia emitida, Agendado, Não
+  compareceu, Agendamento cancelado, Realizado, Contrarreferência recebida e Cancelado. É a gravada, menos no interno
+  agendado com o agendamento: pelo agendamento no fim da cadeia, atendido com o atendimento realizado é Realizado (só
+  atendido, Agendado), faltou é Não compareceu, cancelado é Agendamento cancelado, os outros Agendado. O teste da API
+  confere o relatório contra a lista da tela, enviados e recebidos, em cada unidade.
+
+### Fonte `encaminhamentos` (Solicitações à regulação)
+
+A regulação própria (fila única). A chave continua `encaminhamentos`, para os modelos salvos e o histórico continuarem
+com o mesmo sentido; desde a entrega 5, o rótulo é "Solicitações à regulação" (decisão 73) e a fonte pede a chave
+`regulacao`: com `settings.regulacaoEnabled = false`, sai do catálogo de todos e o motor a recusa como fonte sem
+permissão ([Catálogo](#catálogo), decisão 75).
 
 - Permissão: `regulacao.ler`. Escopo: `unidade_solicitante` (`regulation_requests.unit_id`); quem tem
   `regulacao.regular` vê a rede, como na tela da regulação. Tela equivalente: Regulação (`/regulacao`).
@@ -418,6 +518,7 @@ não é lida por fonte nenhuma: a linha do dia já desconta os bloqueios; fica p
 | Agenda (lista, fila de espera, absenteísmo) | `agenda.ler`                                                  | só a unidade da sessão (`ctx.session.unitId`)                                                                                               |
 | Agenda, lista de agendas (`listSchedules`)  | `agenda.ler`                                                  | aceita `unitId` livre (o relatório não segue essa folga)                                                                                    |
 | Regulação (`listar`)                        | `regulacao.ler`                                               | a unidade da sessão; `unitId` livre no parâmetro (folga que o relatório não segue); quem tem `regulacao.regular` com escopo central vê tudo |
+| Encaminhamentos (`GET /encaminhamentos`)    | `encaminhamento.ler` ou `encaminhamento.registrar`            | os enviados pela unidade da sessão e os recebidos nela (o interno marcado nas agendas dela); a situação pelo fim da cadeia das remarcações |
 | Fila da triagem (`/atendimentos`)           | `fila.chamar`                                                 | a unidade da sessão, com a cor e a queixa                                                                                                   |
 | Gestão (painéis)                            | `gestao.paineis`                                              | a rede, com `unitId` opcional                                                                                                               |
 | BI (`/bi`)                                  | `bi.consultar`                                                | a rede, nas views do schema `bi` (sem CPF, telefone ou endereço)                                                                            |
@@ -425,7 +526,9 @@ não é lida por fonte nenhuma: a linha do dia já desconta os bloqueios; fica p
 **Regras do relatório:**
 
 1. **Fonte**: só com uma das permissões da tela equivalente (`FonteCatalogo.permissoes`). Sem ela, a fonte não aparece
-   e a API recusa (403 `FONTE_NAO_PERMITIDA`).
+   e a API recusa (403 `FONTE_NAO_PERMITIDA`). A fonte que pede uma chave da instituição desligada (`exigeChave`: as
+   Solicitações à regulação com a regulação própria desligada) fica de fora do mesmo jeito, com a mensagem da chave
+   (entrega 5, [Catálogo](#catálogo)).
 2. **Campo**: pessoal pede `paciente.ler`; clínico pede `prontuario.ler`; o campo pode pedir outra (`marcado_por_cpf`:
    `auditoria.ler` ou `cadastros.profissionais`). Sem ela, o campo não aparece e a API recusa (403 `CAMPO_NAO_PERMITIDO`,
    gravado na trilha como `relatorio.recusado`). O campo usado só em filtro, grupo, totalizador ou ordenação também
@@ -444,12 +547,18 @@ não é lida por fonte nenhuma: a linha do dia já desconta os bloqueios; fica p
    código e o CNES) e os tipos de vaga vêm sempre todos, como na marcação da agenda: não limitam o escopo, que é o da
    unidade realizadora.
 6. **Rede**: `relatorios.rede` (só GESTOR) abre a rede em todas as fontes; `regulacao.regular` abre a rede só em
-   `encaminhamentos`; `pessoas` é sempre da rede (como a tela).
+   `encaminhamentos`; `pessoas` é sempre da rede (como a tela). Em `referencias`, só `relatorios.rede` (a tela de
+   Encaminhamentos não tem visão da rede).
 7. **Agenda**: as fontes da agenda seguem a lista da agenda, que mostra só o que a unidade da sessão realiza. A unidade
    solicitante não vê pelo relatório o que pediu a outra unidade (`escopoUnidade` de `agendamentos` e `remarcacoes` é só
    `unidade_realizadora`); o teste `relatorios-agenda.test.ts` confere com a recepção das duas unidades. Pela mesma
    regra, a remarcação importada entre unidades não traz à linha o agendamento da outra unidade (o novo, em
    Remarcações; o anterior, no `remarcado_de` de Agendamentos).
+8. **Encaminhamentos** (`referencias`, entrega 5): a unidade solicitante ou a de destino, como a tela (enviados e
+   recebidos). A de destino é a do agendamento gravado no encaminhamento (o primeiro marcado), como o filtro dos
+   recebidos da tela, mesmo quando a cadeia das remarcações terminou em outra unidade; a situação, a data e o código do
+   agendamento saem do fim da cadeia. O teste `relatorios-construtor.test.ts` confere com a lista da tela nas duas
+   unidades.
 
 ## Compilador (etapa da API)
 
@@ -585,6 +694,8 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
 2. Cada execução: `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (`INICIO_TRANSACAO`: um retrato só para a contagem,
    os grupos, os totais, a página e o cursor; no READ COMMITTED, um agendamento gravado entre uma consulta e outra
    entrava nas linhas e não nos totais, ou caía num grupo sem cabeçalho; a réplica aceita esse nível),
+   `SET LOCAL jit = off` (`SEM_JIT`, desde a entrega 5, decisão 78: no volume de uma instituição, compilar a consulta
+   custava mais que rodá-la; vale só na transação e não muda resultado),
    `SET LOCAL statement_timeout` (`TEMPO_LIMITE_RELATORIO_MS`: 15 s na tela, 60 s na exportação; o prazo conta desde a
    chegada, com a espera pela vez e pela conexão, e cada consulta e cada lote recebem o tempo que resta), as consultas e
    `COMMIT` (`ROLLBACK` no erro). Erro `57014` → 422 `CONSULTA_DEMORADA`; qualquer outro → 422 `CONSULTA_FALHOU` (o
@@ -708,6 +819,33 @@ dd/mm/aaaa hh:mm no fuso, enumeração pelo rótulo, booleano "Sim"/"Não", más
   último nível em linha de tabela (`LayoutGrupo.linha`); total geral no fim com os rótulos de `totaisGerais`; o texto
   solto maior que uma página (a lista dos filtros, as observações) segue linha a linha pelas páginas. Metadados: título
   e idioma pt-BR. O logotipo ainda não existe na configuração da instituição (pendência): até lá, só o nome.
+
+**As colunas no PDF, antes de exportar** (entrega 5, decisão 80). A conta das larguras saiu do PDF para o contrato,
+para o construtor avisar antes de exportar o que vai sair cortado; o PDF da API usa a mesma função (o arquivo não
+mudou: os 468 PDFs dos testes saíram iguais antes e depois).
+
+- `packages/shared/src/relatorios-pdf.ts` (reexportado por `@omnisaude/shared/relatorios`, sem o pdf-lib): `PAGINA_PDF`
+  (A4, margem, corpo, espaço da célula, as duas linhas do título, o piso da coluna),
+  `medirTextoPdf(texto, 'regular' | 'negrito', tamanho)` (a largura do texto já em WinAnsi no Helvetica do pdf-lib, com
+  as tabelas das larguras e dos pares de kerning copiadas dele; `textoWinAnsi` é a cópia de `toWinAnsi`) e
+  as peças da conta (`amostrasDoValorPdf`, `larguraDoTituloPdf`, `minimasDaColunaPdf`, `largurasDasColunasPdf`). O teste
+  `relatorios-pdf-colunas.test.ts` confere a medida com a do pdf-lib em todo caractere WinAnsi, em todo par e em textos
+  sorteados, e as larguras de todas as fontes e de todos os AG nas duas orientações.
+- `colunasNoPdf(spec, { layout?, colunas?, totalizadores?, medir? })` → `ColunasNoPdf | null`: a orientação, a largura
+  útil, as mínimas que valeram (`com_titulo`, `do_valor` ou `nenhuma`), a situação e cada coluna (`ColunaNoPdf`: o título
+  impresso com a unidade, a largura, as mínimas, se é texto livre, se ficou espremida, se o título ou o valor sai
+  cortado). Sem `layout`, o do construtor (`layoutPadrao`). null quando o relatório não sai em colunas (o detalhe em
+  linhas de texto, como o AG09, ou o sintético sem grupo).
+- Situações (`SituacaoColunasPdf`, da melhor à pior): `cabem`; `titulos_cortados` (algum título não cabe em duas
+  linhas); `espremidas` (alguma coluna de texto livre com menos de umas 8 letras: o texto sai como "Pesso…"; a
+  enumeração não fica espremida enquanto cabe o maior rótulo dela); `colunas_demais` (nem as mínimas dos valores cabem:
+  as datas e os números também saem cortados).
+- `avisoDasColunasNoPdf(pdf)` → o texto do aviso (null quando cabem), com até 4 títulos e "e mais N": "No PDF, os
+  títulos de Lançado com data passada, Duração (min) e Procedimentos registrados saem cortados."; "No PDF, Paciente e
+  Destino ficam estreitas: o texto sai cortado em poucas letras. Tire colunas ou exporte em XLSX ou CSV."; "No PDF, as
+  40 colunas não cabem na página: as datas e os números também saem cortados. Tire colunas ou exporte em XLSX ou CSV."
+  O aviso não impede a exportação. Com 6 colunas ou menos o construtor sai em retrato e acima disso em paisagem
+  (`layoutPadrao`): as colunas padrão de todas as fontes e todos os AG cabem.
 
 ## Relatórios fixos
 
@@ -842,7 +980,10 @@ Notas das respostas:
 
 - `RespostaCatalogo`: versão, `hoje` e `fusoHorario` (a tela resolve o período relativo e valida igual à API), a
   instituição, a unidade da sessão, as fontes do usuário (`FontePermitida[]`, com o escopo), os formatos que ele pode
-  baixar, `pode` (personalizar, compartilhar, exportar, rede), tetos, tamanho da página e limites.
+  baixar, `pode` (personalizar, compartilhar, exportar, rede), tetos, tamanho da página e limites. Desde a entrega 5,
+  `chaves` (`{ regulacao: boolean }`, o estado das chaves da instituição, para a validação da tela) e `fontesDesligadas`
+  (`FonteDesligada[]`: `{ chave, rotulo, motivo }` das fontes que o papel abriria e que uma chave desligada tirou; vazio
+  com tudo ligado).
 - `ResultadoRelatorio`: id da execução, título, especificação normalizada, período resolvido, escopo (`rede` ou
   `unidade` com a unidade), colunas (`colunasDoResultado`; `ColunaResultado`: chave, rótulo, origem campo, grupo ou
   totalizador, nível, granularidade e o formato para `formatarValor`), totalizadores (`totalizadoresDoResultado`:
@@ -1115,6 +1256,68 @@ atendimentos inteiros: uns 10 ms com 90 mil); com muito mais atendimentos, o pla
 único `encounters_appointment_id_key`, que já existe. O roteiro e o volume ficam fora do repositório (dados
 sintéticos); para refazer, carregar um volume parecido e rodar `EXPLAIN (ANALYZE)` no SQL do `CompiladorRelatorio`.
 
+## Migração `0040_construtor` (entrega 5)
+
+Nova, escrita à mão no padrão da `0037` e da `0039` (comentário no topo, por view e nas colunas novas), depois da
+`0039_relatorios_ag`. Ainda não publicada: entra em `migracoes-publicadas.json` na publicação da entrega. Só views, os
+`COMMENT ON VIEW` e o GRANT (decisão 77): `CREATE OR REPLACE VIEW` de `bi.rel_pessoas` e `bi.rel_atendimentos`, com as
+colunas de antes na mesma ordem e com os mesmos tipos e as novas no fim; `CREATE VIEW bi.rel_referencias`; o comentário
+novo de `bi.rel_encaminhamentos` (a fonte vira "Solicitações à regulação"; a view não muda); e o
+`GRANT SELECT ... TO omni_bi` das três. Nenhuma tabela, coluna, índice, restrição ou linha muda, e a view do BI
+`bi.agendamentos` fica como está (as colunas novas da agenda já estão em `bi.rel_agendamentos`, e o SQL vindo do
+navegador sai na entrega 6).
+
+| View                  | O que muda                                                                                                   | Colunas novas (no fim)                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bi.rel_pessoas`      | nada além das colunas                                                                                        | `fonte_obito` (`deceased_source`), `situacao_alterada_em` (`status_changed_at`)                                                                                                                                |
+| `bi.rel_atendimentos` | nada além das colunas (as regras em [Fonte `atendimentos`](#fonte-atendimentos-atendimentos))                | `situacao_tela`, `realizado_em`, `encerrado_por_id`, `encerrado_por_nome`, `academico_id`, `academico_nome`, `revisao_preceptor`, `validado_por_id`, `validado_por_nome`, `validado_em`, `lancado_em`, `data_passada`, `procedimentos` |
+| `bi.rel_referencias`  | nova ([Fonte `referencias`](#fonte-referencias-encaminhamentos)): os encaminhamentos do atendimento          | todas                                                                                                                                                                                                          |
+
+O teste `apps/api/test/migracao-0040.test.ts` aplica a `0040` num banco na `0039` com dados sintéticos (o interno com a
+cadeia das remarcações até o atendimento realizado, com um filho cancelado mais antigo; o que faltou, o cancelado, o
+atendido sem realizado, o agendado e o que aguarda vaga; o externo marcado fora, o realizado, o com contrarreferência e
+o cancelado; o importado; os atendimentos do acadêmico aguardando o preceptor, devolvido, validado com procedimentos e
+conduzindo; o lançado com data passada; a pessoa falecida e inativada) e confere: só a `0040` aplicada; o retrato das
+tabelas, as colunas, os índices e as restrições iguais antes e depois; só as duas views mudam, com as colunas de antes
+na mesma ordem e as novas no fim, e a view nova com as colunas e os tipos; os comentários; as linhas de antes iguais; os
+valores novos, com a situação da tela conferida contra `situacaoExibidaDoAtendimento` e `situacaoExibidaDoEncaminhamento`
+(a cadeia andada como `finsDaCadeia`); nenhum texto livre gravado em view nenhuma; o papel `omni_bi` lendo as views e
+sem ler as tabelas; e do zero, num banco vazio. Os testes da `0037` e da `0039` passaram a aceitar as migrações
+posteriores (a lista das views tem a `bi.rel_referencias`; a `0039` sozinha para o retrato, as outras depois).
+
+**Índices: nenhum novo; o motor desliga o JIT** (decisão 78). Medido com `EXPLAIN (ANALYZE, BUFFERS)` no SQL do
+`CompiladorRelatorio` (a página de 200 linhas, o resumo, a exportação e o sintético; vale a segunda rodada, com o cache
+quente), num banco de rascunho com 6 unidades no volume da UNIRG de um ano cada (36 profissionais com agenda, 6
+acadêmicos, uns 7,5 mil agendamentos, 6,1 mil atendimentos com registro e procedimentos e 2 mil encaminhamentos por
+unidade; no total, 45.360 agendamentos com cadeias de remarcação, 36.720 atendimentos, 12.000 encaminhamentos, 4.200
+internos, e 30 mil pessoas), período de um ano, com o servidor na configuração padrão (`jit = on`,
+`jit_above_cost = 100000`).
+
+| Consulta (um ano)                                                                   | Linhas | Com o JIT (ms) | Dos quais o JIT (ms) | Sem o JIT (ms) |
+| ----------------------------------------------------------------------------------- | -----: | -------------: | -------------------: | -------------: |
+| Encaminhamentos, as colunas padrão, unidade (solicitante ou destino): página        |    200 |            409 |                  332 |             79 |
+| Encaminhamentos, todos os campos novos, unidade: página                             |    200 |            740 |                  612 |            132 |
+| Encaminhamentos, todos os campos novos, rede: página                                |    200 |            817 |                  643 |            194 |
+| Encaminhamentos, todos os campos novos, rede: exportação                            | 12.000 |            913 |                  746 |            175 |
+| Encaminhamentos, período pelo realizado em (calculado), unidade: página             |    200 |            755 |                  632 |            123 |
+| Encaminhamentos, filtro pela situação (calculada), rede, ordem por agendado para    |    200 |            491 |                  389 |            101 |
+| Encaminhamentos, sintético por unidade de destino e situação, unidade               |     10 |            880 |                  842 |             34 |
+| Atendimentos, os campos novos, unidade: página                                      |    200 |              7 |                    0 |              7 |
+| Atendimentos, os campos novos, unidade: exportação                                  |  6.120 |            180 |                   89 |            114 |
+| Atendimentos, sintético por acadêmico e situação na tela, soma dos procedimentos, rede |  140 |            789 |                  615 |            185 |
+| Pessoas, fonte do óbito e situação alterada em, rede: página                        |      0 |              4 |                    0 |              3 |
+
+Nos planos, os índices que já existem: `appointments_rescheduled_from_id_idx` em cada passo da cadeia,
+`encounters_appointment_id_key` (o atendimento do agendamento no fim da cadeia), `referrals_appointment_id_key`,
+`clinical_notes_encounter_id_idx` (as subconsultas por atendimento) e as chaves primárias; a varredura de `referrals`
+(12 mil linhas) vem do escopo "solicitante ou destino" e custa poucos milissegundos. O tempo era quase todo do JIT: o
+planejador estima o `WITH RECURSIVE` (e as subconsultas por linha do sintético da rede) em 0,94 a 1,6 milhão, acima dos
+limites do JIT, e a compilação levava de 200 a 970 ms em consultas que rodam em 30 a 190 ms. Uma variante da view com
+a cadeia num CTE não correlacionado (`DISTINCT ON`) deu o mesmo resultado, mas só escapava do JIT nas contagens (a
+página, a exportação e o sintético continuavam de 550 a 1.060 ms): fica o `LATERAL`, que segue o encaminhamento passo a
+passo como a tela (decisão 79). Com `SET LOCAL jit = off` na transação do motor (`SEM_JIT`), tudo fica abaixo de 200
+ms, longe dos 15 s da tela e dos 60 s da exportação. O roteiro e o volume ficam fora do repositório (dados sintéticos).
+
 ## Os AG do legado
 
 Os sete relatórios da agenda do "Gestão da Saúde" que a UNIRG usa. Cada um vira uma `DefinicaoRelatorioFixo`,
@@ -1381,11 +1584,12 @@ A IA gera uma especificação estruturada (fonte, colunas, filtros, agrupamento)
 | Entrega         | Pendência                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2 (agenda)      | resolvidas na integração com a agenda (09/12/2026): unidade solicitante, códigos de exibição, prontuário, remarcação com motivo, canal e autor (fonte Remarcações; a remarcação pelo WhatsApp fica sem usuário, com o canal), cotas do dia e reservas por unidade solicitante (fonte Vagas, da linha do dia), teto no motivo do cancelamento (500 caracteres na agenda, 300 no aplicativo do cidadão, 2.000 na regulação); a unidade solicitante não vê o que pediu a outra unidade (decisão: como a lista da agenda)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada); na entrega 5 (`0040_construtor`): os encaminhamentos do atendimento (fonte `referencias`), e nos atendimentos a situação da tela, o acadêmico, a revisão do preceptor, o lançamento com data passada e os procedimentos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela: o construtor ainda não lê `filtrosDoDetalhe` (abrir nele um modelo com esses filtros os perderia; o construtor não os cria); repetir um relatório fixo pelo histórico traz só o período, e os outros filtros do formulário voltam ao padrão, com um aviso (o histórico guarda a especificação: refazer o formulário a partir dela é o caminho inverso de `aplicarFormulario`, e a referência escolhida sairia sem o nome); a especialidade com CBO fora das 27 sugestões (`CBO_SUGESTOES`) sai com o código no lugar da ocupação ("Especialidade: 225275 225275" no AG07; também no AG02 e no AG08): falta a tabela de CBO (ou o nome que vem na importação); na aba Totais do XLSX, o grupo "Sem profissional" do AG09 sai com a célula vazia (a tela e o PDF usam o `semValor`); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
+| 5 (construtor)  | a `0040_construtor` entra em `migracoes-publicadas.json` na publicação da entrega; ideias de fonte que ficaram para a Fase 2 ([BACKLOG-FASE-2.md](BACKLOG-FASE-2.md)): os procedimentos registrados um por um (código, quantidade, CID), os campos da pessoa que o cadastro ainda não pede (etnia, nacionalidade, escolaridade, situação de rua, ocupação) e o protocolo do encaminhamento nas fontes da agenda (o remarcado pelo próprio encaminhamento pede andar a cadeia para trás ou ler o histórico) |
 | Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e o teste regular confere o código); o "hoje" do catálogo é o da abertura da tela (com a tela aberta depois da meia-noite, vale o de ontem até recarregar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas; PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências, sem aviso no construtor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas; PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências (desde a entrega 5, `avisoDasColunasNoPdf` dá o aviso ao construtor antes de exportar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Decisões
 
@@ -1614,3 +1818,45 @@ Decisões da correção da entrega 4 (13/12/2026, achados da verificação):
 72. Foco e repetição na aba Relatórios: abrir um relatório leva o foco ao título do formulário, e voltar, ao botão
     Abrir de onde veio. Repetir um relatório fixo pelo histórico abre com o período da execução e avisa quando os
     outros filtros voltaram ao padrão; refazer o formulário inteiro a partir da especificação fica nas pendências.
+
+Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
+
+73. Os encaminhamentos feitos no atendimento (entrega 3) entram numa fonte nova, `referencias` ("Encaminhamentos"),
+    sobre a view nova `bi.rel_referencias`, com a permissão e o escopo da tela de Encaminhamentos: os enviados pela
+    unidade e os recebidos nela (a unidade do agendamento gravado, como o filtro dos recebidos da tela); a rede, só com
+    `relatorios.rede`. A fonte antiga mantém a chave `encaminhamentos` e a view (os modelos salvos, o histórico e os
+    números dos AG não mudam de sentido), e passa a se chamar "Solicitações à regulação", com a descrição apontando para
+    a fonte nova.
+74. A situação da fonte nova é a que a tela mostra (`situacaoExibidaDoEncaminhamento`): o interno agendado segue o
+    agendamento no fim da cadeia das remarcações (o filho mais novo a cada passo, como `finsDaCadeia`), e a data, o
+    código do agendamento e o realizado em saem dele. Situação e prioridade com os rótulos e a ordem da tela (as oito
+    situações dos chips; a prioridade com os rótulos de `PRIORIDADES_REGULACAO`). Nenhum texto entra (o motivo, os
+    critérios, as pendências do protocolo, a contrarreferência, o motivo do cancelamento); da pendência do protocolo,
+    só se houve. O CID é clínico.
+75. As chaves da instituição entram no catálogo (`exigeChave`, `CHAVES_DO_CATALOGO`): a regulação desligada
+    (`settings.regulacaoEnabled = false`) tira as Solicitações à regulação do catálogo de todos, e o motor trata a fonte
+    como sem permissão (403 `FONTE_NAO_PERMITIDA` com a mensagem da chave, na especificação avulsa, no modelo salvo, na
+    exportação e na repetição pelo histórico; o fixo dela fica invisível). O modelo salvo continua na lista, indisponível
+    (`impedimento: 'acesso'`), e volta a rodar quando a regulação volta. O catálogo devolve `chaves` e
+    `fontesDesligadas` para a tela avisar.
+76. Atendimentos ganham os campos da entrega 3 que a gestão conta e a lista de atendimentos mostra: a situação da tela
+    (com o Aguardando o preceptor e o Encerrado sem registro), o realizado em, quem encerrou, o acadêmico, a revisão do
+    preceptor (pela fila do preceptor: aguardando, devolvido, com o acadêmico, validado), quem validou e quando, o
+    lançado em com o "lançado com data passada" e a soma dos procedimentos registrados. Pessoas ganham a fonte do óbito e
+    quando a situação do cadastro mudou. Os motivos e os comentários (texto livre) ficam de fora.
+77. A `0040_construtor` só mexe em views (as colunas novas no fim), no GRANT ao `omni_bi` e nos `COMMENT ON VIEW`: sem
+    tabela, dado ou índice, porque o `EXPLAIN ANALYZE` no volume da UNIRG não mostrou falta de índice. A view do BI
+    `bi.agendamentos` não ganha coluna: as colunas novas da agenda já estão em `bi.rel_agendamentos`, e o SQL vindo do
+    navegador sai na entrega 6 ([AGENDA.md](AGENDA.md), 3.9).
+78. O motor desliga o JIT na transação de cada relatório (`SET LOCAL jit = off`, `SEM_JIT`). A cadeia recursiva dos
+    encaminhamentos e as subconsultas por linha dos atendimentos inflam o custo estimado acima do limite do JIT, e a
+    compilação levava de 200 a 970 ms em consultas que rodam em 30 a 190 ms. Não muda resultado; vale só no motor (o BI
+    e o resto da API seguem a configuração do servidor).
+79. A cadeia das remarcações fica na view, por encaminhamento (`LATERAL` com `WITH RECURSIVE`, até 50 passos), e não
+    num CTE único para todos os agendamentos: a variante dá o mesmo resultado, mas só escapava do JIT nas contagens e
+    se afasta da regra da tela. Sem o JIT, a pior consulta de encaminhamentos de um ano leva uns 0,2 s.
+80. A medida das colunas do PDF sai para o contrato (`colunasNoPdf`, com `medirTextoPdf`, as larguras do Helvetica do
+    pdf-lib copiadas em tabelas e conferidas caractere por caractere), e o PDF da API usa a mesma função: a tela avisa
+    antes de exportar (`avisoDasColunasNoPdf`) quando os títulos saem cortados, as colunas de texto ficam espremidas ou
+    as colunas não cabem, sem impedir a exportação. O PDF continua dividindo a página como antes (os arquivos dos testes
+    saíram iguais).

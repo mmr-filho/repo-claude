@@ -4,13 +4,13 @@ import { cboLabel } from '@omnisaude/shared';
 import {
   ACOES_AUDITORIA_RELATORIO,
   aplicarFormulario,
-  catalogoPermitido,
   chaveDeBusca,
   colunasDoResultado,
   correspondeBusca,
   descreverFiltros,
   descreverFormulario,
   FORMATOS_EXPORTACAO,
+  fontesDesligadas,
   LIMITES_RELATORIO,
   LISTA_FORMATOS_EXPORTACAO,
   layoutPadrao,
@@ -59,7 +59,7 @@ import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { DomainError } from '../../core/errors';
 import { uuidv7 } from '../migracao/pessoas-banco';
-import { dataHoraLocal, exigirRota, hojeDe, nomeDoUsuario, nomesDasReferencias, permissoesDe, unidadeDaSessao, ValidacaoRelatorios, type QuemPede } from './acesso';
+import { catalogoDoUsuario, chavesDoCatalogo, dataHoraLocal, exigirRota, hojeDe, nomeDoUsuario, nomesDasReferencias, permissoesDe, unidadeDaSessao, ValidacaoRelatorios, type QuemPede } from './acesso';
 import { EscritorCsv } from './exportacao/csv';
 import { EscritorPdf } from './exportacao/pdf';
 import type { DadosExportacao, EscritorArquivo } from './exportacao/tipos';
@@ -140,6 +140,7 @@ export class RelatoriosService {
 
   async catalogo(ctx: RequestContext): Promise<RespostaCatalogo> {
     const perms = permissoesDe(ctx);
+    const chaves = chavesDoCatalogo(ctx);
     const exportar = perms.includes('relatorios.exportar');
     return {
       versao: VERSAO_ESPECIFICACAO,
@@ -147,7 +148,9 @@ export class RelatoriosService {
       fusoHorario: ctx.tenant.timeZone,
       instituicao: ctx.tenant.name,
       unidade: await unidadeDaSessao(ctx),
-      fontes: catalogoPermitido(perms),
+      fontes: catalogoDoUsuario(ctx),
+      fontesDesligadas: fontesDesligadas(perms, chaves),
+      chaves,
       formatos: exportar ? [...LISTA_FORMATOS_EXPORTACAO] : [],
       pode: { personalizar: perms.includes('relatorios.personalizar'), compartilhar: perms.includes('relatorios.compartilhar'), exportar, rede: perms.includes('relatorios.rede') },
       tetos: TETO_LINHAS_RELATORIO,
@@ -163,7 +166,7 @@ export class RelatoriosService {
    * todos, como na marcação da agenda. Sem fonte que use a lista, nada.
    */
   async opcoes(ctx: RequestContext, lista: ListaOpcoes, q: { busca?: string; limite?: number }): Promise<RespostaOpcoes> {
-    const fontes = catalogoPermitido(permissoesDe(ctx)).filter((f) => f.campos.some((c) => c.lista === lista));
+    const fontes = catalogoDoUsuario(ctx).filter((f) => f.campos.some((c) => c.lista === lista));
     if (fontes.length === 0) return { itens: [] };
     const unidade = fontes.some((f) => f.escopo === 'rede') ? null : ctx.session.unitId;
     const itens = await this.itensDaLista(ctx, lista, unidade);
@@ -281,14 +284,14 @@ export class RelatoriosService {
         'FORMULARIO_INVALIDO',
         Object.entries(erros).map(([campo, mensagem]) => ({ campo, mensagem })),
       );
-    const doUsuario = catalogoPermitido(permissoesDe(ctx)).find((f) => f.chave === def.especificacao.fonte)!;
+    const doUsuario = catalogoDoUsuario(ctx).find((f) => f.chave === def.especificacao.fonte)!;
     const entrada = semCamposOpcionais(aplicarFormulario(def, valores), doUsuario, def.camposOpcionais);
     return this.preparar(ctx, entrada, { origem: 'FIXO', relatorioId: def.id, modeloId: null }, def.titulo, { def, valores });
   }
 
   private async preparar(ctx: RequestContext, entrada: unknown, quem: QuemPede, titulo: string | null | undefined, fixo?: { def: DefinicaoRelatorioFixo; valores: ValoresFormulario }): Promise<Preparada> {
     const hoje = hojeDe(ctx);
-    const fontes = catalogoPermitido(permissoesDe(ctx));
+    const fontes = catalogoDoUsuario(ctx);
     const { spec, avisos } = await this.validacao.validar(ctx, entrada, quem, fontes, hoje);
     const fonte = fontes.find((f) => f.chave === spec.fonte)!;
     const t = titulo?.trim() || fonte.rotulo;
@@ -489,11 +492,12 @@ export class RelatoriosService {
   /** Só os que o usuário pode ver (`situacaoDoFixo`), com a busca no título, código, descrição, categoria e palavras. */
   listarFixos(ctx: RequestContext, q: { busca?: string }): ListaRelatoriosFixos {
     const perms = permissoesDe(ctx);
+    const chaves = chavesDoCatalogo(ctx);
     const itens = this.fixos
       .listar()
       .filter((def) => correspondeBusca([def.titulo, def.codigo, def.descricao, def.categoria, ...def.palavrasChave], q.busca ?? ''))
       .flatMap((def) => {
-        const s = situacaoDoFixo(def, perms);
+        const s = situacaoDoFixo(def, perms, { chaves });
         return s.visivel ? [this.resumoDoFixo(def, s)] : [];
       });
     itens.sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR') || a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
@@ -502,7 +506,7 @@ export class RelatoriosService {
 
   detalheFixo(ctx: RequestContext, id: string): DetalheRelatorioFixo {
     const def = this.definicaoVisivel(ctx, id);
-    const s = situacaoDoFixo(def, permissoesDe(ctx));
+    const s = situacaoDoFixo(def, permissoesDe(ctx), { chaves: chavesDoCatalogo(ctx) });
     return {
       ...this.resumoDoFixo(def, s.visivel ? s : { disponivel: false, motivos: [] }),
       palavrasChave: [...def.palavrasChave],
@@ -516,7 +520,7 @@ export class RelatoriosService {
   /** A definição que o usuário vê; a que não existe e a invisível para ele: 404 RELATORIO_NAO_ENCONTRADO. */
   private definicaoVisivel(ctx: RequestContext, id: string): DefinicaoRelatorioFixo {
     const def = this.fixos.buscar(id);
-    if (!def || !situacaoDoFixo(def, permissoesDe(ctx)).visivel) throw erroRelatorio('RELATORIO_NAO_ENCONTRADO');
+    if (!def || !situacaoDoFixo(def, permissoesDe(ctx), { chaves: chavesDoCatalogo(ctx) }).visivel) throw erroRelatorio('RELATORIO_NAO_ENCONTRADO');
     return def;
   }
 

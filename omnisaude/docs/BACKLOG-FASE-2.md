@@ -67,6 +67,16 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   integração, o resumo dos agendamentos do mês na rede levou 0,14 s sem ele).
 - Carregar o validador das especificações (zod) só quando o construtor ou o formulário abre (import dinâmico): a lista
   dos relatórios, os modelos e o histórico abririam sem o pedaço de 670 KB (hoje ele vem com a rota `/relatorios`).
+- Ideias de fonte do construtor que ficaram fora da entrega 5 (só entrou a dos encaminhamentos do atendimento):
+  - **Procedimentos registrados**, um por linha (o código SIGTAP, a quantidade, o CID e o atendimento): hoje a fonte
+    Atendimentos traz só a soma das quantidades; a produção (BPA) tem o que foi lançado, mas não o informado no
+    registro.
+  - Na fonte Pessoas, os campos que o cadastro ainda não pede e o e-SUS tem: etnia, nacionalidade, escolaridade,
+    situação de rua e ocupação (a UNIRG não pediu).
+  - O protocolo do encaminhamento nas fontes da agenda (Agendamentos e Remarcações): o agendamento remarcado a partir
+    do marcado pelo encaminhamento pede andar a cadeia para trás ou ler o histórico do agendamento (sem índice); hoje
+    o protocolo e o código do agendamento no fim da cadeia estão na fonte Encaminhamentos, e o agendamento feito pelo
+    encaminhamento tem o canal "Encaminhamento interno".
 
 ## Atendimento e encaminhamentos (ideias do desenho da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md))
 
