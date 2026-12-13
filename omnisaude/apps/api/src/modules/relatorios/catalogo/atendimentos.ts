@@ -1,8 +1,8 @@
-import { camposPacienteSql, camposProfissionalSql, camposUnidadeSql, type FonteSql } from './tipos';
+import { camposAgendaSql, camposPacienteSql, camposProfissionalSql, camposUnidadeSql, type FonteSql } from './tipos';
 
 /**
- * Fonte atendimentos (bi.rel_atendimentos, sem o cancelado; com a situação da tela, o acadêmico, a revisão do preceptor e
- * os procedimentos desde a 0040). O desfecho, o CID e a cor de risco são clínicos (o catálogo pede prontuario.ler).
+ * Fonte atendimentos (bi.rel_atendimentos, sem o cancelado; com a situação da tela, o acadêmico, a revisão do preceptor,
+ * os procedimentos, a agenda do agendamento e o importado desde a 0040). O desfecho, o CID e a cor de risco são clínicos (o catálogo pede prontuario.ler).
  */
 export const ATENDIMENTOS_SQL: FonteSql = {
   chave: 'atendimentos',
@@ -32,11 +32,13 @@ export const ATENDIMENTOS_SQL: FonteSql = {
     agendado: { valor: 'agendado' },
     agendamento_data_hora: { valor: 'agendamento_inicio', data: 'instante' },
     agendamento_codigo: { valor: 'agendamento_codigo', ordem: ['agendamento_numero'] },
+    ...camposAgendaSql(),
     ...camposPacienteSql('inicio'),
     registrado_por: { valor: 'registrado_por_nome', id: 'registrado_por_id' },
     lancado_em: { valor: 'lancado_em', data: 'instante' },
     data_passada: { valor: 'data_passada' },
     atendimento_codigo: { valor: 'codigo', ordem: ['codigo_numero'] },
+    importado: { valor: 'importado' },
     procedimentos: { valor: 'procedimentos' },
     desfecho: { valor: 'desfecho' },
     cid_principal: { valor: 'cid_principal' },

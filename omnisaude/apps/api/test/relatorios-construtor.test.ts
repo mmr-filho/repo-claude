@@ -9,7 +9,9 @@ import { binario, criarDados, deBrasilia, lerCsv, textoDoPdf, UNIDADE_A, UNIDADE
  * O construtor da entrega 5 na API: a fonte Encaminhamentos (referencias, os encaminhamentos do atendimento) com o
  * escopo e a situação da tela de Encaminhamentos (os enviados pela unidade e os recebidos nela; o interno segue o fim
  * da cadeia das remarcações); os campos novos dos atendimentos (o acadêmico, a revisão do preceptor, o lançado com data
- * passada, os procedimentos) no filtro, no grupo, na contagem e na ordem; a exportação; e a chave da regulação: com a
+ * passada, os procedimentos) no filtro, no grupo, na contagem e na ordem; o que a correção da entrega 5 trouxe das telas
+ * (a agenda e o profissional do agendamento do interno, o atendimento importado e a agenda dele, os campos codificados da
+ * pessoa); a exportação; e a chave da regulação: com a
  * regulação própria desligada, as Solicitações à regulação saem do catálogo, a especificação, o modelo salvo e o
  * histórico dela são recusados com a mensagem, e voltam quando a regulação volta.
  */
@@ -190,6 +192,31 @@ describe.runIf(enabled)('relatórios: o construtor da entrega 5 (encaminhamentos
       [{ codigo: '0301010064', quantidade: 3 }],
     );
 
+    // Um atendimento importado do sistema anterior (fora da semana dos outros testes) e os campos codificados de uma
+    // pessoa (indígena com a etnia, estrangeira, escolaridade, trabalho, ocupação e situação de rua).
+    E.importado = (
+      await db.encounter.create({
+        data: {
+          unitId: a,
+          patientId: d.pacientes[2]!.id,
+          kind: 'AMBULATORIAL',
+          status: 'ENCERRADO',
+          responsibleId: alice,
+          startedAt: deBrasilia('2031-02-03', '07:00'),
+          endedAt: deBrasilia('2031-02-03', '07:20'),
+          createdBy: recepcao,
+          createdAt: deBrasilia('2031-02-03', '07:00'),
+          legacySource: 'TESTE',
+          legacyCode: 'AT-77',
+        },
+        select: { id: true },
+      })
+    ).id;
+    await db.patient.update({
+      where: { id: d.pacientes[3]!.id },
+      data: { racaCor: '05', etnia: '0105', nationality: '045', education: '10', workSituation: '07', occupationCbo: '715505', homeless: true },
+    });
+
     gestora = await t.login('gestora', UNIDADE_A, 'GESTOR');
     recepcaoA = await t.login('recepcao', UNIDADE_A, 'RECEPCAO');
     recepcaoB = await t.login('recepcao', UNIDADE_B, 'RECEPCAO');
@@ -366,6 +393,63 @@ describe.runIf(enabled)('relatórios: o construtor da entrega 5 (encaminhamentos
     const porValor = Object.fromEntries(porRevisao.body.linhas.map((l: Linha) => [l.revisao_preceptor, [l.n, l.proc]]));
     expect(porValor).toMatchObject({ VALIDADO: [1, 3], AGUARDANDO_PRECEPTOR: [1, 0], COM_ACADEMICO: [1, 0] });
     expect(porValor.SEM_ACADEMICO[0]).toBeGreaterThan(0);
+  });
+
+  it('o que as telas mostram e entrou na correção: a agenda e o profissional do interno, o importado e a agenda do atendimento, a pessoa codificada', async () => {
+    // Encaminhamentos: a agenda e o profissional do agendamento do interno (o do fim da cadeia), como a lista e o detalhe.
+    const agenda = await executar(gestora, {
+      ...ENCAMINHAMENTOS,
+      colunas: ['protocolo', 'cbo', 'agenda', 'agenda_codigo', 'profissional_agendamento', 'profissional_agendamento_codigo'].map((campo) => ({ campo })),
+    }).expect(200);
+    expect(agenda.body.colunas.find((c: { chave: string }) => c.chave === 'cbo').rotulo).toBe('CBO do destino');
+    expect(agenda.body.linhas.map((l: Linha) => [l.protocolo, l.agenda, l.agenda_codigo, l.profissional_agendamento, l.profissional_agendamento_codigo])).toEqual([
+      ['ENC-2031-000001', 'Pediatria', '10002', 'Bento Teste Relatório', null],
+      ['ENC-2031-000002', 'Clínica geral manhã', '9001', 'Alice Teste Relatório', '7001'],
+      ['ENC-2031-000003', null, null, null, null],
+      ['ENC-2031-000004', null, null, null, null],
+      ['ENC-2031-000005', 'Pediatria', '10002', 'Bento Teste Relatório', null],
+      ['ENC-2031-000006', null, null, null, null],
+    ]);
+    const porAgenda = await executar(gestora, { ...ENCAMINHAMENTOS, colunas: [{ campo: 'protocolo' }], filtros: [{ campo: 'agenda', operador: 'igual', valores: [d.agendas.pediatria] }] }).expect(200);
+    expect(porAgenda.body.linhas.map((l: Linha) => l.protocolo)).toEqual(['ENC-2031-000001', 'ENC-2031-000005']);
+
+    // Atendimentos: o importado (fora da semana) e a agenda do atendimento que veio da agenda.
+    const fevereiro = { tipo: 'absoluto', de: '2031-02-01', ate: '2031-03-14' } as const;
+    const importados = await executar(gestora, {
+      v: 1,
+      fonte: 'atendimentos',
+      periodo: fevereiro,
+      colunas: [{ campo: 'data' }, { campo: 'importado' }],
+      filtros: [{ campo: 'importado', operador: 'igual', valores: [true] }],
+    }).expect(200);
+    expect(importados.body.linhas).toEqual([{ data: '2031-02-03', importado: true }]);
+    const comAgenda = await executar(gestora, {
+      v: 1,
+      fonte: 'atendimentos',
+      periodo: SEMANA,
+      colunas: [{ campo: 'data' }, { campo: 'agenda' }, { campo: 'agenda_codigo' }, { campo: 'importado' }],
+      filtros: [{ campo: 'agenda', operador: 'igual', valores: [d.agendas.pediatria] }],
+      ordenacao: [{ campo: 'inicio' }],
+    }).expect(200);
+    expect(comAgenda.body.linhas).toEqual([
+      { data: '2031-03-10', agenda: 'Pediatria', agenda_codigo: '10002', importado: false },
+      { data: '2031-03-14', agenda: 'Pediatria', agenda_codigo: '10002', importado: false },
+    ]);
+    const semAgenda = await executar(gestora, { v: 1, fonte: 'atendimentos', periodo: SEMANA, colunas: [{ campo: 'agendado' }], filtros: [{ campo: 'agenda', operador: 'vazio' }] }).expect(200);
+    expect(semAgenda.body.linhas.length).toBeGreaterThan(0);
+    expect(semAgenda.body.linhas.every((l: Linha) => l.agendado === false)).toBe(true);
+
+    // Pessoas: os campos codificados do cadastro, no filtro, na coluna e no CSV com os rótulos.
+    const pessoa = { v: 1, fonte: 'pessoas', colunas: ['nome', 'etnia', 'nacionalidade', 'escolaridade', 'situacao_trabalho', 'ocupacao', 'situacao_rua'].map((campo) => ({ campo })) };
+    const naRua = await executar(gestora, { ...pessoa, filtros: [{ campo: 'situacao_rua', operador: 'igual', valores: [true] }] }).expect(200);
+    expect(naRua.body.linhas).toEqual([{ nome: d.pacientes[3]!.nome, etnia: '0105', nacionalidade: '045', escolaridade: '10', situacao_trabalho: '07', ocupacao: '715505', situacao_rua: true }]);
+    const estrangeiras = await executar(gestora, { ...pessoa, colunas: [{ campo: 'nome' }], filtros: [{ campo: 'nacionalidade', operador: 'diferente', valores: ['010'] }] }).expect(200);
+    expect(estrangeiras.body.linhas).toEqual([{ nome: d.pacientes[3]!.nome }]);
+    const csv = lerCsv((await exportar(gestora, { ...pessoa, filtros: [{ campo: 'situacao_rua', operador: 'igual', valores: [true] }] }, 'csv').expect(200)).body.toString('utf8'));
+    expect(csv).toEqual([
+      ['Nome', 'Etnia', 'Nacionalidade', 'Escolaridade', 'Situação no mercado de trabalho', 'Ocupação (CBO)', 'Em situação de rua'],
+      [d.pacientes[3]!.nome, '0105', '045', 'Ensino médio', 'Desempregado', '715505', 'Sim'],
+    ]);
   });
 
   it('exporta os encaminhamentos em CSV, XLSX e PDF, com os rótulos da tela', async () => {

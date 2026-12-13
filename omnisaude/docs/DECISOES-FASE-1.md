@@ -567,7 +567,7 @@ AG08 com quem usa).
 
 O construtor passa a cobrir o que as entregas 1 a 3 criaram. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (a
 fonte `referencias`, os campos novos, a chave da regulação, as colunas no PDF e a migração `0040_construtor`), e a lista
-numerada (decisões 73 a 80), em "Decisões".
+numerada (decisões 73 a 83), em "Decisões".
 
 Do orquestrador:
 
@@ -584,8 +584,8 @@ Do orquestrador:
   publicação.
 - A view do BI `bi.agendamentos` não ganha coluna: o SQL vindo do navegador sai na entrega 6, e as colunas novas da
   agenda já estão em `bi.rel_agendamentos` ([`AGENDA.md`](AGENDA.md), 3.9).
-- O teste de navegador do foco continua pendente; os destinos e encaminhamentos da carga de demonstração são de outra
-  etapa.
+- O teste de navegador do foco continua pendente.
+- A demonstração ganha destinos e encaminhamentos sintéticos em todas as situações (abaixo, a etapa da demonstração).
 - Outras ideias de fonte vão para o [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
 
 Da etapa do modelo e do motor (execução):
@@ -604,5 +604,43 @@ Da etapa do modelo e do motor (execução):
 - A medida das colunas do PDF foi para o contrato (`colunasNoPdf` e `avisoDasColunasNoPdf`), com a medida do Helvetica
   copiada do pdf-lib e conferida em todos os caracteres: o PDF usa a mesma conta (os arquivos dos testes saíram iguais)
   e a tela pode avisar antes de exportar, sem impedir.
-- Pessoas ganham a fonte do óbito e quando a situação do cadastro mudou; Agendamentos, Remarcações, Vagas e Conferência,
-  conferidas contra as telas, não precisaram de campo novo.
+- Pessoas ganham a fonte do óbito e quando a situação do cadastro mudou; Agendamentos, Remarcações, Vagas e Conferência
+  não ganharam campo (o que as telas mostram e ficou de fora está, com o motivo, em cada fonte de
+  [`RELATORIOS.md`](RELATORIOS.md)).
+
+Das etapas da tela e da demonstração:
+
+- Fonte desligada pela instituição: o modelo salvo fica na lista com o aviso, sem executar, alterar nem duplicar
+  (excluir e compartilhar continuam), e a execução dela no histórico não se repete; a mensagem diz por quê.
+- Filtros do detalhe (`filtrosDoDetalhe`): o construtor mostra, edita, tira e mantém ao salvar os que vêm do modelo ou
+  da execução, com a regra explicada na tela, mas não os cria.
+- O aviso das colunas no PDF sai antes de baixar, sem impedir: no construtor, em "Como vai sair" e numa linha junto dos
+  botões; no modelo, junto dos botões (quem não muda as colunas lê "baixe em XLSX ou CSV").
+- O "hoje" da tela vira à meia-noite pelo relógio do aparelho, no fuso da instituição; se o aparelho não batia com a API
+  quando o catálogo chegou, fica o da API.
+- No PDF do construtor e dos modelos, a lista longa dos filtros sai numa faixa antes dos títulos das colunas; o AG fica
+  como o validado com o legado (a lista depois dos títulos).
+- A carga do zero cria destinos internos e externos e encaminhamentos sintéticos nas oito situações. A complementação,
+  a cada partida, cria os mesmos só na demonstração sem nenhum encaminhamento nem destino da gestão (o criado ou alterado
+  pela tela: `created_by` preenchido ou `updated_at` diferente de `created_at`), porque a `0038` semeia destinos
+  externos em toda instituição e "nenhum destino" nunca valeria; numa transação com trava, sem duplicar nem mexer no que
+  existe ou foi desativado.
+- O erro na complementação fica no log e a API sobe assim mesmo, como antes da entrega 5 (a decisão 7 do orquestrador
+  dizia que ele derrubaria a partida): a demonstração incompleta não tira a produção do ar. O erro na carga do zero
+  continua derrubando a partida.
+
+Da correção (verificação em três frentes, dados, telas e cobertura das telas das entregas 1 a 3, sem achado grave):
+
+- Entram os campos baratos que as telas mostram e a gestão conta, no fim das views da `0040` (ainda não publicada): na
+  pessoa, os campos codificados do cadastro (etnia, nacionalidade, escolaridade, situação no mercado de trabalho,
+  ocupação e situação de rua), que um motivo errado nos documentos deixava de fora; nos atendimentos, a agenda do
+  agendamento e o importado; nos encaminhamentos, a agenda e o profissional do agendamento. O que pede fonte nova ou é
+  texto livre fica de fora, com o motivo em [`RELATORIOS.md`](RELATORIOS.md) e no
+  [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
+- O CBO da fonte Encaminhamentos passa a se chamar "CBO do destino" (a chave continua `cbo`), ao lado do "CBO do
+  solicitante": a IA da entrega 6 escolhe o campo pela descrição.
+- O botão ocupado da tela de relatórios não perde o foco (`aria-busy`, sem desabilitar); quando a API recusa a
+  especificação, o foco vai ao resumo dos erros; depois de Repetir pelo histórico, fica na vista que abriu.
+- Ficam para depois ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5): o rótulo longo de enumeração cortado no PDF numa
+  coluna de umas 8 letras (a largura mínima pelo maior rótulo mudaria a página dos AG) e a realização antes da emissão
+  aceita no acompanhamento do encaminhamento externo (entrega 3).

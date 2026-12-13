@@ -71,12 +71,34 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   - **Procedimentos registrados**, um por linha (o código SIGTAP, a quantidade, o CID e o atendimento): hoje a fonte
     Atendimentos traz só a soma das quantidades; a produção (BPA) tem o que foi lançado, mas não o informado no
     registro.
-  - Na fonte Pessoas, os campos que o cadastro ainda não pede e o e-SUS tem: etnia, nacionalidade, escolaridade,
-    situação de rua e ocupação (a UNIRG não pediu).
+  - Na fonte Pessoas, o resto do cadastro (os campos codificados, como etnia, nacionalidade, escolaridade, situação no
+    mercado de trabalho, ocupação e situação de rua, entraram na correção da entrega 5): o responsável legal (nome, CPF
+    e vínculo: dado de outra pessoa), o endereço completo (logradouro, número, complemento e CEP), os outros documentos
+    e contatos (NIS, RG, nome do pai, município de nascimento, e-mail, contato do recado) e quem inativou ou reativou o
+    cadastro. O ponto de referência é texto livre e não entra. A UNIRG não pediu nenhum.
   - O protocolo do encaminhamento nas fontes da agenda (Agendamentos e Remarcações): o agendamento remarcado a partir
     do marcado pelo encaminhamento pede andar a cadeia para trás ou ler o histórico do agendamento (sem índice); hoje
     o protocolo e o código do agendamento no fim da cadeia estão na fonte Encaminhamentos, e o agendamento feito pelo
     encaminhamento tem o canal "Encaminhamento interno".
+- O que as telas das entregas 1 a 3 mostram e ficou fora do construtor na conferência da correção da entrega 5 (o
+  motivo de cada um está na fonte, em [`RELATORIOS.md`](RELATORIOS.md)); entra se a gestão pedir:
+  - **Lista de espera** (`waitlist_entries`: a pessoa, a especialidade, a prioridade e a situação), numa fonte nova.
+  - **Histórico do agendamento** (`appointment_events`): a falta desfeita, quem registrou a chegada e o papel e a
+    unidade de quem marcou, como a fonte Remarcações lê os eventos da remarcação; e quem autorizou o encaixe
+    (`extra_authorized_by`), que cabe na fonte Agendamentos.
+  - **Grade da agenda** (`schedule_versions`): a vigência, o modo (hora marcada ou fichas) e as versões, numa fonte
+    nova (a fonte Vagas é por dia, com a grade que valeu); e, da Manutenção, os feriados cadastrados e se o dia do
+    agendamento fechou depois de marcado (os afetados).
+  - **Fechamento do dia** (`day_closings`): quem fechou o dia e quantas vezes, da Gerar Atendimentos, numa fonte nova.
+  - Na fonte Atendimentos, desde quando o registro aguarda o preceptor (`submitted_at`) e quem devolveu, que são de cada
+    registro (uma fonte dos registros, como a dos procedimentos); e os documentos impressos (atestado, declaração,
+    comprovante), numa fonte nova.
+  - Na fonte Encaminhamentos, a data do atendimento de origem, a marca de pessoa falecida (está na fonte Pessoas) e o
+    histórico do encaminhamento (`referral_events`: quem agendou, quem registrou o acompanhamento e quando); e o
+    **catálogo dos destinos** (a unidade, o tipo de vaga, o protocolo e as agendas ativas), numa fonte nova.
+- Mostrar inteiro no PDF o rótulo longo de enumeração e o código comprido (o protocolo com 10 colunas): a largura
+  mínima da coluna pelo maior rótulo e por uma amostra do código, com o cuidado de não mudar a página dos AG validada
+  com o legado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5).
 
 ## Atendimento e encaminhamentos (ideias do desenho da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md))
 

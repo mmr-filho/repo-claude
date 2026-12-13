@@ -52,7 +52,7 @@ import { EscolherColunas, LinhaColuna, LinhaGrupo, LinhaOrdem, LinhaTotal } from
 import { AtalhosDePeriodo, IntervaloDeDatas } from './controles';
 import { LinhaFiltro, type ErroNoCampo } from './filtro';
 import { avisoDoPdf, chaveDoRelativo, erroDoRelatorio, intervaloDoAtalho } from './relatorios-regras';
-import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
+import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useExecucao, useExportacao } from './resultado';
 import { DialogoSalvarModelo } from './salvar-modelo';
 
 /** Como o construtor abre: vazio (escolher a fonte), com um modelo para alterar ou com uma especificação do histórico. */
@@ -84,6 +84,12 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   // e "Trocar a fonte" (no celular, as fontes com a descrição ocupam algumas telas antes do período); no novo, aberta.
   const [listaDasFontes, setListaDasFontes] = useState(() => !abertura.estado?.fonte);
   const resumo = useRef<HTMLDivElement>(null);
+  // O foco no resumo dos erros, depois do render que o mostra: ao gerar com erro na tela e quando a API recusa a
+  // especificação (a resposta chega fora do clique, e o resumo ainda não existia).
+  const [focoNoResumo, setFocoNoResumo] = useState(0);
+  useEffect(() => {
+    if (focoNoResumo) resumo.current?.focus();
+  }, [focoNoResumo]);
   // Foco no título ao abrir o construtor (o botão que o abriu some com a lista).
   const tituloDaVista = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -123,7 +129,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
     setErrosDaApi([]);
     if (blocos.length) setTocados((t) => new Set([...t, ...blocos]));
   };
-  const focarResumo = () => setTimeout(() => resumo.current?.focus(), 0);
+  const focarResumo = () => setFocoNoResumo((n) => n + 1);
   const mostrarErros = () => {
     setMostrarTodos(true);
     focarResumo();
@@ -166,6 +172,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
         if (e.erros.length) {
           setErrosDaApi(e.erros);
           setMostrarTodos(true);
+          focarResumo();
         }
         throw err;
       }
@@ -748,9 +755,9 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
       {estado && fonte && (
         <div className="sticky bottom-0 z-10 -mx-3 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:-mx-6 sm:px-6">
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={gerar} loading={execucao.carregando}>
+            <BotaoOcupavel onClick={gerar} ocupado={execucao.carregando}>
               {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar prévia
-            </Button>
+            </BotaoOcupavel>
             {pode.personalizar && (
               <Button variant="secondary" onClick={() => abrirSalvar(modelo ? 'alterar' : 'novo')}>
                 <Save className="h-4 w-4" aria-hidden /> {modelo ? 'Salvar alterações' : 'Salvar como modelo'}

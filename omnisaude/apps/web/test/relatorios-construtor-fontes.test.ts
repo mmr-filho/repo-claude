@@ -42,7 +42,7 @@ vi.mock('@/components/consolidacao/consulta', () => ({ useConsulta: (path: strin
 vi.mock('@/lib/session', () => ({ useSession: () => ({ me: { tenant: { timeZone: 'America/Araguaina' } }, can: () => true }) }));
 const { ListaDeModelos } = await import('../src/components/relatorios/modelos');
 const { LinhaOrdem } = await import('../src/components/relatorios/construtor-partes');
-const { BotoesExportar } = await import('../src/components/relatorios/resultado');
+const { BotaoOcupavel, BotoesExportar } = await import('../src/components/relatorios/resultado');
 
 /*
  * Construtor com as fontes da entrega 5: a fonte nova (Encaminhamentos, os do atendimento) e a da regulação
@@ -244,13 +244,23 @@ describe('grupos de campos', () => {
       'local_externo',
       'codigo_externo',
       'agendamento_codigo',
+      'agenda',
+      'agenda_codigo',
       'atendimento_origem_codigo',
       'pendencia_protocolo',
       'importado',
     ]);
     expect(de['Datas e prazos']).toEqual(['encaminhado_em', 'agendado_para', 'realizado_em', 'contrarreferencia_em', 'cancelado_em', 'dias_ate_agendamento', 'dias_ate_realizacao']);
     expect(de['Unidades']).toEqual(['unidade_destino', 'unidade_destino_cnes', 'unidade_destino_codigo', 'unidade_solicitante', 'unidade_solicitante_cnes', 'unidade_solicitante_codigo']);
-    expect(de['Profissionais e usuários']).toEqual(['profissional_solicitante', 'profissional_solicitante_codigo', 'cbo_solicitante', 'cancelado_por', 'registrado_por']);
+    expect(de['Profissionais e usuários']).toEqual([
+      'profissional_solicitante',
+      'profissional_solicitante_codigo',
+      'cbo_solicitante',
+      'profissional_agendamento',
+      'profissional_agendamento_codigo',
+      'cancelado_por',
+      'registrado_por',
+    ]);
     expect(de['Paciente']).toEqual(expect.arrayContaining(['paciente', 'paciente_cpf', 'paciente_cns', 'paciente_idade', 'paciente_municipio']));
     expect(de['Dados clínicos']).toEqual(['cid']);
   });
@@ -397,6 +407,48 @@ describe('o construtor no celular e no teclado', () => {
     const partes = arquivo('components/relatorios/construtor-partes.tsx');
     expect(partes).toContain('returnFocusFallback={focoSemOBotao}');
     expect(partes).toContain('chegou ao limite de ${LIMITES_RELATORIO.colunas} colunas');
+  });
+
+  it('gerar e baixar não tiram o foco do botão: ocupado, ele avisa e ignora o clique; os outros formatos esperam', () => {
+    // Com o botão desabilitado durante o pedido, o navegador mandava o foco para o começo da página.
+    const html = renderToStaticMarkup(createElement(BotoesExportar, { formatos: ['pdf', 'xlsx', 'csv'], baixando: 'pdf', onBaixar: () => undefined }));
+    const botoes = html.match(/<button[^>]*>/g) ?? [];
+    expect(botoes).toHaveLength(3);
+    expect(botoes[0]).toContain('aria-label="Baixar em PDF"');
+    expect(botoes[0]).toContain('aria-busy="true"');
+    expect(botoes[0]).toContain('aria-disabled="true"');
+    expect(botoes[0]).not.toMatch(/\sdisabled=""/);
+    for (const b of botoes.slice(1)) expect(b).toMatch(/\sdisabled=""/);
+    // Sem download, ninguém ocupado.
+    expect(renderToStaticMarkup(createElement(BotoesExportar, { formatos: ['pdf', 'csv'], baixando: null, onBaixar: () => undefined }))).not.toMatch(/aria-busy|aria-disabled|\sdisabled=""/);
+
+    // O clique (e o Enter, que o botão de enviar transforma em clique) no botão ocupado não chama a ação nem envia o formulário.
+    type Clique = { preventDefault: () => void };
+    const render = (BotaoOcupavel as unknown as { render: (p: object, r: null) => { props: { onClick: (e: Clique) => void } } }).render;
+    const acao = vi.fn();
+    let impedido = 0;
+    const clique: Clique = { preventDefault: () => void impedido++ };
+    render({ ocupado: true, onClick: acao, children: 'Gerar prévia' }, null).props.onClick(clique);
+    expect([acao.mock.calls.length, impedido]).toEqual([0, 1]);
+    render({ ocupado: false, onClick: acao, children: 'Gerar prévia' }, null).props.onClick(clique);
+    expect([acao.mock.calls.length, impedido]).toEqual([1, 1]);
+
+    // Os botões de gerar das três telas são os que guardam o foco.
+    expect(arquivo('components/relatorios/construtor.tsx')).toContain('<BotaoOcupavel onClick={gerar} ocupado={execucao.carregando}>');
+    expect(arquivo('components/relatorios/modelos.tsx')).toContain('<BotaoOcupavel onClick={gerar} ocupado={execucao.carregando}>');
+    expect(arquivo('components/relatorios/fixos.tsx')).toContain('<BotaoOcupavel ref={botaoGerar} type="submit" ocupado={execucao.carregando}>');
+    for (const tela of ['construtor', 'modelos', 'fixos']) expect(arquivo(`components/relatorios/${tela}.tsx`), tela).not.toContain('loading={execucao.carregando}');
+  });
+
+  it('a recusa da API leva o foco ao resumo dos erros; o "Repetir" do histórico deixa o foco na vista que abriu', () => {
+    const construtor = arquivo('components/relatorios/construtor.tsx');
+    // O resumo ganha o foco depois do render que o mostra (a resposta da API chega fora do clique).
+    expect(construtor).toContain('if (focoNoResumo) resumo.current?.focus();');
+    expect(construtor).toMatch(/setErrosDaApi\(e\.erros\);\s+setMostrarTodos\(true\);\s+focarResumo\(\);/);
+    // O diálogo do histórico devolve o foco a quem abriu, menos depois do "Repetir": aí fica onde a vista nova pôs.
+    const historico = arquivo('components/relatorios/historico.tsx');
+    expect(historico).toContain('repetiu.current = true;');
+    expect(historico).toContain('focoAoFechar={() => (repetiu.current && document.activeElement instanceof HTMLElement ? document.activeElement : null)}');
   });
 });
 

@@ -37,7 +37,7 @@ import {
   textoDoQueMostra,
   type BuscaNaApi,
 } from './relatorios-regras';
-import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
+import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useExecucao, useExportacao } from './resultado';
 
 /**
  * Aba "Relatórios": os relatórios prontos (fixos, como os AG02 a AG09 da agenda), por categoria, com busca pelo código,
@@ -451,9 +451,9 @@ export function FormularioFixo({
               {d.formulario.some((f) => f.obrigatorio) && <RequiredLegend />}
               {d.formulario.length === 0 ? <p className="text-sm text-slate-700">Este relatório não tem filtros.</p> : <div className="grid gap-4 sm:grid-cols-2">{d.formulario.map(campoDoFormulario)}</div>}
               <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-                <Button ref={botaoGerar} type="submit" loading={execucao.carregando}>
+                <BotaoOcupavel ref={botaoGerar} type="submit" ocupado={execucao.carregando}>
                   {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar relatório
-                </Button>
+                </BotaoOcupavel>
                 {podeExportar && <BotoesExportar formatos={formatos} baixando={exportacao.baixando} onBaixar={baixar} rotulo="Baixar com estes filtros" />}
                 {!noPadrao && (
                   <Button variant="ghost" onClick={voltarAosPadroes}>

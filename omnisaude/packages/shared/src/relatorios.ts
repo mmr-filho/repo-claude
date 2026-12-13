@@ -14,8 +14,9 @@ import { CANAIS_AGENDAMENTO, MOTIVOS_FECHAMENTO, SITUACOES_AGENDAMENTO as SITUAC
 import { SITUACOES_EXIBIDAS_ATENDIMENTO, SITUACOES_EXIBIDAS_ENCAMINHAMENTO, SITUACOES_REGISTRO, TIPOS_DESTINO } from './atendimento';
 import { CBO_SUGESTOES } from './cbo';
 import { RACA_COR } from './clinical';
+import { ESCOLARIDADE, SITUACAO_TRABALHO } from './esus';
 import { FAIXAS_ETARIAS } from './migracao';
-import { FONTE_OBITO, mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
+import { FONTE_OBITO, mascaraCep, mascaraCns, mascaraCpf, mascaraTelefone, NACIONALIDADE_BRASILEIRA, SISTEMA_LEGADO, SITUACAO_CADASTRO } from './pessoa';
 import { ESPECIALIDADES, PRIORIDADES, PROCEDIMENTOS_REGULADOS, STATUS_SOLICITACAO } from './regulacao';
 import { RELATORIOS_AG } from './relatorios-ag';
 import { largurasDasColunasPdf, medirTextoPdf, minimasDaColunaPdf, PAGINA_PDF, textoWinAnsi, type MedidaTextoPdf, type MinimasUsadasPdf } from './relatorios-pdf';
@@ -493,10 +494,11 @@ function camposAgenda(descricao: string, opcoes: { padrao?: boolean } = {}): Cam
   ];
 }
 
-function camposEspecialidade(descricao: string): CampoCatalogo[] {
+/** A especialidade (o nome do CBO, pela lista de sugestões) e o código. `cbo`: o rótulo e a descrição do código, quando a fonte tem mais de um CBO. */
+function camposEspecialidade(descricao: string, cbo: { rotulo: string; descricao: string } = { rotulo: 'CBO', descricao: 'Código da ocupação (CBO 2002).' }): CampoCatalogo[] {
   return [
     novoCampo('especialidade', 'Especialidade', 'enumeracao', `${descricao} Fora da lista de sugestões, aparece só o código.`, { valores: CBOS, valoresAbertos: true }),
-    novoCampo('cbo', 'CBO', 'codigo', 'Código da ocupação (CBO 2002).'),
+    novoCampo('cbo', cbo.rotulo, 'codigo', cbo.descricao),
   ];
 }
 
@@ -579,6 +581,12 @@ const PESSOAS: FonteCatalogo = {
     novoCampo('faixa_etaria', 'Faixa etária', 'enumeracao', 'Faixa etária hoje (as mesmas da conferência da migração).', { sensibilidade: 'pessoal', valores: FAIXAS }),
     novoCampo('sexo', 'Sexo', 'enumeracao', 'Sexo do cadastro.', { sensibilidade: 'pessoal', valores: SEXOS, padrao: true }),
     novoCampo('raca_cor', 'Raça/cor', 'enumeracao', 'Raça/cor (classificação do IBGE).', { sensibilidade: 'pessoal', valores: RACAS }),
+    novoCampo('etnia', 'Etnia', 'codigo', 'Código da etnia (4 dígitos da tabela do SUS), quando a raça/cor é indígena.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('nacionalidade', 'Nacionalidade', 'enumeracao', 'Nacionalidade do cadastro: 010 é a brasileira; a estrangeira aparece pelo código de 3 dígitos.', {
+      sensibilidade: 'pessoal',
+      valores: [{ valor: NACIONALIDADE_BRASILEIRA, rotulo: 'Brasileira' }],
+      valoresAbertos: true,
+    }),
     novoCampo('nome_mae', 'Nome da mãe', 'texto', 'Nome da mãe do cadastro.', { sensibilidade: 'pessoal' }),
     novoCampo('telefone', 'Celular', 'texto', 'Celular do cadastro.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
     novoCampo('telefone_fixo', 'Telefone fixo', 'texto', 'Telefone fixo do cadastro.', { sensibilidade: 'pessoal', mascara: 'telefone', operadores: TELEFONE }),
@@ -587,6 +595,13 @@ const PESSOAS: FonteCatalogo = {
     novoCampo('uf', 'UF', 'codigo', 'UF do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
     novoCampo('municipio_ibge', 'Código IBGE do município', 'codigo', 'Código IBGE do município do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
     novoCampo('bairro', 'Bairro', 'texto', 'Bairro do endereço.', { sensibilidade: 'pessoal', agrupa: true }),
+    novoCampo('situacao_rua', 'Em situação de rua', 'booleano', 'Pessoa em situação de rua, pelo cadastro.', { sensibilidade: 'pessoal' }),
+    novoCampo('escolaridade', 'Escolaridade', 'enumeracao', 'Escolaridade do cadastro (a tabela do e-SUS).', { sensibilidade: 'pessoal', valores: opcoesDe(ESCOLARIDADE) }),
+    novoCampo('situacao_trabalho', 'Situação no mercado de trabalho', 'enumeracao', 'Situação no mercado de trabalho do cadastro (a tabela do e-SUS).', {
+      sensibilidade: 'pessoal',
+      valores: opcoesDe(SITUACAO_TRABALHO),
+    }),
+    novoCampo('ocupacao', 'Ocupação (CBO)', 'codigo', 'Ocupação da pessoa (CBO 2002, 6 dígitos), como o cadastro registra.', { sensibilidade: 'pessoal', agrupa: true }),
     novoCampo('situacao_cadastro', 'Situação do cadastro', 'enumeracao', 'Ativo ou inativo.', { valores: SITUACOES_CADASTRO }),
     novoCampo('situacao_alterada_em', 'Situação alterada em', 'data_hora', 'Quando o cadastro foi inativado ou reativado pela última vez (vazio se nunca mudou; o motivo não sai).'),
     novoCampo('falecido', 'Falecido', 'booleano', 'O cadastro tem data de óbito.', { sensibilidade: 'pessoal' }),
@@ -792,11 +807,13 @@ const ATENDIMENTOS: FonteCatalogo = {
     novoCampo('agendado', 'Veio da agenda', 'booleano', 'O atendimento foi aberto na chegada de um agendamento.'),
     novoCampo('agendamento_data_hora', 'Data e hora agendadas', 'data_hora', 'Horário do agendamento, quando veio da agenda.', { agrupa: false }),
     novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento, quando veio da agenda.'),
+    ...camposAgenda('Agenda do agendamento, quando veio da agenda.'),
     ...camposPaciente('na data do atendimento'),
     novoCampo('registrado_por', 'Registrado por', 'referencia', 'Usuário que abriu o atendimento.', { lista: 'usuarios' }),
     novoCampo('lancado_em', 'Lançado em', 'data_hora', 'Quando o atendimento foi registrado no sistema (no lançado com data passada, depois do início).'),
     novoCampo('data_passada', 'Lançado com data passada', 'booleano', 'O atendimento foi registrado depois, com a data em que aconteceu (o motivo não sai).'),
     novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Código do atendimento (sequencial na instituição; o importado guarda o do sistema anterior quando ele estava livre).'),
+    novoCampo('importado', 'Importado do sistema anterior', 'booleano', 'O atendimento veio do sistema anterior (a importação dos atendimentos).'),
     novoCampo(
       'procedimentos',
       'Procedimentos registrados',
@@ -839,7 +856,7 @@ const REFERENCIAS: FonteCatalogo = {
       valores: opcoesDe(ROTULOS_VIA_ENCAMINHAMENTO),
       padrao: true,
     }),
-    ...camposEspecialidade('Ocupação (CBO) do destino, gravada no encaminhamento.'),
+    ...camposEspecialidade('Ocupação (CBO) do destino, gravada no encaminhamento.', { rotulo: 'CBO do destino', descricao: 'Código da ocupação (CBO 2002) do destino, gravado no encaminhamento.' }),
     ...camposUnidade('unidade_destino', 'Unidade de destino', 'Unidade da agenda em que o encaminhamento interno foi marcado (vazio no externo e no que aguarda vaga).'),
     novoCampo('prioridade', 'Prioridade', 'enumeracao', 'Prioridade do encaminhamento, com as cores da tela.', { valores: PRIORIDADES_REGULACAO, padrao: true }),
     novoCampo('situacao', 'Situação', 'enumeracao', 'A situação que a tela mostra: o interno agendado segue o agendamento (realizado, não compareceu ou agendamento cancelado, pelo fim da cadeia das remarcações).', {
@@ -857,6 +874,8 @@ const REFERENCIAS: FonteCatalogo = {
     novoCampo('local_externo', 'Local (externo)', 'texto', 'Onde o externo foi marcado, como a recepção registrou.', { agrupa: true }),
     novoCampo('codigo_externo', 'Código externo', 'codigo', 'Código da marcação na regulação do município (externo).'),
     novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento do interno (o do fim da cadeia das remarcações).'),
+    ...camposAgenda('Agenda do agendamento do interno (o do fim da cadeia das remarcações; vazio no externo e no que aguarda vaga).'),
+    ...camposProfissional('profissional_agendamento', 'Profissional do agendamento', 'Profissional do agendamento do interno (o do fim da cadeia das remarcações).'),
     novoCampo('atendimento_origem_codigo', 'Atendimento de origem', 'codigo', 'Código do atendimento em que o encaminhamento foi feito (vazio no importado sem o atendimento).'),
     novoCampo('realizado_em', 'Realizado em', 'data_hora', 'Quando foi realizado: a data registrada no acompanhamento (externo e importado) ou, no interno, quando o atendimento do agendamento ficou realizado.'),
     novoCampo('contrarreferencia_em', 'Contrarreferência em', 'data_hora', 'Quando a contrarreferência foi registrada (o texto não sai).'),

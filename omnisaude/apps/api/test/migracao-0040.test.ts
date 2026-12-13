@@ -7,7 +7,8 @@ import { pgAvailable, TEST_PG } from './harness';
 
 /**
  * A migração 0040 (Fase 1, entrega 5: o construtor dinâmico) aplicada como na instituição que já está na 0039 com
- * dados: refaz bi.rel_pessoas e bi.rel_atendimentos (CREATE OR REPLACE, com as colunas novas no fim), cria
+ * dados: refaz bi.rel_pessoas e bi.rel_atendimentos (CREATE OR REPLACE, com as colunas novas no fim: na pessoa, a fonte do
+ * óbito, a mudança da situação e os campos codificados do cadastro; no atendimento, também o importado e a agenda), cria
  * bi.rel_referencias (os encaminhamentos da entrega 3, com a situação que a tela mostra) e dá o GRANT ao papel do BI;
  * nenhuma tabela, índice ou linha muda. As views seguem as regras da tela (situacaoExibidaDoEncaminhamento e a cadeia
  * das remarcações, situacaoExibidaDoAtendimento) e não levam os textos. E do zero, num banco vazio, com todas as
@@ -92,8 +93,8 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
   const DESTINO_INTERNO = id();
   /** Os agendamentos na Policlínica (U2), pelo código. */
   const A = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, id()])) as Record<number, string>;
-  /** Os atendimentos: a origem dos encaminhamentos (U1), os dos agendamentos 3 e 7 (U2) e os do acadêmico (U1). */
-  const E = Object.fromEntries(['origem', 'a3', 'a7', 'aguardando', 'devolvido', 'validado', 'conduzindo', 'dataPassada'].map((k) => [k, id()])) as Record<string, string>;
+  /** Os atendimentos: a origem dos encaminhamentos (U1), os dos agendamentos 3 e 7 (U2), os do acadêmico (U1) e o importado. */
+  const E = Object.fromEntries(['origem', 'a3', 'a7', 'aguardando', 'devolvido', 'validado', 'conduzindo', 'dataPassada', 'importado'].map((k) => [k, id()])) as Record<string, string>;
   /** Os encaminhamentos, pelo número do protocolo. */
   const RF = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [i + 1, id()])) as Record<number, string>;
   let antes: { retrato: Record<string, string>; estrutura: Record<string, string>; views: View[] };
@@ -140,6 +141,8 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
       `UPDATE patients SET deceased_at = '2027-03-30 00:00', deceased_source = 'SIM', deceased_notes = 'Observação sintética', status = 'INATIVO', status_reason = 'Inativação sintética', status_changed_at = '2027-03-31 12:00' WHERE id = $1`,
       [pac[7]],
     );
+    // Os campos codificados do cadastro: indígena com a etnia, estrangeira, escolaridade, trabalho, ocupação e situação de rua.
+    await db.query(`UPDATE patients SET raca_cor = '05', etnia = '0105', nationality = '045', education = '10', work_situation = '07', occupation_cbo = '715505', homeless = true WHERE id = $1`, [pac[6]]);
 
     // A agenda da Policlínica e os dias dos agendamentos.
     await db.query(`INSERT INTO schedules (id, unit_id, professional_id, name, cbo, code) VALUES ($1, $2, $3, 'Cardiologia', '225120', 601)`, [S2, U2, MED]);
@@ -237,6 +240,12 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
     // Registrado com data passada (o motivo não entra na view), dois dias depois de acontecer.
     await atendimento(E.dataPassada!, { unidade: U1, paciente: pac[5]!, situacao: 'ENCERRADO', encerradoPor: MED, dataPassada: 'Data passada sintética', inicio: '2027-03-29 13:00', lancado: '2027-03-31 09:00' });
     await registro(E.dataPassada!, { assinado: '2027-03-31 09:10', procedimentos: [{ codigo: '0301010064', quantidade: 3 }] });
+    // Importado do sistema anterior (o sistema e o código de lá não entram na view; só o "importado").
+    await db.query(
+      `INSERT INTO encounters (id, unit_id, patient_id, kind, status, responsible_id, started_at, ended_at, created_by, created_at, legacy_source, legacy_code)
+       VALUES ($1, $2, $3, 'AMBULATORIAL', 'ENCERRADO', $4, '2027-03-15 13:00', '2027-03-15 13:20', $5, '2027-03-15 13:00', 'TESTE', 'AT-9')`,
+      [E.importado, U1, pac[6], MED, REC],
+    );
 
     // O destino interno (a cardiologia da Policlínica); o externo é a cardiologia do catálogo da 0038.
     await db.query(
@@ -336,8 +345,22 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
         'lancado_em timestamp(3) without time zone',
         'data_passada boolean',
         'procedimentos integer',
+        'importado boolean',
+        'agenda_id uuid',
+        'agenda_nome text',
+        'agenda_numero integer',
+        'agenda_codigo text',
       ],
-      rel_pessoas: ['fonte_obito character varying(20)', 'situacao_alterada_em timestamp(3) without time zone'],
+      rel_pessoas: [
+        'fonte_obito character varying(20)',
+        'situacao_alterada_em timestamp(3) without time zone',
+        'etnia text',
+        'nacionalidade text',
+        'escolaridade text',
+        'situacao_trabalho text',
+        'ocupacao text',
+        'situacao_rua boolean',
+      ],
     });
     expect(d.rel_referencias!.colunas).toEqual([
       'id uuid',
@@ -397,21 +420,29 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
       'importado boolean',
       'registrado_por_id uuid',
       'registrado_por_nome text',
+      'agenda_id uuid',
+      'agenda_nome text',
+      'agenda_numero integer',
+      'agenda_codigo text',
+      'profissional_agendamento_id uuid',
+      'profissional_agendamento_nome text',
+      'profissional_agendamento_codigo character varying(60)',
     ]);
     // Nenhuma coluna dos textos (motivo, critérios, pendências, contrarreferência, cancelamento, orientações, legado).
     const nomes = d.rel_referencias!.colunas.map((c) => c.split(' ')[0]);
     for (const proibida of ['motivo', 'criterios', 'reason', 'criteria', 'protocol_issues', 'counter_referral', 'cancel_reason', 'legacy_data', 'instructions', 'orientacoes']) expect(nomes).not.toContain(proibida);
     // Os comentários: as três views refeitas ou novas e a da regulação, que no catálogo vira "Solicitações à regulação".
     expect(d.rel_referencias!.comentario).toMatch(/^Relatórios, fonte referencias \(Encaminhamentos da entrega 3\)/);
-    expect(d.rel_atendimentos!.comentario).toMatch(/acadêmico, a revisão do preceptor e os procedimentos/);
-    expect(d.rel_pessoas!.comentario).toMatch(/fonte do óbito/);
+    expect(d.rel_atendimentos!.comentario).toMatch(/acadêmico, a revisão do preceptor, os procedimentos, o importado e a agenda/);
+    expect(d.rel_pessoas!.comentario).toMatch(/fonte do óbito, a mudança da situação e os campos codificados do cadastro/);
     expect(d.rel_encaminhamentos!.comentario).toMatch(/Solicitações à regulação/);
     expect(d.rel_encaminhamentos!.definicao).toBe(a.rel_encaminhamentos!.definicao);
   });
 
   it('pessoas e atendimentos: as linhas e as colunas de antes iguais', async () => {
     const pessoas = (await db.query(`SELECT * FROM bi.rel_pessoas ORDER BY id`)).rows;
-    expect(pessoas.map(({ fonte_obito: _f, situacao_alterada_em: _s, ...resto }) => resto)).toEqual(pessoasAntes);
+    const novasDaPessoa = ['fonte_obito', 'situacao_alterada_em', 'etnia', 'nacionalidade', 'escolaridade', 'situacao_trabalho', 'ocupacao', 'situacao_rua'];
+    expect(pessoas.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !novasDaPessoa.includes(k))))).toEqual(pessoasAntes);
     const novas = [
       'situacao_tela',
       'realizado_em',
@@ -426,6 +457,11 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
       'lancado_em',
       'data_passada',
       'procedimentos',
+      'importado',
+      'agenda_id',
+      'agenda_nome',
+      'agenda_numero',
+      'agenda_codigo',
     ];
     const atendimentos = (await db.query(`SELECT * FROM bi.rel_atendimentos ORDER BY id`)).rows;
     expect(atendimentos.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !novas.includes(k))))).toEqual(atendimentosAntes);
@@ -435,6 +471,15 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
     const r = await db.query(`SELECT fonte_obito, to_char(situacao_alterada_em, 'YYYY-MM-DD HH24:MI') AS alterada, situacao_cadastro FROM bi.rel_pessoas WHERE id = $1`, [pac[7]]);
     expect(r.rows).toEqual([{ fonte_obito: 'SIM', alterada: '2027-03-31 12:00', situacao_cadastro: 'INATIVO' }]);
     expect((await db.query(`SELECT count(*)::int AS n FROM bi.rel_pessoas WHERE fonte_obito IS NULL AND situacao_alterada_em IS NULL`)).rows[0].n).toBe(7);
+  });
+
+  it('pessoas: os campos codificados do cadastro (sem cadastro: brasileira, fora da situação de rua e o resto vazio)', async () => {
+    const r = await db.query(`SELECT id, raca_cor, etnia, nacionalidade, escolaridade, situacao_trabalho, ocupacao, situacao_rua FROM bi.rel_pessoas ORDER BY nome`);
+    const { id: _id, ...codificada } = r.rows.find((x) => x.id === pac[6])!;
+    expect(codificada).toEqual({ raca_cor: '05', etnia: '0105', nacionalidade: '045', escolaridade: '10', situacao_trabalho: '07', ocupacao: '715505', situacao_rua: true });
+    const vazio = { etnia: null, nacionalidade: '010', escolaridade: null, situacao_trabalho: null, ocupacao: null, situacao_rua: false };
+    for (const x of r.rows.filter((y) => y.id !== pac[6]))
+      expect({ etnia: x.etnia, nacionalidade: x.nacionalidade, escolaridade: x.escolaridade, situacao_trabalho: x.situacao_trabalho, ocupacao: x.ocupacao, situacao_rua: x.situacao_rua }).toEqual(vazio);
   });
 
   it('atendimentos: a situação da tela, o acadêmico, a revisão do preceptor, o lançamento e os procedimentos', async () => {
@@ -482,6 +527,14 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
     });
     expect(de('conduzindo')).toMatchObject({ situacao_tela: 'EM_ATENDIMENTO', revisao_preceptor: 'COM_ACADEMICO', academico_nome: 'Bruno Teste Acadêmico', realizado_em: null });
     expect(de('dataPassada')).toMatchObject({ situacao_tela: 'REALIZADO', data_passada: true, lancado_em: '2027-03-31 09:00', procedimentos: 3, revisao_preceptor: 'SEM_ACADEMICO' });
+
+    // O importado (só ele) e a agenda do agendamento (o atendimento sem agendamento fica sem agenda).
+    const extras = (await db.query(`SELECT id, importado, agenda_id, agenda_nome, agenda_numero, agenda_codigo FROM bi.rel_atendimentos`)).rows;
+    expect(extras.filter((x) => x.importado).map((x) => x.id)).toEqual([E.importado]);
+    const comAgenda = extras.filter((x) => x.agenda_id !== null);
+    expect(comAgenda.map((x) => x.id).sort()).toEqual([E.a3, E.a7].sort());
+    for (const x of comAgenda) expect(x).toMatchObject({ agenda_id: S2, agenda_nome: 'Cardiologia', agenda_numero: 601, agenda_codigo: '601' });
+    expect(extras.filter((x) => x.agenda_id === null).every((x) => x.agenda_nome === null && x.agenda_codigo === null)).toBe(true);
 
     // A situação da tela é a de situacaoExibidaDoAtendimento, com os registros como a tela os lê.
     const notas = (await db.query(`SELECT encounter_id, kind, status::text AS status, submitted_at, returned_at, validated_by FROM clinical_notes`)).rows;
@@ -541,6 +594,12 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
     expect(r.rows[9]).toMatchObject({ cancelado_por_nome: 'Ana Teste Recepção' });
     expect(r.rows[10]).toMatchObject({ importado: true, profissional_solicitante_nome: null, registrado_por_nome: null });
 
+    // A agenda e o profissional do agendamento do interno (o do fim da cadeia), como a lista e o detalhe da tela mostram.
+    const agenda = (await db.query(`SELECT agenda_nome, agenda_codigo, profissional_agendamento_nome FROM bi.rel_referencias ORDER BY codigo_numero`)).rows;
+    const marcado = { agenda_nome: 'Cardiologia', agenda_codigo: '601', profissional_agendamento_nome: 'Carla Teste Médica' };
+    const sem = { agenda_nome: null, agenda_codigo: null, profissional_agendamento_nome: null };
+    expect(agenda).toEqual([...Array(5).fill(marcado), ...Array(6).fill(sem)]);
+
     // A situação é a de situacaoExibidaDoEncaminhamento, com o agendamento do fim da cadeia (o filho mais novo).
     const ags = (await db.query(`SELECT a.id, a.status::text AS situacao, a.rescheduled_from_id AS de, a.created_at, e.realized_at FROM appointments a LEFT JOIN encounters e ON e.appointment_id = a.id`)).rows;
     const fim = (inicio: string) => {
@@ -582,8 +641,9 @@ describe.runIf(enabled)('Migração 0040: as views do construtor sobre a institu
     try {
       await c.query('SET ROLE omni_bi');
       expect(await tentar(`SELECT protocolo, situacao, agendado_para, realizado_em FROM bi.rel_referencias`)).toEqual({ ok: true, n: 11 });
-      expect(await tentar(`SELECT situacao_tela, revisao_preceptor, procedimentos FROM bi.rel_atendimentos`)).toEqual({ ok: true, n: 8 });
-      expect(await tentar(`SELECT fonte_obito, situacao_alterada_em FROM bi.rel_pessoas`)).toEqual({ ok: true, n: 8 });
+      expect(await tentar(`SELECT agenda_nome, profissional_agendamento_nome FROM bi.rel_referencias`)).toEqual({ ok: true, n: 11 });
+      expect(await tentar(`SELECT situacao_tela, revisao_preceptor, procedimentos, importado, agenda_nome FROM bi.rel_atendimentos`)).toEqual({ ok: true, n: 9 });
+      expect(await tentar(`SELECT fonte_obito, situacao_alterada_em, etnia, nacionalidade, escolaridade, situacao_trabalho, ocupacao, situacao_rua FROM bi.rel_pessoas`)).toEqual({ ok: true, n: 8 });
       expect(await tentar(`SELECT * FROM bi.rel_encaminhamentos`)).toEqual({ ok: true, n: 0 });
       for (const tabela of ['referrals', 'referral_destinations', 'clinical_notes', 'encounters', 'appointments']) expect(await tentar(`SELECT * FROM ${tabela}`), tabela).toEqual({ ok: false, code: '42501' });
     } finally {

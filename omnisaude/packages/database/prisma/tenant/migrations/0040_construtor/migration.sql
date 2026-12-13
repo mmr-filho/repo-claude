@@ -7,17 +7,19 @@
 --     das remarcações). Sem o motivo, os critérios, as pendências do protocolo (só se houve), as orientações do destino e
 --     os textos da contrarreferência e do cancelamento; o CID é clínico;
 --   - bi.rel_atendimentos: a situação que a tela mostra, o realizado em, quem encerrou, o acadêmico, a revisão do
---     preceptor (quem validou e quando), quando foi lançado, a data passada (sem o motivo) e os procedimentos dos
---     registros assinados;
---   - bi.rel_pessoas: a fonte do óbito e quando a situação do cadastro mudou (sem o motivo);
+--     preceptor (quem validou e quando), quando foi lançado, a data passada (sem o motivo), os procedimentos dos
+--     registros assinados, o importado do sistema anterior e a agenda do agendamento;
+--   - bi.rel_pessoas: a fonte do óbito, quando a situação do cadastro mudou (sem o motivo) e os campos codificados que o
+--     cadastro pede (etnia, nacionalidade, escolaridade, situação no mercado de trabalho, ocupação e situação de rua);
 --   - bi.rel_encaminhamentos (as solicitações à regulação própria) só ganha o COMMENT novo: no catálogo ela vira
 --     "Solicitações à regulação", com a mesma chave, e sai dele com a regulação desligada.
 -- Índices: nenhum novo. Conferido com EXPLAIN ANALYZE no volume da UNIRG (docs/RELATORIOS.md, "Migração
 -- 0040_construtor").
 
 -- ─── Pessoas ──────────────────────────────────────────────────────────────────
--- Novas no fim: a fonte do óbito (FONTE_OBITO, sem as observações) e a última mudança da situação do cadastro (sem o
--- motivo).
+-- Novas no fim: a fonte do óbito (FONTE_OBITO, sem as observações), a última mudança da situação do cadastro (sem o
+-- motivo) e os campos codificados do cadastro (os códigos do e-SUS e do SUS; os textos livres, o endereço completo e o
+-- responsável legal não entram).
 CREATE OR REPLACE VIEW bi.rel_pessoas AS
 SELECT
   p.id,
@@ -52,11 +54,17 @@ SELECT
   p.created_at AS cadastrado_em,
   p.updated_at AS atualizado_em,
   p.deceased_source AS fonte_obito,
-  p.status_changed_at AS situacao_alterada_em
+  p.status_changed_at AS situacao_alterada_em,
+  p.etnia::text AS etnia,
+  p.nationality::text AS nacionalidade,
+  p.education::text AS escolaridade,
+  p.work_situation::text AS situacao_trabalho,
+  p.occupation_cbo::text AS ocupacao,
+  p.homeless AS situacao_rua
 FROM patients p
 WHERE p.merged_into_id IS NULL;
 
-COMMENT ON VIEW bi.rel_pessoas IS 'Relatórios, fonte pessoas: cadastro da rede (sem os unificados), com a fonte do óbito e a mudança da situação (sem os textos). Dado pessoal.';
+COMMENT ON VIEW bi.rel_pessoas IS 'Relatórios, fonte pessoas: cadastro da rede (sem os unificados), com a fonte do óbito, a mudança da situação e os campos codificados do cadastro (sem os textos). Dado pessoal.';
 
 -- ─── Atendimentos ─────────────────────────────────────────────────────────────
 -- Novas no fim (as regras de docs/ATENDIMENTO.md, seções 3 e 11):
@@ -72,7 +80,9 @@ COMMENT ON VIEW bi.rel_pessoas IS 'Relatórios, fonte pessoas: cadastro da rede 
 --   - lancado_em (created_at) e data_passada (late_entry_reason preenchido; o motivo não entra);
 --   - procedimentos: a soma das quantidades dos procedimentos informados nos registros assinados
 --     (clinical_notes.data.procedimentos, como procedimentosDe lê: o item sem código não conta; a quantidade fora de 1
---     a 999 conta 1). O registro do acadêmico só conta depois da validação, como a produção.
+--     a 999 conta 1). O registro do acadêmico só conta depois da validação, como a produção;
+--   - importado (legacy_source preenchido: o "Importado do sistema anterior" da tela; o código de lá não entra) e a
+--     agenda do agendamento (a schedules que a view já lia para o CBO).
 CREATE OR REPLACE VIEW bi.rel_atendimentos AS
 SELECT
   e.id,
@@ -156,7 +166,12 @@ SELECT
     FROM clinical_notes n
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(n.data -> 'procedimentos') = 'array' THEN n.data -> 'procedimentos' ELSE '[]'::jsonb END) AS i (item)
     WHERE n.encounter_id = e.id AND n.status = 'ASSINADO' AND jsonb_typeof(i.item -> 'codigo') = 'string'
-  ) AS procedimentos
+  ) AS procedimentos,
+  (e.legacy_source IS NOT NULL) AS importado,
+  a.schedule_id AS agenda_id,
+  s.name AS agenda_nome,
+  s.code AS agenda_numero,
+  s.code::text AS agenda_codigo
 FROM encounters e
 JOIN units u ON u.id = e.unit_id
 JOIN patients p ON p.id = e.patient_id
@@ -168,7 +183,7 @@ LEFT JOIN appointments a ON a.id = e.appointment_id
 LEFT JOIN schedules s ON s.id = a.schedule_id
 WHERE e.status <> 'CANCELADO';
 
-COMMENT ON VIEW bi.rel_atendimentos IS 'Relatórios, fonte atendimentos, sem o cancelado, com o acadêmico, a revisão do preceptor e os procedimentos (desfecho, CID e cor de risco são clínicos). Dado pessoal.';
+COMMENT ON VIEW bi.rel_atendimentos IS 'Relatórios, fonte atendimentos, sem o cancelado, com o acadêmico, a revisão do preceptor, os procedimentos, o importado e a agenda (desfecho, CID e cor de risco são clínicos). Dado pessoal.';
 
 -- ─── Encaminhamentos (entrega 3) ──────────────────────────────────────────────
 -- Uma linha por encaminhamento (referrals), também o importado. O destino, a via e o CBO são os gravados na emissão;
@@ -176,7 +191,8 @@ COMMENT ON VIEW bi.rel_atendimentos IS 'Relatórios, fonte atendimentos, sem o c
 -- que vê o encaminhamento em "Recebidos", visivelNaUnidade); o escopo é a solicitante ou a de destino. O interno
 -- agendado segue o agendamento no fim da cadeia das remarcações (finsDaCadeia: o filho mais novo, até 50 passos): a
 -- situação exibida (situacaoExibidaDoEncaminhamento: realizado quando o atendimento dele é realizado, não compareceu
--- quando faltou, agendamento cancelado quando desmarcado), a data e hora e o código desse agendamento. Agendado para:
+-- quando faltou, agendamento cancelado quando desmarcado), a data e hora, o código, a agenda e o profissional desse
+-- agendamento (no fim da view, como a lista e o detalhe da tela mostram). Agendado para:
 -- no interno, o início do agendamento no fim da cadeia; no externo, a marcação fora (external_scheduled_at). Realizado
 -- em: a realização registrada (performed_at: o externo e o importado) ou, no interno que a tela mostra realizado, o
 -- realized_at do atendimento do agendamento. Sem os textos (reason, criteria, protocol_issues, counter_referral,
@@ -248,7 +264,14 @@ SELECT
   (cardinality(rf.protocol_issues) > 0) AS pendencia_protocolo,
   (rf.legacy_source IS NOT NULL) AS importado,
   rf.created_by AS registrado_por_id,
-  coalesce(rb.social_name, rb.name) AS registrado_por_nome
+  coalesce(rb.social_name, rb.name) AS registrado_por_nome,
+  af.schedule_id AS agenda_id,
+  sf.name AS agenda_nome,
+  sf.code AS agenda_numero,
+  sf.code::text AS agenda_codigo,
+  af.professional_id AS profissional_agendamento_id,
+  coalesce(pa.social_name, pa.name) AS profissional_agendamento_nome,
+  (SELECT l.legacy_code FROM legacy_links l WHERE l.entity = 'PROFISSIONAL' AND l.target_id = af.professional_id ORDER BY l.created_at, l.legacy_code LIMIT 1) AS profissional_agendamento_codigo
 FROM referrals rf
 JOIN patients p ON p.id = rf.patient_id
 JOIN units us ON us.id = rf.unit_id
@@ -271,9 +294,11 @@ LEFT JOIN LATERAL (
   SELECT cadeia.id FROM cadeia ORDER BY cadeia.passo DESC LIMIT 1
 ) fim ON rf.route = 'INTERNO' AND rf.appointment_id IS NOT NULL
 LEFT JOIN appointments af ON af.id = fim.id
-LEFT JOIN encounters ef ON ef.appointment_id = af.id;
+LEFT JOIN encounters ef ON ef.appointment_id = af.id
+LEFT JOIN schedules sf ON sf.id = af.schedule_id
+LEFT JOIN users pa ON pa.id = af.professional_id;
 
-COMMENT ON VIEW bi.rel_referencias IS 'Relatórios, fonte referencias (Encaminhamentos da entrega 3): a situação da tela, o destino, o agendamento e o acompanhamento, sem o motivo, os critérios e os textos (o CID é clínico). Dado pessoal.';
+COMMENT ON VIEW bi.rel_referencias IS 'Relatórios, fonte referencias (Encaminhamentos da entrega 3): a situação da tela, o destino, o agendamento (com a agenda e o profissional) e o acompanhamento, sem o motivo, os critérios e os textos (o CID é clínico). Dado pessoal.';
 
 -- ─── Solicitações à regulação ─────────────────────────────────────────────────
 COMMENT ON VIEW bi.rel_encaminhamentos IS 'Relatórios, fonte encaminhamentos (no catálogo, "Solicitações à regulação": a regulação própria, que sai do catálogo com a regulação desligada), sem os textos clínicos da solicitação; o CID é clínico. Dado pessoal.';

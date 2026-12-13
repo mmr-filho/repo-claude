@@ -43,7 +43,7 @@ import {
   type EscopoModelos,
   type PodeRelatorios,
 } from './relatorios-regras';
-import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
+import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useExecucao, useExportacao } from './resultado';
 import { erroDoNomeDoModelo } from './salvar-modelo';
 
 /** "Analítico" ou "Sintético" (sem a explicação do rótulo longo). */
@@ -608,9 +608,9 @@ export function ExecucaoDeModelo({
               </fieldset>
             )}
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-              <Button onClick={gerar} loading={execucao.carregando}>
+              <BotaoOcupavel onClick={gerar} ocupado={execucao.carregando}>
                 {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar relatório
-              </Button>
+              </BotaoOcupavel>
               {a.exportar && <BotoesExportar formatos={catalogo.formatos} baixando={exportacao.baixando} onBaixar={baixar} avisoPdf={pdf ? 'modelo-aviso-pdf' : null} />}
             </div>
             {pdf && (

@@ -1,4 +1,4 @@
-import { camposPacienteSql, camposProfissionalSql, camposUnidadeSql, type FonteSql } from './tipos';
+import { camposAgendaSql, camposPacienteSql, camposProfissionalSql, camposUnidadeSql, type FonteSql } from './tipos';
 
 /**
  * Fonte referencias, "Encaminhamentos" no catálogo (bi.rel_referencias, 0040): os encaminhamentos do atendimento
@@ -32,6 +32,8 @@ export const REFERENCIAS_SQL: FonteSql = {
     local_externo: { valor: 'local_externo', chave: ['local_externo_chave'] },
     codigo_externo: { valor: 'codigo_externo' },
     agendamento_codigo: { valor: 'agendamento_codigo', ordem: ['agendamento_numero'] },
+    ...camposAgendaSql(),
+    ...camposProfissionalSql('profissional_agendamento', 'profissional_agendamento'),
     atendimento_origem_codigo: { valor: 'atendimento_origem_codigo', ordem: ['atendimento_origem_numero'] },
     realizado_em: { valor: 'realizado_em', data: 'instante' },
     contrarreferencia_em: { valor: 'contrarreferencia_em', data: 'instante' },

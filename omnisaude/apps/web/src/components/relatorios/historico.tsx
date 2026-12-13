@@ -13,6 +13,7 @@ import { Alert, Spinner } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAtrasado } from './controles';
 import { acaoDaExecucao, comoRepetir, erroDoRelatorio, ROTULOS_ORIGEM, situacaoDaExecucao, type PodeRelatorios, type Repeticao } from './relatorios-regras';
+import { BotaoOcupavel } from './resultado';
 
 /**
  * Histórico do próprio usuário (execuções e downloads, do mais novo para o mais antigo), com busca no título e
@@ -41,6 +42,12 @@ export function PainelHistorico({
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const seq = useRef(0);
+  // Depois do "Repetir", a vista que abre põe o foco nela (o título do construtor, o do relatório pronto ou o do modelo):
+  // o diálogo fecha sem devolver o foco ao botão Histórico (o Radix devolve depois que a vista já focou).
+  const repetiu = useRef(false);
+  useEffect(() => {
+    if (aberto) repetiu.current = false;
+  }, [aberto]);
 
   const carregar = async (n: number) => {
     const minha = ++seq.current;
@@ -74,7 +81,14 @@ export function PainelHistorico({
         : `${itens.length === 1 ? '1 execução' : `${itens.length} execuções`}${temMais ? ', há mais abaixo' : ''}.`;
 
   return (
-    <Dialog open={aberto} onOpenChange={(v) => !v && onFechar()} title="Histórico de relatórios" description="Os relatórios que você gerou e baixou, do mais novo para o mais antigo." size="xl">
+    <Dialog
+      open={aberto}
+      onOpenChange={(v) => !v && onFechar()}
+      title="Histórico de relatórios"
+      description="Os relatórios que você gerou e baixou, do mais novo para o mais antigo."
+      size="xl"
+      focoAoFechar={() => (repetiu.current && document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+    >
       <div className="flex flex-col gap-4">
         <Field label="Buscar no histórico" htmlFor="historico-busca" hint="Pelo título do relatório">
           <Input id="historico-busca" type="search" value={busca} onChange={(e) => setBusca(e.target.value)} autoComplete="off" />
@@ -109,7 +123,16 @@ export function PainelHistorico({
                   {repetir.tipo === 'nenhuma' ? (
                     <p className="text-xs text-slate-600 sm:max-w-56 sm:text-right">{repetir.motivo}</p>
                   ) : (
-                    <Button size="sm" variant="secondary" className="shrink-0" onClick={() => onRepetir(e, repetir)} aria-label={`Repetir ${e.titulo}, de ${dataHora(e.em)}`}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="shrink-0"
+                      onClick={() => {
+                        repetiu.current = true;
+                        onRepetir(e, repetir);
+                      }}
+                      aria-label={`Repetir ${e.titulo}, de ${dataHora(e.em)}`}
+                    >
                       <RotateCcw className="h-4 w-4" aria-hidden /> Repetir
                     </Button>
                   )}
@@ -120,9 +143,9 @@ export function PainelHistorico({
         )}
         {temMais && (
           <div>
-            <Button variant="secondary" loading={carregando} onClick={() => void carregar(pagina + 1)}>
+            <BotaoOcupavel variant="secondary" ocupado={carregando} onClick={() => void carregar(pagina + 1)}>
               Carregar mais
-            </Button>
+            </BotaoOcupavel>
           </div>
         )}
       </div>

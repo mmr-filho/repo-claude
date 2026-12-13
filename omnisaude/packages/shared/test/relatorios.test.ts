@@ -231,6 +231,33 @@ describe('catálogo', () => {
     expect(fonte('encaminhamentos')).toMatchObject({ rotulo: 'Solicitações à regulação', permissoes: ['regulacao.ler'], exigeChave: 'regulacao' });
     expect(CATALOGO_RELATORIOS.filter((f) => f.exigeChave).map((f) => f.chave)).toEqual(['encaminhamentos']);
   });
+
+  it('o que as telas mostram e entrou na correção da entrega 5: os campos codificados da pessoa, o importado e a agenda', () => {
+    const campo = (fonte: string, chave: string) => CATALOGO_RELATORIOS.find((f) => f.chave === fonte)!.campos.find((c) => c.chave === chave);
+    // Pessoas: os campos codificados que o cadastro pede (os textos livres, o endereço completo e o responsável, não).
+    expect(campo('pessoas', 'etnia')).toMatchObject({ tipo: 'codigo', sensibilidade: 'pessoal', agrupa: true });
+    expect(campo('pessoas', 'nacionalidade')).toMatchObject({ tipo: 'enumeracao', sensibilidade: 'pessoal', valoresAbertos: true, valores: [{ valor: '010', rotulo: 'Brasileira' }] });
+    expect(formatarValor('010', campo('pessoas', 'nacionalidade')!)).toBe('Brasileira');
+    expect(formatarValor('045', campo('pessoas', 'nacionalidade')!)).toBe('045');
+    expect(campo('pessoas', 'escolaridade')).toMatchObject({ tipo: 'enumeracao', rotulo: 'Escolaridade', sensibilidade: 'pessoal' });
+    expect(formatarValor('15', campo('pessoas', 'escolaridade')!)).toBe('Nenhum');
+    expect(campo('pessoas', 'situacao_trabalho')).toMatchObject({ tipo: 'enumeracao', rotulo: 'Situação no mercado de trabalho', sensibilidade: 'pessoal' });
+    expect(formatarValor('07', campo('pessoas', 'situacao_trabalho')!)).toBe('Desempregado');
+    expect(campo('pessoas', 'ocupacao')).toMatchObject({ tipo: 'codigo', rotulo: 'Ocupação (CBO)', sensibilidade: 'pessoal' });
+    expect(campo('pessoas', 'situacao_rua')).toMatchObject({ tipo: 'booleano', rotulo: 'Em situação de rua', sensibilidade: 'pessoal' });
+    for (const fora of ['responsavel', 'ponto_referencia', 'logradouro', 'email']) expect(campo('pessoas', fora), fora).toBeUndefined();
+    // Atendimentos: o "Importado do sistema anterior" do painel e a agenda do agendamento.
+    expect(campo('atendimentos', 'importado')).toMatchObject({ tipo: 'booleano', rotulo: 'Importado do sistema anterior' });
+    expect(campo('atendimentos', 'agenda')).toMatchObject({ tipo: 'referencia', lista: 'agendas' });
+    expect(campo('atendimentos', 'agenda_codigo')).toMatchObject({ tipo: 'codigo' });
+    // Encaminhamentos: o CBO é o do destino (ao lado do CBO do solicitante); a agenda e o profissional do agendamento do interno.
+    expect(campo('referencias', 'cbo')).toMatchObject({ rotulo: 'CBO do destino', descricao: expect.stringMatching(/do destino/) });
+    expect(campo('referencias', 'cbo_solicitante')!.rotulo).toBe('CBO do solicitante');
+    expect(campo('agendamentos', 'cbo')!.rotulo).toBe('CBO');
+    expect(campo('referencias', 'agenda')).toMatchObject({ tipo: 'referencia', lista: 'agendas' });
+    expect(campo('referencias', 'profissional_agendamento')).toMatchObject({ tipo: 'referencia', lista: 'profissionais', rotulo: 'Profissional do agendamento' });
+    expect(campo('referencias', 'profissional_agendamento_codigo')).toMatchObject({ tipo: 'codigo' });
+  });
 });
 
 describe('permissões e catálogo do usuário', () => {

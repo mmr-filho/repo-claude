@@ -1,10 +1,10 @@
 'use client';
 
 import { FORMATOS_EXPORTACAO, formatarNumero, TETO_LINHAS_RELATORIO, type FormatoExportacao, type ResultadoRelatorio } from '@omnisaude/shared/relatorios';
-import { AlertTriangle, Download, FileSearch } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Download, FileSearch, Loader2 } from 'lucide-react';
+import { forwardRef, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
-import { Button } from '@/components/ui/button';
+import { Button, type ButtonProps } from '@/components/ui/button';
 import { Card, EmptyState } from '@/components/ui/card';
 import { Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
@@ -87,12 +87,36 @@ export function useExportacao(hoje: string) {
   return { baixando, erro, baixar, limparErro: () => setErro(null) };
 }
 
+/**
+ * Botão de uma ação demorada (gerar, baixar) que guarda o foco enquanto trabalha. O `loading` do Button desabilita o
+ * botão, e o navegador manda o foco para o começo da página: quem usa o teclado perdia o lugar (e, na recusa da API, não
+ * sabia onde estava). Ocupado, ele mostra o giro, avisa o leitor de tela (aria-busy e aria-disabled) e ignora o clique e
+ * o Enter (no botão de enviar, também o envio do formulário).
+ */
+export const BotaoOcupavel = forwardRef<HTMLButtonElement, Omit<ButtonProps, 'loading'> & { ocupado: boolean }>(({ ocupado, onClick, className, children, ...props }, ref) => (
+  <Button
+    ref={ref}
+    {...props}
+    aria-busy={ocupado || undefined}
+    aria-disabled={ocupado || undefined}
+    className={cn(ocupado && 'cursor-wait', className)}
+    onClick={(e) => {
+      if (ocupado) e.preventDefault();
+      else onClick?.(e);
+    }}
+  >
+    {ocupado && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+    {children}
+  </Button>
+));
+BotaoOcupavel.displayName = 'BotaoOcupavel';
+
 const CURTO: Record<FormatoExportacao, string> = { pdf: 'PDF', xlsx: 'Excel', csv: 'CSV' };
 
 /**
  * Botões de baixar, só com os formatos que o catálogo libera ao papel. `rotulo`: o nome do grupo para o leitor de tela.
  * `avisoPdf`: o id do aviso das colunas no PDF (`avisoDoPdf`): o botão do PDF ganha o sinal e o aviso como descrição, e
- * continua baixando.
+ * continua baixando. O botão do arquivo que está baixando fica ocupado com o foco (BotaoOcupavel); os outros esperam.
  */
 export function BotoesExportar({
   formatos,
@@ -115,22 +139,23 @@ export function BotoesExportar({
       <span className="text-sm font-medium text-slate-700">Baixar:</span>
       {formatos.map((f) => {
         const aviso = f === 'pdf' && avisoPdf ? avisoPdf : undefined;
+        const ocupado = baixando === f;
         return (
-          <Button
+          <BotaoOcupavel
             key={f}
             variant="secondary"
             size="sm"
-            loading={baixando === f}
-            disabled={desabilitado || (baixando !== null && baixando !== f)}
+            ocupado={ocupado}
+            disabled={desabilitado || (baixando !== null && !ocupado)}
             onClick={() => onBaixar(f)}
             aria-label={`Baixar em ${FORMATOS_EXPORTACAO[f].rotulo}`}
             aria-describedby={aviso}
             title={aviso ? `${FORMATOS_EXPORTACAO[f].rotulo}: veja o aviso das colunas` : FORMATOS_EXPORTACAO[f].rotulo}
           >
-            {baixando !== f && <Download className="h-4 w-4" aria-hidden />}
+            {!ocupado && <Download className="h-4 w-4" aria-hidden />}
             {CURTO[f]}
             {aviso && <AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden />}
-          </Button>
+          </BotaoOcupavel>
         );
       })}
     </div>
