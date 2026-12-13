@@ -412,3 +412,8 @@ Das etapas (desenho, revisão, API, telas, importação, verificação e correç
   do documento sem certificado mostra só os dígitos do meio do CPF de quem o emitiu (`***.982.247-**`, como a trilha da
   plataforma), pela minimização da LGPD: a guia e o comprovante vão para a mão da pessoa. O documento assinado com
   certificado continua com o CPF de quem assina.
+- A alta, a transferência de leito, a internação e a classificação de risco travam na ordem da seção 5.8 do
+  `ATENDIMENTO.md` (pessoa → atendimento → internação → leitos) e releem depois das travas: a alta e a transferência ao
+  mesmo tempo não deixam o leito de destino ocupado sem ninguém, a segunda internação da mesma pessoa recebe 409 e a
+  classificação não devolve a `TRIADO` a origem que a internação encerrou; a transação que vence esperando uma trava
+  (P2028) responde 409 `OPERACAO_SIMULTANEA`, como o impasse (verificação da alta, quarta correção).

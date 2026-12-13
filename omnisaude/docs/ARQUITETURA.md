@@ -245,14 +245,16 @@ mesma instância na hora, nas outras em até 60 s (cache do catálogo).
   `details`: o banco desfez a transação, e repetir resolve. O código é lido em cada forma em que o erro chega: o
   Prisma 7 com o adaptador do pg (P2010 na consulta crua, P2034 na do modelo, com o código em
   `meta.driverAdapterError.cause.originalCode` e o tipo `TransactionWriteConflict`), o P2010 do motor antigo
-  (`meta.code`), o erro do adaptador solto e o do pg puro (`code`). O impasse não sai como erro no log, e sim como
-  aviso ("Operação desfeita pelo banco (40P01): <pilha>"). O texto com o caractere nulo que o Postgres recusa (22021
-  num `text`, 22P05 num `jsonb`; P2010 na consulta crua, P2039 na do modelo) responde 400 VALIDACAO "O pedido tem
-  texto com caractere inválido (como o caractere nulo, U+0000). Corrija e envie de novo.". O resto responde 500 "Erro
-  interno", com a pilha no log. Os campos de busca e de nome curto validados com `textoSemControle`
-  (`apps/api/src/core/zod.ts`: sem os espaços das pontas, até o tamanho máximo e sem caractere de controle, U+0000 a
-  U+001F e U+007F a U+009F) recusam antes, com o 400 VALIDACAO do zod e o campo em `details`; o filtro cobre o
-  caractere nulo que chega ao banco por outro caminho.
+  (`meta.code`), o erro do adaptador solto e o do pg puro (`code`). A transação interativa que vence esperando a vez
+  numa trava (o P2028 do Prisma com o prazo e o tempo gasto em `meta`, acusado no comando seguinte, quando a trava sai)
+  responde o mesmo 409; o P2028 sem eles (a transação que não começou no prazo, a já encerrada) continua 500. O impasse
+  não sai como erro no log, e sim como aviso ("Operação desfeita pelo banco (40P01): <pilha>"). O texto com o caractere
+  nulo que o Postgres recusa (22021 num `text`, 22P05 num `jsonb`; P2010 na consulta crua, P2039 na do modelo) responde
+  400 VALIDACAO "O pedido tem texto com caractere inválido (como o caractere nulo, U+0000). Corrija e envie de novo.". O
+  resto responde 500 "Erro interno", com a pilha no log. Os campos de busca e de nome curto validados com
+  `textoSemControle` (`apps/api/src/core/zod.ts`: sem os espaços das pontas, até o tamanho máximo e sem caractere de
+  controle, U+0000 a U+001F e U+007F a U+009F) recusam antes, com o 400 VALIDACAO do zod e o campo em `details`; o
+  filtro cobre o caractere nulo que chega ao banco por outro caminho.
 - **Travas consultivas da vigilância** (`pg_advisory_xact_lock` e `pg_try_advisory_xact_lock` sobre o `hashtext` da
   chave), numa ordem só: `vigilancia:importacao`, depois `vigilancia:conciliacao`, depois `surto-caso:<id>` em ordem
   crescente de uuid. A aplicação da importação pega as duas primeiras, esperando, no início da transação; a

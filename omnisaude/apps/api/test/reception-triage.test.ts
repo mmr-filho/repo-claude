@@ -81,7 +81,12 @@ describe.runIf(enabled)('recepção, senhas e classificação de risco', () => {
       glucose: 110,
       painMap: [{ view: 'FRENTE', region: 'torax', x: 0.5, y: 0.32, intensity: 4 }],
     };
-    const refused = await t.http().post(`/api/triage/encounters/${enc.body.id}`).set(auth(enfermeiro)).send({ ...base, riskColor: 'VERDE' }).expect(422);
+    const refused = await t
+      .http()
+      .post(`/api/triage/encounters/${enc.body.id}`)
+      .set(auth(enfermeiro))
+      .send({ ...base, riskColor: 'VERDE' })
+      .expect(422);
     expect(refused.body.code).toBe('JUSTIFICATIVA_OBRIGATORIA');
     const ok = await t.http().post(`/api/triage/encounters/${enc.body.id}`).set(auth(enfermeiro)).send(base).expect(201);
     expect(ok.body.triage.riskColor).toBe('LARANJA');

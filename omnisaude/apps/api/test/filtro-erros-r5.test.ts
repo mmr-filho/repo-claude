@@ -105,6 +105,9 @@ describe('filtro global de erros: impasse, serialização e caractere inválido'
       doPrisma('P2010', { driverAdapterError: erroDoAdaptador({ kind: 'postgres', code: '42601', originalCode: '42601', originalMessage: 'syntax error' }) }),
       doPrisma('P2010', { code: '23514', message: 'check violation' }),
       doPg('57014', 'canceling statement due to statement timeout'),
+      // O P2028 que não é a transação vencida: a que não começou no prazo (maxWait) e a já encerrada.
+      doPrisma('P2028', {}, 'Transaction API error: Unable to start a transaction in the given time.'),
+      doPrisma('P2028', { modelName: 'Unit' }, 'Transaction API error: Transaction already closed: A query cannot be executed on a committed transaction.'),
       new Error('qualquer'),
       'texto',
       null,

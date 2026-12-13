@@ -61,7 +61,7 @@ export class TriageService {
         encounterId: e.id,
         status: e.status,
         kind: e.kind,
-        ticket: e.ticketId ? tickets.get(e.ticketId) ?? null : null,
+        ticket: e.ticketId ? (tickets.get(e.ticketId) ?? null) : null,
         arrivedAt: e.startedAt,
         patient: { id: e.patient.id, name: e.patient.socialName ?? e.patient.name, age: ageInYears(e.patient.birthDate), sex: e.patient.sex },
         triage: t ? { color: t.riskColor, classifiedAt: t.classifiedAt, complaint: t.complaint, painScore: t.painScore } : null,
