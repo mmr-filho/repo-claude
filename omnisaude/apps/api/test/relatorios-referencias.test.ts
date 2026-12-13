@@ -61,6 +61,7 @@ const LISTA = {
 const POR_SITUACAO = { v: 1, fonte: 'referencias', modo: 'sintetico', periodo: ULTIMOS_45_DIAS, agrupamentos: [{ campo: 'situacao' }], totalizadores: TOTALIZADORES.slice(0, 2), totalGeral: true };
 const REGULACAO = { v: 1, fonte: 'encaminhamentos', periodo: ULTIMOS_45_DIAS, colunas: [{ campo: 'protocolo' }, { campo: 'situacao' }] };
 const DESLIGADA = 'A fonte Solicitações à regulação não está disponível: a regulação própria está desligada na instituição.';
+const SEM_ACESSO = 'Seu papel não tem acesso à fonte Encaminhamentos.';
 
 type Formato = 'pdf' | 'xlsx' | 'csv';
 type Linha = Record<string, unknown>;
@@ -99,11 +100,9 @@ interface Fluxo {
   doHistorico: ExecucaoRelatorio;
 }
 
-const totaisDe = (linhas: readonly Esperado[]) => ({
-  encaminhamentos: linhas.length,
-  urgentes: linhas.filter((l) => URGENTES.includes(l.prioridade)).length,
-  realizados: linhas.filter((l) => REALIZADOS.includes(l.situacao)).length,
-});
+const urgentesDe = (linhas: readonly Esperado[]) => linhas.filter((l) => URGENTES.includes(l.prioridade)).length;
+/** Os totalizadores da lista sobre as linhas esperadas. */
+const totaisDe = (linhas: readonly Esperado[]) => ({ encaminhamentos: linhas.length, urgentes: urgentesDe(linhas), realizados: linhas.filter((l) => REALIZADOS.includes(l.situacao)).length });
 /** A ordem da lista: os grupos pela unidade solicitante e, dentro de cada um, o protocolo. */
 const naOrdem = (linhas: readonly Esperado[]) => [...linhas].sort((a, b) => a.unidade_solicitante.localeCompare(b.unidade_solicitante, 'pt-BR') || a.protocolo.localeCompare(b.protocolo));
 /** O que a tela e os arquivos têm de igual numa execução (sem o id, a hora e o tempo). */
@@ -265,16 +264,13 @@ describe.runIf(enabled)('relatórios: a fonte Encaminhamentos de ponta a ponta p
 
   /** O resumo da tela contra o esperado: uma linha por situação que aparece, na ordem da tela, e o total geral. */
   function conferirResumo(tela: ResultadoRelatorio, esperado: readonly Esperado[]) {
-    const { realizados: _, ...total } = totaisDe(esperado);
     expect(tela.linhas).toEqual(
       Object.keys(ROTULOS_SITUACAO_ENCAMINHAMENTO).flatMap((situacao) => {
         const daSituacao = esperado.filter((e) => e.situacao === situacao);
-        if (!daSituacao.length) return [];
-        const { realizados: __, ...n } = totaisDe(daSituacao);
-        return [{ situacao, ...n }];
+        return daSituacao.length ? [{ situacao, encaminhamentos: daSituacao.length, urgentes: urgentesDe(daSituacao) }] : [];
       }),
     );
-    expect(tela.totalGeral).toEqual(total);
+    expect(tela.totalGeral).toEqual({ encaminhamentos: esperado.length, urgentes: urgentesDe(esperado) });
   }
 
   /**
@@ -300,11 +296,7 @@ describe.runIf(enabled)('relatórios: a fonte Encaminhamentos de ponta a ponta p
     const celulas = folhaXlsx(xlsxRes.body, 'sheet1.xml').slice(1);
     tela.colunas.forEach((c, i) => {
       const lido =
-        c.tipo === 'numero'
-          ? celulas.map((l) => (l[i] ? Number(l[i]) : null))
-          : c.tipo === 'data' || c.tipo === 'data_hora'
-            ? celulas.map((l) => doSerial(l[i] ?? '', c.tipo as 'data'))
-            : dados.map((l) => l[i] ?? '');
+        c.tipo === 'numero' ? celulas.map((l) => (l[i] ? Number(l[i]) : null)) : c.tipo === 'data' || c.tipo === 'data_hora' ? celulas.map((l) => doSerial(l[i] ?? '', c.tipo as 'data')) : dados.map((l) => l[i] ?? '');
       expect(lido, c.rotulo).toEqual(c.tipo === 'numero' || c.tipo === 'data' || c.tipo === 'data_hora' ? tela.linhas.map((l) => l[c.chave] ?? null) : csv.slice(1).map((l) => l[i]));
     });
     const deGrupo = tela.especificacao.agrupamentos.map((g) => tela.colunas.find((c) => c.chave === g.campo)).filter((c) => c !== undefined);
@@ -342,16 +334,44 @@ describe.runIf(enabled)('relatórios: a fonte Encaminhamentos de ponta a ponta p
     return { csv: csvRes.headers['x-execucao-id']!, xlsx: xlsxRes.headers['x-execucao-id']!, pdf: pdfRes.headers['x-execucao-id']! };
   }
 
-  /** Cada execução e exportação em report_runs, no histórico de quem fez e na trilha encadeada, sem os nomes das pessoas. */
+  /**
+   * Cada execução e exportação em report_runs, no histórico de quem fez e na trilha encadeada: a ação, a origem (o
+   * modelo), o escopo, o período, as linhas e os campos pessoais tocados, sem os nomes das pessoas.
+   */
   async function conferirTrilha(execucoes: readonly Execucao[], token: string) {
     const itens = new Map((await historico(token)).map((i) => [i.id, i]));
     for (const x of execucoes) {
       const run = await db.reportRun.findUniqueOrThrow({ where: { id: x.id } });
-      expect(run).toMatchObject({ source: 'referencias', action: x.acao, format: x.formato, origin: x.origem, modelId: x.modeloId, rowCount: x.linhas, scope: x.escopo, userId: x.usuario, ok: true, error: null });
-      expect(itens.get(x.id), x.id).toMatchObject({ acao: x.acao, formato: x.formato, origem: x.origem, modeloId: x.modeloId, fonte: 'referencias', linhas: x.linhas, ok: true });
+      expect(run).toMatchObject({
+        source: 'referencias',
+        action: x.acao,
+        format: x.formato,
+        origin: x.origem,
+        modelId: x.modeloId,
+        rowCount: x.linhas,
+        scope: x.unidade ? 'UNIDADE' : 'REDE',
+        scopeUnitId: x.unidade,
+        userId: x.usuario,
+        ok: true,
+        error: null,
+      });
+      expect(itens.get(x.id), x.id).toMatchObject({ acao: x.acao, formato: x.formato, origem: x.origem, modeloId: x.modeloId, fonte: 'referencias', periodo: x.periodo, linhas: x.linhas, ok: true });
       const entrada = await db.auditEntry.findFirstOrThrow({ where: { action: x.acao === 'EXECUTAR' ? ACOES_AUDITORIA_RELATORIO.executar : ACOES_AUDITORIA_RELATORIO.exportar, entityId: x.id } });
       expect(entrada).toMatchObject({ entityType: 'ReportRun', userId: x.usuario });
       expect(payloadMatches(run.auditPayload, entrada.payloadHash)).toBe(true);
+      expect(run.auditPayload).toMatchObject({
+        execucaoId: x.id,
+        acao: x.acao,
+        origem: x.origem,
+        modeloId: x.modeloId,
+        fonte: 'referencias',
+        escopo: x.unidade ? 'unidade' : 'rede',
+        unidadeEscopo: x.unidade,
+        periodo: { campo: 'encaminhado_em', ...x.periodo },
+        camposSensiveis: x.sensiveis,
+        formato: x.formato,
+        linhas: x.linhas,
+      });
       for (const e of daRede) expect(JSON.stringify(run.auditPayload)).not.toContain(e.paciente);
     }
   }
@@ -410,21 +430,20 @@ describe.runIf(enabled)('relatórios: a fonte Encaminhamentos de ponta a ponta p
     const daRecepcaoArquivos = await conferirArquivos(daRecepcao, (formato) => exportarModelo(recepcao, modelo.id, formato), RECEPCAO);
 
     // O histórico de cada uma e a trilha: as execuções e as exportações (a da recepção, pelo modelo), a criação e o
-    // compartilhamento do modelo, e a cadeia da trilha inteira.
-    const daGestora = (r: ResultadoRelatorio, ids: Record<Formato, string>): Execucao[] => [
-      { id: r.execucaoId, acao: 'EXECUTAR', formato: null, origem: 'AVULSO', modeloId: null, linhas: r.totalLinhas, usuario: usuarios.gestora, escopo: 'REDE' },
-      ...(['csv', 'xlsx', 'pdf'] as const).map((f): Execucao => ({ id: ids[f], acao: 'EXPORTAR', formato: f, origem: 'AVULSO', modeloId: null, linhas: r.totalLinhas, usuario: usuarios.gestora, escopo: 'REDE' })),
-    ];
-    await conferirTrilha([...daGestora(lista, daLista), ...daGestora(resumo, doResumo)], gestora);
-    await conferirTrilha(
-      [
-        { id: daRecepcao.execucaoId, acao: 'EXECUTAR', formato: null, origem: 'MODELO', modeloId: modelo.id, linhas: daUbs.length, usuario: usuarios.recepcao, escopo: 'UNIDADE' },
-        ...(['csv', 'xlsx', 'pdf'] as const).map(
-          (f): Execucao => ({ id: daRecepcaoArquivos[f], acao: 'EXPORTAR', formato: f, origem: 'MODELO', modeloId: modelo.id, linhas: daUbs.length, usuario: usuarios.recepcao, escopo: 'UNIDADE' }),
-        ),
-      ],
-      recepcao,
-    );
+    // compartilhamento do modelo, e a cadeia da trilha inteira. A lista toca o nome da pessoa (campo pessoal); o resumo, não.
+    const execucoes = (r: ResultadoRelatorio, arquivos: Record<Formato, string>, x: Pick<Execucao, 'origem' | 'modeloId' | 'usuario' | 'unidade' | 'sensiveis'>): Execucao[] =>
+      [{ id: r.execucaoId, formato: null }, ...(['csv', 'xlsx', 'pdf'] as const).map((formato) => ({ id: arquivos[formato], formato }))].map(({ id, formato }) => ({
+        ...x,
+        id,
+        acao: formato ? 'EXPORTAR' : 'EXECUTAR',
+        formato,
+        linhas: r.totalLinhas,
+        periodo: r.periodo!,
+      }));
+    const avulsa = { origem: 'AVULSO', modeloId: null, usuario: usuarios.gestora, unidade: null } as const;
+    await conferirTrilha([...execucoes(lista, daLista, { ...avulsa, sensiveis: ['paciente'] }), ...execucoes(resumo, doResumo, { ...avulsa, sensiveis: [] })], gestora);
+    const ubs = daRecepcao.escopo.unidade!.id;
+    await conferirTrilha(execucoes(daRecepcao, daRecepcaoArquivos, { origem: 'MODELO', modeloId: modelo.id, usuario: usuarios.recepcao, unidade: ubs, sensiveis: ['paciente'] }), recepcao);
     const auditoria = (m: ModeloRelatorio) => ({
       modeloId: m.id,
       nome: m.nome,
@@ -486,8 +505,8 @@ describe.runIf(enabled)('relatórios: a fonte Encaminhamentos de ponta a ponta p
       async () => {
         expect((await catalogo(recepcao)).fontes.map((f: { chave: string }) => f.chave)).not.toContain('referencias');
         await http().get(`/api/encaminhamentos?lado=ENVIADOS&de=${periodo.de}&ate=${periodo.ate}`).set(auth(recepcao)).expect(403);
-        expect((await lerModelo(recepcao, modelo.id).expect(200)).body).toMatchObject({ disponivel: false, impedimento: 'acesso' });
-        expect((await executarModelo(recepcao, modelo.id).expect(403)).body.code).toBe('FONTE_NAO_PERMITIDA');
+        expect((await lerModelo(recepcao, modelo.id).expect(200)).body).toMatchObject({ disponivel: false, impedimento: 'acesso', motivo: SEM_ACESSO });
+        expect((await executarModelo(recepcao, modelo.id).expect(403)).body).toMatchObject({ code: 'FONTE_NAO_PERMITIDA', message: SEM_ACESSO });
         expect((await http().post(`/api/relatorios/modelos/${modelo.id}/exportar`).set(auth(recepcao)).send({ formato: 'csv' }).expect(403)).body.code).toBe('FONTE_NAO_PERMITIDA');
       },
     );

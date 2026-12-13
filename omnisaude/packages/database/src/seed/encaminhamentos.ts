@@ -29,20 +29,7 @@ import {
 } from '@omnisaude/shared';
 import { appendAudit } from '../audit';
 import type { Prisma, PrismaClient as TenantClient, Role } from '../generated/tenant/client';
-import {
-  DEMO_TENANT,
-  DESTINOS_DEMO,
-  ENCAMINHAMENTOS_DEMO,
-  PATIENTS,
-  STAFF,
-  UNITS,
-  type AtorDemo,
-  type EncaminhamentoDemo,
-  type MomentoDemo,
-  type PassoEncaminhamentoDemo,
-  type SoapDemo,
-  type UnitKey,
-} from './fixtures';
+import { DEMO_TENANT, DESTINOS_DEMO, ENCAMINHAMENTOS_DEMO, PATIENTS, STAFF, UNITS, type AtorDemo, type EncaminhamentoDemo, type MomentoDemo, type PassoEncaminhamentoDemo, type SoapDemo, type UnitKey } from './fixtures';
 
 /**
  * Destinos e encaminhamentos sintéticos da demonstração (Fase 1, entrega 3), para a fonte "Encaminhamentos" do construtor
@@ -296,8 +283,7 @@ async function encaminhar(
   const [{ codigo }] = await tx.$queryRaw<{ codigo: number }[]>`SELECT nextval('referrals_code_seq')::int AS codigo`;
   const protocolo = protocoloEncaminhamento(Number(localDateString(emitidoEm, a.fuso).slice(0, 4)), codigo);
   const pendencias = d.protocol
-    ? verificarProtocolo({ tipo: 'CONSULTA', codigo: d.protocol, criterios: [...e.criterios], prioridade: e.prioridade, justificativa: e.motivo }, await examesDoPaciente(tx, pacienteId, emitidoEm), emitidoEm)
-        .pendencias
+    ? verificarProtocolo({ tipo: 'CONSULTA', codigo: d.protocol, criterios: [...e.criterios], prioridade: e.prioridade, justificativa: e.motivo }, await examesDoPaciente(tx, pacienteId, emitidoEm), emitidoEm).pendencias
     : [];
   const inicial: SituacaoEncaminhamento = d.route === 'EXTERNO' ? 'EMITIDO' : 'AGUARDANDO_VAGA';
   const { id } = await tx.referral.create({
@@ -577,10 +563,7 @@ async function fechamentosDaUnidade(tx: Tx, unidadeId: string, de: string, ate: 
  * conferência da marcação (cota do tipo de vaga, reserva da solicitante, a pessoa já marcada no dia), no instante da
  * marcação. O interno que chega ou falta precisa de um horário que já passou; o que fica agendado, de um que não passou.
  */
-async function procurarVaga(
-  tx: Tx,
-  a: { destino: Destino; pacienteId: string; solicitanteId: string; marcadoEm: Date; aPartirDe: Date; agora: Date; fuso: string; passado: boolean },
-): Promise<Marcacao | null> {
+async function procurarVaga(tx: Tx, a: { destino: Destino; pacienteId: string; solicitanteId: string; marcadoEm: Date; aPartirDe: Date; agora: Date; fuso: string; passado: boolean }): Promise<Marcacao | null> {
   const agendas = (await agendasDoDestino(tx, a.destino)).filter((x) => x.profissionalAtivo);
   if (!agendas.length || !a.destino.slotType) return null;
   const hoje = localDateString(a.marcadoEm, a.fuso);
@@ -647,10 +630,7 @@ async function agendamentosQueOcupam(tx: Tx, agendaIds: string[], de: string, at
  * fica como está), o agendamento na vaga (a posição e a ficha; o índice appointments_vaga_ocupada segura o resto), o canal
  * ENCAMINHADO, a solicitante e quem marcou, e o evento MARCADO com o id e o protocolo do encaminhamento.
  */
-async function marcar(
-  tx: Tx,
-  a: { m: Marcacao; tipo: string; pacienteId: string; quem: Ator; marcadoEm: Date; encaminhamento: { id: string; protocolo: string } },
-): Promise<string> {
+async function marcar(tx: Tx, a: { m: Marcacao; tipo: string; pacienteId: string; quem: Ator; marcadoEm: Date; encaminhamento: { id: string; protocolo: string } }): Promise<string> {
   const { agenda, data, dia, vaga, posicao } = a.m;
   const [criada] = await tx.$queryRaw<{ id: string }[]>`
     INSERT INTO schedule_days (id, schedule_id, date, version_id, capacity, blocked, offered, closed_reason, source)

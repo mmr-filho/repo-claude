@@ -12,10 +12,9 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
  * e o rodapé com o usuário. O cabeçalho tem altura limitada (os filtros em até duas linhas; a lista que passa disso sai
  * inteira uma vez, na primeira página: no construtor, numa faixa própria entre o cabeçalho e os títulos das colunas, que
  * ficam logo acima das linhas; no relatório fixo, depois dos títulos, como o validado com o legado), para sobrar página
- * para as linhas. Os grupos vêm em pré-ordem e as
- * linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas `ParteTexto` (o `juntoAoAnterior` na mesma linha
- * do de fora; o grupo sem valor com o `semValor` do layout ou "Não informado"; "(continuação)" quando o grupo passa de
- * página, também na página que só recebe o rodapé dele),
+ * para as linhas. Os grupos vêm em pré-ordem e as linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas
+ * `ParteTexto` (o `juntoAoAnterior` na mesma linha do de fora; o grupo sem valor com o `semValor` do layout ou "Não
+ * informado"; "(continuação)" quando o grupo passa de página, também na página que só recebe o rodapé dele),
  * `quebraPagina`, o rodapé com os subtotais, o grupo vazio com os totais 0, o detalhe em colunas (as larguras de
  * `colunasNoPdf`, do pacote compartilhado, que o construtor também usa para avisar: pesos, com a largura mínima do valor
  * de formato fixo; título em até duas linhas, número à direita, texto cortado com reticências) ou em linhas de texto, a

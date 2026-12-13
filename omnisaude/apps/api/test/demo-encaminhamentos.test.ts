@@ -142,9 +142,7 @@ async function conferirEncaminhamentos(banco: string) {
     ).rows;
     // Um de cada roteiro, na situação que a tela mostra, com a prioridade dele: todas as situações, as quatro prioridades,
     // da UBS Centro e da UPA.
-    expect(rows.map((r) => [r.paciente, r.destino, r.situacao, r.priority].join(' ')).sort()).toEqual(
-      ENCAMINHAMENTOS_DEMO.map((e) => [cpfDe(e.paciente), e.destino, e.situacao, e.prioridade].join(' ')).sort(),
-    );
+    expect(rows.map((r) => [r.paciente, r.destino, r.situacao, r.priority].join(' ')).sort()).toEqual(ENCAMINHAMENTOS_DEMO.map((e) => [cpfDe(e.paciente), e.destino, e.situacao, e.prioridade].join(' ')).sort());
     expect(new Set(rows.map((r) => r.situacao))).toEqual(new Set(Object.keys(SITUACOES_EXIBIDAS_ENCAMINHAMENTO)));
     expect(new Set(rows.map((r) => r.priority))).toEqual(new Set(['VERMELHA', 'AMARELA', 'VERDE', 'AZUL']));
     expect(new Set(rows.map((r) => r.unidade))).toEqual(new Set([cnesDe('ubs'), cnesDe('upa')]));
@@ -317,9 +315,8 @@ describe.runIf(enabled)('Encaminhamentos da demonstração: carga, complementaç
 
   it('a fonte Encaminhamentos do construtor e a tela de Encaminhamentos leem os dados da demonstração', async () => {
     const c = await conectar(banco);
-    const lidos = (
-      await c.query(`SELECT r.id, r.protocol, p.cpf, d.code, d.route FROM referrals r JOIN patients p ON p.id = r.patient_id JOIN referral_destinations d ON d.id = r.destination_id ORDER BY r.protocol`)
-    ).rows;
+    const lidos = (await c.query(`SELECT r.id, r.protocol, p.cpf, d.code, d.route FROM referrals r JOIN patients p ON p.id = r.patient_id JOIN referral_destinations d ON d.id = r.destination_id ORDER BY r.protocol`))
+      .rows;
     const eventos = (await c.query<{ referral_id: string; n: number }>('SELECT referral_id, count(*)::int AS n FROM referral_events GROUP BY referral_id')).rows;
     const agendado = (
       await c.query(

@@ -1073,9 +1073,7 @@ export const ENCAMINHAMENTOS_DEMO: EncaminhamentoDemo[] = [
       a: 'Gonartrose do joelho direito com limitação funcional.',
       p: 'Manter analgesia e perda de peso orientada. Encaminhado à ortopedia pela regulação do município.',
     },
-    passos: [
-      { acao: 'MARCADO_FORA', em: [-10, '15:00'], por: ['recepcao', 'ubs'], marcadoPara: [6, '14:00'], local: 'Hospital Regional, ambulatório de ortopedia', codigoExterno: 'AMB-118734' },
-    ],
+    passos: [{ acao: 'MARCADO_FORA', em: [-10, '15:00'], por: ['recepcao', 'ubs'], marcadoPara: [6, '14:00'], local: 'Hospital Regional, ambulatório de ortopedia', codigoExterno: 'AMB-118734' }],
     situacao: 'AGENDADO',
   },
   {
