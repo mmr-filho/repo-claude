@@ -100,6 +100,28 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   mínima da coluna pelo maior rótulo e por uma amostra do código, com o cuidado de não mudar a página dos AG validada
   com o legado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5).
 
+## IA de relatórios e o fim do BI conversacional (entrega 6, [`RELATORIOS.md`](RELATORIOS.md))
+
+- **Ajuste por conversa** ("agora só a UBS Centro", "tire o telefone"): a IA recebe a especificação atual e o pedido de
+  ajuste e devolve a especificação mudada. Hoje cada pedido monta do zero, e o ajuste é feito no construtor.
+- **As views antigas do BI** (`bi.unidades`, `bi.pacientes`, `bi.condicoes`, `bi.atendimentos`,
+  `bi.classificacoes_risco`, `bi.agendamentos`, `bi.dispensacoes`, `bi.prescricoes`, `bi.exames`, `bi.estoque`,
+  `bi.leitos`, `bi.internacoes`, `bi.producao` e `bi.busca_ativa`, da `0002_bi_e_auditoria`): sem uso desde que o BI
+  conversacional saiu da API. Saem numa migração própria (com o grant ao `omni_bi`), e o que a gestão pedir delas
+  (estoque, dispensações, leitos, produção) vira fonte do construtor, com o escopo e as permissões dos relatórios.
+- **A chave `bi` dos módulos** (`MODULOS` e `MODULO_INFO` em `packages/shared/src/modulos.ts`): continua aceita, sem
+  efeito, porque a plataforma recusa a lista de módulos com chave desconhecida (400) e uma lista gravada ou enviada com
+  ela deixaria de valer; sai junto com a limpeza das listas gravadas que a tenham (e com o endereço `/bi` da web, que
+  hoje abre os Relatórios Personalizados).
+- **A permissão `bi.consultar`** (do GESTOR): sem efeito desde a entrega 6; sai na revisão dos perfis (ou vira a
+  permissão de um painel de indicadores, se houver).
+- **A tabela do histórico do BI** (`bi_query_logs`, da `0001_init`, com o SQL e a pergunta de cada consulta antiga):
+  fica como está, sem migração na Fase 1; decidir com a instituição se o conteúdo é guardado (exportado) ou apagado, e
+  então tirar a tabela do `schema.prisma` numa migração.
+- **Tokens do cache** na IA de relatórios: o cliente da Anthropic devolve só os tokens de entrada fora do cache, e o
+  registro (`report_ai_requests`) e o script de avaliação somam esses; contar também os lidos e os gravados no cache dá
+  o custo de verdade de cada pedido.
+
 ## Atendimento e encaminhamentos (ideias do desenho da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md))
 
 - Atendimento odontológico no fluxo novo (odontograma, procedimentos por dente e face, a produção da odontologia); na

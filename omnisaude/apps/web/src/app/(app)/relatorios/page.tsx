@@ -2,7 +2,7 @@
 
 import { relatorioFixo, type ExecucaoRelatorio, type ModeloRelatorio, type RespostaCatalogo } from '@omnisaude/shared/relatorios';
 import { History } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useConsulta } from '@/components/consolidacao/consulta';
 import { estadoDaEspecificacao } from '@/components/relatorios/construtor-estado';
 import { Construtor, type AberturaConstrutor } from '@/components/relatorios/construtor';
@@ -10,6 +10,7 @@ import { FormularioFixo, ListaDeFixos } from '@/components/relatorios/fixos';
 import { PainelHistorico } from '@/components/relatorios/historico';
 import { ExecucaoDeModelo, ListaDeModelos } from '@/components/relatorios/modelos';
 import { useHojeDaTela } from '@/components/relatorios/controles';
+import { aberturaDoEndereco, iaAtivaNoCatalogo } from '@/components/relatorios/ia-regras';
 import { mensagemDaLeitura, podeNosRelatorios, type Repeticao } from '@/components/relatorios/relatorios-regras';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/card';
@@ -51,11 +52,28 @@ export default function RelatoriosPage() {
   // do relatório de onde ela voltou.
   const [voltouALista, setVoltouALista] = useState(false);
   const [voltouDoFixo, setVoltouDoFixo] = useState<string | null>(null);
+  // O endereço pede a aba dos personalizados (?aba=personalizados) e o construtor com o painel da IA (&ia=1; o antigo /bi
+  // leva para cá): lido uma vez, ao abrir, e o endereço volta ao limpo. O construtor espera o catálogo dizer se a IA está
+  // disponível; sem ela, fica a lista.
+  const [pediuIa, setPediuIa] = useState(false);
+  useEffect(() => {
+    const pedido = aberturaDoEndereco(window.location.search);
+    if (!pedido) return;
+    setAba(pedido.aba);
+    setPediuIa(pedido.ia);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+  const cat = catalogo.data;
+  const iaAtiva = !!cat && pode.personalizar && iaAtivaNoCatalogo(cat.ia);
+  useEffect(() => {
+    if (!pediuIa || !cat) return;
+    setPediuIa(false);
+    if (iaAtiva) setModelos((v) => (v.tipo === 'lista' ? { tipo: 'construtor', abertura: { ia: true }, chave: proxima() } : v));
+  }, [pediuIa, cat, iaAtiva]);
 
   if (!entra) return <Alert tone="warn">Seu papel não tem acesso aos relatórios.</Alert>;
   if (!ligado) return <Alert tone="warn">O módulo Relatórios está desligado nesta instituição. Fale com a administração do sistema.</Alert>;
 
-  const cat = catalogo.data;
   /** Com o construtor aberto, trocar de vista pergunta antes (o que não foi salvo nele se perde). */
   const podeSairDoConstrutor = (pergunta: string) => modelos.tipo !== 'construtor' || window.confirm(pergunta);
   const voltarALista = () => {
@@ -167,6 +185,7 @@ export default function RelatoriosPage() {
               pode={pode}
               focar={voltouALista}
               onNovo={() => abrirNoConstrutor({})}
+              onNovoComIa={iaAtiva ? () => abrirNoConstrutor({ ia: true }) : undefined}
               onAbrir={(m) => setModelos({ tipo: 'modelo', id: m.id, chave: proxima() })}
               onEditar={(m) => abrirNoConstrutor(doModelo(m, true))}
             />

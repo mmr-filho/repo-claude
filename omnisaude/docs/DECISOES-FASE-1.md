@@ -739,3 +739,24 @@ Da etapa do motor (execução):
   junta a permissão, a chave e o provedor. A demonstração liga o interruptor (etapa da demonstração).
 - O modelo simulado é um cliente novo a cada chamada e reconhece os pedidos de exemplo pelo texto mascarado
   (`PEDIDOS_SIMULADOS_IA`, com o que cada um devolve, em [`RELATORIOS.md`](RELATORIOS.md)).
+
+Da etapa do BI, da demonstração e da avaliação (execução):
+
+- O módulo `bi` saiu inteiro da API (controlador, serviço, catálogo e o registro no `app.module`), com o
+  `TextToSqlEngine`, o teste dele e o `TextToSqlError`; o `sql-guard` ficou, com os comentários e os testes falando só
+  dos relatórios. As rotas `/bi/*` dão o 404 padrão do Nest (sem `code`), com ou sem sessão; o `bi.test.ts` confere as
+  cinco, que o SQL no corpo não chega ao banco e que o papel `omni_bi` não lê tabela nem escreve.
+- A chave `bi` e a permissão `bi.consultar` ficaram sem efeito, e o que depende delas continua (a plataforma aceita e
+  normaliza a chave; o GESTOR tem a permissão). A guarda de módulo só serve aos relatórios, e o teste da instituição nova
+  passou a conferi-la por eles. `bi_query_logs` e as views antigas do schema `bi` ficam, sem migração (backlog).
+- Nenhuma outra rota recebe SQL do cliente: nos esquemas zod não há campo de SQL ou consulta, e o SQL montado em código
+  (conciliação da vigilância, território, `SET LOCAL` dos relatórios) vem só de constantes e de números calculados.
+- A demonstração grava `iaRelatoriosEnabled: true` na carga do zero; na partida, a chave entra no mesmo `UPDATE` do
+  simulador e do ditado, só quando nunca foi escrita (o valor gravado vence no `||`), e o `false` da plataforma fica.
+- O script de avaliação fica em `apps/api/scripts` (o `tsconfig.json` da API só compila `src/`, e o vitest só lê
+  `test/`), com um `tsconfig.json` que aponta os pacotes para as fontes, para o `tsx` rodar sem compilar. Não usa o banco
+  (listas sintéticas pela regra de escopo da API) e roda a recepção com o catálogo dela, embora na produção ela não tenha
+  `relatorios.personalizar`.
+- Na conferência, filtro ou grupo a mais (fora dos aceitos do caso) é erro e campo a mais não é; o período confere o
+  tipo e as datas resolvidas com o mesmo "hoje"; o fora do escopo aceita também a recusa do modelo. Os tokens de entrada
+  não contam o cache (o cliente não os devolve), e o relatório avisa.

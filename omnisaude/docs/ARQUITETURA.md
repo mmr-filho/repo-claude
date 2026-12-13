@@ -13,16 +13,15 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
  ┌────────────────────────────── API (NestJS 11) ──────────────────────────────┐
  │ guarda global (nega por padrão) → contexto Tenant + Unidade + Papel          │
  │ módulos: pacientes · agenda · recepção · triagem · clínico · farmácia ·      │
- │ leitos · POPs · faturamento · BI · gestão · serviço social · integrações ·   │
+ │ leitos · POPs · faturamento · gestão · serviço social · integrações ·        │
  │ acessibilidade · plataforma · relatórios                                     │
  │ trilha de auditoria SHA-256 encadeada · outbox RNDS · eventos em tempo real  │
  └──────┬──────────────────┬──────────────────────┬─────────────────┬──────────┘
         │                  │                      │                 │
   master_auth_db     tenant_db_<id> (OLTP)   tenant_db_<id>     Redis + BullMQ ── worker
   (roteamento,       um banco por tenant     _readonly           (WhatsApp, RNDS, SIGTAP)
-   licenças,         prontuário único        réplica: BI,
-   integrações)      da rede                 Text-to-SQL e
-                                             relatórios
+   licenças,         prontuário único        réplica dos
+   integrações)      da rede                 relatórios
 ```
 
 ## Multitenancy: um banco por contratante
@@ -33,9 +32,10 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   catálogo: `credentialsRef` aponta para variáveis do cofre/ambiente.
 - **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 145 tabelas): todos os dados assistenciais,
   operacionais e de faturamento do contratante. Cada banco tem backup, restauração e expurgo próprios.
-- **Réplica de leitura** (`tenant_db_<slug>_readonly` no catálogo): a mesma base replicada por streaming. O BI, o
-  Text-to-SQL e os relatórios só usam a réplica, com o papel `omni_bi_reader` (grupo `omni_bi`), que enxerga apenas as
-  views do schema `bi` (as dos relatórios, `bi.rel_*`, ficam fora da lista do BI). O pool define `search_path=bi`,
+- **Réplica de leitura** (`tenant_db_<slug>_readonly` no catálogo): a mesma base replicada por streaming. Os
+  relatórios só usam a réplica, com o papel `omni_bi_reader` (grupo `omni_bi`), que enxerga apenas as views do schema
+  `bi`; os relatórios leem as `bi.rel_*`, e as views antigas do BI conversacional, que saiu na entrega 6, ficam sem uso
+  (sem migração; a saída delas está no [backlog](BACKLOG-FASE-2.md)). O pool define `search_path=bi`,
   `default_transaction_read_only=on` e `statement_timeout`.
 - **Roteamento dinâmico** (`packages/database/src/tenancy.ts`): `TenantConnectionManager` resolve o tenant
   no catálogo (cache de 60 s por instância, pelo slug e pelo id), abre um `PrismaClient` com o adaptador `pg` por
@@ -61,8 +61,8 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   `CNPJ_EM_USO`, `INSTITUICAO_EM_USO` (alguém já entrou) e `GESTOR_DIFERENTE`. Trilhas: `tenant.criar` e
   `tenant.criar_recusado` na auditoria da plataforma (com o IP e o CPF do gestor mascarado, nunca a senha) e
   `plataforma.unidade_inicial`, `plataforma.gestor_inicial` e `plataforma.gestor_inicial_senha` na trilha encadeada da
-  instituição. A instituição nova nasce com a IA (`aiEnabled`, `assistantEnabled`), o simulador e o ditado clínico
-  (`ditadoEnabled`) desligados.
+  instituição. A instituição nova nasce com a IA (`aiEnabled`, `assistantEnabled`), a IA dos relatórios (`iaRelatoriosEnabled`), o
+  simulador e o ditado clínico (`ditadoEnabled`) desligados.
 - **Unidade com o CNES pendente** (`CNES_PENDENTE` = 0000000; no máximo uma, porque `units.cnes` é único): não produz.
   A geração do BPA, a exportação do e-SUS (gerar, reprocessar, baixar e enviar o lote) e o envio à RNDS (inclusive o
   teste da conexão, que consulta o CNES da unidade da sessão) recusam com 422 `CNES_PENDENTE` e a mensagem "A unidade
@@ -95,9 +95,10 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   `MODULO_INFO` diz que itens do menu cada módulo cobre; Início, Validar documento e Minha conta ficam sempre (só pela
   permissão). `GET /auth/me` devolve `modulos` (a lista resolvida) e a web mostra o item do menu, o cartão do Início e o
   botão de POPs só com a permissão do papel e o módulo ligado (`itensDoMenu` em `apps/web/src/lib/nav.ts`; um teste
-  confere que todo item do menu está num módulo ou na lista dos sempre visíveis). Na API, o BI conversacional (que
-  aceita SQL) e os relatórios recusam com o módulo desligado (`core/modulo.guard.ts`, 403 `MODULO_DESLIGADO`, depois da
-  conferência da permissão); os demais módulos só saem do menu. O conjunto da Fase 1 (`MODULOS_FASE_1`, ou
+  confere que todo item do menu está num módulo ou na lista dos sempre visíveis). Na API, os relatórios recusam com o
+  módulo desligado (`core/modulo.guard.ts`, 403 `MODULO_DESLIGADO`, depois da conferência da permissão); os demais
+  módulos só saem do menu. A chave `bi` continua aceita, sem efeito: o BI conversacional, que aceitava SQL, saiu na
+  entrega 6, e as rotas `/bi/*` não existem mais (404). O conjunto da Fase 1 (`MODULOS_FASE_1`, ou
   `--modules fase1`) é pessoas, recepção, agenda, atendimento, regulação, relatórios e administração. A plataforma
   define a lista na criação e no `PATCH /platform/tenants/:id` (`{"settings": {"modulos": [...]}}`; null volta a todos).
 - **Simulador por instituição** (`tenants.settings.simulador`, padrão false): só a instituição com o indicador ligado
@@ -133,9 +134,11 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   IP | operador | 2FA | ação | entidade)`. Um advisory lock transacional mantém a cadeia linear; gatilhos no
   banco bloqueiam UPDATE/DELETE/TRUNCATE da trilha e qualquer alteração de nota clínica já assinada.
   `GET /audit/verify` recalcula a cadeia e aponta a primeira entrada adulterada.
-- **LGPD**: visualização de prontuário, de documentos e consultas de BI ficam registradas; o BI não expõe
-  CPF, telefone nem endereço; recursos que enviam dados pessoais a um provedor de IA (OCR de documento,
-  ditado estruturado) só funcionam com `aiEnabled` no tenant. O ditado clínico e o comando de voz têm chave própria
+- **LGPD**: visualização de prontuário, de documentos e cada execução e exportação de relatório ficam registradas;
+  recursos que enviam dados pessoais a um provedor de IA (OCR de documento, ditado estruturado) só funcionam com
+  `aiEnabled` no tenant. A IA dos relatórios tem chave própria (`iaRelatoriosEnabled`, padrão false; a demonstração
+  liga) e não envia dado de paciente: vão o catálogo de campos de quem pede e o pedido com CPF, CNS, telefone e e-mail
+  mascarados. O ditado clínico e o comando de voz têm chave própria
   (`ditadoEnabled`, padrão false; a carga da demonstração grava true e liga a demonstração existente sem a chave),
   porque o reconhecimento de voz do navegador envia o áudio a terceiros: `GET /auth/me` devolve
   `features.ditadoEnabled`; sem a chave, a web não mostra o botão, a dica de voz nem o aviso de indisponível (editor
@@ -280,15 +283,23 @@ contra PostgreSQL real (`apps/api/test/harness.ts`). O `fileParallelism: false` 
 3 arquivos ao mesmo tempo (o padrão do Vitest, CPUs − 1, numa máquina de 4 CPUs), cada um com os seus bancos
 (`omni_test_master_<arquivo>` e `tenant_db_t_<arquivo>`).
 
-## Text-to-SQL blindado
+## IA de relatórios: especificação, nunca SQL
 
-1. O modelo recebe só o catálogo das views `bi.*` e a pergunta (nenhum dado de paciente).
-2. A SQL gerada passa pelo validador de AST (`packages/ai-engine/src/sql-guard.ts`, parser real do
-   PostgreSQL via WASM): uma única instrução `SELECT`, sem `INTO`, sem `FOR UPDATE`, sem CTE de escrita,
-   relações só da allowlist de views, funções só da allowlist (nada de `pg_sleep`, `dblink`,
-   `pg_read_file`, `set_config`...), catálogos do sistema bloqueados.
-3. Executa na réplica, em transação somente leitura, com `statement_timeout` e paginação.
-4. Mesmo que algo escape do validador, o papel `omni_bi` não lê tabelas nem escreve.
+Nenhuma rota recebe SQL, nem do navegador nem da IA: o BI conversacional, que aceitava SQL, saiu na entrega 6.
+
+1. O modelo recebe só o catálogo de campos de quem pede (chaves, rótulos, tipos e operadores), as unidades e os tipos de
+   vaga que a pessoa pode usar e o pedido com CPF, CNS, telefone e e-mail mascarados (nenhum dado de paciente).
+2. Ele devolve a especificação do construtor (JSON), que passa pela mesma validação do construtor
+   (`validarEspecificacao` com o catálogo, as permissões e o escopo de quem pede); com erro, os erros voltam ao modelo,
+   até 3 tentativas. A pessoa revisa no construtor antes de executar.
+3. Na execução de sempre, o compilador escreve o SQL a partir do catálogo, com os valores como parâmetros, e o validador
+   de AST (`packages/ai-engine/src/sql-guard.ts`, parser real do PostgreSQL via WASM) confere de novo: uma única
+   instrução `SELECT`, sem `INTO`, sem `FOR UPDATE`, sem CTE de escrita, relações só das views dos relatórios, funções
+   só da allowlist (nada de `pg_sleep`, `dblink`, `pg_read_file`, `set_config`...), catálogos do sistema bloqueados.
+4. Executa na réplica, em transação somente leitura, com `statement_timeout` e paginação; mesmo que algo escape do
+   validador, o papel `omni_bi` não lê tabelas nem escreve.
+
+O contrato e os limites estão em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação").
 
 ## Motor de relatórios
 
@@ -310,9 +321,8 @@ catálogo, o compilador, a exportação e as decisões estão em [`RELATORIOS.md
 - **Execução** (`execucao.ts`): na réplica, no pool só de leitura do papel `omni_bi`, numa transação
   `REPEATABLE READ READ ONLY` (a contagem, os grupos, os totais, a página e o cursor da exportação veem o mesmo retrato
   do banco), com `statement_timeout` de 15 s na tela e 60 s na exportação e no máximo 2 relatórios por instituição ao
-  mesmo tempo. Todo SQL gerado passa de novo pelo `validateBiQuery`, com as views dos relatórios, os parâmetros
-  (`allowParams`) e tetos próprios de tamanho (200.000 caracteres) e de nós (20.000); o BI continua sem parâmetros, com
-  5.000 nós e sem alcançar as `bi.rel_*`, que têm CPF, telefone e endereço.
+  mesmo tempo. Todo SQL gerado passa de novo pelo `validateBiQuery`, com a lista das views dos relatórios, os
+  parâmetros (`allowParams`) e tetos próprios de tamanho (200.000 caracteres) e de nós (20.000).
 - **Saídas**: a tela lê páginas de 200 linhas (até 50 páginas, o teto de 10.000 linhas), com os totais de todas as
   linhas; a exportação lê em lotes de 1.000 (cursor) e escreve PDF (pdf-lib), XLSX (fflate) ou CSV, até 30.000,
   100.000 e 200.000 linhas, e recusa acima do teto (422 `LINHAS_DEMAIS`), sem cortar o arquivo. No PDF, cada coluna tem
@@ -367,7 +377,7 @@ catálogo, o compilador, a exportação e as decisões estão em [`RELATORIOS.md
   prefixo retirado e o IP real do cliente em `X-Forwarded-For`. Na partida o container roda
   `cli.js boot`: cria papéis e o `master_auth_db` no PostgreSQL do PlanetScale com o papel administrador do
   provedor, aplica migrações e, na demonstração, cria o tenant `demo`. O usuário de conexão do PlanetScale
-  (`papel.branch`, com `|replica` para o BI) é traduzido para o nome do papel nos comandos SQL
+  (`papel.branch`, com `|replica` para o papel só de leitura dos relatórios) é traduzido para o nome do papel nos comandos SQL
   (`roleName`). Quando variáveis ou segredos do Worker mudam, o Worker reinicia a API com os valores novos.
 - **Servidor próprio** (`deploy/producao`, guia em `docs/PUBLICACAO-SERVIDOR.md`): Docker Compose com Caddy
   (HTTPS automático), PostgreSQL com réplica por streaming, Redis e worker separado.

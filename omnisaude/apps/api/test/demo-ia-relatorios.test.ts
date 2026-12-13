@@ -88,7 +88,12 @@ describe.runIf(enabled)('IA dos relatórios na demonstração: carga do zero e p
 
   it('com a chave gravada false (a plataforma desligou a IA da demonstração), a partida não muda o valor', async () => {
     try {
-      const desligada = await t.http().patch(`/api/platform/tenants/${tenantId}`).set(plataforma).send({ settings: { iaRelatoriosEnabled: false } }).expect(200);
+      const desligada = await t
+        .http()
+        .patch(`/api/platform/tenants/${tenantId}`)
+        .set(plataforma)
+        .send({ settings: { iaRelatoriosEnabled: false } })
+        .expect(200);
       expect(desligada.body.settings.iaRelatoriosEnabled).toBe(false);
       mudouNoMaster();
       const antes = await gravado();
@@ -100,7 +105,12 @@ describe.runIf(enabled)('IA dos relatórios na demonstração: carga do zero e p
       expect(await disponibilidade()).toMatchObject({ disponivel: false, motivo: 'DESLIGADA' });
       expect((await montar().expect(403)).body.code).toBe('IA_DESATIVADA');
     } finally {
-      await t.http().patch(`/api/platform/tenants/${tenantId}`).set(plataforma).send({ settings: { iaRelatoriosEnabled: true } }).expect(200);
+      await t
+        .http()
+        .patch(`/api/platform/tenants/${tenantId}`)
+        .set(plataforma)
+        .send({ settings: { iaRelatoriosEnabled: true } })
+        .expect(200);
       mudouNoMaster();
     }
   }, 600_000);

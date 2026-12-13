@@ -22,7 +22,7 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Gerar Atendimentos | parcial (**feito** e publicado na entrega 3, 12/12/2026) | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
 | Atendimento | parcial (**feito** e publicado na entrega 3, 12/12/2026) | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
 | Encaminhamentos | parcial (**feito** e publicado na entrega 3, 12/12/2026, menos a contrarreferência do interno, que foi para o backlog) | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
-| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** e publicados na entrega 4, 13/12/2026; o construtor com as fontes das entregas 1 a 3 **feito** e publicado na entrega 5, 13/12/2026) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
+| Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os sete AG **feitos** e publicados na entrega 4, 13/12/2026; o construtor com as fontes das entregas 1 a 3 **feito** e publicado na entrega 5, 13/12/2026) | BI conversacional (`/bi`, só a gestão; aceitava SQL e saiu na entrega 6, trocado pela IA que monta o relatório no construtor) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
 
 ### Relatórios do grupo Agenda
 
@@ -67,7 +67,8 @@ atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem de
   bloqueios fecham as vagas; os agendados vão para os afetados).
 - Duas chegadas simultâneas podem abrir dois atendimentos para o mesmo agendamento. **Resolvido na entrega 2** (um
   atendimento por agendamento, índice único).
-- Os totais de pessoas do BI contam cadastros unificados.
+- Os totais de pessoas do BI contam cadastros unificados. **Resolvido na entrega 6** (o BI conversacional saiu; a fonte
+  Pessoas dos relatórios não conta os cadastros unificados).
 - A instituição nova nasce sem unidade e sem gestor; o simulador (CADSUS, RNDS) vale para o container inteiro enquanto a
   demonstração estiver ligada. **Resolvido na entrega 0** (seção 3).
 
@@ -113,10 +114,12 @@ migrações `0032_pessoa_cadastro`, `0033_migracao_legado` e `0034_sessoes_encer
 - **Módulos por instituição**: o menu, os cartões do Início e o botão de POPs mostram só os módulos ligados; a
   instituição da Fase 1 é criada com o conjunto `MODULOS_FASE_1` (`--modules fase1` ou a lista no corpo da criação:
   Pessoas, Recepção, Agenda, Atendimento, Encaminhamentos e regulação, Relatórios, que ainda virão, e Administração). O
-  BI conversacional responde 403 com o módulo desligado; os outros módulos desligados só saem do menu.
+  BI conversacional respondia 403 com o módulo desligado (saiu na entrega 6; hoje são os relatórios que recusam); os
+  outros módulos desligados só saem do menu.
 - **Simulador só na demonstração**: a instituição nova não usa o simulador do container; sem configuração, a
   integração diz que não está configurada (CADSUS, SEFAZ, RNDS, PEC e WhatsApp).
-- A IA (OCR, organização do ditado, BI conversacional e assistente do WhatsApp) nasce desligada.
+- A IA (OCR, organização do ditado e assistente do WhatsApp) nasce desligada; a IA dos relatórios, da entrega 6, também,
+  com chave própria (o BI conversacional, que estava nesta lista, saiu na entrega 6).
 - Next.js 16.4.6 (atualização de segurança).
 
 **O que já pode ser usado (entrega 1, Pessoa e importador):**

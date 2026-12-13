@@ -73,18 +73,27 @@ export type Execucao = ReturnType<typeof useExecucao>;
 
 /**
  * Download do relatório (PDF, XLSX ou CSV) com o nome do contrato e a mensagem clara quando a API recusa. `nome`: o nome
- * escolhido pela tela (o relatório pronto leva o código e o período), no lugar do que a API manda.
+ * escolhido pela tela (o relatório pronto leva o código e o período), no lugar do que a API manda. `repetir`: na recusa,
+ * o corpo de uma segunda tentativa (o construtor repete como AVULSO quando a API não aceita o pedido à IA), ou null.
  */
 export function useExportacao(hoje: string) {
   const toast = useToast();
   const [baixando, setBaixando] = useState<FormatoExportacao | null>(null);
   const [erro, setErro] = useState<ErroRelatorio | null>(null);
   const baixar = useCallback(
-    async (formato: FormatoExportacao, titulo: string, caminho: string, corpo: Record<string, unknown>, nome?: string) => {
+    async (formato: FormatoExportacao, titulo: string, caminho: string, corpo: Record<string, unknown>, nome?: string, repetir?: (err: unknown) => Record<string, unknown> | null) => {
       setBaixando(formato);
       setErro(null);
+      const pedir = (c: Record<string, unknown>) => api.download(caminho, { method: 'POST', body: { ...c, formato } });
       try {
-        const arquivo = await api.download(caminho, { method: 'POST', body: { ...corpo, formato } });
+        let arquivo: Awaited<ReturnType<typeof pedir>>;
+        try {
+          arquivo = await pedir(corpo);
+        } catch (err) {
+          const outro = repetir?.(err);
+          if (!outro) throw err;
+          arquivo = await pedir(outro);
+        }
         saveBlob(arquivo.blob, nome ?? nomeDoArquivo(arquivo.fileName, titulo, formato, hoje));
         toast.success(`Arquivo ${FORMATOS_EXPORTACAO[formato].rotulo} baixado.`);
       } catch (err) {

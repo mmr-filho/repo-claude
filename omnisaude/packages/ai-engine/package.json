@@ -2,7 +2,7 @@
   "name": "@omnisaude/ai-engine",
   "version": "0.1.0",
   "private": true,
-  "description": "IA multimodal: OCR de documentos, Speech-to-SOAP, copiloto clínico e Text-to-SQL blindado por AST.",
+  "description": "IA multimodal: OCR de documentos, Speech-to-SOAP, copiloto clínico, IA que monta relatórios e guarda do SQL por AST.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {

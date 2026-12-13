@@ -104,7 +104,7 @@ substitui a senha pública da demonstração nessa conta.
    | `PLATFORM_ADMIN_EMAIL` | opcional: seu e-mail como login da plataforma (padrão `plataforma@omnisaude.dev`) |
    | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | passo 2 |
    | `R2_BUCKET` | `omnisaude-documentos` |
-   | `ANTHROPIC_API_KEY` | opcional: OCR de documentos, ditado estruturado e BI conversacional |
+   | `ANTHROPIC_API_KEY` | opcional: OCR de documentos, ditado estruturado e IA dos relatórios (cada instituição liga a sua; ver [IA dos relatórios](#ia-dos-relatórios)) |
 
    Use **Secret** para tudo isso: segredos sobrevivem aos deploys. As variáveis de texto do `wrangler.jsonc`
    (`vars`) são regravadas a cada deploy, e uma variável criada no painel com o mesmo nome seria apagada.
@@ -243,7 +243,7 @@ primeiro gestor (papel Gestor, lotado nela): `unidade` e `gestor` são obrigató
   Unidades ou pela importação do CNES: na prévia, a tela pergunta qual estabelecimento do CNES é a unidade sem CNES (os de
   nome parecido primeiro), e o escolhido completa a unidade em vez de criar outra.
 - `modulos` (opcional): os módulos ligados; sem a lista, todos. A lista acima é o conjunto da Fase 1. A instituição nova
-  nasce com a IA, o assistente, o simulador e o ditado clínico desligados; a plataforma liga depois, em
+  nasce com a IA, o assistente, a IA dos relatórios, o simulador e o ditado clínico desligados; a plataforma liga depois, em
   `PATCH /omnisaude/api/platform/tenants/<id>` (`{"settings": {"modulos": [...], "ditadoEnabled": true}}`, por
   exemplo).
 - A resposta traz `tenantId`, a `unidade`, o `gestor` e a **`senhaProvisoria`, mostrada uma única vez**: ela não fica
@@ -266,6 +266,40 @@ primeiro gestor (papel Gestor, lotado nela): `unidade` e `gestor` são obrigató
   IP e o CPF mascarado) e na trilha encadeada da instituição (`plataforma.gestor_senha`). A senha não vai para trilha
   nenhuma.
 - Os demais profissionais recuperam o acesso pela Administração da instituição.
+
+## IA dos relatórios
+
+O painel "Montar com a IA" dos Relatórios Personalizados (o pedido em português vira a especificação do construtor,
+que a pessoa revisa antes de gerar) depende da chave do provedor no servidor e do interruptor de cada instituição. Ao
+modelo vão o catálogo de campos de quem pede e o pedido com CPF, CNS, telefone e e-mail mascarados, nunca uma linha de
+dado; só quem tem a permissão de personalizar relatórios (o Gestor) vê o painel, com até 20 pedidos por pessoa por
+hora e 300 por instituição por dia, e cada pedido fica registrado (`report_ai_requests` e a trilha
+`relatorio.ia_montar`). Detalhes em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação").
+
+1. **A chave:** em **repo-claude → Settings → Variables and Secrets**, o segredo `ANTHROPIC_API_KEY`, sempre como
+   **Secret** no painel da Cloudflare (ou `wrangler secret put`) e **nunca no `wrangler.jsonc`**, que está no
+   repositório e é regravado a cada deploy. O Worker reinicia a API com a chave. O modelo é o padrão da API; o segredo
+   `OMNI_AI_MODEL` troca. Sem a chave, o painel aparece desativado ("A IA de relatórios não está configurada neste
+   servidor. Monte o relatório pelos campos.") e a rota responde 503 `IA_INDISPONIVEL`.
+2. **Antes de ligar na UNIRG, a avaliação:** com o aval do encarregado de dados da instituição, rode do seu computador
+   o script de avaliação contra o modelo de verdade, com a chave só no terminal, e leia o relatório (as divergências
+   mostram, caso a caso, o que o modelo montou) com quem vai usar. Na pasta `omnisaude`, com as dependências instaladas
+   (`npm ci`), no PowerShell:
+
+   ```powershell
+   $env:ANTHROPIC_API_KEY = "<a chave>"
+   npx tsx --tsconfig apps/api/scripts/tsconfig.json apps/api/scripts/avaliar-ia-relatorios.ts --saida "$env:TEMP\avaliacao-ia"
+   Remove-Item Env:ANTHROPIC_API_KEY
+   ```
+
+   O relatório (markdown) e os dados (JSON) ficam na pasta de `--saida`; o caminho sai no fim. Sem a chave, o script não
+   chama nada e explica como rodar; com `--simulado`, confere só o script ([`RELATORIOS.md`](RELATORIOS.md),
+   "Avaliação").
+3. **Ligar na instituição:** com o login da plataforma (seção anterior),
+   `PATCH /omnisaude/api/platform/tenants/<id>` com `{"settings": {"iaRelatoriosEnabled": true}}`; desligar é o mesmo
+   com `false`. O interruptor é só dos relatórios: não depende do `aiEnabled` (OCR, ditado estruturado e assistente) nem
+   o liga. A instituição nova nasce com ele desligado; a demonstração, ligado (a partida liga a demonstração que nunca
+   teve o interruptor gravado e não muda o valor gravado, nem o desligado pela plataforma).
 
 ## Sair do modo demonstração
 

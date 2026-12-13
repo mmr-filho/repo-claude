@@ -1,0 +1,16 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "paths": {
+      "@omnisaude/shared/relatorios": ["../../../packages/shared/src/relatorios.ts"],
+      "@omnisaude/shared": ["../../../packages/shared/src/index.ts"],
+      "@omnisaude/ai-engine": ["../../../packages/ai-engine/src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}
