@@ -176,7 +176,10 @@ para o OmniSaúde quando o Worker `repo-claude` está publicado com a rota. Conf
    - `Containers` não disponível: a conta precisa do plano **Workers Paid**;
    - nome diferente ("Atualize omnisaude/wrangler.jsonc..."): o `name` de `wrangler.jsonc` precisa ser igual ao
      nome do Worker no painel;
-   - zona não encontrada: ajuste `zone_name` (passo 5).
+   - zona não encontrada: ajuste `zone_name` (passo 5);
+   - `429 Too Many Requests` ao baixar uma imagem: limite de downloads anônimos do Docker Hub. O `Dockerfile` usa a
+     imagem oficial do Node pelo espelho público da AWS (`public.ecr.aws/docker/library`), sem esse limite, desde a
+     falha da publicação de 13/12/2026; se acontecer com outra imagem, **Retry build** refaz o mesmo commit.
 3. Em **repo-claude → Settings → Domains & Routes** aparece a rota `mm.api.br/omnisaude*`? Se não, o deploy não
    chegou ao fim.
 
