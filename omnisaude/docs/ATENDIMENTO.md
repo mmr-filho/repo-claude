@@ -912,11 +912,11 @@ A entrega 4 (13/12/2026) ajustou o catálogo e as visões dos relatórios com es
 cada AG está em [`RELATORIOS.md`](RELATORIOS.md), "Os AG do legado"). A entrega 3 não mexeu nas visões `bi.rel_*` nem
 no catálogo.
 
-> **Até a `0039` ir para o ar**: as visões da `0037` publicada (`bi.rel_agendamentos` e `bi.rel_conferencia`) contam
-> como executado o atendimento **encerrado** (`encounters.status = 'ENCERRADO'`), não o realizado. A `0039` passa ao
-> realizado (`realized_at`), tira o atendimento cancelado de toda contagem e expõe o código e o resultado do
-> atendimento no catálogo (sem campo pendente). Ela deve ir para o ar antes de importar o histórico dos atendimentos ou
-> de o primeiro acadêmico atender (publicação da entrega 4, [`PENDENCIAS.md`](PENDENCIAS.md)).
+> **A `0039` foi para o ar em 13/12/2026**, antes da importação do histórico dos atendimentos e do primeiro acadêmico (a
+> UNIRG ainda não existia em produção). Até ela, as visões da `0037` (`bi.rel_agendamentos` e `bi.rel_conferencia`)
+> contavam como executado o atendimento **encerrado** (`encounters.status = 'ENCERRADO'`), não o realizado. A `0039`
+> passou ao realizado (`realized_at`), tirou o atendimento cancelado de toda contagem e expôs o código e o resultado do
+> atendimento no catálogo (sem campo pendente).
 
 | Conceito | Origem no modelo novo |
 |---|---|

@@ -1,8 +1,10 @@
-# syntax=docker/dockerfile:1.7
 # Imagens multi-stage em Debian-slim (glibc): evita falhas de compilação nativa comuns no Alpine.
 # Nenhuma dependência compila C++: senhas com scrypt nativo do Node, parser SQL em WASM, Prisma sem engine binária.
+# A imagem base é a oficial do Node pelo espelho público da AWS (public.ecr.aws/docker/library), sem o limite de
+# downloads anônimos do Docker Hub (429 Too Many Requests, que parou a construção da imagem num ensaio em 13/12/2026);
+# sem a linha "syntax", o build usa o frontend embutido do BuildKit e não baixa outra imagem do Docker Hub.
 
-FROM node:22-bookworm-slim AS deps
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS deps
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
@@ -31,7 +33,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
   -w @omnisaude/messaging -w @omnisaude/fhir -w @omnisaude/esus -w @omnisaude/accessibility -w @omnisaude/mocks
 
 # ── Servidores simulados (RNDS/CADSUS, SEFAZ, WhatsApp) para desenvolvimento ──
-FROM node:22-bookworm-slim AS mocks
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS mocks
 WORKDIR /app
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
@@ -48,7 +50,7 @@ ARG NEXT_PUBLIC_BASE_PATH=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_BASE_PATH=$NEXT_PUBLIC_BASE_PATH
 RUN npm run build -w @omnisaude/web
 
-FROM node:22-bookworm-slim AS web
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS web
 ARG NEXT_PUBLIC_BASE_PATH=
 # O next start relê o next.config: o prefixo precisa existir também em tempo de execução.
 ENV NODE_ENV=production NEXT_PUBLIC_BASE_PATH=$NEXT_PUBLIC_BASE_PATH
@@ -64,7 +66,7 @@ CMD ["npm", "run", "start", "-w", "@omnisaude/web"]
 # ── API e worker (mesma imagem; o worker muda só o comando) ──
 # Último estágio de propósito: é o alvo padrão de `docker build` e o que a Cloudflare constrói
 # (wrangler.jsonc aponta para este Dockerfile sem escolher estágio).
-FROM node:22-bookworm-slim AS api
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS api
 ENV NODE_ENV=production
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*

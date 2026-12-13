@@ -1068,7 +1068,7 @@ repositório (dados sintéticos num banco de rascunho); para refazer, basta carr
 ## Migração `0039_relatorios_ag` (entrega 4)
 
 Nova, escrita à mão no padrão da `0037` (comentário no topo, por view e nas colunas novas), depois da
-`0038_atendimento`; entra em `migracoes-publicadas.json` só na publicação. Só views e o GRANT: `CREATE OR REPLACE VIEW`
+`0038_atendimento`; publicada em 13/12/2026 e travada em `migracoes-publicadas.json`. Só views e o GRANT: `CREATE OR REPLACE VIEW`
 de `bi.rel_agendamentos`, `bi.rel_atendimentos`, `bi.rel_conferencia` e `bi.rel_agenda_dias`, com as colunas de antes
 na mesma ordem e com os mesmos tipos e as novas no fim (o `CREATE OR REPLACE` não deixa mudar o que existe, e
 `bi.rel_conferencia` depende de `bi.rel_agendamentos`), e o `GRANT SELECT ... TO omni_bi` de novo. Nenhuma tabela,
