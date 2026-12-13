@@ -292,7 +292,8 @@ export class RelatoriosService {
     const { spec, avisos } = await this.validacao.validar(ctx, entrada, quem, fontes, hoje);
     const fonte = fontes.find((f) => f.chave === spec.fonte)!;
     const t = titulo?.trim() || fonte.rotulo;
-    const nomes = await nomesDasReferencias(ctx, [...spec.filtros.flatMap((f) => f.valores), ...(fixo ? textosDoFormulario(fixo.valores) : [])]);
+    const filtrosComValor = [...spec.filtros, ...(spec.filtrosDoDetalhe ?? [])];
+    const nomes = await nomesDasReferencias(ctx, [...filtrosComValor.flatMap((f) => f.valores), ...(fixo ? textosDoFormulario(fixo.valores) : [])]);
     // O tipo de vaga é enumeração aberta: o da instituição sai pelo nome do cadastro (nos filtros, nas células e nos grupos).
     const tiposDaInstituicao = fonte.campos.some((c) => c.lista === 'tipos_vaga')
       ? (await ctx.db.slotType.findMany({ select: { code: true, label: true }, orderBy: { code: 'asc' } })).map((t) => ({ valor: t.code, rotulo: t.label }))

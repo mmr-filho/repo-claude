@@ -198,6 +198,37 @@ describe('relatórios: nada da especificação chega ao SQL', () => {
     });
   }
 
+  // Os filtros do detalhe (só no analítico, sem limite): o máximo deles, com ataque em todo texto, na contagem das linhas
+  // que aparecem (count FILTER) e no WHERE da página e do arquivo.
+  for (const fonte of CATALOGO_RELATORIOS) {
+    it(`${fonte.chave}: os filtros do detalhe no limite, com ataques, compilam só com parâmetros e passam no guarda`, async () => {
+      const { limite: _limite, ...maior } = maiorEspecificacao(fonte, 'analitico');
+      const filtros = maior.filtros.slice().reverse();
+      const spec = validar({ ...maior, filtrosDoDetalhe: filtros });
+      expect(spec.filtrosDoDetalhe).toHaveLength(LIMITES_RELATORIO.filtros);
+      for (const q of consultas(spec)) {
+        const texto = q.sql.toLowerCase();
+        expect(texto).not.toContain(MARCA);
+        for (const proibido of [';', '--', '/*', '$$', 'drop ', 'union ', 'pg_sleep', 'public.', 'password']) expect(texto, proibido).not.toContain(proibido);
+        expect(JSON.stringify(q.valores).toLowerCase()).toContain(MARCA);
+        expect(q.sql.length).toBeLessThanOrEqual(TAMANHO_MAXIMO_SQL);
+        const r = await validateBiQuery(q.sql, politica);
+        if (!r.ok) throw new Error(`${fonte.chave}: o guarda recusou: ${r.errors.join('; ')}`);
+        expect((await validateBiQuery(q.sql, { ...politica, maxNodes: NOS_MAXIMOS_SQL / 2 })).ok).toBe(true);
+      }
+      // A contagem do resumo é das linhas que aparecem (FILTER); os totais e os grupos continuam com todas.
+      expect(new CompiladorRelatorio(spec, contexto()).resumoAnalitico().sql).toMatch(/count\(\*\) FILTER \(WHERE b\.c\d+\) AS n/);
+    });
+  }
+
+  it('o compilador recusa os filtros do detalhe no sintético ou com o limite (erro de programação: a validação barra antes)', () => {
+    const spec = validar({ v: 1, fonte: 'agendamentos', periodo: PERIODO, colunas: [{ campo: 'paciente' }], filtrosDoDetalhe: [{ campo: 'executado', operador: 'igual', valores: [true] }] });
+    const sintetico = validar({ v: 1, fonte: 'agendamentos', modo: 'sintetico', periodo: PERIODO, agrupamentos: [{ campo: 'situacao' }], totalizadores: [{ id: 'n', funcao: 'contagem' }] });
+    expect(() => new CompiladorRelatorio({ ...spec, limite: 10 }, contexto())).toThrow(/detalhe/);
+    expect(() => new CompiladorRelatorio({ ...sintetico, filtrosDoDetalhe: spec.filtrosDoDetalhe }, contexto())).toThrow(/detalhe/);
+    expect(() => new CompiladorRelatorio(spec, contexto())).not.toThrow();
+  });
+
   it('o escopo da rede não põe filtro de unidade; o da unidade põe o id da sessão como parâmetro', () => {
     const spec = validar({ v: 1, fonte: 'agendamentos', periodo: PERIODO, colunas: [{ campo: 'paciente' }] });
     const [rede] = consultas(spec, contexto('rede'));
@@ -209,7 +240,7 @@ describe('relatórios: nada da especificação chega ao SQL', () => {
 
   it('o compilador recusa campo fora do mapa da API mesmo que a validação seja pulada (erro de programação, nunca SQL)', () => {
     const spec = validar({ v: 1, fonte: 'agendamentos', periodo: PERIODO, colunas: [{ campo: 'paciente' }] });
-    for (const campo of ['paciente_nome_chave', 'paciente; DROP TABLE users', 'atendimento_codigo']) {
+    for (const campo of ['paciente_nome_chave', 'paciente; DROP TABLE users', 'atendimento_numero']) {
       const adulterada = { ...spec, colunas: [{ ...spec.colunas[0]!, campo }] };
       expect(() => new CompiladorRelatorio(adulterada, contexto()).paginaAnalitica(null)).toThrow(/Campo sem SQL/);
     }

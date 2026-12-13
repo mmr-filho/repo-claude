@@ -248,8 +248,16 @@ export const ROTULOS_SITUACAO_ATENDIMENTO = { ABERTO: 'Aguardando', TRIADO: 'Cla
 export const ROTULOS_DESFECHO_ATENDIMENTO = { ALTA: 'Alta', INTERNACAO: 'Internação', ENCAMINHAMENTO: 'Encaminhamento', TRANSFERENCIA: 'Transferência', OBITO: 'Óbito', EVASAO: 'Evasão' } as const;
 export const ROTULOS_COR_RISCO = { VERMELHO: 'Vermelho', LARANJA: 'Laranja', AMARELO: 'Amarelo', VERDE: 'Verde', AZUL: 'Azul' } as const;
 export const ROTULOS_TIPO_SOLICITACAO = { CONSULTA: 'Consulta', EXAME: 'Exame', PROCEDIMENTO: 'Procedimento' } as const;
-/** Linhas da fonte de conferência (AG09): o agendamento ou o atendimento aberto sem agendamento. */
-export const ROTULOS_REGISTRO_CONFERENCIA = { AGENDAMENTO: 'Agendamento', SEM_AGENDAMENTO: 'Atendimento sem agendamento' } as const;
+/**
+ * Linhas da fonte de conferência (AG09): o agendamento, o atendimento aberto sem agendamento ou o dia de agenda aberta
+ * (sem pessoa nem horário: marca o profissional e o dia em que houve agenda, para o grupo aparecer sem ninguém marcado).
+ */
+export const ROTULOS_REGISTRO_CONFERENCIA = { AGENDAMENTO: 'Agendamento', SEM_AGENDAMENTO: 'Atendimento sem agendamento', DIA_AGENDA: 'Dia de agenda' } as const;
+/**
+ * Resultado do atendimento, como a "Situação" do AG09 do legado: "Atendido" (realizado) ou "Não Atendido" (o atendimento
+ * existe e não foi realizado: aberto, com o preceptor, encerrado sem registro ou evasão); sem atendimento, vazio.
+ */
+export const ROTULOS_RESULTADO_ATENDIMENTO = { ATENDIDO: 'Atendido', NAO_ATENDIDO: 'Não Atendido' } as const;
 
 const opcoesDe = (mapa: Readonly<Record<string, string>>): ValorEnumeracao[] => Object.entries(mapa).map(([valor, rotulo]) => ({ valor, rotulo }));
 
@@ -290,7 +298,11 @@ export type ListaOpcoes = (typeof LISTAS_OPCOES)[number];
 
 export type MascaraCampo = 'cpf' | 'cns' | 'telefone' | 'cep';
 
-/** O campo existe no contrato, mas o modelo atual ainda não tem o dado: fica fora do catálogo do usuário até a entrega. */
+/**
+ * O campo existe no contrato, mas o modelo atual ainda não tem o dado: fica fora do catálogo do usuário até a entrega
+ * (`novoCampo(..., { pendencia: { entrega, motivo } })`). Desde a entrega 4 nenhum campo está pendente: o código do
+ * atendimento, o último, veio com a entrega 3 (0038) e entrou nas views na 0039.
+ */
 export interface PendenciaCampo {
   entrega: number;
   motivo: string;
@@ -388,11 +400,6 @@ function novoCampo(chave: string, rotulo: string, tipo: TipoCampo, descricao: st
 const SO_IGUAL: readonly Operador[] = ['igual', 'vazio', 'nao_vazio'];
 const TELEFONE: readonly Operador[] = ['contem', 'comeca_com', 'vazio', 'nao_vazio'];
 
-/** O que o modelo atual ainda não tem: os campos ficam no contrato, fora do catálogo do usuário, até a entrega. */
-const PENDENCIA = {
-  codigoAtendimento: { entrega: 3, motivo: 'Os atendimentos ainda não têm número (o do sistema anterior, nos migrados).' },
-} as const satisfies Record<string, PendenciaCampo>;
-
 /**
  * A unidade (referência), o CNES e o código de exibição (docs/AGENDA.md, seção 13): o do sistema anterior, na unidade
  * migrada, ou o CNES (a entrega 4 confirma com a UNIRG).
@@ -453,6 +460,30 @@ function camposPaciente(quando: string, opcoes: { contato?: boolean; prontuario?
 
 const SITUACOES_AGENDAMENTO = opcoesDe(ROTULOS_SITUACAO_AGENDAMENTO);
 const SITUACOES_ATENDIMENTO = opcoesDe(ROTULOS_SITUACAO_ATENDIMENTO);
+const RESULTADOS_ATENDIMENTO = opcoesDe(ROTULOS_RESULTADO_ATENDIMENTO);
+
+/**
+ * O atendimento ligado ao agendamento (a regra da entrega 3, docs/ATENDIMENTO.md, seção 11; o cancelado, aberto por
+ * engano, não conta em nada): o código, o resultado, o executado e as duas contas de comparecimento. "Não compareceu" é
+ * a leitura da entrega 4 (o agendado que não virou atendimento realizado; a chave antiga ficou para os modelos salvos);
+ * a falta lançada é só a situação "Faltou" (os "Não Executados" do AG07).
+ */
+function camposDoAtendimentoLigado(): CampoCatalogo[] {
+  return [
+    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Código do atendimento (vazio quando não há atendimento).'),
+    novoCampo('resultado_atendimento', 'Resultado do atendimento', 'enumeracao', 'Atendido (atendimento realizado), Não Atendido (o atendimento existe e não foi realizado) ou vazio, sem atendimento: a "Situação" do AG09.', {
+      valores: RESULTADOS_ATENDIMENTO,
+    }),
+    novoCampo('executado', 'Executado', 'booleano', 'O atendimento foi realizado: encerrado com registro assinado (o atestado sozinho não conta) e nada com o preceptor; o importado traz o do sistema anterior.'),
+    novoCampo('nao_compareceu', 'Falta lançada', 'booleano', 'Falta lançada no agendamento (situação "Faltou"): os "Não Executados" do AG07.'),
+    novoCampo(
+      'nao_compareceu_sem_atendimento',
+      'Não compareceu',
+      'booleano',
+      'Agendamento (nem cancelado nem remarcado) que não virou atendimento realizado: a falta lançada, o agendado sem baixa, a chegada desfeita e o atendimento aberto, com o preceptor, encerrado sem registro ou com evasão (o "Não Compareceram" do AG09).',
+    ),
+  ];
+}
 
 const PESSOAS: FonteCatalogo = {
   chave: 'pessoas',
@@ -558,15 +589,7 @@ const AGENDAMENTOS: FonteCatalogo = {
     novoCampo('remarcado_de', 'Data e hora anteriores', 'data_hora', 'Data e hora do agendamento que foi remarcado para este.', { agrupa: false }),
     novoCampo('chegada_registrada', 'Chegada registrada', 'booleano', 'A recepção registrou a chegada (ou há atendimento ligado ao agendamento).'),
     novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento ligado ao agendamento (vazio sem chegada).', { valores: SITUACOES_ATENDIMENTO }),
-    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Número do atendimento ligado ao agendamento.', { pendencia: PENDENCIA.codigoAtendimento }),
-    novoCampo('executado', 'Executado', 'booleano', 'O atendimento ligado ao agendamento foi encerrado (a entrega 3 define o atendimento realizado; o campo passa a seguir essa regra).'),
-    novoCampo('nao_compareceu', 'Não compareceu', 'booleano', 'Falta registrada (situação "Faltou").'),
-    novoCampo(
-      'nao_compareceu_sem_atendimento',
-      'Não compareceu (sem atendimento)',
-      'booleano',
-      'Falta registrada ou agendamento (nem cancelado nem remarcado) sem atendimento ligado: a outra leitura de "Não Compareceram" do AG09.',
-    ),
+    ...camposDoAtendimentoLigado(),
     novoCampo('veio_da_regulacao', 'Veio da regulação', 'booleano', 'O agendamento atende a uma solicitação da regulação.'),
     novoCampo('protocolo_regulacao', 'Protocolo da regulação', 'codigo', 'Protocolo da solicitação atendida pelo agendamento.'),
   ],
@@ -647,7 +670,8 @@ const VAGAS: FonteCatalogo = {
 const ATENDIMENTOS: FonteCatalogo = {
   chave: 'atendimentos',
   rotulo: 'Atendimentos',
-  descricao: 'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos; os dados clínicos pedem acesso ao prontuário.',
+  descricao:
+    'Atendimentos abertos na rede (chegada da agenda, porta de urgência e os demais) com os dados administrativos; os dados clínicos pedem acesso ao prontuário. O cancelado (aberto por engano) não entra.',
   permissoes: ['agenda.ler', 'prontuario.ler'],
   telaEquivalente: 'Agenda (chegada) e Atendimentos (/agenda, /atendimentos)',
   escopoUnidade: ['unidade'],
@@ -664,6 +688,7 @@ const ATENDIMENTOS: FonteCatalogo = {
     ...camposUnidade('unidade', 'Unidade', 'Unidade do atendimento.', { padrao: true }),
     novoCampo('tipo', 'Tipo', 'enumeracao', 'Tipo do atendimento.', { valores: opcoesDe(ROTULOS_TIPO_ATENDIMENTO), padrao: true }),
     novoCampo('situacao', 'Situação', 'enumeracao', 'Situação do atendimento.', { valores: SITUACOES_ATENDIMENTO, padrao: true }),
+    novoCampo('realizado', 'Realizado', 'booleano', 'Encerrado com registro assinado (o atestado sozinho não conta) e nada com o preceptor; o importado traz o do sistema anterior.'),
     ...camposProfissional('profissional', 'Profissional', 'Profissional responsável pelo atendimento.', { padrao: true }),
     ...camposEspecialidade('Ocupação (CBO) da agenda, no atendimento agendado, ou da lotação do responsável na unidade.'),
     novoCampo('agendado', 'Veio da agenda', 'booleano', 'O atendimento foi aberto na chegada de um agendamento.'),
@@ -671,7 +696,7 @@ const ATENDIMENTOS: FonteCatalogo = {
     novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento, quando veio da agenda.'),
     ...camposPaciente('na data do atendimento'),
     novoCampo('registrado_por', 'Registrado por', 'referencia', 'Usuário que abriu o atendimento.', { lista: 'usuarios' }),
-    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Número do atendimento.', { pendencia: PENDENCIA.codigoAtendimento }),
+    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Código do atendimento (sequencial na instituição; o importado guarda o do sistema anterior quando ele estava livre).'),
     novoCampo('desfecho', 'Desfecho', 'enumeracao', 'Desfecho do atendimento.', { sensibilidade: 'clinico', valores: opcoesDe(ROTULOS_DESFECHO_ATENDIMENTO) }),
     novoCampo('cid_principal', 'CID principal', 'codigo', 'CID-10 principal do atendimento.', { sensibilidade: 'clinico', agrupa: true }),
     novoCampo('classificacao_risco', 'Classificação de risco', 'enumeracao', 'Cor da última classificação de risco do atendimento.', { sensibilidade: 'clinico', valores: opcoesDe(ROTULOS_COR_RISCO) }),
@@ -721,7 +746,8 @@ const ENCAMINHAMENTOS: FonteCatalogo = {
 const CONFERENCIA: FonteCatalogo = {
   chave: 'conferencia',
   rotulo: 'Conferência da agenda',
-  descricao: 'Agendamentos e atendimentos abertos sem agendamento, lado a lado, para conferir o que foi marcado com o que foi atendido.',
+  descricao:
+    'Agendamentos e atendimentos abertos sem agendamento, lado a lado, para conferir o que foi marcado com o que foi atendido. Cada dia de agenda aberta também entra, como uma linha sem pessoa ("Dia de agenda"): filtre pelo registro para contar só agendamentos ou atendimentos.',
   permissoes: ['agenda.ler'],
   telaEquivalente: 'Agenda (/agenda)',
   escopoUnidade: ['unidade'],
@@ -730,31 +756,26 @@ const CONFERENCIA: FonteCatalogo = {
   camposPeriodo: ['data'],
   periodoObrigatorio: true,
   campos: [
-    novoCampo('registro', 'Registro', 'enumeracao', 'Agendamento ou atendimento aberto sem agendamento.', { valores: opcoesDe(ROTULOS_REGISTRO_CONFERENCIA), padrao: true }),
-    novoCampo('data', 'Data', 'data', 'Data agendada (ou a do início do atendimento sem agendamento).', { padrao: true }),
-    novoCampo('hora', 'Hora', 'hora', 'Hora agendada (ou a do início do atendimento sem agendamento).', { padrao: true }),
+    novoCampo('registro', 'Registro', 'enumeracao', 'Agendamento, atendimento aberto sem agendamento ou dia de agenda aberta (sem pessoa nem horário).', {
+      valores: opcoesDe(ROTULOS_REGISTRO_CONFERENCIA),
+      padrao: true,
+    }),
+    novoCampo('data', 'Data', 'data', 'Data agendada, a do início do atendimento sem agendamento ou a do dia de agenda.', { padrao: true }),
+    novoCampo('hora', 'Hora', 'hora', 'Hora agendada ou a do início do atendimento sem agendamento (vazio no dia de agenda).', { padrao: true }),
     ...camposUnidade('unidade', 'Unidade', 'Unidade da agenda ou do atendimento.', { padrao: true }),
     ...camposProfissional('profissional', 'Profissional', 'Profissional da agenda ou responsável pelo atendimento.', { padrao: true }),
     ...camposEspecialidade('Ocupação (CBO) da agenda ou da lotação do responsável na unidade.'),
-    ...camposAgenda('Agenda do agendamento (vazio no atendimento sem agendamento).'),
+    ...camposAgenda('Agenda do agendamento ou do dia de agenda (vazio no atendimento sem agendamento).'),
     novoCampo('agendamento_codigo', 'Código do agendamento', 'codigo', 'Código do agendamento (vazio no atendimento sem agendamento).'),
     ...camposPaciente('na data'),
     novoCampo('situacao_agendamento', 'Situação do agendamento', 'enumeracao', 'Situação do agendamento (vazio no atendimento sem agendamento).', { valores: SITUACOES_AGENDAMENTO }),
     novoCampo('encaixe', 'Encaixe', 'booleano', 'O agendamento é um encaixe (vazio no atendimento sem agendamento).'),
-    novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento (vazio quando não houve chegada).', { valores: SITUACOES_ATENDIMENTO }),
+    novoCampo('atendimento_situacao', 'Situação do atendimento', 'enumeracao', 'Situação do atendimento (vazio quando não houve chegada e no dia de agenda).', { valores: SITUACOES_ATENDIMENTO }),
     novoCampo('atendimento_tipo', 'Tipo do atendimento', 'enumeracao', 'Tipo do atendimento (vazio quando não houve chegada): o "Sem Agenda" traz o atendimento sem agendamento de todo tipo.', {
       valores: opcoesDe(ROTULOS_TIPO_ATENDIMENTO),
     }),
-    novoCampo('atendimento_codigo', 'Código do atendimento', 'codigo', 'Número do atendimento.', { pendencia: PENDENCIA.codigoAtendimento }),
     novoCampo('chegada_registrada', 'Chegada registrada', 'booleano', 'Há atendimento aberto (pela chegada ou sem agendamento).'),
-    novoCampo('executado', 'Executado', 'booleano', 'O atendimento foi encerrado (a entrega 3 define o atendimento realizado; o campo passa a seguir essa regra).'),
-    novoCampo('nao_compareceu', 'Não compareceu', 'booleano', 'Falta registrada no agendamento (situação "Faltou").'),
-    novoCampo(
-      'nao_compareceu_sem_atendimento',
-      'Não compareceu (sem atendimento)',
-      'booleano',
-      'Falta registrada ou agendamento (nem cancelado nem remarcado) sem atendimento ligado: a outra leitura de "Não Compareceram" do AG09.',
-    ),
+    ...camposDoAtendimentoLigado(),
   ],
 };
 
@@ -915,6 +936,9 @@ export const ordenacaoSchema = z.strictObject({ campo: z.string(), direcao: z.en
  * Especificação do relatório (versão 1). Profundidade fixa e sem recursão; os opcionais aceitam null (a saída
  * estruturada da IA preenche todas as propriedades). As chaves de fonte, campo e totalizador são texto aqui e conferidas
  * na validação contra o catálogo do usuário (`validarEspecificacao`), com código e caminho de cada erro.
+ * `filtrosDoDetalhe` (só no analítico, sem `limite`): as condições (E entre elas) das linhas que aparecem no detalhe; as
+ * outras linhas do período e dos filtros continuam nos grupos e nos totais (o AG09 conta o "Sem Agenda" e o dia de
+ * agenda sem listá-los).
  */
 export const especificacaoSchema = z.strictObject({
   v: z.literal(VERSAO_ESPECIFICACAO),
@@ -922,6 +946,7 @@ export const especificacaoSchema = z.strictObject({
   modo: z.enum(MODOS_RELATORIO).nullish(),
   colunas: z.array(colunaSchema).nullish(),
   filtros: z.array(filtroSchema).nullish(),
+  filtrosDoDetalhe: z.array(filtroSchema).nullish(),
   periodo: periodoSchema.nullish(),
   agrupamentos: z.array(agrupamentoSchema).nullish(),
   totalizadores: z.array(totalizadorSchema).nullish(),
@@ -990,6 +1015,11 @@ export interface EspecificacaoNormalizada {
   /** Vazio no sintético (as linhas são os grupos). */
   colunas: ColunaNormalizada[];
   filtros: FiltroNormalizado[];
+  /**
+   * Só no analítico: as linhas que aparecem no detalhe (as outras entram só nos grupos e nos totais, e a contagem de
+   * linhas é a das que aparecem). Ausente quando vazio: os modelos e o histórico de antes continuam iguais.
+   */
+  filtrosDoDetalhe?: FiltroNormalizado[];
   periodo: PeriodoNormalizado | null;
   agrupamentos: AgrupamentoNormalizado[];
   totalizadores: TotalizadorNormalizado[];
@@ -1157,6 +1187,7 @@ export const CODIGOS_ERRO_ESPECIFICACAO = [
   'ORDENACAO_INVALIDA',
   'SEM_COLUNAS',
   'LIMITE_INVALIDO',
+  'DETALHE_INVALIDO',
   'ROTULO_INVALIDO',
   'LAYOUT_INVALIDO',
   'DEFINICAO_INVALIDA',
@@ -1256,12 +1287,14 @@ export function normalizarEspecificacao(spec: EspecificacaoRelatorio): Especific
   if (modo === 'sintetico' && totalizadores.length === 0) totalizadores = [{ ...TOTALIZADOR_QUANTIDADE }];
   const p = spec.periodo;
   const campoPeriodo = p ? (textoOuNulo(p.campo) ?? fonte?.campoPeriodo ?? '') : '';
+  const doDetalhe = (spec.filtrosDoDetalhe ?? []).map(filtro);
   return {
     v: VERSAO_ESPECIFICACAO,
     fonte: spec.fonte as FonteRelatorio,
     modo,
     colunas: modo === 'analitico' ? (spec.colunas ?? []).map((c) => ({ campo: c.campo, rotulo: textoOuNulo(c.rotulo) })) : [],
     filtros: (spec.filtros ?? []).map(filtro),
+    ...(doDetalhe.length ? { filtrosDoDetalhe: doDetalhe } : {}),
     periodo: !p ? null : p.tipo === 'absoluto' ? { tipo: 'absoluto', campo: campoPeriodo, de: p.de.trim(), ate: p.ate.trim() } : { tipo: 'relativo', campo: campoPeriodo, unidade: p.unidade, de: p.de, ate: p.ate },
     agrupamentos,
     totalizadores,
@@ -1388,6 +1421,15 @@ export function validarEspecificacao(entrada: unknown, fontes: readonly FonteCat
   quantidade(filtros.length, LIMITES_RELATORIO.filtros, 'filtros', 'filtros');
   filtros.forEach((f, i) => validarFiltro(f, `filtros.${i}`));
 
+  // Filtros do detalhe (só no analítico): as linhas que aparecem; as outras contam só nos grupos e nos totais.
+  const doDetalhe = spec.filtrosDoDetalhe ?? [];
+  if (doDetalhe.length) {
+    if (modo !== 'analitico') erro('DETALHE_INVALIDO', 'filtrosDoDetalhe', 'Os filtros do detalhe são só do relatório analítico (o sintético não tem detalhe).');
+    else if (spec.limite != null) erro('DETALHE_INVALIDO', 'filtrosDoDetalhe', 'Os filtros do detalhe não combinam com o limite de linhas.');
+    quantidade(doDetalhe.length, LIMITES_RELATORIO.filtros, 'filtrosDoDetalhe', 'filtros do detalhe');
+    doDetalhe.forEach((f, i) => validarFiltro(f, `filtrosDoDetalhe.${i}`));
+  }
+
   // Período.
   const p = spec.periodo;
   const campoPeriodo = p ? (textoOuNulo(p.campo) ?? fonte.campoPeriodo) : null;
@@ -1513,14 +1555,16 @@ export function validarEspecificacao(entrada: unknown, fontes: readonly FonteCat
 }
 
 /**
- * Campos que a especificação usa, na ordem (colunas, filtros, período, grupos e exibidos, totalizadores e condições,
- * ordenação), sem repetir. Os ids de totalizador na ordenação do sintético não são campos e ficam de fora.
+ * Campos que a especificação usa, na ordem (colunas, filtros e filtros do detalhe, período, grupos e exibidos,
+ * totalizadores e condições, ordenação), sem repetir. Os ids de totalizador na ordenação do sintético não são campos e
+ * ficam de fora.
  */
 export function camposUsados(spec: EspecificacaoRelatorio | EspecificacaoNormalizada): string[] {
   const ids = new Set((spec.totalizadores ?? []).map((t) => t.id));
   const usados = new Set<string>([
     ...(spec.colunas ?? []).map((c) => c.campo),
     ...(spec.filtros ?? []).map((f) => f.campo),
+    ...(spec.filtrosDoDetalhe ?? []).map((f) => f.campo),
     ...(spec.periodo?.campo ? [spec.periodo.campo] : []),
     ...(spec.agrupamentos ?? []).flatMap((g) => [g.campo, ...(g.exibir ?? [])]),
     ...(spec.totalizadores ?? []).flatMap((t) => [...(t.campo ? [t.campo] : []), ...(t.condicoes ?? []).map((f) => f.campo)]),
@@ -1557,6 +1601,11 @@ export interface LayoutTotal {
 export interface LayoutGrupo {
   /** Cabeçalho do grupo ("Unidade Realizadora: 12-UBS Centro"); null: sem cabeçalho. */
   cabecalho: ParteTexto[] | null;
+  /**
+   * Cabeçalho inteiro do grupo sem valor (nenhum campo do cabeçalho tem valor), no lugar do padrão (o texto fixo seguido
+   * de "Não informado"): "Profissional: Sem profissional" no atendimento sem responsável do AG09.
+   */
+  semValor?: string;
   /** Imprime o cabeçalho na mesma linha do cabeçalho do nível de fora ("Data: 01/03/2026  Unidade Realizadora: ..."). */
   juntoAoAnterior?: boolean;
   /** Cada grupo começa em página nova (PDF). */
@@ -1725,6 +1774,7 @@ export function validarLayout(layout: LayoutRelatorio, spec: EspecificacaoNormal
   layout.grupos.forEach((g, i) => {
     const campos = camposDoNivel(i);
     if (g.cabecalho) conferirPartes(g.cabecalho, campos, `grupos.${i}.cabecalho`, false);
+    if (g.semValor !== undefined && (!g.cabecalho || !g.semValor.trim())) erro(`grupos.${i}.semValor`, 'O texto do grupo sem valor substitui um cabeçalho e não pode ficar vazio.');
     if (g.rodape.length && !spec.subtotais) erro(`grupos.${i}.rodape`, 'A especificação não calcula subtotais.');
     conferirTotais(g.rodape, `grupos.${i}.rodape`);
     if (g.juntoAoAnterior && i === 0) erro(`grupos.${i}.juntoAoAnterior`, 'O primeiro nível não tem cabeçalho anterior.');
@@ -1861,8 +1911,11 @@ export interface CampoFormulario {
   obrigatorio: boolean;
   /** Lista: aceita mais de um valor. */
   multiplo?: boolean;
-  /** Valor inicial: no período, a chave de um dos PERIODOS_RAPIDOS; nos outros, o valor. */
-  padrao?: string | boolean | null;
+  /**
+   * Valor inicial: no período, a chave de um dos PERIODOS_RAPIDOS; na lista, o valor ou os valores (a lista múltipla
+   * pode abrir com vários: "pendentes" do AG02 = Agendado e Confirmado); nos outros, o valor.
+   */
+  padrao?: string | boolean | readonly string[] | null;
   ajuda?: string;
   /** Mostra o valor escolhido no cabeçalho do relatório (`descreverFormulario`). Padrão: sim. */
   noCabecalho?: boolean;
@@ -1970,8 +2023,8 @@ export function valoresIniciaisFormulario(def: Pick<DefinicaoRelatorioFixo, 'for
     if (f.tipo === 'periodo' || f.tipo === 'datas') {
       const atalho = PERIODOS_RAPIDOS.find((p) => p.chave === f.padrao);
       valores[f.chave] = atalho ? (({ de, ate }) => ({ de, ate }))(resolverPeriodo(atalho.periodo, hoje)) : { de: null, ate: null };
-    } else if (f.tipo === 'lista') valores[f.chave] = typeof f.padrao === 'string' ? [f.padrao] : [];
-    else valores[f.chave] = f.padrao ?? null;
+    } else if (f.tipo === 'lista') valores[f.chave] = Array.isArray(f.padrao) ? [...f.padrao] : typeof f.padrao === 'string' ? [f.padrao] : [];
+    else valores[f.chave] = Array.isArray(f.padrao) ? null : (f.padrao ?? null);
   }
   return valores;
 }
@@ -2069,12 +2122,22 @@ export function validarDefinicaoFixa(def: DefinicaoRelatorioFixo, hoje: string):
     else if (!TIPOS_DO_FORMULARIO[f.tipo].includes(c.tipo)) erro(`formulario.${i}.tipo`, `O campo ${c.rotulo} não serve para "${f.tipo}".`);
     else if (f.tipo === 'periodo' && !fonte?.camposPeriodo.includes(f.campo)) erro(`formulario.${i}.campo`, `O período não pode ser por ${c.rotulo}.`);
     if ((f.tipo === 'periodo' || f.tipo === 'datas') && f.padrao != null && !PERIODOS_RAPIDOS.some((p) => p.chave === f.padrao)) erro(`formulario.${i}.padrao`, `Período padrão desconhecido: ${String(f.padrao)}.`);
+    if (Array.isArray(f.padrao) && f.tipo !== 'lista') erro(`formulario.${i}.padrao`, 'Só a lista abre com mais de um valor.');
+    if (f.tipo === 'lista' && f.padrao != null && c) {
+      const padrao = listaDe(f.padrao as ValorFormulario);
+      const problema = padrao.map((v) => problemaDoValor(c, v)).find((x) => x !== null);
+      if (typeof f.padrao === 'boolean' || (Array.isArray(f.padrao) && padrao.length === 0)) erro(`formulario.${i}.padrao`, 'O padrão da lista é um valor ou uma lista de valores.');
+      else if (!f.multiplo && padrao.length > 1) erro(`formulario.${i}.padrao`, 'A lista de um valor só abre com um valor.');
+      else if (padrao.length > LIMITES_RELATORIO.valoresPorFiltro || new Set(padrao).size !== padrao.length) erro(`formulario.${i}.padrao`, 'Padrão com valor repetido ou com valores demais.');
+      else if (problema) erro(`formulario.${i}.padrao`, `Padrão inválido: ${problema}`);
+    }
   });
   if (def.formulario.filter((f) => f.tipo === 'periodo').length > 1) erro('formulario', 'O formulário tem um período só.');
   const opcionais = def.camposOpcionais ?? [];
   const e = def.especificacao;
   const usosFixos = new Set<string>([
     ...(e.filtros ?? []).map((f) => f.campo),
+    ...(e.filtrosDoDetalhe ?? []).map((f) => f.campo),
     ...(e.agrupamentos ?? []).map((g) => g.campo),
     ...(e.totalizadores ?? []).flatMap((t) => [...(t.campo ? [t.campo] : []), ...(t.condicoes ?? []).map((f) => f.campo)]),
     ...(e.ordenacao ?? []).map((o) => o.campo),
@@ -2165,12 +2228,13 @@ export function descreverFiltro(f: FiltroNormalizado, fonte: Pick<FonteCatalogo,
   }
 }
 
-/** Período e filtros em português, para o cabeçalho do PDF, os chips da tela e o histórico. */
+/** Período e filtros em português (os do detalhe com "No detalhe: "), para o cabeçalho do PDF, os chips da tela e o histórico. */
 export function descreverFiltros(spec: EspecificacaoNormalizada, opcoes: { hoje: string; nomes?: Readonly<Record<string, string>> }): string[] {
   const fonte = fonteDoCatalogo(spec.fonte);
   const linhas: string[] = [];
   if (spec.periodo) linhas.push(`${campoDaFonte(fonte, spec.periodo.campo)?.rotulo ?? 'Período'}: ${descreverPeriodo(spec.periodo, opcoes.hoje)}`);
   for (const f of spec.filtros) linhas.push(descreverFiltro(f, fonte, opcoes.nomes));
+  for (const f of spec.filtrosDoDetalhe ?? []) linhas.push(`No detalhe: ${descreverFiltro(f, fonte, opcoes.nomes)}`);
   return linhas;
 }
 

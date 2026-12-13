@@ -53,14 +53,19 @@ const textoOuNulo = (t: string | null | undefined) => t?.trim() || null;
 const ehNomeRepetido = (e: unknown) => (e as { code?: string }).code === 'P2002';
 
 /**
- * Para quem não é o dono: os valores dos filtros (e das condições dos totalizadores) em campos que o papel dele não vê
- * saem (fica o campo e o operador). O modelo aparece indisponível para ele, e o valor digitado pelo dono (um nome, um
- * CPF) não passa adiante.
+ * Para quem não é o dono: os valores dos filtros (os do detalhe e as condições dos totalizadores também) em campos que o
+ * papel dele não vê saem (fica o campo e o operador). O modelo aparece indisponível para ele, e o valor digitado pelo
+ * dono (um nome, um CPF) não passa adiante.
  */
 export function semValoresOcultos(spec: EspecificacaoNormalizada, fontes: readonly FontePermitida[]): EspecificacaoNormalizada {
   const fonte = fontes.find((f) => f.chave === spec.fonte);
   const limpar = (f: FiltroNormalizado): FiltroNormalizado => (campoDaFonte(fonte, f.campo) ? f : { ...f, valores: [] });
-  return { ...spec, filtros: spec.filtros.map(limpar), totalizadores: spec.totalizadores.map((t) => ({ ...t, condicoes: t.condicoes.map(limpar) })) };
+  return {
+    ...spec,
+    filtros: spec.filtros.map(limpar),
+    ...(spec.filtrosDoDetalhe ? { filtrosDoDetalhe: spec.filtrosDoDetalhe.map(limpar) } : {}),
+    totalizadores: spec.totalizadores.map((t) => ({ ...t, condicoes: t.condicoes.map(limpar) })),
+  };
 }
 
 /** Nome da cópia: "<nome> (cópia)", "<nome> (cópia 2)"..., cortando o nome para caber no limite. */

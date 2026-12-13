@@ -25,10 +25,10 @@ entram onde a seção 8 indica, e o que depende do legado ou de uma decisão da 
 | Telas | `/atendimento`, `/atendimentos`, `/atendimentos/validacao`, `/atendimentos/gerar`, `/encaminhamentos`, a aba Comprovantes da Recepção e duas abas da Administração (testes em `apps/web/test/atendimento-*.test.ts`) | feito (TELAS-ATENDIMENTO e TELAS-FLUXOS) |
 | Importação do histórico | entidades `ATENDIMENTOS` e `ENCAMINHAMENTOS` da [migração](MIGRACAO.md) (seção 10): `apps/api/src/modules/migracao/atendimentos.ts`, `encaminhamentos.ts` e `conferencia-atendimento.ts` (testes em `apps/api/test/migracao-atendimento.test.ts` e `apps/web/test/migracao-atendimento-telas.test.ts`) | feito |
 
-> **Situação**: feita em 12/12/2026; falta publicar. Desenho revisado em 10/12/2026; as quatro etapas, a importação, a
+> **Situação**: feita em 12/12/2026 e publicada em 12/12/2026. Desenho revisado em 10/12/2026; as quatro etapas, a importação, a
 > verificação (dados, telas e legado), a correção dos achados, as duas reverificações e as duas correções seguintes
-> estão nas decisões da seção 12. A `0038` não entra em
-> `migracoes-publicadas.json` até a publicação. A `0037_relatorios` já está nesta cópia e publicada (a `0035` fica sem
+> estão nas decisões da seção 12. A `0038` foi publicada e está travada em
+> `migracoes-publicadas.json`. A `0037_relatorios` foi publicada antes (a `0035` fica sem
 > uso); as duas não mexem nos mesmos objetos (a `0038` só acrescenta colunas e troca CHECK; as visões da `0037` não
 > travam isso). As visões dos relatórios (`bi.rel_*`) não mudam nesta entrega: o que muda na semântica está na seção 11,
 > para a entrega 4.
@@ -611,8 +611,8 @@ Na UNIRG (módulos da Fase 1, `MODULOS_FASE_1`):
 | Encaminhamentos (novo) | `/encaminhamentos` | `regulacao` ("Encaminhamentos e regulação") | `encaminhamento.ler` ou `encaminhamento.registrar` |
 | Regulação (existe) | `/regulacao` | `regulacao` | `regulacao.ler` e a chave `regulacaoEnabled` ligada (ausente = ligada) |
 
-A fila do preceptor (`/atendimentos/validacao`) é uma aba de Atendimentos, sem item próprio. Na publicação, a UNIRG
-recebe `regulacaoEnabled: false` (`PATCH /platform/tenants/:id`): some o item Regulação e o painel de solicitação à
+A fila do preceptor (`/atendimentos/validacao`) é uma aba de Atendimentos, sem item próprio. Ao ser criada, a UNIRG
+recebe `regulacaoEnabled: false` (`PATCH /platform/tenants/:id`, no roteiro de criação): some o item Regulação e o painel de solicitação à
 regulação no atendimento; a demonstração continua com tudo.
 
 ## 8. Telas

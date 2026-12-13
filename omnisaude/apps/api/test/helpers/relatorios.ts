@@ -34,7 +34,8 @@ import type { TestApp } from '../harness';
  * (o motivo digitado vai junto na descrição) e a pediatria do dia 12 por feriado; a pediatria do dia 10 reserva 1 vaga
  * para a externa E e 2 para a B; a do dia 13 veio do sistema anterior. Mais um atendimento sem agendamento na A (dia 11,
  * 09:30, encerrado), duas solicitações da regulação (A e B) e os prontuários da pessoa 1 (dois na A: vale o mais antigo,
- * 000123; um na B) e da pessoa 2 (só na B).
+ * 000123; um na B) e da pessoa 2 (só na B). Todo atendimento encerrado tem o registro assinado: é realizado (o
+ * "executado" dos relatórios).
  *
  * Semana de 17 a 21 (remarcações, encaixe e o restante negativo):
  *
@@ -47,9 +48,9 @@ import type { TestApp } from '../harness';
  * | r3       | 100015 | pediatria | 20  | 10:00 | 6        | AGENDADO  | o novo do r2                                                 |
  * | fechado  | 100016 | manhã     | 21  | 08:00 | 3        | AGENDADO  | tipo de vaga da instituição; o dia fechou depois (restante -1) |
  *
- * Na A, no dia 19, mais três atendimentos sem agendamento: um odontológico (entra no "Sem Agenda"), uma urgência e um
- * ambulatorial cancelado (não entram). Na unidade "Volume", 30.001 agendamentos em 01/07/2031 (os 250 primeiros no
- * mesmo instante, um por pessoa).
+ * Na A, no dia 19, mais três atendimentos sem agendamento: um odontológico e uma urgência (entram no "Sem Agenda", de
+ * todo tipo) e um ambulatorial cancelado (não entra em nada). Na unidade "Volume", 30.001 agendamentos em 01/07/2031 (os
+ * 250 primeiros no mesmo instante, um por pessoa).
  */
 
 export const UNIDADE_A = 'UBS Teste Relatórios A';
@@ -318,14 +319,16 @@ export async function criarDados(t: TestApp, opcoes: { volume?: boolean } = {}):
     });
     return ag.id;
   };
-  const atendimento = (
+  const cboDe: Record<string, string> = { [alice]: '225125', [bento]: '225124' };
+  const atendimento = async (
     unitId: string,
     patient: number,
     responsibleId: string,
     inicio: Date,
     extra: { appointmentId?: string; kind?: 'AMBULATORIAL' | 'URGENCIA' | 'ODONTOLOGICO'; status?: 'ENCERRADO' | 'CANCELADO' } = {},
-  ) =>
-    db.encounter.create({
+  ) => {
+    const fim = new Date(inicio.getTime() + 20 * 60_000);
+    const e = await db.encounter.create({
       data: {
         unitId,
         patientId: pacientes[patient]!.id,
@@ -334,12 +337,18 @@ export async function criarDados(t: TestApp, opcoes: { volume?: boolean } = {}):
         appointmentId: extra.appointmentId ?? null,
         responsibleId,
         startedAt: inicio,
-        endedAt: new Date(inicio.getTime() + 20 * 60_000),
+        endedAt: fim,
         createdBy: recepcao,
         // O cancelado leva quando, quem e o motivo (CHECK encounters_cancelamento da 0038).
         ...(extra.status === 'CANCELADO' ? { cancelledAt: new Date(inicio.getTime() + 5 * 60_000), cancelledBy: recepcao, cancelReason: 'Aberto por engano' } : {}),
       },
+      select: { id: true },
     });
+    // O encerrado leva o registro assinado: o banco marca o realizado (realized_at, gatilhos da 0038), o "executado".
+    if (extra.status !== 'CANCELADO')
+      await db.clinicalNote.create({ data: { encounterId: e.id, authorId: responsibleId, role: 'MEDICO', cbo: cboDe[responsibleId] ?? '225125', kind: 'SOAP', status: 'ASSINADO', signedAt: fim } });
+    return e;
+  };
 
   const agendamentos: string[] = [];
   for (const [i, x] of MARCO.entries()) {

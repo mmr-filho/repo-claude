@@ -19,9 +19,9 @@ G (1 semana ou mais). A paridade fina de campos, filtros, colunas e totais só s
 | Gerar Agenda | parcial (**feito** e publicado na entrega 2, 09/12/2026) | Agenda contínua por profissional: grade semanal com turnos, duração do horário e cotas de 1ª consulta e retorno; vagas calculadas na hora (`/agenda`, `apps/api/src/modules/scheduling`) | Vigência (período), editar, desativar e versionar a grade; várias vagas por horário ou ordem de chegada; tipos de vaga; copiar agenda; prévia das vagas; feriados | G |
 | Manutenção da Agenda | parcial (**feito** e publicado na entrega 2, 09/12/2026) | Bloqueio de período com aviso de quantos agendados caem nele | Listar, editar e desfazer bloqueios; feriados e pontos facultativos; ausência e férias do profissional; remanejar e cancelar em lote os agendados afetados, com aviso ao paciente; encaixe e vaga extra | G |
 | Agendamentos | parcial (**feito** e publicado na entrega 2, 09/12/2026) | Marcar, confirmar (recepção, WhatsApp e app), cancelar com oferta à lista de espera, falta, chegada, remarcar; agendamento regulado com cotas e PPI | Trava contra dois agendamentos no mesmo horário; conferência da unidade nas ações; quem confirmou, cancelou e lançou falta; motivo e canal da remarcação; agendar a partir do paciente com "próximo horário livre"; semana e filtros; comprovante; baixa de faltas | G |
-| Gerar Atendimentos | parcial (**feito** na entrega 3, 12/12/2026; falta publicar) | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
-| Atendimento | parcial (**feito** na entrega 3, 12/12/2026; falta publicar) | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
-| Encaminhamentos | parcial (**feito** na entrega 3, 12/12/2026, menos a contrarreferência do interno, que foi para o backlog; falta publicar) | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
+| Gerar Atendimentos | parcial (**feito** e publicado na entrega 3, 12/12/2026) | A chegada (recepção ou agenda) abre o atendimento, um paciente por vez; a produção (BPA ou e-SUS) é lançada sozinha | Chegada em lote dos agendados; fechamento do dia (falta e evasão); lançamento de produção em lote, se for esse o sentido no legado | M |
+| Atendimento | parcial (**feito** e publicado na entrega 3, 12/12/2026) | SOAP com ditado, CID/CIAP, prescrição, exames, atestado, encerramento com desfecho, assinatura com trilha (ICP A1 opcional), histórico da rede (`/atendimento`) | Procedimentos realizados (SIGTAP por nome); impressão de receita, pedido de exame e guia sem certificado; busca de CID por nome; cancelar atendimento e desfazer chegada; registro com data passada; "realizado" ligado ao atendimento encerrado | G |
+| Encaminhamentos | parcial (**feito** e publicado na entrega 3, 12/12/2026, menos a contrarreferência do interno, que foi para o backlog) | Regulação completa: solicitação com protocolo e prioridade, fila, autorização, agendamento no executante e devolutiva (`/regulacao`) | Catálogo configurável de destinos (hoje 13 especialidades e 10 exames fixos); encaminhamento interno sem regulador ("encaminhar e já agendar"); guia impressa; busca por paciente e protocolo | M |
 | Relatórios (abas "Relatórios" e "Relatórios Personalizados", com busca) | parcial (motor, tela, construtor e modelos **feitos** e publicados em 10/12/2026; os AG na entrega 4) | BI conversacional (`/bi`, só a gestão) e relatórios avulsos (absenteísmo, controlados, produtividade); PDF de documentos | Tela `/relatorios` com as duas abas e busca; motor de relatórios fixos; PDF tabular no servidor; Excel (não há biblioteca); CSV seguro; permissões e auditoria de cada exportação | G |
 
 ### Relatórios do grupo Agenda
@@ -43,7 +43,7 @@ unidade solicitante gravada na marcação (AG02), a data no fuso da instituiçã
 grade versionada (AG04), o motivo, o canal e o autor da remarcação (AG08) e o vínculo único entre agendamento e
 atendimento (AG09). O motor já lê esses dados (seção "Motor de relatórios", abaixo, publicado em 10/12/2026); os
 relatórios fixos continuam na entrega 4. O atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem
-desde a entrega 3 ([`ATENDIMENTO.md`](ATENDIMENTO.md), seção 11), que falta publicar; as visões dos relatórios passam a
+desde a entrega 3 ([`ATENDIMENTO.md`](ATENDIMENTO.md), seção 11), publicada em 12/12/2026; as visões dos relatórios passam a
 lê-los na entrega 4.
 
 ### Critérios de aceite
@@ -82,7 +82,7 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 | 0. Base para uso real (**feita** e publicada em 08/12/2026; falta criar a UNIRG, seção 3) | Instituição UNIRG criada com a unidade e o primeiro gestor; menu da UNIRG só com os módulos da fase; modo real sem simulador por instituição; atualização de segurança do Next.js | Acesso da UNIRG em produção |
 | 1. Pessoa (**feita** e publicada em 08/12/2026, sem os campos que dependem dos prints) | Campos que faltarem (pelos prints), óbito, situação, responsável legal e código do legado; busca global (Ctrl+K); busca de pessoa pelo teclado e por nascimento, mãe, telefone e código; lista com filtros; duplicidade ao digitar; validação no campo. Motor de importação do legado (prévia, aplicação idempotente, de-para e conferência de totais), começando pelas pessoas | Cadastro e busca de pessoas; base de pessoas do legado importada e conferida |
 | 2. Agenda (**feita** e publicada em 09/12/2026; [`AGENDA.md`](AGENDA.md)) | Gerar Agenda com vigência, versões, vagas por horário, tipos de vaga, cópia, prévia e feriados; Manutenção da Agenda com bloqueios editáveis, ausências, remanejamento e cancelamento em lote, encaixe; Agendamentos com trava de marcação dupla, autoria e canal, motivo da remarcação, agendar a partir do paciente e próximo horário livre, visão semanal e comprovante. Importação das agendas e dos agendamentos | Montar e manter agendas e marcar pacientes |
-| 3. Atendimento e encaminhamentos (**feita** em 12/12/2026; falta publicar; [`ATENDIMENTO.md`](ATENDIMENTO.md)) | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
+| 3. Atendimento e encaminhamentos (**feita** e publicada em 12/12/2026; [`ATENDIMENTO.md`](ATENDIMENTO.md)) | Gerar Atendimentos (chegada em lote e fechamento do dia); procedimentos realizados, impressões sem certificado, cancelar e desfazer chegada, data passada; encaminhamentos com catálogo de destinos, encaminhamento interno e guia impressa. Importação do histórico | O dia completo do Ambulatório, da chegada ao encaminhamento |
 | 4. Relatórios fixos | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
 | 5. Construtor dinâmico | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
 | 6. IA para saída de dados | Pedido em linguagem natural vira especificação do construtor (só o esquema vai ao modelo, com CPF e CNS mascarados), validada pela camada segura; saída em tela, PDF, XLSX e CSV; ajustar e salvar como modelo; auditoria encadeada; fim do SQL vindo do navegador no BI | Pedir um relatório em português e ajustá-lo |
@@ -279,15 +279,15 @@ dados. Teste de fumaça com a API compilada e a exportação estática servida c
 gestão da UBS Centro, a tela `/relatorios` com as duas abas, as 7 fontes executadas, a exportação em PDF, XLSX e CSV e as
 10 execuções no histórico. O pedaço com o zod baixou só em `/relatorios`. A `0037` entrou em `migracoes-publicadas.json`.
 
-### Entrega 3, Atendimento e Encaminhamentos (feita em 12/12/2026; falta publicar)
+### Entrega 3, Atendimento e Encaminhamentos (feita e publicada em 12/12/2026)
 
 Feita sobre o desenho de [`ATENDIMENTO.md`](ATENDIMENTO.md) (revisado em 10/12/2026), com as respostas da rodada 4 (o
 que muda e o que fica em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)): a API em duas etapas (o atendimento e os fluxos),
 as telas em duas, e a importação do histórico. A migração é a `0038_atendimento` (nova, escrita à mão; a `0035` fica sem
-uso), que só entra em `migracoes-publicadas.json` na publicação. Verificada em três frentes (dados, telas e legado) e
-corrigida no mesmo dia.
+uso), travada em `migracoes-publicadas.json` na publicação. Verificada em três frentes (dados, telas e legado),
+corrigida no mesmo dia e reverificada até não sobrar grave da entrega.
 
-**O que passa a ser usado, depois de publicar:**
+**O que já pode ser usado:**
 
 - **Gerar atendimentos** (`/atendimentos/gerar`): os agendados do dia com a situação de cada um, busca e filtros
   rápidos; a chegada em lote (até 200 de uma vez, cada uma na sua transação) ou pela linha; desfazer a chegada; a
@@ -329,10 +329,27 @@ interno (backlog).
 arquivos de código novos e alterados; suítes completas: bibliotecas 64 arquivos e 675 testes, web 57 arquivos e 878
 testes, API 130 arquivos e 1.112 testes, todos passando.
 
+**Reverificações e correções seguintes (12/12/2026):** duas reverificações, mais três correções e uma verificação
+independente da última. Corrigidos, cada um com teste regular que falha no código de antes e passa no de agora: o CID
+pré-preenchido no encaminhamento, no encerramento e no atestado (vinha de qualquer registro; agora vem do mesmo registro
+que dá o motivo); a evasão marcada por quem só fecha o dia no atendimento que virou internação (o leito ficava ocupado);
+a alta do leito depois da evasão marcada pelo médico, que virava alta realizada; o "quem encerrou" na alta e na
+internação em outra unidade; o foco da Validação depois do último registro da fila; e as travas da alta com a
+transferência de leito, da internação dupla da mesma pessoa e da classificação de risco que reabria o atendimento
+encerrado. A verificação da última correção achou quatro falhas de trava antigas em Leitos e na central de leitos,
+iguais às do código já publicado e fora da Fase 1: ficaram em [`PENDENCIAS.md`](PENDENCIAS.md).
+
+**Publicação (12/12/2026):** conferida antes de publicar, das 22h28 às 22h37 de Brasília: tipos sem erro; 2.687 testes
+em 251 arquivos (bibliotecas 676, web 881, API 1.130), todos passando menos um, o dos indicadores da APS, que falha das
+21h à meia-noite de Brasília pelo defeito de data já registrado em [`STATUS.md`](STATUS.md) (fora da entrega);
+exportação estática gerada. Ensaio da partida como na publicação: a demonstração criada na `0037` com o código
+publicado e a API nova aplicando a `0038` sobre ela, sem perder dados (a demonstração ganha a acadêmica e as 13
+especialidades como destinos externos). Teste de fumaça com a API compilada e a exportação estática servida como no
+Worker: 43 telas, entre elas Gerar atendimentos, Encaminhamentos, a Validação do preceptor e os Atendimentos da
+acadêmica, também a 375 px. A `0038` entrou em `migracoes-publicadas.json`.
+
 **O que falta para o uso real do atendimento:**
 
-- Publicar (a `0038` entra em `migracoes-publicadas.json`; a UNIRG recebe `regulacaoEnabled: false`) e as respostas
-  das perguntas de [`PENDENCIAS.md`](PENDENCIAS.md) (Entrega 3), entre elas se a entrega 3 pode ir para o ar antes de a
-  entrega 4 refazer as visões dos relatórios.
+- Criar a UNIRG em produção com o roteiro atualizado, que já desliga a regulação própria (`regulacaoEnabled: false`).
 - Antes do primeiro atendimento: a carga da CID-10 do DATASUS, os destinos internos do catálogo, os preceptores
   habilitados e as lotações dos acadêmicos; antes de importar o histórico, as visões da entrega 4.

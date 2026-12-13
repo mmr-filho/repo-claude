@@ -183,6 +183,8 @@ export class CompiladorRelatorio {
     this.fonte = fonte;
     this.sql = CATALOGO_SQL[spec.fonte];
     this.simples = spec.totalizadores.flatMap((t, i) => (t.funcao === 'derivado' ? [] : [{ t, alias: `a${i}` }]));
+    // A validação barra antes (DETALHE_INVALIDO): chegar aqui é erro de programação.
+    if (spec.filtrosDoDetalhe?.length && (spec.modo !== 'analitico' || spec.limite)) throw new Error('Filtros do detalhe só no analítico sem limite.');
   }
 
   // ─── Campos ─────────────────────────────────────────────────────────────────
@@ -227,10 +229,19 @@ export class CompiladorRelatorio {
     }
     if (sql.data === 'instante') {
       const formato = cat.tipo === 'hora' ? FORMATO_HORA : cat.tipo === 'data_hora' ? FORMATO_DATA_HORA : FORMATO_DATA;
-      return `to_char(${this.local(m, sql.valor!)}, '${formato}')`;
+      return this.comDiaSemHorario(sql, cat, `to_char(${this.local(m, sql.valor!)}, '${formato}')`, FORMATO_DATA);
     }
     if (sql.data === 'civil') return `to_char(${this.r(sql.valor)}, '${FORMATO_DATA}')`;
     return this.r(sql.valor);
+  }
+
+  /**
+   * A data pelo instante com a data civil das linhas sem instante (`semHorario`: o dia de agenda da conferência), no
+   * mesmo formato: o instante vazio cai na data do dia. Só no campo de data (a hora e a data e hora ficam vazias).
+   */
+  private comDiaSemHorario(sql: CampoSql, cat: CampoCatalogo, doInstante: string, formato: string): string {
+    if (!sql.semHorario || cat.tipo !== 'data') return doInstante;
+    return `coalesce(${doInstante}, to_char(${this.r(sql.semHorario.dia)}, '${formato}'))`;
   }
 
   /** O que identifica o valor no grupo e na contagem distinta: o id na referência; o valor mostrado nos outros. */
@@ -266,10 +277,10 @@ export class CompiladorRelatorio {
 
   /** Valor do grupo por data (dia, mês ou ano), no fuso: AAAA-MM-DD, AAAA-MM ou AAAA. */
   private chaveDeData(m: Montagem, g: AgrupamentoNormalizado): string {
-    const { sql } = this.campo(g.campo);
+    const { cat, sql } = this.campo(g.campo);
     const formato = FORMATO_GRANULARIDADE[g.granularidade ?? 'dia'];
-    const coluna = sql.data === 'instante' ? this.local(m, sql.valor!) : this.r(sql.valor);
-    return `to_char(${coluna}, '${formato}')`;
+    if (sql.data !== 'instante') return `to_char(${this.r(sql.valor)}, '${formato}')`;
+    return this.comDiaSemHorario(sql, cat, `to_char(${this.local(m, sql.valor!)}, '${formato}')`, formato);
   }
 
   // ─── Filtros ────────────────────────────────────────────────────────────────
@@ -318,6 +329,31 @@ export class CompiladorRelatorio {
     }
   }
 
+  /** A data pelo instante: o intervalo de instantes UTC calculado aqui (o índice vale), [início do dia, início do dia seguinte). */
+  private porInstante(m: Montagem, sql: CampoSql, operador: Operador, textos: readonly string[]): string {
+    const coluna = this.r(sql.valor);
+    const de = (d: string) => `${coluna} >= ${m.p.add(inicioDoDia(d, this.ctx.fuso), 'timestamp')}`;
+    const antes = (d: string) => `${coluna} < ${m.p.add(inicioDoDia(d, this.ctx.fuso), 'timestamp')}`;
+    const [a = '', b = ''] = textos;
+    switch (operador) {
+      case 'igual':
+        if (textos.length === 1) return `(${de(a)} AND ${antes(somarDias(a, 1))})`;
+        return `to_char(${this.local(m, sql.valor!)}, '${FORMATO_DATA}') = ANY(${m.p.add([...textos], 'text[]')})`;
+      case 'maior':
+        return de(somarDias(a, 1));
+      case 'maior_igual':
+        return de(a);
+      case 'menor':
+        return antes(a);
+      case 'menor_igual':
+        return antes(somarDias(a, 1));
+      case 'entre':
+        return `(${de(a)} AND ${antes(somarDias(b, 1))})`;
+      default:
+        throw new Error(`Operador sem SQL para data: ${operador}`);
+    }
+  }
+
   private positivo(m: Montagem, chave: string, operador: Operador, valores: readonly ValorFiltro[]): string {
     const { cat, sql } = this.campo(chave);
     const textos = valores.map((v) => String(v));
@@ -326,28 +362,12 @@ export class CompiladorRelatorio {
       case 'data_hora': {
         if (sql.data === 'civil') return this.comparar(this.r(sql.valor), operador, textos, 'date', m);
         if (sql.data !== 'instante') throw new Error(`Data sem instante nem data civil: ${chave}`);
-        // Intervalo de instantes UTC calculado aqui (o índice vale): [início do dia, início do dia seguinte).
-        const coluna = this.r(sql.valor);
-        const de = (d: string) => `${coluna} >= ${m.p.add(inicioDoDia(d, this.ctx.fuso), 'timestamp')}`;
-        const antes = (d: string) => `${coluna} < ${m.p.add(inicioDoDia(d, this.ctx.fuso), 'timestamp')}`;
-        const [a = '', b = ''] = textos;
-        switch (operador) {
-          case 'igual':
-            if (textos.length === 1) return `(${de(a)} AND ${antes(somarDias(a, 1))})`;
-            return `to_char(${this.local(m, sql.valor!)}, '${FORMATO_DATA}') = ANY(${m.p.add(textos, 'text[]')})`;
-          case 'maior':
-            return de(somarDias(a, 1));
-          case 'maior_igual':
-            return de(a);
-          case 'menor':
-            return antes(a);
-          case 'menor_igual':
-            return antes(somarDias(a, 1));
-          case 'entre':
-            return `(${de(a)} AND ${antes(somarDias(b, 1))})`;
-          default:
-            throw new Error(`Operador sem SQL para data: ${operador}`);
-        }
+        const doInstante = this.porInstante(m, sql, operador, textos);
+        if (!sql.semHorario || cat.tipo !== 'data') return doInstante;
+        // A linha sem instante compara a data civil. O marcador é constante em cada parte da view: cada uma fica só com
+        // a condição dela (a outra vira falso) e o período usa o índice da parte.
+        const marcador = this.r(sql.semHorario.marcador);
+        return `((NOT ${marcador} AND ${doInstante}) OR (${marcador} AND ${this.comparar(this.r(sql.semHorario.dia), operador, textos, 'date', m)}))`;
       }
       case 'hora':
         return this.comparar(this.exibicao(m, chave), operador, textos, 'text', m);
@@ -396,8 +416,11 @@ export class CompiladorRelatorio {
     return typeof de === 'string' ? de : de({ param: (v, t) => m.p.add(v, t), periodo: this.ctx.periodo, fuso: this.ctx.fuso });
   }
 
-  /** Período, filtros (E entre eles) e o escopo da unidade da sessão, que não faz parte da especificação. */
-  private onde(m: Montagem): string {
+  /**
+   * Período, filtros (E entre eles) e o escopo da unidade da sessão, que não faz parte da especificação. Com `detalhe`,
+   * também os filtros do detalhe (as linhas do analítico; a contagem e os totais leem todas, `resumoAnalitico`).
+   */
+  private onde(m: Montagem, detalhe = false): string {
     const condicoes: string[] = [];
     const p = this.spec.periodo;
     if (p) {
@@ -405,6 +428,7 @@ export class CompiladorRelatorio {
       condicoes.push(this.positivo(m, p.campo, 'entre', [this.ctx.periodo.de, this.ctx.periodo.ate]));
     }
     for (const f of this.spec.filtros) condicoes.push(this.condicao(m, f));
+    if (detalhe) for (const f of this.doDetalhe) condicoes.push(this.condicao(m, f));
     if (this.ctx.escopo.tipo === 'unidade' && this.fonte.escopoUnidade.length) {
       if (!this.ctx.escopo.unidadeId) throw new Error('Escopo da unidade sem a unidade da sessão.');
       const unidade = m.p.add(this.ctx.escopo.unidadeId, 'uuid');
@@ -412,6 +436,11 @@ export class CompiladorRelatorio {
       condicoes.push(campos.length === 1 ? campos[0]! : `(${campos.join(' OR ')})`);
     }
     return condicoes.length ? ` WHERE ${condicoes.join(' AND ')}` : '';
+  }
+
+  /** Filtros do detalhe (só no analítico, sem limite: a validação garante). */
+  private get doDetalhe(): readonly FiltroNormalizado[] {
+    return this.spec.filtrosDoDetalhe ?? [];
   }
 
   /** Direção do campo: a da ordenação, quando ele está lá; senão crescente. */
@@ -466,7 +495,9 @@ export class CompiladorRelatorio {
    */
   private ordemDoPeriodo(m: Montagem): ItemOrdem[] {
     const chave = this.spec.periodo?.campo ?? this.fonte.campoPeriodo;
-    const { sql } = this.campo(chave);
+    const { cat, sql } = this.campo(chave);
+    // A linha sem instante (o dia de agenda) fica no dia dela, depois das que têm hora.
+    if (sql.semHorario && cat.tipo === 'data') return [this.exibicao(m, chave), this.r(sql.valor)].map((e) => ({ alias: m.col(e), desc: false }));
     if (sql.data && sql.valor && !sql.derivado) return [sql.valor, ...(sql.instante ? [sql.instante] : [])].map((c) => ({ alias: m.col(this.r(c)), desc: false }));
     return this.ordens(m, chave).map((e) => ({ alias: m.col(e), desc: false }));
   }
@@ -479,7 +510,7 @@ export class CompiladorRelatorio {
       if (t.campo && t.funcao !== 'contagem') {
         const { cat, sql } = this.campo(t.campo);
         if (t.funcao === 'contagem_distinta') valor = m.col(cat.tipo === 'referencia' ? this.r(sql.id) : sql.distinto ? this.r(sql.distinto) : this.exibicao(m, t.campo));
-        else if ((t.funcao === 'minimo' || t.funcao === 'maximo') && (cat.tipo === 'data' || cat.tipo === 'data_hora') && !sql.derivado) valor = m.col(this.r(sql.valor));
+        else if ((t.funcao === 'minimo' || t.funcao === 'maximo') && (cat.tipo === 'data' || cat.tipo === 'data_hora') && !sql.derivado && !sql.semHorario) valor = m.col(this.r(sql.valor));
         else valor = m.col(this.exibicao(m, t.campo));
       }
       return { t, alias, valor, condicao };
@@ -502,7 +533,8 @@ export class CompiladorRelatorio {
       default: {
         const agg = `${e.t.funcao === 'minimo' ? 'min' : 'max'}(${v})${filtro}`;
         const { cat, sql } = this.campo(e.t.campo!);
-        if (sql.derivado || (cat.tipo !== 'data' && cat.tipo !== 'data_hora')) return agg;
+        // Com a data das linhas sem instante, o menor e o maior já saem do texto AAAA-MM-DD da célula.
+        if (sql.derivado || sql.semHorario || (cat.tipo !== 'data' && cat.tipo !== 'data_hora')) return agg;
         // O menor e o maior de data saem do instante, mostrados no fuso, no formato da célula.
         if (sql.data === 'civil') return `to_char(${agg}, '${FORMATO_DATA}')`;
         return `to_char(timezone(${m.p.add(this.ctx.fuso, 'text')}, timezone('UTC', ${agg})), '${cat.tipo === 'data' ? FORMATO_DATA : FORMATO_DATA_HORA}')`;
@@ -555,7 +587,7 @@ export class CompiladorRelatorio {
     });
     const ordem = this.ordemAnalitica(m, this.niveis(m, false));
     const de = this.from(m);
-    const onde = this.onde(m);
+    const onde = this.onde(m, true);
     const limite = janela ? ` LIMIT ${m.p.add(janela.limite, 'int')} OFFSET ${m.p.add(janela.deslocamento, 'int')}` : this.spec.limite ? ` LIMIT ${m.p.add(this.spec.limite, 'int')}` : '';
     const sql = `SELECT ${m.lista()} FROM ${de}${onde} ORDER BY ${ordem.map(direcao).join(', ')}${limite}`;
     return { sql, valores: m.p.valores, colunas, totais: [] };
@@ -564,11 +596,16 @@ export class CompiladorRelatorio {
   /**
    * Resumo do analítico numa consulta só: a contagem de linhas, os grupos de cada nível (GROUPING SETS, em pré-ordem)
    * com as linhas e os totais, e o total geral (o conjunto vazio). Com o limite da especificação, sobre as N primeiras.
+   * Com os filtros do detalhe, os grupos e os totais são de todas as linhas e a contagem, só das que aparecem (o grupo
+   * só com linhas que não aparecem fica com 0 linhas e os totais delas).
    */
   resumoAnalitico(): ConsultaGrupos {
     const m = new Montagem();
     const niveis = this.niveis(m);
     const entradas = this.entradas(m);
+    const doDetalhe = this.doDetalhe;
+    const visivel = doDetalhe.length ? m.col(`coalesce(${doDetalhe.map((f) => `(${this.condicao(m, f)})`).join(' AND ')}, false)`) : null;
+    const contagem = `count(*)${visivel ? ` FILTER (WHERE b.${visivel})` : ''} AS n`;
     const de = this.from(m);
     const onde = this.onde(m);
     let base = `SELECT ${m.lista() || '1 AS c0'} FROM ${de}${onde}`;
@@ -579,11 +616,11 @@ export class CompiladorRelatorio {
     const agregados = entradas.map((e) => `${this.agregado(m, e)} AS ${e.alias}`);
     const totais = entradas.map((e) => ({ id: e.t.id, alias: e.alias }));
     if (niveis.length === 0) {
-      const sql = `WITH b AS (${base}) SELECT ${['count(*) AS n', ...agregados].join(', ')} FROM b`;
+      const sql = `WITH b AS (${base}) SELECT ${[contagem, ...agregados].join(', ')} FROM b`;
       return { sql, valores: m.p.valores, leitura: { marcadores: [], niveis, linhas: 'n', totais } };
     }
     const g = this.gruposSql(niveis, 'b');
-    const sql = `WITH b AS (${base}) SELECT ${[...g.selecao, 'count(*) AS n', ...agregados].join(', ')} FROM b${g.agrupamento}${g.ordem}`;
+    const sql = `WITH b AS (${base}) SELECT ${[...g.selecao, contagem, ...agregados].join(', ')} FROM b${g.agrupamento}${g.ordem}`;
     return { sql, valores: m.p.valores, leitura: { marcadores: g.marcadores, niveis, linhas: 'n', totais } };
   }
 
