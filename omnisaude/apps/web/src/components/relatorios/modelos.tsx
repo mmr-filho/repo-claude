@@ -14,7 +14,7 @@ import {
   type ResultadoRelatorio,
   type ResumoModeloRelatorio,
 } from '@omnisaude/shared/relatorios';
-import { AlertTriangle, ArrowLeft, Copy, FilePlus2, Lock, Pencil, Play, Share2, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Copy, FilePlus2, Lock, Pencil, Play, PowerOff, Share2, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConsulta } from '@/components/consolidacao/consulta';
 import { useDataHora } from '@/components/consolidacao/fuso';
@@ -29,7 +29,20 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { erroDoCaminho, mapaDeErros, mensagemNoCampo } from './construtor-estado';
 import { AtalhosDePeriodo, IntervaloDeDatas } from './controles';
-import { acoesDoModelo, atalhoDoPeriodo, avisoDoModelo, chaveDoRelativo, erroDoRelatorio, ESCOPOS_MODELOS, filtrarModelos, mensagemDaLeitura, type EscopoModelos, type PodeRelatorios } from './relatorios-regras';
+import {
+  acoesDoModelo,
+  atalhoDoPeriodo,
+  avisoDoModelo,
+  avisoDoPdf,
+  chaveDoRelativo,
+  erroDoRelatorio,
+  ESCOPOS_MODELOS,
+  filtrarModelos,
+  fonteDesligada,
+  mensagemDaLeitura,
+  type EscopoModelos,
+  type PodeRelatorios,
+} from './relatorios-regras';
 import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
 import { erroDoNomeDoModelo } from './salvar-modelo';
 
@@ -171,7 +184,8 @@ export function ListaDeModelos({
   onEditar,
   focar,
 }: {
-  catalogo: Pick<RespostaCatalogo, 'fontes'>;
+  /** As fontes do papel e as que a instituição desligou (o modelo delas fica na lista, com o aviso e sem abrir). */
+  catalogo: Pick<RespostaCatalogo, 'fontes'> & Partial<Pick<RespostaCatalogo, 'fontesDesligadas'>>;
   pode: PodeRelatorios;
   /** Foco no título da lista ao montar (a pessoa voltou do construtor ou de um modelo). */
   focar?: boolean;
@@ -316,8 +330,10 @@ export function ListaDeModelos({
       ) : (
         <ul className="flex flex-col gap-2" aria-label="Modelos">
           {itens.map((m) => {
-            const a = acoesDoModelo(m, pode);
-            const aviso = avisoDoModelo(m, a.alterar);
+            const desligada = fonteDesligada(catalogo, m.fonte);
+            const a = acoesDoModelo(m, pode, desligada);
+            const aviso = avisoDoModelo(m, a.alterar, desligada);
+            const Icone = desligada ? PowerOff : aviso?.acesso ? Lock : AlertTriangle;
             return (
               <li key={m.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-start lg:justify-between">
                 <div className="min-w-0">
@@ -337,7 +353,7 @@ export function ListaDeModelos({
                   </div>
                   {aviso && (
                     <p className="mt-2 flex items-start gap-2 text-sm text-amber-900">
-                      {aviso.acesso ? <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
+                      <Icone className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                       <span>
                         <span className="sr-only">{aviso.titulo}: </span>
                         {aviso.texto}
@@ -454,11 +470,11 @@ export function ExecucaoDeModelo({
   }, [aberto]);
   const erroPeriodo = useMemo(() => {
     if (!m || !outro) return undefined;
-    const r = validarEspecificacao({ ...m.especificacao, periodo: outro }, catalogo.fontes, { hoje });
+    const r = validarEspecificacao({ ...m.especificacao, periodo: outro }, catalogo.fontes, { hoje, chaves: catalogo.chaves });
     if (r.ok) return undefined;
     const msg = erroDoCaminho(mapaDeErros(r.erros), 'periodo');
     return msg ? mensagemNoCampo(msg) : undefined;
-  }, [m, outro, catalogo.fontes, hoje]);
+  }, [m, outro, catalogo.fontes, catalogo.chaves, hoje]);
 
   if (consulta.loading && !m) return <Spinner label="Abrindo o modelo…" />;
   if (!m)
@@ -476,8 +492,12 @@ export function ExecucaoDeModelo({
       </div>
     );
 
-  const a = acoesDoModelo(m, pode);
-  const aviso = avisoDoModelo(m, a.alterar);
+  const desligada = fonteDesligada(catalogo, m.fonte);
+  const a = acoesDoModelo(m, pode, desligada);
+  const aviso = avisoDoModelo(m, a.alterar, desligada);
+  // As colunas no PDF não dependem do período: o aviso vale para qualquer execução do modelo. Quem não altera nem abre
+  // uma cópia não tira colunas: o que fazer é baixar em outro formato.
+  const pdf = a.exportar && catalogo.formatos.includes('pdf') ? avisoDoPdf(m.especificacao, { mudaColunas: a.alterar || a.duplicar }) : null;
   const efetivo: PeriodoRelatorio | null = outro ?? m.especificacao.periodo;
   const ativo = !outro ? 'modelo' : outro.tipo === 'absoluto' ? 'intervalo' : chaveDoRelativo(outro);
   let descricao = 'Sem período: todos os registros que os filtros do modelo pegarem.';
@@ -526,7 +546,7 @@ export function ExecucaoDeModelo({
               <Pencil className="h-4 w-4" aria-hidden /> Editar
             </Button>
           )}
-          {!a.alterar && pode.personalizar && (
+          {!a.alterar && a.duplicar && (
             <Button variant="secondary" onClick={() => onCopiar(m)} title="Abre o relatório no construtor; salve como um modelo seu">
               <Copy className="h-4 w-4" aria-hidden /> Abrir uma cópia no construtor
             </Button>
@@ -591,8 +611,15 @@ export function ExecucaoDeModelo({
               <Button onClick={gerar} loading={execucao.carregando}>
                 {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar relatório
               </Button>
-              {a.exportar && <BotoesExportar formatos={catalogo.formatos} baixando={exportacao.baixando} onBaixar={baixar} />}
+              {a.exportar && <BotoesExportar formatos={catalogo.formatos} baixando={exportacao.baixando} onBaixar={baixar} avisoPdf={pdf ? 'modelo-aviso-pdf' : null} />}
             </div>
+            {pdf && (
+              <div id="modelo-aviso-pdf">
+                <Alert tone="warn" title="Antes de baixar em PDF">
+                  {pdf.texto}
+                </Alert>
+              </div>
+            )}
           </CardBody>
         </Card>
       )}

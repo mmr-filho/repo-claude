@@ -84,6 +84,8 @@ interface Preparada {
   titulo: string;
   layout: LayoutRelatorio;
   filtrosDescritos: string[];
+  /** Relatório fixo (AG): o layout e os filtros do formulário. */
+  fixo: boolean;
   hoje: string;
   periodo: { de: string; ate: string } | null;
   /** Os tipos de vaga do cadastro da instituição, para a enumeração aberta sair pelo nome (vazio na fonte sem ela). */
@@ -311,6 +313,7 @@ export class RelatoriosService {
       titulo: t,
       layout: fixo ? fixo.def.layout : layoutPadrao(spec, t),
       filtrosDescritos: fixo ? descreverFormulario(fixo.def, fixo.valores, { hoje, nomes }) : descreverFiltros(spec, { hoje, nomes }),
+      fixo: !!fixo,
       hoje,
       periodo: periodo ? { de: periodo.de, ate: periodo.ate } : null,
       tiposDaInstituicao,
@@ -401,6 +404,7 @@ export class RelatoriosService {
       escopo: p.fonte.escopo === 'rede' ? 'Rede' : `Unidade: ${(await unidadeDaSessao(ctx)).nome}`,
       geradoEm: dataHoraLocal(geradoEm, ctx.tenant.timeZone),
       usuario: await nomeDoUsuario(ctx),
+      fixo: p.fixo,
     };
   }
 

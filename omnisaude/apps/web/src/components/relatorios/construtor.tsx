@@ -16,7 +16,7 @@ import {
   type RespostaCatalogo,
   type ResultadoRelatorio,
 } from '@omnisaude/shared/relatorios';
-import { ArrowLeft, Play, Plus, Save } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Play, Plus, Save } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,7 +51,7 @@ import {
 import { EscolherColunas, LinhaColuna, LinhaGrupo, LinhaOrdem, LinhaTotal } from './construtor-partes';
 import { AtalhosDePeriodo, IntervaloDeDatas } from './controles';
 import { LinhaFiltro, type ErroNoCampo } from './filtro';
-import { chaveDoRelativo, erroDoRelatorio, intervaloDoAtalho } from './relatorios-regras';
+import { avisoDoPdf, chaveDoRelativo, erroDoRelatorio, intervaloDoAtalho } from './relatorios-regras';
 import { AreaDoResultado, BotoesExportar, useExecucao, useExportacao } from './resultado';
 import { DialogoSalvarModelo } from './salvar-modelo';
 
@@ -80,6 +80,9 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   const [salvar, setSalvar] = useState<'novo' | 'alterar' | null>(null);
   const [executado, setExecutado] = useState<{ especificacao: EspecificacaoRelatorio; titulo: string } | null>(null);
   const [aviso, setAviso] = useState('');
+  // A lista das fontes abre fechada quando o construtor já vem com a fonte (o modelo, a cópia, o histórico): a escolhida
+  // e "Trocar a fonte" (no celular, as fontes com a descrição ocupam algumas telas antes do período); no novo, aberta.
+  const [listaDasFontes, setListaDasFontes] = useState(() => !abertura.estado?.fonte);
   const resumo = useRef<HTMLDivElement>(null);
   // Foco no título ao abrir o construtor (o botão que o abriu some com a lista).
   const tituloDaVista = useRef<HTMLHeadingElement>(null);
@@ -91,11 +94,22 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   const pode = catalogo.pode;
 
   const fonte: FontePermitida | undefined = estado ? catalogo.fontes.find((f) => f.chave === estado.fonte) : undefined;
-  const conf = useMemo(() => (estado ? conferirConstrutor(estado, catalogo.fontes, hoje) : null), [estado, catalogo.fontes, hoje]);
+  const conf = useMemo(() => (estado ? conferirConstrutor(estado, catalogo.fontes, hoje, catalogo.chaves) : null), [estado, catalogo.fontes, catalogo.chaves, hoje]);
   const erros = useMemo(() => [...(conf?.erros ?? []), ...errosDaApi], [conf, errosDaApi]);
   const mapa = useMemo(() => mapaDeErros(erros), [erros]);
   const onNome = useCallback((id: string, nome: string) => setNomes((n) => (n[id] === nome ? n : { ...n, [id]: nome })), []);
   const titulo = estado?.titulo.trim() || fonte?.rotulo || 'Relatório';
+  // A fonte do modelo ou da execução que não está no catálogo do papel (desligada pela instituição ou sem acesso): a
+  // mensagem do contrato, e o construtor só deixa escolher outra fonte.
+  const foraDoCatalogo = !!estado?.fonte && !fonte;
+  const motivoDaFonte = foraDoCatalogo ? (conf?.erros.find((e) => e.caminho === 'fonte')?.mensagem ?? 'A fonte deste relatório não está no seu catálogo.') : null;
+  // O aviso das colunas no PDF (a conta do PDF da API), antes de baixar; não impede o download.
+  const pdf = useMemo(() => (pode.exportar && catalogo.formatos.includes('pdf') ? avisoDoPdf(conf?.normalizada) : null), [pode.exportar, catalogo.formatos, conf]);
+  const verAvisoDoPdf = () => {
+    const alvo = document.getElementById('construtor-aviso-pdf');
+    alvo?.scrollIntoView({ block: 'center' });
+    alvo?.focus({ preventScroll: true });
+  };
   const alterado = !!modelo && !!conf && especificacaoMudou(modelo.especificacao, conf.especificacao);
   const desatualizado = !!executado && !!conf && (executado.titulo !== titulo || especificacaoMudou(executado.especificacao, conf.especificacao));
 
@@ -117,13 +131,22 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
 
   const escolherFonte = (f: FontePermitida) => {
     if (estado?.fonte === f.chave) return;
-    if (estado && (estado.filtros.length || estado.agrupamentos.length || estado.totalizadores.length) && !window.confirm('Trocar a fonte recomeça as colunas, os filtros, os grupos e os totais. Continuar?')) return;
+    if (
+      estado &&
+      (estado.filtros.length || estado.filtrosDoDetalhe.length || estado.agrupamentos.length || estado.totalizadores.length) &&
+      !window.confirm('Trocar a fonte recomeça as colunas, os filtros, os grupos e os totais. Continuar?')
+    )
+      return;
     const anterior = estado ? catalogo.fontes.find((x) => x.chave === estado.fonte) : undefined;
     const novo = estadoInicial(f);
     setEstado({ ...novo, titulo: estado && estado.titulo.trim() && estado.titulo !== anterior?.rotulo ? estado.titulo : novo.titulo });
     setTocados(new Set());
     setMostrarTodos(false);
     setErrosDaApi([]);
+  };
+  const trocarAFonte = () => {
+    setListaDasFontes(true);
+    setTimeout(() => document.querySelector<HTMLInputElement>('input[name="construtor-fonte"]:checked')?.focus(), 0);
   };
 
   /** A especificação pronta para a API, ou null (e os erros à mostra). */
@@ -238,10 +261,34 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
           <fieldset className="min-w-0">
             <legend className="text-sm font-semibold text-slate-900">Fonte de dados</legend>
             <p className="text-xs text-slate-600">O relatório só mostra o que a tela equivalente mostraria ao seu papel.</p>
+            {motivoDaFonte && (
+              <Alert tone="warn" className="mt-2" title={modelo ? 'A fonte deste modelo não está disponível' : 'A fonte deste relatório não está disponível'}>
+                {motivoDaFonte}
+                {modelo ? ' O modelo continua salvo como está.' : ''}
+                {catalogo.fontes.length > 0 ? ' Para montar outro relatório, escolha uma das fontes abaixo.' : ''}
+              </Alert>
+            )}
             {catalogo.fontes.length === 0 ? (
               <Alert tone="warn" className="mt-2">
                 Seu papel não tem acesso a nenhuma fonte de dados de relatório.
               </Alert>
+            ) : fonte && !listaDasFontes ? (
+              <div
+                id="construtor-fonte"
+                tabIndex={-1}
+                className="mt-2 flex flex-col gap-3 rounded-lg border border-brand-600 bg-brand-50 p-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 sm:flex-row sm:items-start sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+                    {fonte.rotulo}
+                    <Badge tone={fonte.escopo === 'rede' ? 'blue' : 'slate'}>{fonte.escopo === 'rede' ? 'Rede' : 'Sua unidade'}</Badge>
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">{fonte.descricao}</p>
+                </div>
+                <Button variant="secondary" size="sm" className="shrink-0 self-start" onClick={trocarAFonte}>
+                  Trocar a fonte
+                </Button>
+              </div>
             ) : (
               <div id="construtor-fonte" tabIndex={-1} className="mt-2 grid gap-2 focus:outline-none sm:grid-cols-2 lg:grid-cols-3">
                 {catalogo.fontes.map((f) => {
@@ -261,9 +308,9 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                 })}
               </div>
             )}
-            {estado && erro('fonte', true) && <p className="mt-1 text-xs font-medium text-red-700">{erro('fonte', true)}</p>}
+            {estado && !foraDoCatalogo && erro('fonte', true) && <p className="mt-1 text-xs font-medium text-red-700">{erro('fonte', true)}</p>}
           </fieldset>
-          {estado && (
+          {estado && !foraDoCatalogo && (
             <Field label="Título do relatório" htmlFor="construtor-titulo" hint="Sai no alto da tela, do PDF e no nome do arquivo." error={erro('titulo', true)}>
               <Input id="construtor-titulo" value={estado.titulo} maxLength={LIMITES_RELATORIO.titulo + 20} onChange={(e) => mudar((x) => ({ ...x, titulo: e.target.value }), 'titulo')} autoComplete="off" />
             </Field>
@@ -328,7 +375,13 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   {MODOS_RELATORIO.map((m) => (
                     <label key={m} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3', estado.modo === m ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:bg-slate-50')}>
-                      <input type="radio" name="construtor-modo" className="mt-1 h-4 w-4 shrink-0 accent-brand-700" checked={estado.modo === m} onChange={() => mudar((e) => ({ ...e, modo: m }), 'modo')} />
+                      <input
+                        type="radio"
+                        name="construtor-modo"
+                        className="mt-1 h-4 w-4 shrink-0 accent-brand-700"
+                        checked={estado.modo === m}
+                        onChange={() => mudar((e) => ({ ...e, modo: m }), 'modo', 'filtrosDoDetalhe')}
+                      />
                       <span>
                         <span className="font-medium text-slate-900">{ROTULOS_MODO_RELATORIO[m]}</span>
                         <span className="block text-xs text-slate-600">
@@ -338,15 +391,20 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                     </label>
                   ))}
                 </div>
+                {estado.modo === 'sintetico' && erro('filtrosDoDetalhe', true) && <p className="mt-1 text-xs font-medium text-red-700">{erro('filtrosDoDetalhe', true)}</p>}
               </fieldset>
               {estado.modo === 'analitico' ? (
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900">Colunas ({estado.colunas.length})</h3>
+                    <h3 id="construtor-colunas-titulo" tabIndex={-1} className="text-sm font-semibold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
+                      Colunas ({estado.colunas.length})
+                    </h3>
                     <Button id="construtor-colunas" variant="secondary" size="sm" onClick={() => setColunasAberto(true)} disabled={estado.colunas.length >= LIMITES_RELATORIO.colunas}>
                       <Plus className="h-4 w-4" aria-hidden /> Adicionar colunas
                     </Button>
                   </div>
+                  {/* O "Adicionar colunas" desabilitado diz por quê. */}
+                  {estado.colunas.length >= LIMITES_RELATORIO.colunas && <p className="mt-1 text-xs text-slate-600">No limite de {LIMITES_RELATORIO.colunas} colunas: tire uma para pôr outra.</p>}
                   {erro('colunas', true) && <p className="mt-1 text-xs font-medium text-red-700">{erro('colunas', true)}</p>}
                   <ol className="mt-2 flex flex-col gap-2" aria-label="Colunas do relatório, na ordem">
                     {estado.colunas.map((c, i) => (
@@ -374,6 +432,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                   <EscolherColunas
                     aberto={colunasAberto}
                     onFechar={() => setColunasAberto(false)}
+                    focoSemOBotao={() => document.getElementById('construtor-colunas-titulo')}
                     fonte={fonte}
                     usadas={estado.colunas.map((c) => c.campo)}
                     onAdicionar={(campos) => {
@@ -433,6 +492,43 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                 </Button>
                 {erro('filtros', true) && <p className="text-xs font-medium text-red-700">{erro('filtros', true)}</p>}
               </div>
+              {/* Os filtros do detalhe vêm de um modelo ou de uma execução (a tela não cria): ficam ao salvar e saem aqui. */}
+              {estado.filtrosDoDetalhe.length > 0 && (
+                <div id="construtor-detalhe" tabIndex={-1} className="flex flex-col gap-3 rounded-lg border-t border-slate-100 pt-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">Filtros do detalhe ({estado.filtrosDoDetalhe.length})</h3>
+                    <p className="text-sm text-slate-600">
+                      Escolhem as linhas que aparecem no detalhe. As outras linhas do período e dos filtros acima continuam contando nos grupos, nos subtotais e no total geral. Tire o filtro para listar todas.
+                    </p>
+                  </div>
+                  {erro('filtrosDoDetalhe', true) && <p className="text-xs font-medium text-red-700">{erro('filtrosDoDetalhe', true)}</p>}
+                  <ol className="flex flex-col gap-3">
+                    {estado.filtrosDoDetalhe.map((f, i) => (
+                      <li key={f.uid}>
+                        <LinhaFiltro
+                          filtro={f}
+                          fonte={fonte.chave}
+                          campos={filtraveis}
+                          prefixo={`filtrosDoDetalhe.${i}`}
+                          erro={erro}
+                          hoje={hoje}
+                          legenda={`Filtro do detalhe ${i + 1}`}
+                          rotuloRemover={`Tirar o filtro do detalhe ${i + 1}`}
+                          onChange={(novo) => mudar((e) => ({ ...e, filtrosDoDetalhe: e.filtrosDoDetalhe.map((x) => (x.uid === novo.uid ? novo : x)) }), `detalhe:${f.uid}`)}
+                          onRemover={() => {
+                            const restam = estado.filtrosDoDetalhe.length - 1;
+                            mudar((e) => ({ ...e, filtrosDoDetalhe: e.filtrosDoDetalhe.filter((x) => x.uid !== f.uid) }), 'filtrosDoDetalhe');
+                            setAviso(restam ? `Filtro do detalhe ${i + 1} tirado.` : 'Filtros do detalhe tirados: o detalhe lista todas as linhas.');
+                            setTimeout(() => document.getElementById(restam ? 'construtor-detalhe' : 'construtor-filtros')?.focus(), 0);
+                          }}
+                          nomes={nomes}
+                          onNome={onNome}
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
             </CardBody>
           </Card>
 
@@ -598,14 +694,20 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                 </Button>
                 <p className="text-xs text-slate-600">Sem critério, a ordem segue os grupos e a data.</p>
               </div>
-              <Field label="Limite de linhas" htmlFor="construtor-limite" hint="Opcional. Ex.: 100 para os cem primeiros pela ordem acima." error={erro('limite', true)} className="sm:max-w-xs">
-                <Input id="construtor-limite" inputMode="numeric" value={estado.limite} maxLength={8} onChange={(e) => mudar((x) => ({ ...x, limite: e.target.value }), 'limite')} autoComplete="off" />
+              <Field
+                label="Limite de linhas"
+                htmlFor="construtor-limite"
+                hint="Opcional. Ex.: 100 para os cem primeiros pela ordem acima."
+                error={erro('limite', true) ?? (estado.limite.trim() ? erro('filtrosDoDetalhe', true) : undefined)}
+                className="sm:max-w-xs"
+              >
+                <Input id="construtor-limite" inputMode="numeric" value={estado.limite} maxLength={8} onChange={(e) => mudar((x) => ({ ...x, limite: e.target.value }), 'limite', 'filtrosDoDetalhe')} autoComplete="off" />
               </Field>
             </CardBody>
           </Card>
 
           <Card>
-            <CardHeader title="Como vai sair" description="As colunas do resultado (na tela, no Excel e no CSV) e os filtros, em português." />
+            <CardHeader title="Como vai sair" description="As colunas do resultado (na tela, no PDF, no Excel e no CSV) e os filtros, em português." />
             <CardBody className="flex flex-col gap-3">
               {conf?.normalizada ? (
                 <>
@@ -627,6 +729,13 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                       {a}
                     </Alert>
                   ))}
+                  {pdf && (
+                    <div id="construtor-aviso-pdf" tabIndex={-1} className="rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+                      <Alert tone="warn" title="Antes de baixar em PDF">
+                        {pdf.texto}
+                      </Alert>
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="text-sm text-slate-600">Corrija os itens marcados para ver as colunas do resultado.</p>
@@ -636,7 +745,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
         </>
       )}
 
-      {estado && (
+      {estado && fonte && (
         <div className="sticky bottom-0 z-10 -mx-3 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:-mx-6 sm:px-6">
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={gerar} loading={execucao.carregando}>
@@ -652,11 +761,20 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                 Salvar como novo
               </Button>
             )}
-            {pode.exportar && <BotoesExportar formatos={catalogo.formatos} baixando={exportacao.baixando} onBaixar={baixar} />}
+            {pode.exportar && <BotoesExportar formatos={catalogo.formatos} baixando={exportacao.baixando} onBaixar={baixar} avisoPdf={pdf ? 'construtor-aviso-pdf' : null} />}
             {conf && conf.erros.length > 0 && !mostrarTodos && (
               <Button variant="link" className="text-amber-800" onClick={mostrarErros}>
                 {plural(conf.erros.length, 'item a corrigir', 'itens a corrigir')}
               </Button>
+            )}
+            {pdf && (
+              <p className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden />
+                <span>{pdf.curto}</span>
+                <button type="button" className="min-h-6 font-medium underline underline-offset-2 hover:no-underline" onClick={verAvisoDoPdf}>
+                  Ver o que fazer
+                </button>
+              </p>
             )}
           </div>
         </div>

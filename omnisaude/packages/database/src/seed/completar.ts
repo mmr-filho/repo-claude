@@ -1,12 +1,17 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient as TenantClient } from '../generated/tenant/client';
 import { hashPassword } from '../passwords';
+import { criarEncaminhamentosDemo } from './encaminhamentos';
 import { DEMO_PASSWORD, DEMO_TENANT, STAFF, UNITS } from './fixtures';
 
 export interface ComplementoDemo {
   unidades: string[];
   profissionais: string[];
   lotacoes: string[];
+  /** Destinos de encaminhamento criados (códigos), só na demonstração sem nenhum encaminhamento nem destino da gestão. */
+  destinos: string[];
+  /** Encaminhamentos de exemplo criados (protocolos), junto com os destinos. */
+  encaminhamentos: string[];
 }
 
 /**
@@ -14,9 +19,11 @@ export interface ComplementoDemo {
  * cria e que faltam nela. A carga só roda em instituição vazia, e a demonstração ganha pessoas novas ao longo das semanas:
  * sem isto, o ambiente publicado ficava sem os acessos novos da tabela do README. Só cria e inclui: não muda nome, senha
  * nem lotação de quem já existe, e não recria o que foi desativado (unidade, pessoa ou lotação que já existe fica como está).
+ * Os destinos e os encaminhamentos de exemplo (criarEncaminhamentosDemo) entram só na demonstração que não tem nenhum
+ * encaminhamento nem destino da gestão: a que já tem (inclusive o destino desativado) fica como está.
  */
-export async function completarDemo(db: TenantClient): Promise<ComplementoDemo> {
-  const feito: ComplementoDemo = { unidades: [], profissionais: [], lotacoes: [] };
+export async function completarDemo(db: TenantClient, o: { agora?: Date } = {}): Promise<ComplementoDemo> {
+  const feito: ComplementoDemo = { unidades: [], profissionais: [], lotacoes: [], destinos: [], encaminhamentos: [] };
   const unidades = await db.unit.findMany({ select: { id: true, cnes: true, ibgeCode: true } });
   const porCnes = new Map(unidades.map((u) => [u.cnes, u.id]));
   const ibge = unidades[0]?.ibgeCode ?? DEMO_TENANT.ibgeCode;
@@ -59,14 +66,17 @@ export async function completarDemo(db: TenantClient): Promise<ComplementoDemo> 
       feito.lotacoes.push(`${s.name} (${a.role})`);
     }
   }
+  const exemplos = await criarEncaminhamentosDemo(db, { agora: o.agora, fuso: DEMO_TENANT.timeZone });
+  feito.destinos = exemplos.destinos;
+  feito.encaminhamentos = exemplos.encaminhamentos;
   return feito;
 }
 
 /** Abre o banco da instituição de demonstração, completa e fecha. */
-export async function completarDemoNoBanco(connectionString: string): Promise<ComplementoDemo> {
+export async function completarDemoNoBanco(connectionString: string, o: { agora?: Date } = {}): Promise<ComplementoDemo> {
   const db = new TenantClient({ adapter: new PrismaPg({ connectionString }) });
   try {
-    return await completarDemo(db);
+    return await completarDemo(db, o);
   } finally {
     await db.$disconnect();
   }

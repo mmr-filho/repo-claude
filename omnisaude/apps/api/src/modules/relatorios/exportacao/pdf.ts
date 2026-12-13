@@ -10,7 +10,9 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
  * PDF no `LayoutRelatorio` (pdf-lib, Helvetica com o texto passado por `toWinAnsi`): A4 retrato ou paisagem; em toda
  * página, o cabeçalho (instituição, título, "Gerado em", escopo, filtros e "Página X de Y", numerada na segunda passada)
  * e o rodapé com o usuário. O cabeçalho tem altura limitada (os filtros em até duas linhas; a lista que passa disso sai
- * inteira uma vez, no corpo da primeira página), para sobrar página para as linhas. Os grupos vêm em pré-ordem e as
+ * inteira uma vez, na primeira página: no construtor, numa faixa própria entre o cabeçalho e os títulos das colunas, que
+ * ficam logo acima das linhas; no relatório fixo, depois dos títulos, como o validado com o legado), para sobrar página
+ * para as linhas. Os grupos vêm em pré-ordem e as
  * linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas `ParteTexto` (o `juntoAoAnterior` na mesma linha
  * do de fora; o grupo sem valor com o `semValor` do layout ou "Não informado"; "(continuação)" quando o grupo passa de
  * página, também na página que só recebe o rodapé dele),
@@ -82,6 +84,10 @@ export class EscritorPdf implements EscritorArquivo {
   /** O cabeçalho das páginas, quebrado e limitado uma vez (no início). */
   private cabecalho: LinhaCabecalho[] = [];
   private filtrosCortados = false;
+  /** Os títulos das colunas esperam a lista dos filtros (a primeira página do construtor com a lista longa). */
+  private titulosDepoisDosFiltros = false;
+  /** Altura dos títulos das colunas com os fios (0 sem colunas). */
+  private alturaDosTitulos = 0;
   /** Altura do corpo de uma página nova (sem as continuações dos grupos). */
   private areaUtil = 0;
   private resumo!: ResumoRelatorio;
@@ -125,16 +131,50 @@ export class EscritorPdf implements EscritorArquivo {
         x += c.largura;
         return coluna;
       });
+      this.alturaDosTitulos = Math.max(1, ...this.colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 4;
     }
     this.montarCabecalho();
+    // Os filtros que não cabem no cabeçalho saem inteiros na primeira página, uma vez (as páginas mostram o começo deles).
+    if (this.filtrosCortados && !this.dados.fixo) {
+      this.primeiraPaginaComOsFiltros();
+      return;
+    }
     this.novaPagina();
     if (this.filtrosCortados) {
-      // Os filtros que não cabem no cabeçalho saem inteiros aqui, uma vez (as páginas mostram o começo deles).
-      this.texto('Filtros', { fonte: this.negrito, tamanho: TAM.info });
-      for (const f of this.dados.filtrosDescritos) this.texto(f, { fonte: this.regular, tamanho: TAM.info, quebrar: true });
+      // O relatório fixo fica como o validado com o legado: a lista depois dos títulos das colunas.
+      this.listaDosFiltros();
       this.y -= 4;
       this.corpoNaPagina = false;
     }
+  }
+
+  /**
+   * A primeira página do construtor com a lista longa: a lista inteira numa faixa própria, logo abaixo do cabeçalho, e
+   * os títulos das colunas depois dela, logo acima das linhas. A faixa e os títulos só trocam de lugar (as linhas começam
+   * onde começavam); a lista que passa da página segue na seguinte, ainda sem os títulos.
+   */
+  private primeiraPaginaComOsFiltros() {
+    this.titulosDepoisDosFiltros = true;
+    this.novaPagina();
+    this.listaDosFiltros();
+    this.titulosDepoisDosFiltros = false;
+    if (this.colunas) {
+      // Os títulos e ao menos uma linha juntos; sem espaço, a página seguinte já vem com eles.
+      const pagina = this.pagina;
+      this.espaco(4 + this.alturaDosTitulos + TAM.corpo * ENTRELINHA);
+      if (this.pagina === pagina) {
+        this.y -= 2;
+        this.pagina.drawLine({ start: { x: MARGEM, y: this.y }, end: { x: this.largura - MARGEM, y: this.y }, thickness: 0.4, color: LINHA });
+        this.y = this.titulosDasColunas(this.colunas, this.y - 2);
+      }
+    } else this.y -= 4;
+    this.corpoNaPagina = false;
+  }
+
+  /** A lista inteira dos filtros descritos, com o título. */
+  private listaDosFiltros() {
+    this.texto('Filtros', { fonte: this.negrito, tamanho: TAM.info });
+    for (const f of this.dados.filtrosDescritos) this.texto(f, { fonte: this.regular, tamanho: TAM.info, quebrar: true });
   }
 
   linhas(lote: LinhaResultado[]) {
@@ -340,22 +380,25 @@ export class EscritorPdf implements EscritorArquivo {
     y -= 3;
     this.pagina.drawLine({ start: { x: MARGEM, y }, end: { x: this.largura - MARGEM, y }, thickness: 0.8, color: CINZA });
     y -= 4;
-    if (this.colunas) {
-      // Os títulos coluna a coluna, alinhados pelo topo (o de duas linhas desce mais).
-      for (const c of this.colunas)
-        c.titulo.forEach((t, i) => this.pagina.drawText(t, { x: this.xNaColuna(c, this.negrito.widthOfTextAtSize(t, TAM.corpo)), y: y - TAM.corpo - i * TAM.corpo * ENTRELINHA, size: TAM.corpo, font: this.negrito }));
-      y -= Math.max(1, ...this.colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 2;
-      this.pagina.drawLine({ start: { x: MARGEM, y: y + 1 }, end: { x: this.largura - MARGEM, y: y + 1 }, thickness: 0.4, color: LINHA });
-      y -= 2;
-    }
+    if (this.colunas && !this.titulosDepoisDosFiltros) y = this.titulosDasColunas(this.colunas, y);
     const usuario = toWinAnsi(`Usuário: ${dados.usuario}`);
     this.pagina.drawText(usuario, { x: MARGEM, y: MARGEM - TAM.rodape, size: TAM.rodape, font: this.regular, color: CINZA });
     this.y = y;
-    this.areaUtil = y - (MARGEM + TAM.rodape * 2.5);
+    // A área de uma página com os títulos (a da lista dos filtros também: eles vêm depois dela).
+    this.areaUtil = (this.titulosDepoisDosFiltros ? y - this.alturaDosTitulos : y) - (MARGEM + TAM.rodape * 2.5);
     // Os grupos abertos (já impressos) continuam nesta página, sem pedir espaço: com o cabeçalho limitado, sempre cabem
     // (pedir espaço aqui abriria outra página, e outra, sem fim).
     for (const a of this.pilha) if (a.impresso) this.faixaDeGrupo(`${a.impresso} (continuação)`, a.grupo.nivel);
     this.corpoNaPagina = false;
+  }
+
+  /** Os títulos coluna a coluna a partir de `y`, alinhados pelo topo (o de duas linhas desce mais), e o fio embaixo; devolve onde as linhas começam. */
+  private titulosDasColunas(colunas: Coluna[], y: number): number {
+    for (const c of colunas)
+      c.titulo.forEach((t, i) => this.pagina.drawText(t, { x: this.xNaColuna(c, this.negrito.widthOfTextAtSize(t, TAM.corpo)), y: y - TAM.corpo - i * TAM.corpo * ENTRELINHA, size: TAM.corpo, font: this.negrito }));
+    y -= Math.max(1, ...colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 2;
+    this.pagina.drawLine({ start: { x: MARGEM, y: y + 1 }, end: { x: this.largura - MARGEM, y: y + 1 }, thickness: 0.4, color: LINHA });
+    return y - 2;
   }
 
   /**

@@ -8,8 +8,9 @@ import type { GrupoMontado } from '../src/modules/relatorios/resultado';
 /**
  * O PDF do relatório (docs/RELATORIOS.md, "Exportação"), direto no escritor, sem banco (dados sintéticos, nomes
  * inventados): as colunas com o valor de formato fixo (data e hora, hora, número) nunca cortadas no layout padrão do
- * construtor, os títulos das colunas em até duas linhas e o subtotal do grupo que passa para a página seguinte com o
- * cabeçalho do grupo como continuação.
+ * construtor, os títulos das colunas em até duas linhas, o subtotal do grupo que passa para a página seguinte com o
+ * cabeçalho do grupo como continuação e a lista de filtros longa (no construtor, numa faixa antes da tabela da primeira
+ * página, com os títulos das colunas logo acima das linhas; no relatório fixo, como antes).
  */
 
 const PERIODO = { tipo: 'absoluto', de: '2031-03-01', ate: '2031-03-31' } as const;
@@ -288,6 +289,104 @@ describe('relatórios: o PDF', () => {
         `Quantidade: ${cabem + 1}`,
         'Página 2 de 2',
       ]);
+    });
+  });
+
+  describe('a lista de filtros que não cabe nas duas linhas do cabeçalho', () => {
+    const CAMPOS = ['protocolo', 'encaminhado_em', 'destino', 'via', 'prioridade', 'situacao', 'paciente', 'agendado_para'];
+    const TITULOS = CAMPOS.map((c) => rotuloDoCampo('referencias', c));
+    const SPEC = especificacao('referencias', CAMPOS);
+    const USUARIO = 'Usuário: Pessoa Sintética Gestora';
+    const POUCOS = ['Período: 01/03/2031 a 31/03/2031', 'Via é Interno'];
+    const LONGOS = [
+      'Período: 01/03/2031 a 31/03/2031',
+      'Unidade solicitante é UBS Sintética Norte, UBS Sintética Sul, UBS Sintética Leste, UPA Sintética ou Policlínica Sintética',
+      'Situação é Aguardando vaga, Guia emitida, Agendado, Não compareceu ou Agendamento cancelado',
+      'Prioridade é Emergência, Urgência ou Prioridade',
+      'Destino contém "logia"',
+      'Profissional solicitante é Ana Sintética Primeira, Bruno Sintético Segundo, Carla Sintética Terceira ou Davi Sintético Quarto',
+    ];
+    // A lista que passa de uma página (paisagem): cada filtro numa linha.
+    const ENORME = Array.from({ length: 70 }, (_, i) => `Filtro sintético ${i + 1} é o valor sintético número ${i + 1}`);
+    const LINHAS = Array.from({ length: 60 }, (_, i) => ({
+      protocolo: `ENC-2031-${String(i + 1).padStart(6, '0')}`,
+      encaminhado_em: '2031-03-10T08:00',
+      destino: 'Cardiologia (Policlínica Sintética)',
+      via: 'INTERNO',
+      prioridade: 'VERDE',
+      situacao: 'AGENDADO',
+      paciente: `Pessoa Sintética ${i + 1}`,
+      agendado_para: '2031-03-20T09:00',
+    }));
+
+    async function paginas(filtros: string[], fixo = false) {
+      const escritor = new EscritorPdf({ ...dadosDoPdf(SPEC, 'Encaminhamentos do mês'), filtrosDescritos: filtros, ...(fixo ? { fixo } : {}) });
+      await escritor.inicio({ totalLinhas: LINHAS.length, grupos: [], totalGeral: null });
+      escritor.linhas(LINHAS);
+      return textosPorPagina(await escritor.arquivo());
+    }
+    /** Onde estão, na ordem do desenho da página, os títulos das colunas e a primeira linha (-1: não estão). */
+    const posicoes = (pagina: TextoNaPagina[]) => {
+      const textos = pagina.map((t) => t.texto);
+      const titulos = textos.indexOf(TITULOS[0]!);
+      const linha = textos.findIndex((t) => t.startsWith('ENC-2031-'));
+      return { textos, titulos, linha, filtros: textos.indexOf('Filtros') };
+    };
+    /** Da base dos títulos até a primeira linha (a distância que a tabela tem em toda página). */
+    const distancia = (pagina: TextoNaPagina[]) => {
+      const { titulos, linha } = posicoes(pagina);
+      return pagina[titulos]!.y - pagina[linha]!.y;
+    };
+
+    it('no construtor, a lista inteira sai numa faixa antes da tabela da 1ª página, com os títulos logo acima das linhas; as outras páginas não mudam', async () => {
+      const [primeira, segunda] = await paginas(LONGOS);
+      const p1 = posicoes(primeira!);
+      // O cabeçalho avisa; a faixa "Filtros" vem logo abaixo dele, com a lista inteira, e depois a tabela.
+      expect(p1.textos.find((t) => t.endsWith('(lista completa na 1ª página)'))).toBeDefined();
+      expect(p1.textos.slice(p1.filtros + 1, p1.filtros + 1 + LONGOS.length)).toEqual(LONGOS);
+      expect(p1.titulos).toBe(p1.filtros + 1 + LONGOS.length);
+      expect(p1.textos.slice(p1.titulos, p1.titulos + TITULOS.length)).toEqual(TITULOS);
+      expect(p1.linha).toBe(p1.titulos + TITULOS.length);
+      expect(primeira![p1.titulos]!.y).toBeLessThan(primeira![p1.filtros + LONGOS.length]!.y);
+      // Os títulos ficam logo acima das linhas, como nas outras páginas.
+      expect(distancia(primeira!)).toBeCloseTo(distancia(segunda!), 5);
+      // A 2ª página: o cabeçalho, os títulos, o rodapé e as linhas, sem a lista.
+      const p2 = posicoes(segunda!);
+      expect(p2.filtros).toBe(-1);
+      expect(p2.textos.slice(p2.titulos + TITULOS.length, p2.linha)).toEqual([USUARIO]);
+      // A faixa só troca de lugar com os títulos: cada página leva as linhas que levava (o relatório fixo segue como era).
+      const linhasDe = (ps: TextoNaPagina[][]) => ps.map((p) => p.filter((t) => t.texto.startsWith('ENC-2031-')).length);
+      const comoEra = linhasDe(await paginas(LONGOS, true));
+      expect(linhasDe(await paginas(LONGOS))).toEqual(comoEra);
+      expect(linhasDe(await paginas(POUCOS))[0]).toBeGreaterThan(comoEra[0]!);
+    });
+
+    it('a lista que passa de uma página segue na seguinte, ainda sem os títulos, que saem uma vez, logo antes das linhas', async () => {
+      const ps = await paginas(ENORME);
+      const [p1, p2] = ps.map(posicoes);
+      expect(p1!.titulos).toBe(-1);
+      expect(p1!.linha).toBe(-1);
+      expect(p1!.filtros).toBeGreaterThan(-1);
+      // A lista inteira, uma vez (o cabeçalho de cada página leva o começo dela, junto, numa linha).
+      const lista = ps.flatMap((p) => p.map((t) => t.texto)).filter((t) => /^Filtro sintético \d+ é o valor sintético número \d+$/.test(t));
+      expect(lista).toEqual(ENORME);
+      expect(p2!.textos[p2!.titulos - 1]).toBe(ENORME.at(-1));
+      expect(p2!.linha).toBe(p2!.titulos + TITULOS.length);
+      expect(distancia(ps[1]!)).toBeCloseTo(distancia(ps[2]!), 5);
+    });
+
+    it('com poucos filtros e no relatório fixo, como antes: os títulos logo abaixo do cabeçalho (no fixo, a lista depois deles)', async () => {
+      const [poucos] = await paginas(POUCOS);
+      const p = posicoes(poucos!);
+      expect(p.filtros).toBe(-1);
+      expect(p.textos[p.titulos - 1]).toBe(POUCOS.join(' · '));
+      expect(p.textos.slice(p.titulos + TITULOS.length, p.linha)).toEqual([USUARIO]);
+
+      const [fixo] = await paginas(LONGOS, true);
+      const f = posicoes(fixo!);
+      expect(f.textos[f.titulos - 1]!.endsWith('(lista completa na 1ª página)')).toBe(true);
+      expect(f.textos.slice(f.titulos + TITULOS.length, f.filtros)).toEqual([USUARIO]);
+      expect(f.textos.slice(f.filtros + 1, f.linha)).toEqual(LONGOS);
     });
   });
 });

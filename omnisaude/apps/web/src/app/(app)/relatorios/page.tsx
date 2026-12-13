@@ -9,7 +9,8 @@ import { Construtor, type AberturaConstrutor } from '@/components/relatorios/con
 import { FormularioFixo, ListaDeFixos } from '@/components/relatorios/fixos';
 import { PainelHistorico } from '@/components/relatorios/historico';
 import { ExecucaoDeModelo, ListaDeModelos } from '@/components/relatorios/modelos';
-import { hojeDaInstituicao, mensagemDaLeitura, podeNosRelatorios, type Repeticao } from '@/components/relatorios/relatorios-regras';
+import { useHojeDaTela } from '@/components/relatorios/controles';
+import { mensagemDaLeitura, podeNosRelatorios, type Repeticao } from '@/components/relatorios/relatorios-regras';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/card';
 import { Alert, Spinner } from '@/components/ui/misc';
@@ -39,8 +40,9 @@ export default function RelatoriosPage() {
   const ligado = !me || moduloLigado(me, 'relatorios');
   const catalogo = useConsulta<RespostaCatalogo>(entra && ligado ? '/relatorios/catalogo' : null);
   const pode = podeNosRelatorios(me?.permissions ?? [], catalogo.data);
-  // O hoje da instituição vem do catálogo (o da API, que resolve os períodos); o relógio do aparelho, só até ele chegar.
-  const hoje = catalogo.data?.hoje ?? hojeDaInstituicao(me?.tenant.timeZone);
+  // O hoje da instituição vem do catálogo (o da API, que resolve os períodos); o relógio do aparelho, até ele chegar e,
+  // com a página aberta, na virada do dia (os atalhos "Hoje" e "Este mês" passam ao dia novo sem recarregar).
+  const hoje = useHojeDaTela(catalogo.data?.hoje, catalogo.data?.fusoHorario || me?.tenant.timeZone);
   const [aba, setAba] = useState<Aba>(pode.ler ? 'relatorios' : 'personalizados');
   const [fixo, setFixo] = useState<VistaFixos>(null);
   const [modelos, setModelos] = useState<VistaModelos>({ tipo: 'lista' });
@@ -171,7 +173,7 @@ export default function RelatoriosPage() {
           )}
         </TabPanel>
       </Tabs>
-      <PainelHistorico aberto={historico} onFechar={() => setHistorico(false)} pode={pode} onRepetir={repetir} />
+      <PainelHistorico aberto={historico} onFechar={() => setHistorico(false)} pode={pode} desligadas={cat?.fontesDesligadas} onRepetir={repetir} />
     </>
   );
 }

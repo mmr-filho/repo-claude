@@ -1,6 +1,6 @@
 'use client';
 
-import { formatarData, type ExecucaoRelatorio, type HistoricoRelatorios } from '@omnisaude/shared/relatorios';
+import { fonteDoCatalogo, formatarData, type ExecucaoRelatorio, type FonteDesligada, type HistoricoRelatorios } from '@omnisaude/shared/relatorios';
 import { RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDataHora } from '@/components/consolidacao/fuso';
@@ -16,9 +16,22 @@ import { acaoDaExecucao, comoRepetir, erroDoRelatorio, ROTULOS_ORIGEM, situacaoD
 
 /**
  * Histórico do próprio usuário (execuções e downloads, do mais novo para o mais antigo), com busca no título e
- * "Repetir": abre o relatório pronto (com o período usado), o modelo ou a especificação no construtor.
+ * "Repetir": abre o relatório pronto (com o período usado), o modelo ou a especificação no construtor. A execução de uma
+ * fonte que a instituição desligou (`desligadas`, do catálogo) fica na lista com o motivo, sem "Repetir".
  */
-export function PainelHistorico({ aberto, onFechar, pode, onRepetir }: { aberto: boolean; onFechar: () => void; pode: PodeRelatorios; onRepetir: (e: ExecucaoRelatorio, r: Repeticao) => void }) {
+export function PainelHistorico({
+  aberto,
+  onFechar,
+  pode,
+  desligadas,
+  onRepetir,
+}: {
+  aberto: boolean;
+  onFechar: () => void;
+  pode: PodeRelatorios;
+  desligadas?: readonly FonteDesligada[];
+  onRepetir: (e: ExecucaoRelatorio, r: Repeticao) => void;
+}) {
   const { dataHora } = useDataHora();
   const [busca, setBusca] = useState('');
   const termo = useAtrasado(busca.trim().slice(0, 100), 350);
@@ -77,7 +90,7 @@ export function PainelHistorico({ aberto, onFechar, pode, onRepetir }: { aberto:
         ) : (
           <ul className="flex flex-col divide-y divide-slate-100 rounded-lg border border-slate-200" aria-label="Execuções">
             {itens.map((e) => {
-              const repetir = comoRepetir(e, pode);
+              const repetir = comoRepetir(e, pode, desligadas);
               return (
                 <li key={e.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
@@ -88,6 +101,8 @@ export function PainelHistorico({ aberto, onFechar, pode, onRepetir }: { aberto:
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                       <Badge>{ROTULOS_ORIGEM[e.origem]}</Badge>
+                      {/* A fonte pelo nome de agora: o título guardado pode trazer o nome que a fonte tinha antes. */}
+                      <span className="text-slate-700">Fonte: {fonteDoCatalogo(e.fonte)?.rotulo ?? e.fonte}</span>
                       <span className={e.ok ? 'text-slate-700' : 'font-medium text-red-700'}>{situacaoDaExecucao(e)}</span>
                     </div>
                   </div>

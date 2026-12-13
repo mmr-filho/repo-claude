@@ -1,7 +1,7 @@
 'use client';
 
 import { FORMATOS_EXPORTACAO, formatarNumero, TETO_LINHAS_RELATORIO, type FormatoExportacao, type ResultadoRelatorio } from '@omnisaude/shared/relatorios';
-import { Download, FileSearch } from 'lucide-react';
+import { AlertTriangle, Download, FileSearch } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
 import { Button } from '@/components/ui/button';
@@ -89,39 +89,50 @@ export function useExportacao(hoje: string) {
 
 const CURTO: Record<FormatoExportacao, string> = { pdf: 'PDF', xlsx: 'Excel', csv: 'CSV' };
 
-/** Botões de baixar, só com os formatos que o catálogo libera ao papel. `rotulo`: o nome do grupo para o leitor de tela. */
+/**
+ * Botões de baixar, só com os formatos que o catálogo libera ao papel. `rotulo`: o nome do grupo para o leitor de tela.
+ * `avisoPdf`: o id do aviso das colunas no PDF (`avisoDoPdf`): o botão do PDF ganha o sinal e o aviso como descrição, e
+ * continua baixando.
+ */
 export function BotoesExportar({
   formatos,
   baixando,
   onBaixar,
   desabilitado,
   rotulo = 'Baixar o relatório',
+  avisoPdf,
 }: {
   formatos: readonly FormatoExportacao[];
   baixando: FormatoExportacao | null;
   onBaixar: (f: FormatoExportacao) => void;
   desabilitado?: boolean;
   rotulo?: string;
+  avisoPdf?: string | null;
 }) {
   if (!formatos.length) return null;
   return (
     <div role="group" aria-label={rotulo} className="flex flex-wrap items-center gap-2">
       <span className="text-sm font-medium text-slate-700">Baixar:</span>
-      {formatos.map((f) => (
-        <Button
-          key={f}
-          variant="secondary"
-          size="sm"
-          loading={baixando === f}
-          disabled={desabilitado || (baixando !== null && baixando !== f)}
-          onClick={() => onBaixar(f)}
-          aria-label={`Baixar em ${FORMATOS_EXPORTACAO[f].rotulo}`}
-          title={FORMATOS_EXPORTACAO[f].rotulo}
-        >
-          {baixando !== f && <Download className="h-4 w-4" aria-hidden />}
-          {CURTO[f]}
-        </Button>
-      ))}
+      {formatos.map((f) => {
+        const aviso = f === 'pdf' && avisoPdf ? avisoPdf : undefined;
+        return (
+          <Button
+            key={f}
+            variant="secondary"
+            size="sm"
+            loading={baixando === f}
+            disabled={desabilitado || (baixando !== null && baixando !== f)}
+            onClick={() => onBaixar(f)}
+            aria-label={`Baixar em ${FORMATOS_EXPORTACAO[f].rotulo}`}
+            aria-describedby={aviso}
+            title={aviso ? `${FORMATOS_EXPORTACAO[f].rotulo}: veja o aviso das colunas` : FORMATOS_EXPORTACAO[f].rotulo}
+          >
+            {baixando !== f && <Download className="h-4 w-4" aria-hidden />}
+            {CURTO[f]}
+            {aviso && <AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden />}
+          </Button>
+        );
+      })}
     </div>
   );
 }
