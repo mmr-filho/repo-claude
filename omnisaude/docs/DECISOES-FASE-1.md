@@ -567,7 +567,7 @@ AG08 com quem usa).
 
 O construtor passa a cobrir o que as entregas 1 a 3 criaram. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (a
 fonte `referencias`, os campos novos, a chave da regulação, as colunas no PDF e a migração `0040_construtor`), e a lista
-numerada (decisões 73 a 84), em "Decisões".
+numerada (decisões 73 a 85), em "Decisões".
 
 Do orquestrador:
 
@@ -657,3 +657,15 @@ Da correção 2 (a reverificação achou um grave: o PDF do construtor cortava v
   diferentes podem sair iguais"), sem impedir. O PDF do construtor e dos modelos muda de propósito; o dos AG saiu
   igual ao validado com o legado (os nove PDFs da comparação com o escritor de antes da entrega, e as larguras fixadas
   no teste).
+
+Da correção 3 (a reverificação 2 achou um grave: com os tipos de vaga da instituição, o aviso da tela e o PDF da API
+contavam colunas diferentes):
+
+- O aviso media no Tipo de vaga só os tipos do sistema (primeira consulta e retorno), e o PDF, também os da
+  instituição: com nomes longos de começo igual ("Fisioterapia - avaliação" e "Fisioterapia - sessão"), a página
+  inteira caía para a divisão só pelos títulos, com o tipo, a situação e a faixa etária cortados ("Fisiote…",
+  "Agend…", "60 a 6…"), e a tela dizia que as colunas cabiam.
+- As duas saídas sugeridas, juntas: a tela conta os mesmos tipos (o construtor e a aba Modelos leem a lista de opções
+  do tipo de vaga quando o relatório tem a coluna, e o contrato junta o cadastro às colunas, como a API); e, quando os
+  valores sem colisão não cabem juntos, as colunas abrem mão deles uma a uma, a que pede mais largura primeiro, e só
+  essa sai cortada, com o aviso. O PDF dos AG não muda (sem a marca do layout do construtor, nenhuma coluna cede).

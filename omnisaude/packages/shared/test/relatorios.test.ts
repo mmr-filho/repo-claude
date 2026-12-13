@@ -1325,11 +1325,7 @@ describe('chaves e colunas do resultado', () => {
     const doCatalogo = campoDaFonte(fonteDoCatalogo('agendamentos'), 'tipo')!.valores!;
     const analitico = valida(base({ colunas: colunas('data_agendada', 'tipo', 'situacao', 'tipo_nome') }));
     const comCadastro = colunasDoResultado(analitico, { tipos_vaga: tipos });
-    expect(comCadastro.find((c) => c.chave === 'tipo')?.valores).toEqual([
-      ...doCatalogo,
-      { valor: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação' },
-      { valor: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão' },
-    ]);
+    expect(comCadastro.find((c) => c.chave === 'tipo')?.valores).toEqual([...doCatalogo, { valor: 'FISIO_AVALIACAO', rotulo: 'Fisioterapia - avaliação' }, { valor: 'FISIO_SESSAO', rotulo: 'Fisioterapia - sessão' }]);
     // As outras colunas (a situação é enumeração sem lista; o nome do tipo é texto) não mudam; sem cadastro, como antes.
     expect(comCadastro.filter((c) => c.chave !== 'tipo')).toEqual(colunasDoResultado(analitico).filter((c) => c.chave !== 'tipo'));
     expect(colunasDoResultado(analitico, {})).toEqual(colunasDoResultado(analitico));

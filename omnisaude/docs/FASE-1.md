@@ -426,7 +426,7 @@ Feita em três etapas (o modelo e o motor, a tela e a demonstração) sobre o co
 decisões do orquestrador (em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração `0040_construtor` (nova, escrita
 à mão, só views, o GRANT e os comentários; entra em `migracoes-publicadas.json` na publicação). Verificada em três
 frentes (dados, telas e cobertura das telas das entregas 1 a 3), corrigida no mesmo dia, reverificada e corrigida de
-novo (o PDF do construtor). O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (decisões 73 a 84).
+novo (o PDF do construtor, duas vezes). O contrato está em [`RELATORIOS.md`](RELATORIOS.md) (decisões 73 a 85).
 
 **O que já pode ser usado (depois da publicação):**
 
@@ -478,10 +478,22 @@ finais da escolaridade; "ENC-2026-00…" em todo protocolo de Encaminhamentos co
 construtor, a enumeração pede a largura do maior rótulo (até 1/4 da página) e, no mínimo, a em que nenhum rótulo sai
 igual a outro, e o código de formato fixo (o protocolo, o código SIGTAP), a do maior valor; sem espaço nem para isso, o
 construtor avisa antes de baixar. O PDF dos AG saiu igual ao validado com o legado. Ficou em
-[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 5) o aviso, que não prevê os tipos de vaga cadastrados pela instituição.
+[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 5) o aviso, que não prevê os tipos de vaga cadastrados pela instituição
+(resolvido na correção 3, abaixo).
 Verificação (das 12h14 às 12h23 de Brasília): tipos dos pacotes, da API e da web sem erro; formatação conferida nos 45
 arquivos de código da entrega; suítes completas: bibliotecas 64 arquivos e 693 testes, web 59 arquivos e 930 testes,
 API 137 arquivos e 1.214 testes, todos passando.
+
+**Reverificação 2 e correção 3 (13/12/2026):** a reverificação 2 achou um grave: com tipos de vaga cadastrados pela
+instituição de nome longo e começo igual ("Fisioterapia - avaliação" e "Fisioterapia - sessão"), o PDF do construtor
+dividia a página inteira só pelos títulos (o tipo saía "Fisiote…" nos dois, e a situação e a faixa etária também
+saíam cortadas), e o aviso da tela, que contava só os tipos do sistema, dizia que as colunas cabiam. Corrigido: o
+construtor e a aba Modelos leem a lista dos tipos de vaga e contam o mesmo que o PDF da API; e, quando os valores sem
+colisão não cabem juntos, as colunas abrem mão deles uma a uma (a que pede mais largura primeiro): só essa sai
+cortada, com o aviso, e as outras ficam legíveis. O PDF dos AG saiu igual. Verificação (das 13h29 às 13h38 de
+Brasília): tipos dos pacotes, da API e da web sem erro; formatação conferida nos 45 arquivos de código da entrega;
+suítes completas: bibliotecas 64 arquivos e 697 testes, web 59 arquivos e 931 testes, API 137 arquivos e 1.217
+testes, todos passando.
 
 **O que falta para o uso real do construtor:**
 
