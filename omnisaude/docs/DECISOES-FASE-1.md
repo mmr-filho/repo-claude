@@ -870,8 +870,10 @@ Da segunda correção (reverificação da máscara; um grave e três menores):
 - O menu da UNIRG fica sem grupos. Com os módulos da fase, são 13 itens para a gestão, 10 para a recepção e de 3 a 8
   para os outros papéis: agrupar não ajuda. O critério 1 ("Aparência moderna") fica pronto sem isso, e o menu com grupos
   foi para o [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md), se a gestão pedir.
-- A máscara do pedido à IA dos relatórios para de mudar na entrega 6. A verificação 3 achou 0 graves e 13 menores,
-  quase todos para o lado seguro (mascarar demais) ou de grafia rara. Cada rodada de correção trouxe efeitos colaterais,
+- A máscara do pedido à IA dos relatórios para de mudar na entrega 6. A verificação 3 da máscara (14/12/2026), feita
+  depois das três correções desse dia ([`RELATORIOS.md`](RELATORIOS.md), decisões 98 a 100), achou 0 graves e 13
+  menores, todos em grafias raras: 9 para o lado seguro (mascarar demais ou com o tipo errado) e 4 que deixam o número
+  passar sem marcador. Cada rodada de correção trouxe efeitos colaterais,
   e a IA fica desligada até a instituição ter a chave e o aval da LGPD. Os 13 ficam escritos no preço da dúvida e no
   "Não pega" ([`RELATORIOS.md`](RELATORIOS.md), "Máscara do pedido") e se revisam junto com a avaliação do modelo de
   verdade, antes de ligar a chave ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6).
