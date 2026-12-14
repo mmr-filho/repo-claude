@@ -650,6 +650,151 @@ describe('máscara do pedido (mascararPedido)', () => {
     }
   });
 
+  it('C6M3V-G1: o rótulo do código alcança só o código dele: o qualificador do paciente encerra o alcance e o número depois dele se lê como qualquer número; sem o qualificador, e ao lado da data, o código continua código', () => {
+    expect(isValidCpf('12345678900')).toBe(false);
+    expect(isValidCns('879381891459137')).toBe(false);
+    const casos: [texto: string, tipo: TipoMascaraIa, valor: string][] = [
+      ['Mostrar a agenda do paciente 98765-4321 em março', 'telefone', '987654321'],
+      ['Faltas na agenda, paciente 98765-4321', 'telefone', '987654321'],
+      ['Consultas da agenda: paciente 98765-4321', 'telefone', '987654321'],
+      ['Faltas na agenda - paciente 98765-4321', 'telefone', '987654321'],
+      ['Mostrar a agenda do paciente 9 8765 4321', 'telefone', '987654321'],
+      ['Mostrar a agenda do paciente 63987654321', 'telefone', '63987654321'],
+      ['Mostrar a agenda do paciente 077979273759', 'telefone', '77979273759'],
+      ['Agenda da paciente 6398765-4321', 'telefone', '63987654321'],
+      ['Mostrar a agenda do paciente 3212-3456', 'telefone', '32123456'],
+      ['Remarcações da sala, paciente 98765-4321', 'telefone', '987654321'],
+      ['Agendas do usuário 98765 4321', 'telefone', '987654321'],
+      ['Agenda do cidadão 98765-4321', 'telefone', '987654321'],
+      ['Atendimentos do CNES da pessoa 98765-4321', 'telefone', '987654321'],
+      ['código do paciente 98765-4321', 'telefone', '987654321'],
+      ['protocolo do paciente 98765-4321', 'telefone', '987654321'],
+      ['CBO do paciente 98765-4321', 'telefone', '987654321'],
+      // O CPF e o CNS de dígito errado, colados (a rede de segurança só pega os válidos), e o celular com o DDD inteiro no valor.
+      ['Mostrar a agenda do paciente 12345678900', 'cpf', '12345678900'],
+      ['Mostrar a agenda do paciente 879381891459137', 'cns', '879381891459137'],
+      ['Faltas na agenda, paciente (63) 98765-4321', 'telefone', '63987654321'],
+      ['Mostrar a agenda do paciente 63 98765-4321', 'telefone', '63987654321'],
+    ];
+    for (const [texto, tipo, valor] of casos) expect(mascararPedido(texto).substituicoes, texto).toEqual([{ marcador: `[${tipo.toUpperCase()}_1]`, tipo, valor }]);
+    // O DDD marcado (entre parênteses ou depois do +55) começa o telefone também logo depois do rótulo do código.
+    for (const t of ['agenda (63) 98765-4321', 'agenda +55 63 98765-4321']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '63987654321' }]);
+      expect(r.texto, t).toBe('agenda [TELEFONE_1]');
+    }
+    // Documentado ("Não pega"): sem o qualificador, o número logo depois do rótulo do código é o código; e o código ao lado da data continua código.
+    for (const t of [
+      'agenda do 98765-4321',
+      'agenda 98765-4321',
+      'CNES: 3212-3456',
+      'Produção do CNES 92059.2022 por profissional',
+      'agendas 3001-3010',
+      'Agenda do paciente 2345678-01/03',
+      'agenda do paciente 101 - 01/03/2026',
+    ]) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+  });
+
+  it('C6M3V-G2: depois do rótulo do telefone, o celular colado com o DDD (o DDD, o 9 e mais 8 dígitos) é telefone mesmo quando fecha um CPF válido, e o valor volta no filtro do celular; depois do rótulo do CPF e sem rótulo, continua CPF', () => {
+    const CELULAR = '97993521939';
+    expect(isValidCpf(CELULAR)).toBe(true);
+    for (const t of ['Agendamentos do celular 97993521939', 'telefone 97993521939', 'whatsapp 97993521939', 'celular: 97993521939']) {
+      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: CELULAR }]);
+    }
+    const ag = GESTOR.find((f) => f.chave === 'agendamentos')!;
+    const filtro = (campo: string, operador: string, marcador: string) =>
+      ({ v: 1, fonte: 'agendamentos', colunas: [{ campo: 'paciente' }], filtros: [{ campo, operador, valores: [marcador] }] }) as unknown as EspecificacaoRelatorio;
+    const m = mascararPedido('Agendamentos do celular 97993521939');
+    const marcador = m.substituicoes[0]!.marcador;
+    const noCelular = recolocarValores(filtro('paciente_telefone', 'contem', marcador), m.substituicoes, ag);
+    expect({ valores: noCelular.especificacao.filtros?.[0]?.valores, erros: noCelular.erros.map((e) => e.codigo) }).toEqual({ valores: [CELULAR], erros: [] });
+    expect(recolocarValores(filtro('paciente_cpf', 'igual', marcador), m.substituicoes, ag).especificacao.filtros?.[0]?.valores).not.toEqual([CELULAR]);
+    // Depois do rótulo do CPF e sem rótulo, a regra de antes (o dígito do CPF confere: é CPF); o fixo com o 0 da discagem que fecha um CPF válido, também depois do rótulo do telefone.
+    expect(isValidCpf('06756026968')).toBe(true);
+    const cpfs: [texto: string, valor: string][] = [
+      ['CPF 97993521939', CELULAR],
+      ['Agendamentos 97993521939', CELULAR],
+      ['contato 06756026968', '06756026968'],
+    ];
+    for (const [t, valor] of cpfs) expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor }]);
+  });
+
+  it('C6M3V-M1: o telefone que termina em "ano", colado à data ou à hora seguinte, sai inteiro no marcador (com o DDD, com mais de 8 dígitos ou depois do rótulo do telefone) e a data fica; o fixo de 8 dígitos sem o DDD e sem o rótulo, não', () => {
+    const casos: [texto: string, valor: string][] = [
+      ['agendamentos do paciente (47) 94053-2015–01/03/2026', '47940532015'],
+      ['agendamentos do paciente 47 9 4053-2026-01/03/2026', '47940532026'],
+      ['agendamentos do paciente 94053-1999-01/03', '940531999'],
+      ['agendamentos do paciente (71) 5824-1918–11/02', '7158241918'],
+      ['agendamentos do paciente 47 99605-2037–05:43', '47996052037'],
+      ['agendamentos do paciente 94053 - 2015-01/03/2026', '940532015'],
+      ['agendamentos do paciente 94053-2015/01/03/2026', '940532015'],
+      ['telefone 4829-1983/06/01', '48291983'],
+      ['celular 3212-2010-01/03', '32122010'],
+    ];
+    for (const [texto, valor] of casos) expect(mascararPedido(texto).substituicoes, texto).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }]);
+    expect(mascararPedido('agendamentos do paciente (47) 94053-2015-01/03 por unidade').texto).toBe('agendamentos do paciente [TELEFONE_1]-01/03 por unidade');
+    expect(mascararPedido('telefone 4829-1983/06/01').texto).toBe('telefone [TELEFONE_1]/06/01');
+    // Documentado ("Não pega"): o fixo de 8 dígitos sem o DDD e sem o rótulo se escreve como a quantidade colada à data
+    // ("vagas 2781-2019-03/08"); e o resto com hífen ("-01-03", "-03") não é data sozinho. A data fica inteira, e o número também.
+    for (const t of ['agendamentos do paciente 3212-2010-01/03', 'Vagas 2781-2019-03/08 por profissional', 'agendamentos do paciente 94053-2015-01-03', 'agendamentos do paciente 94053-2015-03']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(t);
+    }
+  });
+
+  it('C6M3V-M2: o telefone seguido de outro número no mesmo trecho fica inteiro no marcador (o ano logo depois do DDD marcado ou separado por espaço é a primeira metade; " (" liga fraco; o "+55" não entra no documento)', () => {
+    const fixo = mascararPedido('telefone (21) 2063-2918.1529.');
+    expect(fixo.texto).not.toContain('2063');
+    expect(fixo.substituicoes.map((s) => s.valor)).toContain('2120632918');
+    const comBarra = mascararPedido('91 2051-4562/2704');
+    expect(comBarra.texto).not.toContain('2051');
+    expect(comBarra.substituicoes.map((s) => s.valor)).toContain('9120514562');
+    expect(mascararPedido('celular (92) - 99797-4013 (100 pacientes)').substituicoes).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '92997974013' }]);
+    expect(mascararPedido('+55 91 99160-4791.08/2021').substituicoes).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '91991604791' }]);
+    // O ano colado por barra ou hífen ao grupo de antes não é a primeira metade do número, e "5534" não é o 55 e o DDD 34.
+    expect(mascararPedido('Agendamentos 11/2024-3832-6803 por unidade').texto).toBe('Agendamentos 11/2024-[TELEFONE_1] por unidade');
+    expect(mascararPedido('Faltas do paciente 6376; (62) 5534-2015').substituicoes).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '6255342015' }]);
+  });
+
+  it('C6M3V-M3: sem rótulo, o CPF de dígito errado em 4-4-3 com o primeiro grupo "de ano" continua CPF; o número que deixa de fora só o começo, não', () => {
+    expect(isValidCpf('20153344725')).toBe(false);
+    for (const t of ['2015 3344 725', 'agendamentos do paciente 2015 3344 725']) {
+      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: '20153344725' }]);
+    }
+    expect(mascararPedido('901.2068-6704').texto).toBe('901.[TELEFONE_1]');
+  });
+
+  it('C6M3V-M4: sem rótulo, o CNES e o CBO seguidos do ano só com espaço ou " - " chegam ao modelo como vieram; colado por hífen ou depois do rótulo do telefone, continua telefone', () => {
+    for (const t of ['Atendimentos da unidade 3794130 - 2026', 'Atendimentos da UBS 6391234 2026 por profissional', 'Produção do estabelecimento 6391234 - 2025', 'Produção por ocupação 225125 2026']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    // Documentado ("Não pega").
+    for (const t of ['Atendimentos 3794130-2026', 'telefone 3794130 - 2026']) {
+      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '37941302026' }]);
+    }
+  });
+
+  it('C6M3V-M5: a faixa de quantidades redondas depois de "contatos" ou "recados" chega ao modelo como veio; o fixo de metades redondas e os 8 dígitos sem formato depois do rótulo continuam telefone', () => {
+    for (const t of ['Meta de contatos 12000 - 15000', 'Contatos 12000 - 15000 por mês', 'Recados 10000 - 12000']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    // Documentado ("Não pega").
+    const fixos: [texto: string, valor: string][] = [
+      ['contato 3000 | 4000', '30004000'],
+      ['contatos 1234 5678', '12345678'],
+    ];
+    for (const [t, valor] of fixos) expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }]);
+  });
+
   it('retirarMarcadores troca o marcador pelo nome do dado, sem o valor', () => {
     expect(retirarMarcadores('Agendamentos do [CPF_1], [CNS_2], [TELEFONE_1] e [EMAIL_3]')).toBe('Agendamentos do [CPF], [CNS], [TELEFONE] e [E-MAIL]');
     expect(retirarMarcadores('sem marcador')).toBe('sem marcador');

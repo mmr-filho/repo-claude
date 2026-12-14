@@ -253,8 +253,15 @@ const CPF_ANTES_DA_DATA = /(?<![\d.\-\/])(?:\d{3}\.\d{3}\.\d{3}[.\-\/]|\d{3}([\-
 function foraDasDatas(texto: string, mascarar: (trecho: string) => string): string {
   let saida = '';
   let pos = 0;
-  for (const m of texto.matchAll(PROTEGIDOS)) {
+  const protegidos = new RegExp(PROTEGIDOS.source, 'gu');
+  for (let m = protegidos.exec(texto); m; m = protegidos.exec(texto)) {
     const antes = texto.slice(pos, m.index);
+    // O ano que fecha o telefone de antes vai com ele, e a data ou a hora começa depois dele.
+    const resto = restoDaDataDepoisDoTelefone(texto, m, antes);
+    if (resto !== null) {
+      protegidos.lastIndex = resto;
+      continue;
+    }
     const primeiro = /^\d{1,2}(?!\d)/.exec(m[0])?.[0] ?? '';
     const leva = primeiro !== '' && (terminaEmDocumentoValido(antes + primeiro) || (primeiro.length === 2 && CPF_ANTES_DA_DATA.test(antes)));
     const inicio = leva ? m.index + primeiro.length : m.index;
@@ -265,8 +272,48 @@ function foraDasDatas(texto: string, mascarar: (trecho: string) => string): stri
 }
 
 /**
+ * A data que começa pelo último grupo de um telefone ("(47) 94053-2015-01/03/2026": o celular e a data 01/03/2026;
+ * "telefone 4829-1983/06/01": o fixo e 06/01; "47 99605-2037-05:43": o celular e a hora): o grupo com cara de ano é o
+ * fim do telefone quando o número de antes fecha com ele um telefone de metades separadas, ligado a ele pelo menos tão
+ * forte quanto ao grupo anterior, e o que vem depois do ano é, sozinho, uma data ou uma hora. O fixo de 8 dígitos sem o
+ * DDD só com o rótulo do telefone logo antes: sem ele, "3212-2010-01/03" se escreve como "vagas 2781-2019-03/08", a
+ * quantidade colada à data. Devolve onde esse resto começa; senão, null (a data fica inteira: "987654321-2026-03-01",
+ * "3456-2026-03-01", "agendas 3001-3010 2026-01/03").
+ */
+function restoDaDataDepoisDoTelefone(texto: string, m: RegExpExecArray, antes: string): number | null {
+  const ano = /^((?:19|20)\d{2}) ?[\-\/.] ?/.exec(m[0]);
+  const numero = ano && NUMERO_ANTES_DO_ANO.exec(antes.slice(-60));
+  if (!ano || !numero) return null;
+  const comeco = m.index - numero[0].length;
+  const comRotulo = ROTULO_DO_TELEFONE_NO_FIM.test(texto.slice(Math.max(0, comeco - 80), comeco));
+  if (!telefoneQueTerminaNoAno(numero[1]!, forcaDoSeparador(numero[2]!), ano[1]!, comRotulo)) return null;
+  const inicio = m.index + ano[0].length;
+  const depois = new RegExp(PROTEGIDOS.source, 'uy');
+  depois.lastIndex = inicio;
+  return depois.test(texto) ? inicio : null;
+}
+
+/**
+ * Os últimos grupos do número fecham, com o ano, um telefone de metades separadas (94053-1999, 47 9 4053-2026, (71)
+ * 5824-1918) de mais de 8 dígitos, com o DDD marcado ou depois do rótulo do telefone (este, também o fixo: 4829-1983).
+ */
+function telefoneQueTerminaNoAno(numero: string, forcaAteOAno: number, ano: string, comRotulo: boolean): boolean {
+  const grupos = gruposDoNumero(numero);
+  const digitos = grupos.map((x) => x.digitos);
+  if (![4, 5].includes(digitos[digitos.length - 1]!.length)) return false;
+  const forcas = [...grupos.slice(1).map((x, k) => forcaDoSeparador(numero.slice(grupos[k]!.fim, x.inicio + (numero[x.inicio] === '(' ? 1 : 0)))), forcaAteOAno];
+  for (let de = grupos.length - 1; de >= Math.max(0, grupos.length - 4); de--) {
+    const fora = de > 0 ? forcas[de - 1]! : 0;
+    const marcado = grupos.slice(de).some((x) => numero[x.inicio] === '(') || (de === 0 && numero.startsWith('+'));
+    const telefone = [...digitos.slice(de), ano];
+    if (fora <= Math.min(...forcas.slice(de)) && (comRotulo || marcado || telefone.join('').length > 8) && ehTelefone(telefone, marcado)) return true;
+  }
+  return false;
+}
+
+/**
  * O texto termina num CPF (11 dígitos) ou num CNS (15) válido, em grupos ligados por até três caracteres que não sejam
- * letra, como os que a rede de segurança junta (`CADEIA_DE_GRUPOS`).
+ * letra, como os que a rede de segurança junta (`CADEIA_DE_GRUPOS`). O código do país ("+55") não entra no documento.
  */
 function terminaEmDocumentoValido(texto: string): boolean {
   let digitos = '';
@@ -274,7 +321,7 @@ function terminaEmDocumentoValido(texto: string): boolean {
   for (;;) {
     let comeco = fim;
     while (comeco > 0 && /\d/.test(texto[comeco - 1]!)) comeco--;
-    if (comeco === fim) return false;
+    if (comeco === fim || /\+ ?$/.test(texto.slice(Math.max(0, comeco - 2), comeco))) return false;
     digitos = texto.slice(comeco, fim) + digitos;
     if (digitos.length > 15) return false;
     if ((digitos.length === 11 && isValidCpf(digitos)) || (digitos.length === 15 && isValidCns(digitos))) return true;
@@ -295,6 +342,8 @@ function terminaEmDocumentoValido(texto: string): boolean {
 const GRUPO = String.raw`(?:\(\d{2,3}\)|\d+)`;
 const SEPARADOR = String.raw`(?:\.|[ \n]*[\-\/][ \n]*|[ \n]+\.[ \n]+|[ \n]+)`;
 const CORRIDA = String.raw`(?:\+ ?)?${GRUPO}(?:(?:${SEPARADOR}|(?<=\))|(?=\())${GRUPO})*`;
+/** O número no fim do texto, com o separador que o liga ao que vem depois (o ano da data, em `restoDaDataDepoisDoTelefone`). */
+const NUMERO_ANTES_DO_ANO = new RegExp(String.raw`(${CORRIDA})(${SEPARADOR})$`, 'u');
 /**
  * Depois do rótulo do documento, os grupos ligados por qualquer coisa que não seja letra, até quatro caracteres
  * ("529,982,247 - 25", "164 / 8598 / 7320 / 0008"): o documento escrito de qualquer jeito.
@@ -320,13 +369,24 @@ const ROTULO_DO_CODIGO = String.raw`c[oó]digo|c[oó]d|protocolo|prontu[aá]rio|
  * O que pode vir entre o rótulo e o número: pontuação, "nº", "número" e qualificadores ("telefone fixo de recado 63
  * 3212-3456", "CPF do paciente", "código no sistema anterior").
  */
-const MEIO_DO_ROTULO = String.raw`(?:\s*(?:n[ºo°]\.?|n\.|n[uú]mero|num\.?|[:=#.,\-]|[ée]|do|da|de|dos|das|para|fixo|residencial|comercial|recado|reserva|principal|alternativo|pessoal|sus|nacional|sa[uú]de|externo|legado|anterior|antigo|sistema|paciente|pessoa|usu[aá]ri[oa]|cidad[aã]o)(?![\p{L}]))*\s*`;
+const meioDoRotulo = (qualificadores: string) => String.raw`(?:\s*(?:n[ºo°]\.?|n\.|n[uú]mero|num\.?|[:=#.,\-]|[ée]|do|da|de|dos|das|para|${qualificadores})(?![\p{L}]))*\s*`;
+const QUALIFICADORES = String.raw`reserva|principal|alternativo|pessoal|sus|nacional|sa[uú]de|externo|legado|anterior|antigo|sistema`;
+/** Depois do rótulo do documento e do telefone, também os que dizem de quem é o número e de que telefone ("CPF do paciente", "telefone fixo"). */
+const MEIO_DO_ROTULO = meioDoRotulo(String.raw`fixo|residencial|comercial|recado|${QUALIFICADORES}|paciente|pessoa|usu[aá]ri[oa]|cidad[aã]o`);
+/**
+ * Depois do rótulo do código, não: o rótulo alcança só o código dele, e o qualificador do paciente ou do telefone
+ * encerra o alcance ("agenda do paciente 98765-4321", "agenda, paciente: 98765-4321", "agenda do fixo 3212-3456"): o
+ * número que vem depois se lê como qualquer outro, com o rótulo dele ou sem nenhum.
+ */
+const MEIO_DO_CODIGO = meioDoRotulo(QUALIFICADORES);
+/** O texto termina no rótulo do telefone (com o que pode vir entre ele e o número): o número que vem depois é dele. */
+const ROTULO_DO_TELEFONE_NO_FIM = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:${ROTULO_DO_TELEFONE})(?![\p{L}])${MEIO_DO_ROTULO}$`, 'iu');
 /** O número com o rótulo do documento, do telefone ou do código ou sozinho (os grupos com nome dizem qual). */
 const NUMERO_NO_PEDIDO = new RegExp(
   [
     String.raw`(?<![\p{L}\p{N}_])(?<documento>${ROTULO_DO_DOCUMENTO})(?![\p{L}])(?<meioDoDocumento>${MEIO_DO_ROTULO})(?<corridaDoDocumento>${CORRIDA_DO_DOCUMENTO})`,
     String.raw`(?<![\p{L}\p{N}_])(?<telefone>${ROTULO_DO_TELEFONE})(?![\p{L}])(?<meioDoTelefone>${MEIO_DO_ROTULO})(?<corridaDoTelefone>${CORRIDA_DO_TELEFONE}(?:${LISTA_DO_TELEFONE.source}${CORRIDA_DO_TELEFONE})*)`,
-    String.raw`(?<![\p{L}\p{N}_])(?<codigo>${ROTULO_DO_CODIGO})(?![\p{L}])(?<meioDoCodigo>${MEIO_DO_ROTULO})(?<corridaDoCodigo>${CORRIDA})`,
+    String.raw`(?<![\p{L}\p{N}_])(?<codigo>${ROTULO_DO_CODIGO})(?![\p{L}])(?<meioDoCodigo>${MEIO_DO_CODIGO})(?<corridaDoCodigo>${CORRIDA})`,
     // Sozinho, o número não começa no meio de outro nem no número de um marcador ("[EMAIL_1]", "(CPF_1)").
     String.raw`(?<!\d)(?!(?<=_)\d{1,3}[\])])(?<sozinho>${CORRIDA})`,
   ].join('|'),
@@ -399,16 +459,34 @@ function valorDoTelefone(d: string): string {
 const FORMATOS_CPF = ['11', '3,3,3,2', '3,3,5', '9,2'];
 const FORMATOS_CNS = ['15', '3,4,4,4', '4,4,4,3', '5,5,5'];
 
-/** O que é o trecho (grupos seguidos de um número escrito): CNS, CPF, telefone ou nada. */
-function classificarTrecho(g: readonly string[], comTelefone: boolean, dddMarcado: boolean): TipoMascaraIa | null {
+/** O celular com o DDD, colado: 11 dígitos, o DDD, o 9 e mais 8 ("97993521939"). */
+const celularComDdd = (d: string) => /^\d{2}9\d{8}$/.test(d) && DDDS.has(d.slice(0, 2));
+
+/**
+ * O que é o trecho (grupos seguidos de um número escrito): CNS, CPF, telefone ou nada. Os 11 dígitos colados que formam
+ * um telefone (o celular com o DDD, o fixo com o 0 da discagem) são telefone quando o dígito do CPF não confere; com o
+ * dígito certo, são CPF, menos o celular com o DDD depois do rótulo do telefone ("telefone 97993521939": o rótulo
+ * desempata). O fixo com o 0 da discagem que fecha um CPF válido continua CPF, com o rótulo ou sem ele.
+ */
+function classificarTrecho(g: readonly string[], comTelefone: boolean, dddMarcado: boolean, rotuloDoTelefone = false): TipoMascaraIa | null {
   const f = formato(g);
   if (FORMATOS_CNS.includes(f)) return 'cns';
   if (FORMATOS_CPF.includes(f)) {
-    // Os 11 dígitos colados: o celular com DDD (ou o fixo com o 0 da discagem) cujo dígito do CPF não confere é telefone.
-    if (f === '11' && comTelefone && !isValidCpf(g[0]!) && ehTelefone(g)) return 'telefone';
+    if (f === '11' && comTelefone && ((rotuloDoTelefone && celularComDdd(g[0]!)) || (!isValidCpf(g[0]!) && ehTelefone(g)))) return 'telefone';
     return 'cpf';
   }
   return comTelefone && ehTelefone(g, dddMarcado) ? 'telefone' : null;
+}
+
+/**
+ * Os grupos de antes do ano são só o DDD, num grupo dele (com o +55 ou o 0 da discagem antes, ou o 0 colado: "021"): o
+ * ano logo depois pode ser a primeira metade do número ("(21) 2063-2918", "91 2051-4562"). "5534-2015" não é o DDD 34 e
+ * um ano.
+ */
+function soDdd(g: readonly string[]): boolean {
+  const ddd = g[g.length - 1]!;
+  const local = ddd.length === 3 && ddd[0] === '0' ? ddd.slice(1) : ddd;
+  return local.length === 2 && DDDS.has(local) && /^(?:55|0)?$/.test(g.slice(0, -1).join(''));
 }
 
 /** Um pedaço do número que vira marcador: os grupos [de, ate). */
@@ -421,11 +499,13 @@ interface TrechoMascarado {
 /**
  * A reserva: 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) são CPF ou CNS, mesmo sem formato conhecido (na
  * dúvida, mascara). O grupo que é um ano (1900 a 2099) não entra: o código com o ano ("CNES 2345678 - 2026", "agenda 101
- * 2025-2026", "ENC-2026-1234567") não é documento.
+ * 2025-2026", "ENC-2026-1234567") não é documento (com `comAnos`, entra). O número com o DDD entre parênteses ou o "+"
+ * do país também não: o documento não se escreve assim ("+55 91 99160-4791 08").
  */
-function reservaDoDocumento(g: readonly string[]): TrechoMascarado | null {
+function reservaDoDocumento(n: NumeroLido, comAnos = false): TrechoMascarado | null {
+  const g = n.grupos;
   const total = g.join('').length;
-  if (g.length > 5 || g.some((x) => x.length < 2 || ehAno(x)) || (total !== 11 && total !== 15)) return null;
+  if (g.length > 5 || n.marcados.some(Boolean) || g.some((x) => x.length < 2 || (!comAnos && ehAno(x))) || (total !== 11 && total !== 15)) return null;
   return { de: 0, ate: g.length, tipo: total === 15 ? 'cns' : 'cpf' };
 }
 
@@ -452,9 +532,9 @@ interface Divisao {
  * "3456-3457"), a de menos trechos e a que começa antes. O ano que entra num telefone não conta como dígito mascarado
  * ("801 2413 2911 4660 2026": o CNS e o ano, não dois fixos; "2026-3408-2845": o ano e o fixo). Assim "529 982 247 25
  * 2026" mascara o CPF e deixa o ano, e dois telefones separados por espaço saem dois marcadores. Depois do rótulo do
- * código, o primeiro grupo (o código) não entra em telefone (`telefoneDesde`).
+ * código, o primeiro grupo (o código) não começa telefone, a não ser marcado como DDD ("agenda (63) 98765-4321").
  */
-function trechosPorFormato(n: NumeroLido, comTelefone: boolean, telefoneDesde = 0): TrechoMascarado[] {
+function trechosPorFormato(n: NumeroLido, rotulo: RotuloDoNumero | null): TrechoMascarado[] {
   const g = n.grupos;
   const ligacao = (de: number, ate: number) => ({
     dentro: Math.min(...n.forcas.slice(de, ate - 1)),
@@ -473,11 +553,19 @@ function trechosPorFormato(n: NumeroLido, comTelefone: boolean, telefoneDesde = 
     let m = melhor[i + 1]!;
     for (let k = 1; k <= Math.min(6, g.length - i); k++) {
       const pedaco = g.slice(i, i + k);
-      const tipo = classificarTrecho(pedaco, comTelefone && i >= telefoneDesde, n.marcados.slice(i, i + k).some(Boolean));
+      const marcado = n.marcados.slice(i, i + k).some(Boolean);
+      // Depois do rótulo do código, o primeiro grupo (o código) só começa o telefone marcado como DDD ("agenda (63) 98765-4321").
+      const comTelefone = rotulo !== 'codigo' || i > 0 || n.marcados[0]!;
+      const tipo = classificarTrecho(pedaco, comTelefone, marcado, rotulo === 'telefone');
       if (!tipo) continue;
+      // O código de 6 ou 7 dígitos seguido do ano só com espaço ou " - " ("3794130 - 2026", "225125 2026") não é o telefone com o DDD colado.
+      if (tipo === 'telefone' && k === 2 && pedaco[0]!.length >= 6 && ehAno(pedaco[1]) && n.forcas[i]! < 3 && !marcado) continue;
       const seguinte = melhor[i + k]!;
-      // O ano dentro do telefone não conta como dígito mascarado: a leitura que põe o ano no telefone vale menos.
-      const anos = tipo === 'telefone' ? pedaco.filter((x) => ehAno(x)).length : 0;
+      // O ano dentro do telefone não conta como dígito mascarado: a leitura que põe o ano no telefone vale menos. O ano
+      // logo depois do DDD, marcado ou separado dele por espaço, é a primeira metade do número ("(21) 2063-2918", "91
+      // 2051-4562") e conta; colado por barra ou hífen, não ("11/2024-3832-6803": o mês, o ano e o fixo).
+      const depoisDoDdd = (j: number) => j > 0 && soDdd(pedaco.slice(0, j)) && (n.marcados[i + j - 1]! || n.forcas[i + j - 1]! < 3);
+      const anos = tipo === 'telefone' ? pedaco.filter((x, j) => ehAno(x) && !depoisDoDdd(j)).length : 0;
       const digitos = pedaco.join('').length - 4 * anos;
       const { dentro, fora } = ligacao(i, i + k);
       const candidata: Divisao = {
@@ -509,24 +597,31 @@ function trechosDoNumero(n: NumeroLido, rotulo: RotuloDoNumero | null): TrechoMa
   const g = n.grupos;
   const d = g.join('');
   if (rotulo === 'codigo') {
-    const achados = g.length > 1 ? trechosPorFormato(n, true, 1) : [];
+    const achados = g.length > 1 ? trechosPorFormato(n, 'codigo') : [];
     if (achados.length > 0) return achados;
     if (d.length === 11 && isValidCpf(d)) return [{ de: 0, ate: g.length, tipo: 'cpf' }];
     if (d.length === 15 && isValidCns(d)) return [{ de: 0, ate: g.length, tipo: 'cns' }];
     return [];
   }
-  const reserva = reservaDoDocumento(g);
-  const formatos = trechosPorFormato(n, true);
+  const reserva = reservaDoDocumento(n);
+  const formatos = trechosPorFormato(n, rotulo);
   const achados = formatos.length > 0 ? formatos : reserva ? [reserva] : [];
   const total = d.length;
   if (rotulo === 'telefone') {
     const anos = g.length > 1 && g.every((x) => ehAno(x));
     const horario = g.length === 2 && g.every((x) => /^(?:[01]\d|2[0-3])[0-5]\d$/.test(x));
-    if (achados.some((t) => t.de === 0) || total < 8 || total > 13 || anos || horario) return achados;
+    // A faixa de quantidades redondas ("contatos 12000 - 15000", "recados 1000 2000") também não.
+    const faixa = g.length === 2 && g[0]!.length === g[1]!.length && g.every((x) => x.length >= 4 && x.endsWith('00'));
+    if (achados.some((t) => t.de === 0) || total < 8 || total > 13 || anos || horario || faixa) return achados;
     return [{ de: 0, ate: g.length, tipo: 'telefone' }];
   }
   const mascarados = achados.reduce((soma, t) => soma + g.slice(t.de, t.ate).join('').length, 0);
-  return reserva && mascarados < total && achados.every((t) => t.tipo === 'telefone') ? [reserva] : achados;
+  if (achados.length === 0 || mascarados >= total || !achados.every((t) => t.tipo === 'telefone')) return achados;
+  // A reserva do CPF aceita aqui o grupo de ano quando o telefone achado começa no primeiro grupo e só sobra o fim
+  // ("2015 3344 725": o telefone e um resto não fecham; em "901.2068-6704", o que sobra é o começo, o vizinho).
+  const sobraOFim = achados[0]!.de === 0 && achados.every((t, k) => k === 0 || t.de === achados[k - 1]!.ate);
+  const doDocumento = reserva ?? (total === 11 && sobraOFim ? reservaDoDocumento(n, true) : null);
+  return doDocumento ? [doDocumento] : achados;
 }
 
 /** A função que troca um valor pelo marcador dele (o mesmo valor, o mesmo marcador). */
@@ -541,7 +636,8 @@ function mascararCorrida(corrida: string, rotulo: RotuloDoNumero | null, marcar:
   const trechos = trechosDoNumero(
     {
       grupos: grupos.map((x) => x.digitos),
-      forcas: grupos.slice(1).map((x, k) => forcaDoSeparador(corrida.slice(grupos[k]!.fim, x.inicio))),
+      // O parêntese que abre o grupo seguinte faz parte do separador: " (100" liga fraco, como " - ".
+      forcas: grupos.slice(1).map((x, k) => forcaDoSeparador(corrida.slice(grupos[k]!.fim, x.inicio + (corrida[x.inicio] === '(' ? 1 : 0)))),
       marcados: grupos.map((x, k) => corrida[x.inicio] === '(' || (k === 0 && corrida.startsWith('+'))),
     },
     rotulo,
