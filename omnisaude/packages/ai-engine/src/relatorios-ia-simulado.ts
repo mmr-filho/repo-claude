@@ -48,7 +48,7 @@ export const PEDIDOS_SIMULADOS_IA: readonly PedidoSimuladoIa[] = [
   },
   {
     exemplo: 'atendimentos por situação da revisão do preceptor',
-    reconhece: '"revisao" ou "preceptor"',
+    reconhece: '"revisao" ou "preceptor", no começo da palavra',
     devolve: 'montado: atendimentos com acadêmico deste mês, pela situação da revisão do preceptor',
   },
   {
@@ -150,7 +150,8 @@ function respostaSimulada(pedidoOriginal: string, correcao: boolean): RespostaIa
       }),
     });
   }
-  if (/revisao|preceptor/.test(p)) {
+  // No começo da palavra: "previsao" (do tempo) não é "revisao".
+  if (/\b(revisao|preceptor)/.test(p)) {
     return c.resposta({
       situacao: 'montado',
       titulo: 'Atendimentos por revisão do preceptor',

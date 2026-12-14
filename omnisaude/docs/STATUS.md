@@ -17,7 +17,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Redis + BullMQ, WebSockets/SSE | ✅ | jobs de WhatsApp, RNDS e SIGTAP; Socket.IO para painel e censo; na Cloudflare, Cron Triggers |
 | Cloudflare R2 | ✅ | API S3 com SHA-256 conferido na leitura |
 | Docker multi-stage Debian-slim, Compose e Kubernetes | ✅ | manifestos k8s de referência (bancos e Redis como serviços gerenciados) |
-| Publicação 100% Cloudflare (Workers, Containers, PlanetScale, R2) | 🟡 | `apps/cloudflare`; Worker e container testados localmente com `wrangler dev`; falta o primeiro deploy na conta |
+| Publicação 100% Cloudflare (Workers, Containers, PlanetScale, R2) | 🟡 | `apps/cloudflare`; no ar em `mm.api.br/omnisaude`: cada push no branch de produção publica (as entregas da Fase 1 saíram assim, a partir de 08/12/2026); os itens de conta da seção *Publicação* de [`PENDENCIAS.md`](PENDENCIAS.md) que não foram conferidos seguem com a TI |
 
 ## 3. IA multimodal e acessibilidade
 
@@ -60,7 +60,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Produtividade por profissional, categoria e unidade | ✅ | |
 | SLAs e não conformidades | ✅ | |
 | Gerador de pautas de reunião | ✅ | determinístico (sem depender de IA) |
-| Relatórios pedidos em português: a IA monta a especificação do construtor, conferida pela mesma validação, sem SQL vindo de fora | 🟡 | Fase 1, entrega 6 (13/12/2026; falta publicar; [`RELATORIOS.md`](RELATORIOS.md), "IA que monta a especificação"): testada com respostas roteirizadas; o uso de verdade depende da chave do provedor, do aval do encarregado de dados e da avaliação com o modelo de verdade. O BI conversacional (Text-to-SQL), que aceitava SQL vindo do navegador, saiu nessa entrega |
+| Relatórios pedidos em português: a IA monta a especificação do construtor, conferida pela mesma validação, sem SQL vindo de fora | 🟡 | Fase 1, entrega 6 (feita em 13/12/2026 e publicada em 14/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "IA que monta a especificação"): testada com respostas roteirizadas; o uso de verdade depende da chave do provedor, do aval do encarregado de dados e da avaliação com o modelo de verdade. O BI conversacional (Text-to-SQL), que aceitava SQL vindo do navegador, saiu nessa entrega |
 | Exportação CSV / PDF / dashboards | 🟡 | CSV no servidor; PDF pela impressão do navegador; gráficos sugeridos pela IA |
 
 ## 6. Governança de acesso e auditoria

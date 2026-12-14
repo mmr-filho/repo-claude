@@ -427,6 +427,14 @@ describe('modelo simulado (clienteSimuladoRelatoriosIa)', () => {
     expect(resultados['cotas por unidade']!.especificacao!.fonte).toBe('vagas');
   });
 
+  it('reconhece a palavra no começo: "previsão" não é "revisão"; "preceptores" ainda monta', async () => {
+    const tempo = await montarEspecificacaoComIa(entrada(clienteSimuladoRelatoriosIa(), 'qual vai ser a previsão do tempo amanhã'));
+    expect(tempo.situacao).toBe('FORA_DO_ESCOPO');
+    const preceptores = await montarEspecificacaoComIa(entrada(clienteSimuladoRelatoriosIa(), 'atendimentos validados pelos preceptores'));
+    expect(preceptores.situacao).toBe('MONTADO');
+    expect(preceptores.especificacao!.fonte).toBe('atendimentos');
+  });
+
   it('o CNS do pedido não vira filtro de CPF: cai no fora do escopo do simulado', async () => {
     const r = await montarEspecificacaoComIa(entrada(clienteSimuladoRelatoriosIa(), `atendimentos do CNS ${cnsFromBase('16485987320')}`));
     expect(r.situacao).toBe('FORA_DO_ESCOPO');

@@ -16,8 +16,7 @@ A configuração está em `wrangler.jsonc` (na pasta `omnisaude`) e o código do
 
 > **Atenção:** com `SEED_DEMO=true` (padrão) sobe a instituição de demonstração `demo`, com dados fictícios e
 > a senha pública `OmniSaude2026` (que está no README). Qualquer pessoa com o endereço consegue entrar. Não
-> cadastre pacientes reais nela. Para uso real ainda falta, entre outros pontos de `docs/STATUS.md`, a tela de
-> cadastro de profissionais.
+> cadastre pacientes reais nela. Para uso real, crie a instituição própria e siga `docs/PENDENCIAS.md`.
 
 ## O que é preciso
 
