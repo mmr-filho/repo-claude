@@ -980,7 +980,7 @@ describe('máscara do pedido (mascararPedido)', () => {
     }
   });
 
-  it('C6M4V-P7 (Não pega): o telefone cuja segunda metade parece um ano, seguido de uma barra ou de um hífen e de um resto que sozinho não é data (a linha seguinte: "(63) 3212-2010/11"), vai como veio, também com o DDD marcado e o rótulo; quando o ano e o resto não formam uma data, vira marcador', () => {
+  it('C6M4V-P7 (Não pega): o telefone cuja segunda metade parece um ano, seguido de uma barra ou de um hífen e de um resto que sozinho não é data (a linha seguinte: "(63) 3212-2010/11"), vai como veio, também com o DDD entre parênteses (sem o "+55") e o rótulo; quando o ano e o resto não formam uma data, vira marcador', () => {
     for (const t of ['telefone (63) 3212-2010/11', 'Agendamentos do paciente (63) 3212-1999/03', 'telefone (47) 94053-2015-03']) {
       const r = mascararPedido(t);
       expect(r.substituicoes, t).toEqual([]);

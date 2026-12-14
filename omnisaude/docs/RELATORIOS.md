@@ -1989,10 +1989,12 @@ Não pega, por escolha (separar esses casos de uma lista de códigos, de uma qua
   quando a quantidade, o ano e o dia fecham um CPF válido, o dia vai junto ("Atendimentos 95149-2018-04/05/2026" sai
   "Atendimentos [CPF_1]/05/2026");
 - o telefone cuja segunda metade parece um ano, seguido de um hífen ou de uma barra e de um resto que sozinho não é data
-  nem hora ("94053-2015-01-03", "94053-2015-03"), também com o DDD marcado e o rótulo, como o fixo escrito com a linha
-  seguinte depois da barra ("telefone (63) 3212-2010/11", o 3212-2010 e o 3212-2011): "2015-01-03", "2015-03" e
+  nem hora ("94053-2015-01-03", "94053-2015-03"), também com o DDD entre parênteses e o rótulo, como o fixo escrito com
+  a linha seguinte depois da barra ("telefone (63) 3212-2010/11", o 3212-2010 e o 3212-2011): "2015-01-03", "2015-03" e
   "2010/11" são datas e ficam inteiras, e o "94053" e o "(63) 3212" sozinhos não são número de nada (quando o ano e o
-  resto não formam uma data, vira marcador: "(63) 3212-2010/13" sai "[TELEFONE_1]/13").
+  resto não formam uma data, vira marcador: "(63) 3212-2010/13" sai "[TELEFONE_1]/13"); com o "+55" e o rótulo juntos,
+  só o começo vira marcador, com o valor errado, e a segunda metade fica ("telefone +55 (63) 3212-2010/11" sai "telefone
+  [TELEFONE_1]-2010/11": depois do rótulo, o "+55 (63) 3212" tem 8 dígitos e se lê como telefone).
 
 - **Os valores voltam só nos valores de filtro** (`recolocarValores`: filtros, filtros do detalhe e condições dos
   totalizadores), quando o valor é só o marcador e o campo tem a mesma máscara (`mascara` `cpf`, `cns` ou `telefone`; o
@@ -2182,7 +2184,7 @@ o modelo "fake". Em produção, a variável é ignorada, com um aviso no log. O 
 | agendamentos do mês passado por profissional, com as faltas | "agendamentos", "mes passado" e "profissional" | montado: Agendamentos, sintético, do mês passado, por profissional, com agendamentos, faltas e % de faltas                |
 | faltas por profissional este mês                            | "falta" e "profissional"                       | montado: Agendamentos, sintético, deste mês, por profissional, só os não comparecimentos, do que mais faltou ao que menos |
 | encaminhamentos por destino e situação                      | "encaminhamentos", "destino" e "situacao"      | montado: Encaminhamentos (`referencias`), sintético, deste mês, por destino e situação                                    |
-| atendimentos por situação da revisão do preceptor           | "revisao" ou "preceptor"                       | montado: Atendimentos com acadêmico, deste mês, pela revisão do preceptor                                                 |
+| atendimentos por situação da revisão do preceptor           | "revisao" ou "preceptor", no começo da palavra | montado: Atendimentos com acadêmico, deste mês, pela revisão do preceptor                                                 |
 | cotas por unidade                                           | "cotas" ou "vagas", e "unidade"                | a 1ª resposta soma um campo que não existe; a correção (2ª tentativa) monta Vagas, sintético, deste mês, por unidade      |
 | quero um relatório                                          | só "relatorio" (ou "dados"), sem dizer de quê  | esclarecer: quais dados e de qual período                                                                                 |
 | qualquer outro pedido                                       | o resto                                        | fora do escopo: o simulado só monta os pedidos de exemplo                                                                 |
@@ -2658,9 +2660,9 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
      ("6398765 2026"), e ler esse formato como código deixaria esse telefone sem máscara. A reserva continua mascarando
      o número com o DDD marcado fora dos formatos ("(63) 987-654-321" sai como CPF). Ficam na lista do que não pega o
      número com cara de telefone logo depois do rótulo do código sem o qualificador ("agenda 98765-4321", "CNES:
-     3212-3456": é o código), o fixo de 8 dígitos sem o DDD e sem o rótulo colado à data ("3212-2010-01/03", que se
-     escreve como "vagas 2781-2019-03/08") e o telefone cujo resto depois do ano não é data sozinho
-     ("94053-2015-01-03"). Os casos da verificação viraram testes regulares (`C6M3V-*`, em
+     3212-3456": é o código), o fixo de 8 dígitos sem o DDD e sem o rótulo colado à data que começa por um número
+     de 01 a 12 ("3212-2010-01/03", que se escreve como "vagas 2781-2019-03/08") e o telefone cujo resto depois do ano
+     não é data sozinho ("94053-2015-01-03"). Os casos da verificação viraram testes regulares (`C6M3V-*`, em
      `packages/shared/test/relatorios-ia.test.ts`), que falham no código de antes, menos o do CNES e do CBO com o ano,
      que escreve o preço da dúvida. A verificação 3 da máscara achou 13 menores e nenhum grave (5 efeitos colaterais
      desta correção e 8 que já existiam, entre eles as grafias que as correções do telefone que termina no ano, do CPF
