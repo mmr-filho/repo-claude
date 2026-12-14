@@ -498,14 +498,13 @@ interface TrechoMascarado {
 
 /**
  * A reserva: 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) são CPF ou CNS, mesmo sem formato conhecido (na
- * dúvida, mascara). O grupo que é um ano (1900 a 2099) não entra: o código com o ano ("CNES 2345678 - 2026", "agenda 101
- * 2025-2026", "ENC-2026-1234567") não é documento (com `comAnos`, entra). O número com o DDD entre parênteses ou o "+"
- * do país também não: o documento não se escreve assim ("+55 91 99160-4791 08").
+ * dúvida, mascara; também com o DDD entre parênteses ou o "+" do país: "(63) 987-654-321" não sai como veio). O grupo que
+ * é um ano (1900 a 2099) não entra: o código com o ano ("CNES 2345678 - 2026", "agenda 101 2025-2026",
+ * "ENC-2026-1234567") não é documento (com `comAnos`, entra).
  */
-function reservaDoDocumento(n: NumeroLido, comAnos = false): TrechoMascarado | null {
-  const g = n.grupos;
+function reservaDoDocumento(g: readonly string[], comAnos = false): TrechoMascarado | null {
   const total = g.join('').length;
-  if (g.length > 5 || n.marcados.some(Boolean) || g.some((x) => x.length < 2 || (!comAnos && ehAno(x))) || (total !== 11 && total !== 15)) return null;
+  if (g.length > 5 || g.some((x) => x.length < 2 || (!comAnos && ehAno(x))) || (total !== 11 && total !== 15)) return null;
   return { de: 0, ate: g.length, tipo: total === 15 ? 'cns' : 'cpf' };
 }
 
@@ -558,8 +557,6 @@ function trechosPorFormato(n: NumeroLido, rotulo: RotuloDoNumero | null): Trecho
       const comTelefone = rotulo !== 'codigo' || i > 0 || n.marcados[0]!;
       const tipo = classificarTrecho(pedaco, comTelefone, marcado, rotulo === 'telefone');
       if (!tipo) continue;
-      // O código de 6 ou 7 dígitos seguido do ano só com espaço ou " - " ("3794130 - 2026", "225125 2026") não é o telefone com o DDD colado.
-      if (tipo === 'telefone' && k === 2 && pedaco[0]!.length >= 6 && ehAno(pedaco[1]) && n.forcas[i]! < 3 && !marcado) continue;
       const seguinte = melhor[i + k]!;
       // O ano dentro do telefone não conta como dígito mascarado: a leitura que põe o ano no telefone vale menos. O ano
       // logo depois do DDD, marcado ou separado dele por espaço, é a primeira metade do número ("(21) 2063-2918", "91
@@ -586,12 +583,14 @@ function trechosPorFormato(n: NumeroLido, rotulo: RotuloDoNumero | null): Trecho
  * Os trechos de um número do pedido, com o rótulo que vem antes dele (o do documento, "CPF" ou "cartão", tem a leitura
  * própria, em `mascararDocumento`): depois de "telefone", "celular", "fixo"... (com os grupos ligados também por outros
  * sinais, `CORRIDA_DO_TELEFONE`), o número de 8 a 13 dígitos que nenhum formato reconheceu também é telefone, menos os
- * anos ("sem telefone de 2025-2026", "2024 2025 2026") e o horário sem os dois-pontos ("contato de 0700-1300"); depois
- * de "código", "protocolo", "prontuário", "CNES", "CBO", "agenda" ou "sala", o código não é telefone (o telefone escrito
- * depois dele, sim: "CNES 2345678 (63) 3212-3456"), e o número colado só vira marcador quando é um CPF ou um CNS válido
- * (o código de 11 dígitos não se perde como [CPF_1]; a reserva também não vale depois dele: "CNES 2345678-01/03").
- * Sem nenhum formato conhecido, vale a reserva; sem rótulo, ela também ganha da divisão que só achou telefone e mascara
- * menos dígitos: "5299 8224 725" é um CPF, não um telefone e um resto.
+ * anos ("sem telefone de 2025-2026", "2024 2025 2026"), o horário sem os dois-pontos ("contato de 0700-1300") e a faixa
+ * de quantidades redondas ("contatos 12000 - 15000"); depois de "código", "protocolo", "prontuário", "CNES", "CBO",
+ * "agenda" ou "sala", o código não é telefone (o telefone escrito depois dele, sim: "CNES 2345678 (63) 3212-3456", e o
+ * que começa pelo DDD marcado: "agenda (63) 98765-4321"), e o número colado só vira marcador quando é um CPF ou um CNS
+ * válido (o código de 11 dígitos não se perde como [CPF_1]; a reserva também não vale depois dele: "CNES
+ * 2345678-01/03"). Sem nenhum formato conhecido, vale a reserva; sem rótulo, ela também ganha da divisão que só achou
+ * telefone e mascara menos dígitos ("5299 8224 725" é um CPF, não um telefone e um resto; "2015 3344 725" também), menos
+ * do telefone com o DDD marcado, que fica com o vizinho de fora ("+55 91 99160-4791 08").
  */
 function trechosDoNumero(n: NumeroLido, rotulo: RotuloDoNumero | null): TrechoMascarado[] {
   const g = n.grupos;
@@ -603,7 +602,7 @@ function trechosDoNumero(n: NumeroLido, rotulo: RotuloDoNumero | null): TrechoMa
     if (d.length === 15 && isValidCns(d)) return [{ de: 0, ate: g.length, tipo: 'cns' }];
     return [];
   }
-  const reserva = reservaDoDocumento(n);
+  const reserva = reservaDoDocumento(g);
   const formatos = trechosPorFormato(n, rotulo);
   const achados = formatos.length > 0 ? formatos : reserva ? [reserva] : [];
   const total = d.length;
@@ -617,10 +616,12 @@ function trechosDoNumero(n: NumeroLido, rotulo: RotuloDoNumero | null): TrechoMa
   }
   const mascarados = achados.reduce((soma, t) => soma + g.slice(t.de, t.ate).join('').length, 0);
   if (achados.length === 0 || mascarados >= total || !achados.every((t) => t.tipo === 'telefone')) return achados;
+  // O telefone com o DDD marcado (entre parênteses ou depois do "+") não é documento: o resto é o vizinho.
+  if (achados.some((t) => n.marcados.slice(t.de, t.ate).some(Boolean))) return achados;
   // A reserva do CPF aceita aqui o grupo de ano quando o telefone achado começa no primeiro grupo e só sobra o fim
   // ("2015 3344 725": o telefone e um resto não fecham; em "901.2068-6704", o que sobra é o começo, o vizinho).
   const sobraOFim = achados[0]!.de === 0 && achados.every((t, k) => k === 0 || t.de === achados[k - 1]!.ate);
-  const doDocumento = reserva ?? (total === 11 && sobraOFim ? reservaDoDocumento(n, true) : null);
+  const doDocumento = reserva ?? (total === 11 && sobraOFim ? reservaDoDocumento(g, true) : null);
   return doDocumento ? [doDocumento] : achados;
 }
 

@@ -747,7 +747,7 @@ describe('máscara do pedido (mascararPedido)', () => {
     }
   });
 
-  it('C6M3V-M2: o telefone seguido de outro número no mesmo trecho fica inteiro no marcador (o ano logo depois do DDD marcado ou separado por espaço é a primeira metade; " (" liga fraco; o "+55" não entra no documento)', () => {
+  it('C6M3V-M2: o telefone seguido de outro número no mesmo trecho fica inteiro no marcador (o ano logo depois do DDD marcado ou separado por espaço é a primeira metade; " (" liga fraco; o telefone com o DDD marcado não vira documento com o vizinho)', () => {
     const fixo = mascararPedido('telefone (21) 2063-2918.1529.');
     expect(fixo.texto).not.toContain('2063');
     expect(fixo.substituicoes.map((s) => s.valor)).toContain('2120632918');
@@ -759,6 +759,15 @@ describe('máscara do pedido (mascararPedido)', () => {
     // O ano colado por barra ou hífen ao grupo de antes não é a primeira metade do número, e "5534" não é o 55 e o DDD 34.
     expect(mascararPedido('Agendamentos 11/2024-3832-6803 por unidade').texto).toBe('Agendamentos 11/2024-[TELEFONE_1] por unidade');
     expect(mascararPedido('Faltas do paciente 6376; (62) 5534-2015').substituicoes).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '6255342015' }]);
+    // O telefone com o DDD marcado deixa o vizinho de fora em vez de virar CNS; sem formato conhecido, ou com o DDD que não
+    // existe, a reserva continua mascarando tudo (na dúvida, mascara).
+    const vizinho = mascararPedido('+55 91 99160-4791 08');
+    expect({ texto: vizinho.texto, substituicoes: vizinho.substituicoes }).toEqual({ texto: '[TELEFONE_1] 08', substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '91991604791' }] });
+    for (const t of ['Agendamentos do paciente (63) 987-654-321', 'Agendamentos do paciente (63) 98 765 4321', 'Agendamentos do paciente (20) 98765-4321']) {
+      const r = mascararPedido(t);
+      expect(r.texto, t).toBe('Agendamentos do paciente [CPF_1]');
+      expect(r.substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: t.replace(/\D/g, '') }]);
+    }
   });
 
   it('C6M3V-M3: sem rótulo, o CPF de dígito errado em 4-4-3 com o primeiro grupo "de ano" continua CPF; o número que deixa de fora só o começo, não', () => {
@@ -769,15 +778,20 @@ describe('máscara do pedido (mascararPedido)', () => {
     expect(mascararPedido('901.2068-6704').texto).toBe('901.[TELEFONE_1]');
   });
 
-  it('C6M3V-M4: sem rótulo, o CNES e o CBO seguidos do ano só com espaço ou " - " chegam ao modelo como vieram; colado por hífen ou depois do rótulo do telefone, continua telefone', () => {
-    for (const t of ['Atendimentos da unidade 3794130 - 2026', 'Atendimentos da UBS 6391234 2026 por profissional', 'Produção do estabelecimento 6391234 - 2025', 'Produção por ocupação 225125 2026']) {
+  it('C6M3V-M4 (preço da dúvida, documentado): sem o rótulo do código, o CNES e o CBO seguidos do ano saem como telefone, porque o telefone com o DDD colado à primeira metade e a segunda "de ano" se escreve igual; com o rótulo, ficam como vieram', () => {
+    const casos: [texto: string, valor: string][] = [
+      ['Atendimentos da unidade 3794130 - 2026', '37941302026'],
+      ['Atendimentos da UBS 6391234 2026 por profissional', '63912342026'],
+      ['Produção do estabelecimento 6391234 - 2025', '63912342025'],
+      ['Produção por ocupação 225125 2026', '2251252026'],
+      ['Agendamentos do paciente 6398765 2026', '63987652026'],
+      ['Agendamentos do paciente 633212 - 2026', '6332122026'],
+    ];
+    for (const [t, valor] of casos) expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }]);
+    for (const t of ['Atendimentos do CNES 3794130 - 2026', 'Produção do CBO 225125 2026', 'Atendimentos da unidade 3794130 em 2026']) {
       const r = mascararPedido(t);
       expect(r.substituicoes, t).toEqual([]);
       expect(r.texto, t).toBe(normalizarPedido(t));
-    }
-    // Documentado ("Não pega").
-    for (const t of ['Atendimentos 3794130-2026', 'telefone 3794130 - 2026']) {
-      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '37941302026' }]);
     }
   });
 

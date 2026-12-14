@@ -674,8 +674,8 @@ contavam colunas diferentes):
 
 O pedido em português vira a especificação do construtor, conferida pela mesma validação, e nada mais sai do servidor
 além do esquema e do pedido mascarado. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
-especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 97), em
-"Decisões".
+especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 100),
+em "Decisões".
 
 Do orquestrador:
 

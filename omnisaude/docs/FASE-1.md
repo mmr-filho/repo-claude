@@ -535,7 +535,7 @@ Feita em três etapas (o motor; a tela; a saída do BI, com a demonstração e a
 (em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) e a migração `0041_relatorios_ia` (nova, escrita à mão: só a tabela
 `report_ai_requests` e os índices dela; fora de `migracoes-publicadas.json` até a publicação). Verificada em três
 frentes (segurança, tela no navegador e qualidade da IA) e corrigida no mesmo dia. O contrato está em
-[`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação", decisões 86 a 97). Neste ambiente não há chave do
+[`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação", decisões 86 a 100). Neste ambiente não há chave do
 provedor: os testes usam respostas roteirizadas (`FakeLlmClient`), que passam pelo mesmo esquema, pela mesma
 conferência, pelo mesmo registro e pela mesma trilha; o uso de verdade depende da instituição (abaixo).
 
