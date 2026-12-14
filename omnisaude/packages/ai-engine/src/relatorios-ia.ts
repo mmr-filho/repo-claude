@@ -35,7 +35,8 @@ import type { LlmClient, LlmEffort, StructuredResponse } from './llm/types';
  * especificação"). Aqui ficam o prompt (o de sistema, estável por catálogo, e a mensagem do usuário, com o que muda), a
  * conferência da resposta (conversão para a v1, volta dos valores mascarados e `validarEspecificacao`) e o laço de
  * correção com prazo. A API (POST /relatorios/ia/montar) e o script de avaliação usam as mesmas funções. O modelo
- * recebe só o esquema (o catálogo do usuário) e o pedido mascarado; nunca linha de dado nem nome de pessoa das listas.
+ * recebe o catálogo do usuário (o esquema), a data, as unidades e os tipos de vaga que ele pode usar e o pedido
+ * mascarado; nunca linha de dado nem nome de pessoa das listas.
  */
 
 // ─── Construtores do formato da resposta ──────────────────────────────────────

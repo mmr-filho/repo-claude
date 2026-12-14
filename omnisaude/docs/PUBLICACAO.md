@@ -30,7 +30,7 @@ A configuração está em `wrangler.jsonc` (na pasta `omnisaude`) e o código do
 1. No painel da Cloudflare: **Storage & databases → Postgres & MySQL (Hyperdrive)** e escolha criar um banco
    do **PlanetScale**. Autorize a organização; você é levado ao PlanetScale.
 2. No PlanetScale: nome `omnisaude`, motor **Postgres**, a região mais próxima dos usuários (São Paulo, se
-   houver) e o tamanho do cluster. Clusters com réplica permitem que o BI leia da réplica; num cluster sem
+   houver) e o tamanho do cluster. Clusters com réplica permitem que os relatórios leiam da réplica; num cluster sem
    réplica, ajuste `PG_USE_REPLICA` (passo 4).
 3. Quando o PlanetScale oferecer configurar o Hyperdrive, pode pular: o Hyperdrive serve a código que roda no
    próprio Worker; a API do OmniSaúde roda num container e conecta direto no banco.
@@ -40,9 +40,9 @@ A configuração está em `wrangler.jsonc` (na pasta `omnisaude`) e o código do
    - **senha** (aparece uma vez só).
 
 Esse papel padrão só é usado para criar o que o OmniSaúde precisa: na primeira partida a API cria os papéis
-`omni_app` (aplicação) e `omni_bi_reader` (BI somente leitura), o banco `master_auth_db` e um banco por
-instituição (`tenant_db_<sigla>`). Use sempre a porta **5432** (as migrações usam travas que não passam pelo
-PgBouncer da porta 6432).
+`omni_app` (aplicação) e `omni_bi_reader` (somente leitura, usado pelos relatórios), o banco `master_auth_db`
+e um banco por instituição (`tenant_db_<sigla>`). Use sempre a porta **5432** (as migrações usam travas que
+não passam pelo PgBouncer da porta 6432).
 
 ## Passo 2: R2 para os documentos
 
@@ -103,7 +103,7 @@ substitui a senha pública da demonstração nessa conta.
    | `PLATFORM_ADMIN_EMAIL` | opcional: seu e-mail como login da plataforma (padrão `plataforma@omnisaude.dev`) |
    | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | passo 2 |
    | `R2_BUCKET` | `omnisaude-documentos` |
-   | `ANTHROPIC_API_KEY` | opcional: OCR de documentos, ditado estruturado e IA dos relatórios (cada instituição liga a sua; ver [IA dos relatórios](#ia-dos-relatórios)) |
+   | `ANTHROPIC_API_KEY` | opcional (OCR de documentos, ditado estruturado e IA dos relatórios), mas não cadastre agora: a chave vale para o servidor inteiro, e a demonstração, que tem a senha pública, nasce com as duas IAs ligadas. Cadastre depois do primeiro acesso, como em [IA dos relatórios](#ia-dos-relatórios) |
 
    Use **Secret** para tudo isso: segredos sobrevivem aos deploys. As variáveis de texto do `wrangler.jsonc`
    (`vars`) são regravadas a cada deploy, e uma variável criada no painel com o mesmo nome seria apagada.
@@ -284,7 +284,11 @@ mascarado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6 e linha Transversal). Na 
    **Secret** no painel da Cloudflare (ou `wrangler secret put`) e **nunca no `wrangler.jsonc`**, que está no
    repositório e é regravado a cada deploy. O Worker reinicia a API com a chave. O modelo é o padrão da API; o segredo
    `OMNI_AI_MODEL` troca. Sem a chave, o painel aparece desativado ("A IA de relatórios não está configurada neste
-   servidor. Monte o relatório pelos campos.") e a rota responde 503 `IA_INDISPONIVEL`.
+   servidor. Monte o relatório pelos campos.") e a rota responde 503 `IA_INDISPONIVEL`. A chave vale para o servidor
+   inteiro: antes de cadastrá-la, desligue as duas IAs da demonstração, que tem a senha pública
+   (`PATCH /omnisaude/api/platform/tenants/<id da demo>` com
+   `{"settings": {"aiEnabled": false, "iaRelatoriosEnabled": false}}`; a partida não as religa, mas a instituição `demo`
+   criada de novo nasce com as duas ligadas: com a chave no servidor, desligue-as de novo logo que ela subir).
 2. **Antes de ligar na UNIRG, a avaliação:** com o aval do encarregado de dados da instituição, rode do seu computador
    o script de avaliação contra o modelo de verdade, com a chave só no terminal, e leia o relatório (as divergências
    mostram, caso a caso, o que o modelo montou) com quem vai usar. Na pasta `omnisaude`, com as dependências instaladas

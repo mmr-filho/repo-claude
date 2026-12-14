@@ -16,8 +16,7 @@ Sem túnel: a internet precisa alcançar a máquina diretamente nas portas 80 e 
 
 > **Atenção:** com `SEED_DEMO=true` (padrão) sobe o tenant de demonstração `demo`, com dados fictícios e a
 > senha pública `OmniSaude2026` (que está no README). Qualquer pessoa com o endereço consegue entrar. Não
-> cadastre pacientes reais nele. Para uso real ainda falta, entre outros pontos de `docs/STATUS.md`, a tela de
-> cadastro de profissionais.
+> cadastre pacientes reais nele. Para uso real, crie a instituição própria e siga `docs/PENDENCIAS.md`.
 
 ## Pré-requisitos (valem para qualquer máquina)
 
