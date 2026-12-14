@@ -220,15 +220,42 @@ const DATAS = new RegExp(
   'g',
 );
 
-/** Aplica `mascarar` ao texto fora das datas: a data fica como veio e nunca entra na leitura de um número. */
+/**
+ * Aplica `mascarar` ao texto fora das datas: a data fica como veio e nunca entra na leitura de um número. Só o dia ou o
+ * mês do começo da data que fecha, com os grupos de antes, um CPF ou um CNS válido vai com o número, como na rede de
+ * segurança ("529 982 247 25/03/2026", "529,982,247,25/03/2026": o documento colado à data).
+ */
 function foraDasDatas(texto: string, mascarar: (trecho: string) => string): string {
   let saida = '';
   let pos = 0;
   for (const m of texto.matchAll(DATAS)) {
-    saida += mascarar(texto.slice(pos, m.index)) + m[0];
+    const primeiro = /^\d{1,2}(?!\d)/.exec(m[0])?.[0];
+    const inicio = primeiro && terminaEmDocumentoValido(texto.slice(pos, m.index) + primeiro) ? m.index + primeiro.length : m.index;
+    saida += mascarar(texto.slice(pos, inicio)) + texto.slice(inicio, m.index + m[0].length);
     pos = m.index + m[0].length;
   }
   return saida + mascarar(texto.slice(pos));
+}
+
+/**
+ * O texto termina num CPF (11 dígitos) ou num CNS (15) válido, em grupos ligados por até três caracteres que não sejam
+ * letra, como os que a rede de segurança junta (`CADEIA_DE_GRUPOS`).
+ */
+function terminaEmDocumentoValido(texto: string): boolean {
+  let digitos = '';
+  let fim = texto.length;
+  for (;;) {
+    let comeco = fim;
+    while (comeco > 0 && /\d/.test(texto[comeco - 1]!)) comeco--;
+    if (comeco === fim) return false;
+    digitos = texto.slice(comeco, fim) + digitos;
+    if (digitos.length > 15) return false;
+    if ((digitos.length === 11 && isValidCpf(digitos)) || (digitos.length === 15 && isValidCns(digitos))) return true;
+    let antes = comeco;
+    while (antes > 0 && comeco - antes < 3 && /[^\p{L}\p{M}\p{N}\[\]@]/u.test(texto[antes - 1]!)) antes--;
+    if (antes === comeco || antes === 0 || !/\d/.test(texto[antes - 1]!)) return false;
+    fim = antes;
+  }
 }
 
 /**
@@ -382,8 +409,8 @@ function trechosPorFormato(g: readonly string[], comTelefone: boolean): TrechoMa
  * Os trechos de um número do pedido, com o rótulo que vem antes dele (o do documento, "CPF" ou "cartão", tem a leitura
  * própria, em `mascararDocumento`): depois de "telefone", "celular", "fixo"... (com os grupos ligados também por outros
  * sinais, `CORRIDA_DO_TELEFONE`), o número de 8 a 13 dígitos que nenhum formato reconheceu também é telefone; depois de
- * "código", "protocolo" ou "prontuário", o número não é telefone, e o
- * número colado só vira marcador quando é um CPF ou um CNS válido (o código de 11 dígitos não se perde como [CPF_1]).
+ * "código", "protocolo" ou "prontuário", o número não é telefone, e o número colado só vira marcador quando é um CPF ou
+ * um CNS válido (o código de 11 dígitos não se perde como [CPF_1]).
  * Sem rótulo, a reserva ganha da divisão que só achou telefone e mascara menos dígitos: "5299 8224 725" é um CPF, não
  * um telefone e um resto.
  */

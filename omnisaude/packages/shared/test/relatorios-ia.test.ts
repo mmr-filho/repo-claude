@@ -441,7 +441,14 @@ describe('máscara do pedido (mascararPedido)', () => {
       ['telefone 11/2012 - 3456', 'telefone [TELEFONE_1]'],
       ['em 01/03/2026 - 12/2034-5678', 'em 01/03/2026 - [TELEFONE_1]'],
       ['telefone (11) 2012-2034', 'telefone [TELEFONE_1]'],
+      // O dia que fecha, com os grupos de antes, um CPF ou um CNS válido vai com o documento colado à data; senão, fica na data.
+      [`paciente ${CPF.slice(0, 3)} ${CPF.slice(3, 6)} ${CPF.slice(6, 9)} ${CPF.slice(9)}/03/2026`, 'paciente [CPF_1]/03/2026'],
+      [`paciente ${CPF.slice(0, 3)},${CPF.slice(3, 6)},${CPF.slice(6, 9)},${CPF.slice(9)}/03/2026`, 'paciente [CPF_1]/03/2026'],
+      [`paciente ${CNS.slice(0, 3)} ${CNS.slice(3, 7)} ${CNS.slice(7, 11)} ${CNS.slice(11, 13)} ${CNS.slice(13)}/03/2026`, 'paciente [CNS_1]/03/2026'],
+      ['CPF 384.127.905 01/03/2026', 'CPF [CPF_1] 01/03/2026'],
+      ['agendas 101 102 103 04/05/2026', 'agendas 101 102 103 04/05/2026'],
     ];
+    expect(isValidCpf('10110210304')).toBe(false);
     for (const [texto, esperado] of casos) expect(mascararPedido(texto).texto, texto).toBe(esperado);
   });
 

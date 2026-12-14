@@ -1804,10 +1804,11 @@ número. O número se classifica pelo tamanho dos grupos:
   duas datas seguidas não se junta a elas ("01/03/2026 - 31/03/2026 - 100 pacientes" fica como veio), e o ponto
   seguido de espaço não liga a data a número nenhum. Para o documento e o telefone não escaparem, a data que continua
   um número, ligada a ele por ponto, hífen ou barra, é parte dele ("529.982.247-25/03/2026" mascara o CPF e deixa
-  "/03/2026"), e a data curta sozinha ligada ao número seguinte é o começo dele ("telefone 11/2012-3456" e "11/2012 -
-  3456", o DDD e o fixo, são telefone; depois de outra data, só colada: "01/03/2026 - 12/2034-5678"). O documento e o
-  telefone ao lado da data continuam virando marcador ("CPF 529.982.247-25 em 01/03/2026" sai "CPF [CPF_1] em
-  01/03/2026").
+  "/03/2026"); o dia ou o mês do começo da data que fecha, com os grupos de antes, um CPF ou um CNS válido vai com o
+  documento, como na rede de segurança ("529 982 247 25/03/2026" e "529,982,247,25/03/2026" saem "[CPF_1]/03/2026");
+  e a data curta sozinha ligada ao número seguinte é o começo dele ("telefone 11/2012-3456" e "11/2012 - 3456", o DDD
+  e o fixo, são telefone; depois de outra data, só colada: "01/03/2026 - 12/2034-5678"). O documento e o telefone ao
+  lado da data continuam virando marcador ("CPF 529.982.247-25 em 01/03/2026" sai "CPF [CPF_1] em 01/03/2026").
 - **CPF**: 11 dígitos colados ou em 3-3-3-2, 3-3-5 ou 9-2 ("529.982.247-25", "529 982 247 25", "529.982.247/25"). Os 11
   colados cujo dígito do CPF não confere e que formam um celular com o DDD (ou um fixo com o 0 da discagem) são
   telefone.
@@ -1862,6 +1863,8 @@ Não pega, por escolha (separar esses casos de uma lista de códigos, de uma qua
   grupos ("celular 63,98765,4321");
 - o telefone que se lê como data ("telefone 11/2012 3456": "11/2012" é mês e ano, e o "3456" sozinho não é número de
   nada) e o fixo sem o DDD cujas metades parecem anos ("telefone 2012-2034");
+- sem o rótulo, o CPF de dígito errado com espaço antes dos dois últimos dígitos e colado a uma data ("529.982.248
+  26/03/2026": o "26" fica na data, e os 9 primeiros sozinhos não são documento; depois de "CPF", viram marcador);
 - o e-mail com espaço em volta do arroba, com "arroba" por extenso ou com outro sinal no lugar ("ana @ exemplo.org",
   "ana arroba exemplo.org");
 - os sinais parecidos com o ponto que a normalização não lista, como o marcador de lista "•" (U+2022): sem o rótulo, o
@@ -2478,10 +2481,11 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     entre os grupos, o e-mail com o arroba pequeno e o CPF de dígito errado com o ponto do meio indo sem máscara): a
     data nunca é documento nem telefone. As datas e os intervalos entre elas saem da leitura dos números antes de tudo
     e vão ao modelo como vieram, com ou sem rótulo; só a data que continua um número (ligada a ele por ponto, hífen ou
-    barra) e a data curta sozinha ligada ao número seguinte ("11/2012-3456", o DDD e o fixo) se leem com ele, para o
-    documento e o telefone não escaparem. A normalização lê os pontos do meio como o ponto e os outros arrobas como o
-    "@"; depois do rótulo do telefone, os grupos se juntam por até quatro caracteres que não sejam letra, menos a
-    vírgula, o ponto e vírgula, os dois-pontos, a porcentagem e o fim da frase, que separam listas, horários e
-    quantidades; e dois anos sem o DDD continuam não sendo telefone, também logo depois do rótulo. O preço novo: depois
-    do rótulo do telefone, os grupos ligados por esses sinais que somam de 8 a 13 dígitos saem como telefone ("contato
-    1000 | 2000"). O que ficou sem pegar por escolha está na lista da "Máscara do pedido".
+    barra, ou cujo dia fecha um CPF ou um CNS válido com os grupos de antes) e a data curta sozinha ligada ao número
+    seguinte ("11/2012-3456", o DDD e o fixo) se leem com ele, para o documento e o telefone não escaparem. A
+    normalização lê os pontos do meio como o ponto e os outros arrobas como o "@"; depois do rótulo do telefone, os
+    grupos se juntam por até quatro caracteres que não sejam letra, menos a vírgula, o ponto e vírgula, os dois-pontos,
+    a porcentagem e o fim da frase, que separam listas, horários e quantidades; e dois anos sem o DDD continuam não
+    sendo telefone, também logo depois do rótulo. O preço novo: depois do rótulo do telefone, os grupos ligados por
+    esses sinais que somam de 8 a 13 dígitos saem como telefone ("contato 1000 | 2000"). O que ficou sem pegar por
+    escolha está na lista da "Máscara do pedido".
