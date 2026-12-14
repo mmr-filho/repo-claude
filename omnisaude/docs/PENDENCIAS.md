@@ -209,12 +209,16 @@ O que a entrega 6 deixou para a publicação e para depois e os achados menores 
 navegador e qualidade da IA) achou quatro graves, corrigidos no mesmo dia com os menores baratos: o CPF com espaços, o
 CNS com hífens e o telefone em formatos comuns iam sem máscara ao provedor e ao registro; a resposta do modelo com um
 caractere nulo deixava o pedido "em andamento" e sem trilha; e o mês citado sem o ano saía no ano errado na virada do
-ano ([`FASE-1.md`](FASE-1.md); detalhes em [`RELATORIOS.md`](RELATORIOS.md), decisões 86 a 97). A reverificação da
+ano ([`FASE-1.md`](FASE-1.md); detalhes em [`RELATORIOS.md`](RELATORIOS.md), decisões 86 a 98). A reverificação da
 máscara achou mais um grave, corrigido no mesmo dia com os três menores: o número colado de um PDF ou do Word (o hífen
 tipográfico, o travessão, " - ", dois espaços ou a quebra de linha entre os grupos) ia sem máscara ao provedor e ao
-registro, também logo depois de "CPF" ou "cartão SUS". Os passos para ligar a IA dos relatórios estão nos itens da
-chave da IA e do aval jurídico (linha *Transversal*, *Opcional*) e em [`PUBLICACAO.md`](PUBLICACAO.md) ("IA dos
-relatórios").
+registro, também logo depois de "CPF" ou "cartão SUS". A segunda reverificação da máscara achou dois menores,
+corrigidos em 14/12/2026 (decisão 98): o intervalo de datas logo depois de "sem CPF de" ou "sem cartão do SUS de"
+virava marcador de CPF ou CNS (a data agora nunca é documento), e o celular com o ponto do meio ou o sublinhado entre
+os grupos, o e-mail com o arroba pequeno e o CPF de dígito errado com o ponto do meio iam sem máscara; o que fica sem
+pegar por escolha está em [`RELATORIOS.md`](RELATORIOS.md) ("Máscara do pedido"). Os passos para ligar a IA dos
+relatórios estão nos itens da chave da IA e do aval jurídico (linha *Transversal*, *Opcional*) e em
+[`PUBLICACAO.md`](PUBLICACAO.md) ("IA dos relatórios").
 
 **Decisões da instituição:**
 

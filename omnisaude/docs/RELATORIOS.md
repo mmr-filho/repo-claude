@@ -23,9 +23,9 @@ a regulação própria desligada) e a medida das colunas no PDF para o aviso do 
 filtros do detalhe, o aviso do PDF e o "hoje" que vira o dia (81); e a correção, os campos que as telas mostram e as
 fontes não tinham e o foco do botão ocupado (82 e 83). Na entrega 6 (IA para saída de dados, 13/12/2026), a IA monta a
 especificação do construtor a partir do pedido em português ("IA que monta a especificação", abaixo, e a tabela dos
-pedidos da migração `0041_relatorios_ia`; decisões 86 a 95, e a correção, 96). O BI conversacional (`/bi`), que aceitava
-SQL, saiu na mesma entrega: a API não tem mais as rotas `/bi/*` (404), e o endereço `/bi` da web abre os Relatórios
-Personalizados; ficam o pool só de leitura e o `validateBiQuery`, que o motor já usava.
+pedidos da migração `0041_relatorios_ia`; decisões 86 a 95, e as correções, 96 a 98). O BI conversacional (`/bi`), que
+aceitava SQL, saiu na mesma entrega: a API não tem mais as rotas `/bi/*` (404), e o endereço `/bi` da web abre os
+Relatórios Personalizados; ficam o pool só de leitura e o `validateBiQuery`, que o motor já usava.
 
 > **Nada de dado real aqui.** Os PDFs do legado têm dados de pacientes: não entram no repositório (que é público), nem
 > trechos deles. As seções dos AG abaixo descrevem só a estrutura. Os testes usam dados sintéticos (CPF com dígitos
@@ -1717,7 +1717,7 @@ prévia, do arquivo ou de salvar o modelo, e a execução segue o caminho de sem
 `/relatorios/exportar`), com as permissões e o escopo dela. O contrato está em `packages/shared/src/relatorios-ia.ts`
 (reexportado por `relatorios.ts`, no subcaminho `@omnisaude/shared/relatorios`); o prompt, a conferência e o laço, em
 `packages/ai-engine/src/relatorios-ia.ts`; o modelo simulado, em `packages/ai-engine/src/relatorios-ia-simulado.ts`; a
-rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 97, no
+rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 98, no
 fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
 
 ```
@@ -1779,18 +1779,35 @@ para o cache do provedor.
 
 `mascararPedido(entrada)` (função pura: a tela usa para mostrar o que vai sair mascarado) normaliza o texto primeiro
 (`normalizarPedido`; é o texto normalizado, com os marcadores, que vai ao modelo e ao registro): a letra com o acento
-combinado vira a acentuada (NFC), os algarismos e os sinais de largura total viram os comuns, os caracteres invisíveis
-de formatação saem (o espaço de largura zero, o hífen suave), todo hífen, travessão e sinal de menos vira o hífen, a
-barra de fração vira a barra, cada quebra de linha vira uma quebra comum e os outros espaços (o não separável, o fino,
-a tabulação), um ou vários, viram um espaço só. Assim o número colado de um PDF, do Word ou de uma página se lê como o
-digitado. Depois troca o e-mail (a parte local aceita acento e os sinais que o padrão do e-mail admite:
-"maria.joão@exemplo.com", "maria.d'avila@exemplo.com" e "ana+fila@exemplo.org" saem inteiros, e a aspa antes dele fica
-no texto) e cada número do pedido: os grupos de dígitos separados por espaços (também a quebra de linha), por um ponto
-ou por um hífen ou uma barra, estes com ou sem espaços em volta, com o DDD entre parênteses e o "+" do código do país
-("+55 (63) 9 8765-4321", "529 982 247 25", "529.982.247 - 25", "164-8598-7320-0008"); a vírgula, o ponto seguido de
-espaço (o fim da frase) e as palavras (" a ", " e ") começam outro número. O número se classifica pelo tamanho dos
-grupos:
+combinado vira a acentuada (NFC), os algarismos e os sinais de largura total viram os comuns (também o arroba de largura
+total, U+FF20), o ponto do meio (U+00B7, U+2027, U+22C5, U+30FB e U+FF65) e os pontos parecidos (U+2024, U+2219, U+2E31
+e U+FE52) viram o ponto, o arroba pequeno (U+FE6B) vira o "@", os caracteres invisíveis de formatação saem (o espaço de
+largura zero, o hífen suave), todo hífen, travessão e sinal de menos vira o hífen, a barra de fração vira a barra, cada
+quebra de linha vira uma quebra comum e os outros espaços (o não separável, o fino, a tabulação), um ou vários, viram um
+espaço só. Assim o número colado de um PDF, do Word ou de uma página se lê como o digitado. Depois troca o e-mail (a
+parte local aceita acento e os sinais que o padrão do e-mail admite: "maria.joão@exemplo.com",
+"maria.d'avila@exemplo.com" e "ana+fila@exemplo.org" saem inteiros, e a aspa antes dele fica no texto), deixa as datas
+como vieram (abaixo) e troca cada número do resto do pedido: os grupos de dígitos separados por espaços (também a
+quebra de linha), por um ponto ou por um hífen ou uma barra, estes com ou sem espaços em volta, com o DDD entre
+parênteses e o "+" do código do país ("+55 (63) 9 8765-4321", "529 982 247 25", "529.982.247 - 25",
+"164-8598-7320-0008"); a vírgula, o ponto seguido de espaço (o fim da frase) e as palavras (" a ", " e ") começam outro
+número. O número se classifica pelo tamanho dos grupos:
 
+- **Data nunca é documento nem telefone**: antes de ler os números, as datas saem da leitura e chegam ao modelo como
+  vieram, logo depois de qualquer rótulo ("sem CPF de 01/03/2026 - 31/03/2026", "sem CPF, 01/01/2026 - 30/06/2026",
+  "sem cartão do SUS de 2026-03-01 - 2026-03-31", "com CNS nº 01.03.2026 - 31.03.2026", "sem telefone de 03/2026 -
+  05/2026", "sem e-mail de 01/03 a 31/03") ou sem ele ("nascidos entre 01/01/2000 e 31/12/2005"). Valem dd/mm/aaaa,
+  dd-mm-aaaa e dd.mm.aaaa (também com o ano de dois dígitos), aaaa-mm-dd (também com a barra ou o ponto), estas com ou
+  sem um espaço em volta do separador ("13 / 12 / 2026"), e dd/mm, mm/aaaa e aaaa-mm (também com a barra), com o dia
+  de 1 a 31, o mês de 1 a 12 e o ano de 1900 a 2099; e os intervalos entre elas ligados por hífen, traço ou barra, com
+  ou sem espaços (com "a", "até" ou "e", cada data já fica sozinha). O número que vem depois da data completa ou de
+  duas datas seguidas não se junta a elas ("01/03/2026 - 31/03/2026 - 100 pacientes" fica como veio), e o ponto
+  seguido de espaço não liga a data a número nenhum. Para o documento e o telefone não escaparem, a data que continua
+  um número, ligada a ele por ponto, hífen ou barra, é parte dele ("529.982.247-25/03/2026" mascara o CPF e deixa
+  "/03/2026"), e a data curta sozinha ligada ao número seguinte é o começo dele ("telefone 11/2012-3456" e "11/2012 -
+  3456", o DDD e o fixo, são telefone; depois de outra data, só colada: "01/03/2026 - 12/2034-5678"). O documento e o
+  telefone ao lado da data continuam virando marcador ("CPF 529.982.247-25 em 01/03/2026" sai "CPF [CPF_1] em
+  01/03/2026").
 - **CPF**: 11 dígitos colados ou em 3-3-3-2, 3-3-5 ou 9-2 ("529.982.247-25", "529 982 247 25", "529.982.247/25"). Os 11
   colados cujo dígito do CPF não confere e que formam um celular com o DDD (ou um fixo com o 0 da discagem) são
   telefone.
@@ -1798,7 +1815,8 @@ grupos:
 - **Telefone**: o celular (9 dígitos começando por 9, em 9, 5-4, 1-4-4 ou 1-8: "98765-4321", "9 8765-4321", "98765
   4321") e o fixo (8 começando por 2 a 5, em 4-4: "3212-3456"; colado, só depois do DDD), com ou sem um DDD do país
   (separado ou junto: "63 98765-4321", "(63) 3212-3456", "6332123456"), o +55 ou o 0 da discagem; "+55 63 98765-4321",
-  "(63) 98765-4321" e "063987654321" ganham o mesmo marcador. Dois anos ("2025-2026") não são telefone.
+  "(63) 98765-4321" e "063987654321" ganham o mesmo marcador. Dois anos ("2025-2026") não são telefone, nem logo
+  depois do rótulo ("sem telefone de 2025-2026", "contato: 2025 / 2026"); com o DDD ("telefone (11) 2012-2034"), são.
 - **Vários no mesmo número**: vale a divisão dos grupos que mascara mais dígitos (empatada, a de menos trechos): "CPF
   529 982 247 25 2026" mascara o CPF e deixa o ano, e dois telefones separados por espaço saem dois marcadores. Sem
   formato conhecido, 11 ou 15 dígitos em até 5 grupos (de 2 dígitos ou mais) ainda são CPF ou CNS: na dúvida, mascara.
@@ -1811,22 +1829,44 @@ grupos:
   7320 / 0008"). Com menos dígitos, o número se lê como qualquer outro ("CPF 3212-3456" sai como telefone), e o que
   nenhum formato reconheceu ainda é o documento a partir de 9 dígitos depois de "CPF" (o CPF sem os dígitos
   verificadores) e de 11 depois de "CNS" ou "cartão". Depois de "telefone", "tel", "fone", "celular", "WhatsApp",
-  "zap", "contato", "fixo" ou "recado", o número de 8 a 13 dígitos que nenhum formato reconheceu também é telefone;
-  depois de "código", "protocolo" ou "prontuário", o número nunca é telefone, e o colado só vira marcador quando é um
-  CPF ou um CNS válido ("protocolo 20261213000" fica como está).
+  "zap", "contato", "fixo" ou "recado", os grupos também se juntam por até quatro caracteres que não sejam letra
+  ("celular 63 98765_4321", "telefone 63 * 98765 * 4321", "fixo 63 3212|3456"), menos a vírgula, o ponto e vírgula, os
+  dois-pontos, o sinal de porcentagem e o fim da frase (o ponto, a exclamação ou a interrogação seguidos de espaço),
+  que separam listas, horários e quantidades ("whatsapp: 100, 200, 300 mensagens", "contato de 08:00 - 12:00",
+  "celular 20%, 30% e 50%" e "telefone nº 1; 2; 3" ficam como vieram), e o número de 8 a 13 dígitos que nenhum formato
+  reconheceu também é telefone; depois de "código", "protocolo" ou "prontuário", o número nunca é telefone, e o colado
+  só vira marcador quando é um CPF ou um CNS válido ("protocolo 20261213000" fica como está; "código 123_456_789" e
+  "protocolo 2026_0001_23" também).
 - **A rede de segurança**, no fim: o CPF e o CNS válidos (os dígitos verificadores conferem) que a leitura dos números
   não juntou, com até três caracteres que não sejam letra entre os grupos ("529,982,247,25", "164;8598;7320;0008",
   "529|982|247|25"), também viram marcador. Com o dígito errado, não: a lista de códigos ("agendas 101, 102, 103")
   continua como veio.
 
 O mesmo valor ganha sempre o mesmo marcador, e os marcadores saem numerados pela ordem em que aparecem no texto, cada
-tipo a partir de 1. Não mexe em data, hora, quantidade, idade, dinheiro, código de agenda (4 ou 5 dígitos), CBO (6),
-CNES (7), CEP, CID, CNPJ, código SIGTAP (10), intervalo de anos nem lista de códigos separados por vírgula. O preço da
-dúvida: o par de números de 4 dígitos começando por 2 a 5 e ligados por hífen, com ou sem espaços ("agendas
-3001-3010", "3001 - 3010"), sai como telefone, e a pessoa ajusta no construtor (pendência). Não pega o número com
-letras entre os grupos, o escrito com algarismos de outra escrita nem, sem o rótulo, o CPF ou o CNS de dígito errado
-separado por vírgula. O texto que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não se
-confundir com os de verdade.
+tipo a partir de 1. Não mexe em data, intervalo de datas, hora, quantidade, idade, dinheiro, código de agenda (4 ou 5
+dígitos), CBO (6), CNES (7), CEP, CID, CNPJ, código SIGTAP (10), intervalo de anos nem lista de códigos separados por
+vírgula. O preço da dúvida: o par de números de 4 dígitos começando por 2 a 5 e ligados por hífen, com ou sem espaços
+("agendas 3001-3010", "3001 - 3010"), sai como telefone, e a pessoa ajusta no construtor (pendência); depois do rótulo
+do telefone, os grupos ligados por um desses sinais que somam de 8 a 13 dígitos também ("contato 1000 | 2000"); e o
+intervalo de datas curtas colado a outro número ("sem CPF de 01/03 - 31/03-100 pacientes") se lê como um número só e
+pode sair como documento. O texto que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não
+se confundir com os de verdade.
+
+Não pega, por escolha (separar esses casos de uma lista de códigos, de uma quantidade ou de uma data pede o contexto):
+
+- o número com letras entre os grupos e o escrito com algarismos de outra escrita;
+- sem o rótulo, o CPF ou o CNS de dígito errado com outro separador que não o espaço, o ponto, o hífen ou a barra
+  ("384,127,905,98", "384_127_905_98"; o válido vira marcador pela rede de segurança), e o telefone com um desses
+  separadores ("o paciente 63 98765_4321");
+- depois do rótulo do telefone, o número com a vírgula, o ponto e vírgula, os dois-pontos ou a porcentagem entre os
+  grupos ("celular 63,98765,4321");
+- o telefone que se lê como data ("telefone 11/2012 3456": "11/2012" é mês e ano, e o "3456" sozinho não é número de
+  nada) e o fixo sem o DDD cujas metades parecem anos ("telefone 2012-2034");
+- o e-mail com espaço em volta do arroba, com "arroba" por extenso ou com outro sinal no lugar ("ana @ exemplo.org",
+  "ana arroba exemplo.org");
+- os sinais parecidos com o ponto que a normalização não lista, como o marcador de lista "•" (U+2022): sem o rótulo, o
+  CPF de dígito errado escrito com ele ("384•127•905-98") fica como veio; depois de "CPF" ou do rótulo do telefone,
+  vira marcador.
 
 - **Os valores voltam só nos valores de filtro** (`recolocarValores`: filtros, filtros do detalhe e condições dos
   totalizadores), quando o valor é só o marcador e o campo tem a mesma máscara (`mascara` `cpf`, `cns` ou `telefone`; o
@@ -2382,7 +2422,7 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     voltam só nos valores de filtro de um campo da mesma máscara, e o marcador fora do lugar vai ao laço de correção
     (`VALOR_INVALIDO`) ou sai do texto ("[CPF]"). Nome de pessoa não é mascarado (não se reconhece com segurança): a
     tela avisa para não escrever nomes. Desde a correção, o número se reconhece pelo formato dos grupos de dígitos e
-    pelo rótulo, no texto normalizado (decisões 96 e 97).
+    pelo rótulo, no texto normalizado (decisões 96 a 98).
 89. Na resposta do modelo, só `motivo` e `especificacao` aceitam null; a especificação da resposta é a v1 sem null (o
     vazio é "", [], o período "nenhum", -1 nas casas decimais e 0 no limite), com os valores de filtro em texto, e
     `converterRespostaIa` a leva à v1. A saída estruturada aceita até 16 propriedades com união de tipos e 24 opcionais
@@ -2433,3 +2473,15 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     sinais do padrão na parte local ("maria.d'avila@") e o acento combinado. O preço continua o da decisão 96 ("3001 -
     3010" também sai como telefone). Das unidades, a mensagem leva o detalhe da lista de opções (decisão 87, agora
     escrita assim).
+98. Na terceira correção da máscara (a segunda reverificação achou o intervalo de datas logo depois de "sem CPF de",
+    "sem CPF," ou "sem cartão do SUS de" virando marcador de CPF ou CNS, e o celular com o ponto do meio ou o sublinhado
+    entre os grupos, o e-mail com o arroba pequeno e o CPF de dígito errado com o ponto do meio indo sem máscara): a
+    data nunca é documento nem telefone. As datas e os intervalos entre elas saem da leitura dos números antes de tudo
+    e vão ao modelo como vieram, com ou sem rótulo; só a data que continua um número (ligada a ele por ponto, hífen ou
+    barra) e a data curta sozinha ligada ao número seguinte ("11/2012-3456", o DDD e o fixo) se leem com ele, para o
+    documento e o telefone não escaparem. A normalização lê os pontos do meio como o ponto e os outros arrobas como o
+    "@"; depois do rótulo do telefone, os grupos se juntam por até quatro caracteres que não sejam letra, menos a
+    vírgula, o ponto e vírgula, os dois-pontos, a porcentagem e o fim da frase, que separam listas, horários e
+    quantidades; e dois anos sem o DDD continuam não sendo telefone, também logo depois do rótulo. O preço novo: depois
+    do rótulo do telefone, os grupos ligados por esses sinais que somam de 8 a 13 dígitos saem como telefone ("contato
+    1000 | 2000"). O que ficou sem pegar por escolha está na lista da "Máscara do pedido".

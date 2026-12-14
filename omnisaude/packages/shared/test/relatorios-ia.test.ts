@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { cnsFromBase, completeCpf } from '../src/documents';
+import { cnsFromBase, completeCpf, isValidCpf } from '../src/documents';
 import {
   caminhoNaRespostaIa,
   catalogoPermitido,
@@ -357,6 +357,143 @@ describe('máscara do pedido (mascararPedido)', () => {
     for (const [t, normalizado] of textos) {
       const r = mascararPedido(t);
       expect(r.texto, t).toBe(normalizado);
+      expect(r.substituicoes, t).toEqual([]);
+    }
+  });
+
+  it('C6R2-M1: data nunca é documento: a data e o intervalo de datas, logo depois do rótulo ou sem ele, chegam ao modelo como vieram', () => {
+    const c = (n: number) => String.fromCodePoint(n);
+    // Os casos da reverificação 2 (c6r2): o período depois de "sem CPF de", "sem CPF," ou "sem cartão do SUS de" virava marcador.
+    const pedidos = [
+      'agendamentos de pacientes sem CPF de 01/03/2026 - 31/03/2026',
+      `agendamentos de pacientes sem CPF de 01/03/2026 ${c(0x2013)} 31/03/2026`,
+      'pessoas cadastradas sem CPF, 01/01/2026 - 30/06/2026',
+      'pacientes sem cartão do SUS de 01/03/2026 - 31/03/2026',
+      'atendimentos de pacientes sem CNS de 01/12/2026 - 13/12/2026 por unidade',
+    ];
+    for (const pedido of pedidos) {
+      const r = mascararPedido(pedido);
+      expect(r.mascaras, `vai ao modelo: ${JSON.stringify(r.texto)}`).toEqual({ cpf: 0, cns: 0, telefone: 0, email: 0 });
+      expect(r.texto, pedido).toMatch(/\d{2}\/\d{2}\/2026 - \d{2}\/\d{2}\/2026/);
+    }
+    // Cada forma de data e de intervalo, logo depois de cada rótulo, com "sem" e "com" antes e "de", "nº" ou pontuação no meio.
+    const periodos = [
+      '01/03/2026 - 31/03/2026',
+      '01/03/2026-31/03/2026',
+      `01/03/2026 ${c(0x2013)} 31/03/2026`,
+      '01-03-2026 - 31-03-2026',
+      '01.03.2026 - 31.03.2026',
+      '01/03/2026 até 31/03/2026',
+      '2026-03-01 - 2026-03-31',
+      '2026-03-01 a 2026-03-31',
+      '01/03 a 31/03',
+      '01/03 - 31/03',
+      '01/03/2026 - 31/03',
+      '03/2026 - 05/2026',
+      '1/3/2026 - 31/3/2026',
+      '01/03/26 - 31/03/26',
+      '13 / 12 / 2026',
+      '01/03/2026',
+    ];
+    const rotulos = ['CPF', 'CNS', 'cartão do SUS', 'carteirinha', 'telefone', 'celular', 'telefone fixo', 'WhatsApp', 'e-mail'];
+    for (const antes of ['sem', 'com'])
+      for (const rotulo of rotulos)
+        for (const meio of [' ', ' de ', ', ', ': ', ' nº '])
+          for (const periodo of periodos) {
+            const pedido = `agendamentos de pacientes ${antes} ${rotulo}${meio}${periodo} por unidade`;
+            const r = mascararPedido(pedido);
+            expect(r.substituicoes, pedido).toEqual([]);
+            expect(r.texto, pedido).toBe(normalizarPedido(pedido));
+          }
+    // Sem rótulo, também; e os dois anos depois do rótulo do telefone continuam não sendo telefone.
+    for (const t of ['nascidos entre 01/01/2000 e 31/12/2005', 'de 01/03 a 31/03', 'de 2026-03-01 - 2026-03-31', 'de 03/2026 - 05/2026', 'de 01/03/2026-31/03/2026 por unidade', 'pacientes sem telefone de 2025-2026']) {
+      expect(mascararPedido(t).texto, t).toBe(t);
+    }
+    // O número que vem depois da data completa, de duas datas seguidas ou do fim da frase não se junta a elas.
+    for (const t of [
+      'sem CPF de 01/03/2026 - 31/03/2026 - 100 pacientes',
+      'sem CNS de 2026-03-01 - 2026-03-31 - 100 pacientes',
+      'sem CPF de 03/2026 - 05/2026 - 100 pacientes',
+      'sem CPF de 01/03 - 31/03 - 100 pacientes',
+      'sem CPF de 01/03/2026-31/03/2026-100 pacientes',
+      'sem CPF de 01/03/2026. 100 pacientes',
+      'sem CPF nº 3. 01/03/2026 - 31/03/2026',
+    ]) {
+      expect(mascararPedido(t).texto, t).toBe(t);
+    }
+    // O documento e o telefone de verdade ao lado de uma data continuam virando marcador, e a data fica.
+    expect(completeCpf('384127905')).toBe('38412790588');
+    const cns = `${CNS.slice(0, 3)} ${CNS.slice(3, 7)} ${CNS.slice(7, 11)} ${CNS.slice(11)}`;
+    const casos: [texto: string, esperado: string][] = [
+      ['CPF 384.127.905-88 em 01/03/2026', 'CPF [CPF_1] em 01/03/2026'],
+      ['CPF 384.127.905-88 01/03/2026 - 31/03/2026', 'CPF [CPF_1] 01/03/2026 - 31/03/2026'],
+      ['CPF 384.127.905-88 - 01/03/2026', 'CPF [CPF_1] - 01/03/2026'],
+      ['de 01/03/2026 a 31/03/2026 do CPF 38412790588', 'de 01/03/2026 a 31/03/2026 do CPF [CPF_1]'],
+      ['01/03/2026 384.127.905-88', '01/03/2026 [CPF_1]'],
+      ['01/03/2026 384,127,905,88', '01/03/2026 [CPF_1]'],
+      [`cartão SUS ${cns} em 01/03/2026`, 'cartão SUS [CNS_1] em 01/03/2026'],
+      [`cartão SUS ${cns} 01/03/2026`, 'cartão SUS [CNS_1] 01/03/2026'],
+      ['celular 63 98765-4321 01/03/2026', 'celular [TELEFONE_1] 01/03/2026'],
+      ['01/03/2026 - 31/03/2026 (63) 98765-4321', '01/03/2026 - 31/03/2026 [TELEFONE_1]'],
+      // Ligada por ponto, hífen ou barra a outro número, a data é parte dele; com o DDD, os dois "anos" são um fixo.
+      ['paciente 384.127.905-88/03/2026', 'paciente [CPF_1]/03/2026'],
+      ['telefone 11/2012-3456', 'telefone [TELEFONE_1]'],
+      ['telefone 11/2012 - 3456', 'telefone [TELEFONE_1]'],
+      ['em 01/03/2026 - 12/2034-5678', 'em 01/03/2026 - [TELEFONE_1]'],
+      ['telefone (11) 2012-2034', 'telefone [TELEFONE_1]'],
+    ];
+    for (const [texto, esperado] of casos) expect(mascararPedido(texto).texto, texto).toBe(esperado);
+  });
+
+  it('C6R2-M2: o ponto do meio e o arroba de outra forma se leem como o ponto e o "@", e depois do rótulo do telefone os grupos ligados por sublinhado ou outro sinal que não seja letra se juntam', () => {
+    const c = (n: number) => String.fromCodePoint(n);
+    const cpfErrado = '38412790598'; // o certo é 384.127.905-88
+    expect(isValidCpf(cpfErrado)).toBe(false);
+    // Os casos da reverificação 2 (c6r2), que saíam sem máscara.
+    const casos: [texto: string, esperado: string, tipo: TipoMascaraIa, valor: string][] = [
+      [`quem tem o celular 63 98765${c(0xb7)}4321 em maio`, 'quem tem o celular [TELEFONE_1] em maio', 'telefone', '63987654321'],
+      ['quem tem o celular 63 98765_4321 em maio', 'quem tem o celular [TELEFONE_1] em maio', 'telefone', '63987654321'],
+      [`agendamentos de maria.souza${c(0xfe6b)}exemplo.com.br`, 'agendamentos de [EMAIL_1]', 'email', 'maria.souza@exemplo.com.br'],
+      [`agendamentos do paciente 384${c(0xb7)}127${c(0xb7)}905-98 em maio`, 'agendamentos do paciente [CPF_1] em maio', 'cpf', cpfErrado],
+    ];
+    for (const [texto, esperado, tipo, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect(r.texto, texto).toBe(esperado);
+      expect(r.substituicoes, texto).toEqual([{ marcador: `[${tipo.toUpperCase()}_1]`, tipo, valor }]);
+    }
+    // Cada ponto do meio (U+00B7, U+2027, U+22C5, U+30FB, U+FF65) vira o ponto, e cada arroba de outra forma (U+FE6B, U+FF20), o "@".
+    for (const p of [0xb7, 0x2027, 0x22c5, 0x30fb, 0xff65]) {
+      const nome = `U+${p.toString(16)}`;
+      expect(normalizarPedido(`384${c(p)}127${c(p)}905-98`), nome).toBe('384.127.905-98');
+      expect(mascararPedido(`agendamentos do paciente 384${c(p)}127${c(p)}905-98`).texto, nome).toBe('agendamentos do paciente [CPF_1]');
+      expect(mascararPedido(`quem tem o celular 63 98765${c(p)}4321`).texto, nome).toBe('quem tem o celular [TELEFONE_1]');
+    }
+    for (const a of [0xfe6b, 0xff20]) {
+      expect(mascararPedido(`pacientes com o e-mail ana${c(a)}exemplo.org`).substituicoes, `U+${a.toString(16)}`).toEqual([{ marcador: '[EMAIL_1]', tipo: 'email', valor: 'ana@exemplo.org' }]);
+    }
+    // Depois do rótulo do telefone, como depois do de CPF e de CNS, os grupos ligados por até quatro sinais que não sejam letra.
+    for (const s of ['_', ' _ ', '__', '*', ' * ', '|', ' | ', '~', '+', '#', '=', ')(']) {
+      expect(mascararPedido(`quem tem o celular 63${s}98765${s}4321 em maio`).texto, s).toBe('quem tem o celular [TELEFONE_1] em maio');
+      expect(mascararPedido(`telefone fixo 63 3212${s}3456 em maio`).texto, s).toBe('telefone fixo [TELEFONE_1] em maio');
+    }
+    // Sem falso positivo: a vírgula, o ponto e vírgula, os dois-pontos, a porcentagem e o fim da frase continuam separando
+    // as listas, os horários e as quantidades depois do rótulo do telefone; os rótulos de código e o número sem rótulo leem
+    // os grupos como antes.
+    for (const t of [
+      'pacientes sem telefone, 30 dias',
+      'whatsapp: 100, 200, 300 mensagens',
+      'contato de 08:00 - 12:00 e de 14:00 - 18:00',
+      'celular 20%, 30% e 50%',
+      'telefone nº 1; 2; 3',
+      'contato nº 1, 2, 3',
+      'remarcações por telefone. 1000 pacientes',
+      'código 123_456_789',
+      'protocolo 2026_0001_23',
+      'prontuário 100*200*300',
+      'agendas 101_102_103 e 3001|3010',
+    ]) {
+      const r = mascararPedido(t);
+      expect(r.texto, t).toBe(t);
       expect(r.substituicoes, t).toEqual([]);
     }
   });
