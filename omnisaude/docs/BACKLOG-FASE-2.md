@@ -179,4 +179,7 @@ Da correção da entrega 6 (13/12/2026):
 - Ditado no navegador pela Web Speech API (no Chrome, o reconhecimento roda em servidor do Google): registrar na tabela
   LGPD ou trocar por reconhecimento local.
 - Perfis configuráveis por instituição (hoje os papéis são fixos no código).
+- Menu com grupos (Agenda, Atendimento, Relatórios, Administração). Na Fase 1 o menu da UNIRG ficou sem grupos: são 13
+  itens para a gestão, 10 para a recepção e menos para os outros papéis ([`DECISOES-FASE-1.md`](DECISOES-FASE-1.md),
+  fechamento da fase). Entra se a gestão pedir ou se o menu crescer.
 - Credenciamento real na RNDS (CADSUS de verdade), que depende do e-CNPJ e do IP de saída da instituição.

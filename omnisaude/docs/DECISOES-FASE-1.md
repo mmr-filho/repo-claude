@@ -864,3 +864,17 @@ Da segunda correção (reverificação da máscara; um grave e três menores):
   incompleto depois do rótulo, o CPF em 4-4-3, o e-mail e uma lista de textos sem dado pessoal que só se normalizam; na
   API, o pedido colado de PDF ponta a ponta (provedor, registro e trilha); na web, o aviso da máscara com o texto
   colado.
+
+### Fechamento da fase (14/12/2026)
+
+- O menu da UNIRG fica sem grupos. Com os módulos da fase, são 13 itens para a gestão, 10 para a recepção e de 3 a 8
+  para os outros papéis: agrupar não ajuda. O critério 1 ("Aparência moderna") fica pronto sem isso, e o menu com grupos
+  foi para o [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md), se a gestão pedir.
+- A máscara do pedido à IA dos relatórios para de mudar na entrega 6. A verificação 3 achou 0 graves e 13 menores,
+  quase todos para o lado seguro (mascarar demais) ou de grafia rara. Cada rodada de correção trouxe efeitos colaterais,
+  e a IA fica desligada até a instituição ter a chave e o aval da LGPD. Os 13 ficam escritos no preço da dúvida e no
+  "Não pega" ([`RELATORIOS.md`](RELATORIOS.md), "Máscara do pedido") e se revisam junto com a avaliação do modelo de
+  verdade, antes de ligar a chave ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6).
+- Os critérios de aceite 1 a 3 do [`FASE-1.md`](FASE-1.md), que estavam como no inventário de 07/12, passaram a dizer o
+  que foi entregue e o que falta (o logotipo da UNIRG nos PDFs; os testes automáticos de acessibilidade e em tablet e o
+  aviso de erro que some em 7 s; a importação real, que depende do encarregado de dados e do formato da exportação).
