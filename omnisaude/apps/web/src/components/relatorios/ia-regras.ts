@@ -99,9 +99,13 @@ export function textoDasMascaras(m: MascarasIa): string {
   return juntarComE(tipos.filter((t) => m[t] > 0).map((t) => `${m[t]} ${NOMES_DA_MASCARA[t][m[t] === 1 ? 0 : 1]}`));
 }
 
-/** Aviso, enquanto a pessoa digita, do que vai trocado por marcador (a mesma máscara da API, `mascararPedido`); null sem nada. */
+/**
+ * Aviso, enquanto a pessoa digita, do que vai trocado por marcador (a mesma máscara da API, `mascararPedido`, sobre o
+ * texto como vai à API, `pedidoParaEnviar`: o caractere de controle colado no meio do número vira espaço antes da
+ * máscara, e o aviso conta o que a API vai trocar); null sem nada.
+ */
 export function avisoDaMascara(texto: string): string | null {
-  const quais = textoDasMascaras(mascararPedido(texto).mascaras);
+  const quais = textoDasMascaras(mascararPedido(pedidoParaEnviar(texto)).mascaras);
   return quais ? `Antes de ir para a IA, serão trocados por marcadores: ${quais}.` : null;
 }
 

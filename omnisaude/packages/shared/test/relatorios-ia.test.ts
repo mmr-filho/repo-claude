@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { cnsFromBase, completeCpf, isValidCpf } from '../src/documents';
+import { cnsFromBase, completeCpf, isValidCns, isValidCpf } from '../src/documents';
 import {
   caminhoNaRespostaIa,
   catalogoPermitido,
@@ -502,6 +502,151 @@ describe('máscara do pedido (mascararPedido)', () => {
       const r = mascararPedido(t);
       expect(r.texto, t).toBe(t);
       expect(r.substituicoes, t).toEqual([]);
+    }
+  });
+
+  it('C6M2V-G1: o código (CNES, agenda, CBO, CID, sala) ligado por " - ", "–" ou "/" à data, ao mês, ao ano ou ao intervalo fica como veio; o telefone escrito depois do código ainda vira marcador', () => {
+    // Os casos da verificação 1 da máscara (c6m2v), que viravam CPF, CNS ou telefone e sumiam do pedido, e as variações
+    // com a barra, colados e com o mês em mm/aa.
+    for (const t of [
+      'Atendimentos do CNES 2345678 - 01/03/2026 a 31/03/2026',
+      'Produção do CNES 2345678 - 2026',
+      'Produção do CNES 2345678 – 2026',
+      'Agendamentos da agenda 10432 - 03/2026',
+      'Agendamentos da agenda 101 - 01/03/2026 a 31/03/2026',
+      'Atendimentos do CBO 225125 - 2026',
+      'Atendimentos do CID J45.9 - 2025-2026',
+      'Atendimentos da sala 101 - 01/03/2026',
+      'Atendimentos do CNES 2345678 / 01/03/2026',
+      'atendimentos do CNES 2345678-01/03 por profissional',
+      'atendimentos do CNES 2345678-03/26 por profissional',
+      'Atendimentos do CBO 2251-25 / 2026',
+      'Agendamentos da agenda 101 2025-2026',
+      'Atendimentos com CID Z00.0 - 2026',
+    ]) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    // O código não vira telefone; o telefone escrito depois dele, sim.
+    expect(mascararPedido('Agendamentos do CNES 2345678 (63) 3212-3456').texto).toBe('Agendamentos do CNES 2345678 [TELEFONE_1]');
+    expect(mascararPedido('agenda 9001 63 9 8765-4321').substituicoes).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '63987654321' }]);
+  });
+
+  it('C6M2V-G2: o telefone e o CNS ao lado da data, do ano, da hora ou da quantidade saem inteiros no marcador e voltam ao campo certo; o vizinho chega ao modelo como veio', () => {
+    const agendamentos = GESTOR.find((f) => f.chave === 'agendamentos')!;
+    const filtro = (campo: string, marcador: string): EspecificacaoRelatorio => ({ v: 1, fonte: 'agendamentos', colunas: [{ campo: 'paciente' }], filtros: [{ campo, operador: 'igual', valores: [marcador] }] });
+    const celular = mascararPedido('Agendamentos do celular 987654321 - 01/12/2026 a 13/12/2026');
+    expect(celular.texto).toBe('Agendamentos do celular [TELEFONE_1] - 01/12/2026 a 13/12/2026');
+    const volta = recolocarValores(filtro('paciente_telefone', '[TELEFONE_1]'), celular.substituicoes, agendamentos);
+    expect(volta.erros).toEqual([]);
+    expect(volta.especificacao.filtros![0]!.valores).toEqual(['987654321']);
+    // O celular não volta no filtro de CPF (antes: [CPF_1] = 98765432101, o celular e o dia da data).
+    expect(celular.substituicoes.some((s) => s.tipo === 'cpf')).toBe(false);
+    expect(recolocarValores(filtro('paciente_cpf', '[CPF_1]'), celular.substituicoes, agendamentos).especificacao.filtros![0]!.valores).not.toEqual(['98765432101']);
+    expect(isValidCns('144020408400003') && isValidCns('801241329114660') && isValidCns('969123456783268')).toBe(true);
+    const cnsDoCartao = `${CNS.slice(0, 3)} ${CNS.slice(3, 7)} ${CNS.slice(7, 11)} ${CNS.slice(11)}`;
+    const casos: [texto: string, esperado: string, tipo: TipoMascaraIa, valor: string][] = [
+      ['Agendamentos do paciente com celular 63 987654321 - 01/12/2026 a 13/12/2026', 'Agendamentos do paciente com celular [TELEFONE_1] - 01/12/2026 a 13/12/2026', 'telefone', '63987654321'],
+      ['Agendamentos do telefone 3212-3456 - 2026', 'Agendamentos do telefone [TELEFONE_1] - 2026', 'telefone', '32123456'],
+      ['Agendamentos do paciente 3408-2845 - 2026', 'Agendamentos do paciente [TELEFONE_1] - 2026', 'telefone', '34082845'],
+      ['agendamentos do paciente 144 0204 0840 0003 - 100 pacientes por unidade', 'agendamentos do paciente [CNS_1] - 100 pacientes por unidade', 'cns', '144020408400003'],
+      ['agendamentos do paciente 801 2413 2911 4660 - 2026 por unidade', 'agendamentos do paciente [CNS_1] - 2026 por unidade', 'cns', '801241329114660'],
+      // Com espaço, colado, do outro lado e com a hora.
+      ['agendamentos do paciente 801 2413 2911 4660 2026 por unidade', 'agendamentos do paciente [CNS_1] 2026 por unidade', 'cns', '801241329114660'],
+      ['agendamentos do paciente 144 0204 0840 0003-100 pacientes', 'agendamentos do paciente [CNS_1]-100 pacientes', 'cns', '144020408400003'],
+      [`agendamentos de 2026-${cnsDoCartao} por unidade`, 'agendamentos de 2026-[CNS_1] por unidade', 'cns', CNS],
+      // O CNS cujo primeiro grupo se lê como o DDD e o 9 do celular, colado ao ano: o CNS, não um celular e um fixo com o ano.
+      ['agendamentos do paciente 969 1234 5678 3268-2026 por unidade', 'agendamentos do paciente [CNS_1]-2026 por unidade', 'cns', '969123456783268'],
+      ['agendamentos do paciente 969 1234 5678 3268/2026 por unidade', 'agendamentos do paciente [CNS_1]/2026 por unidade', 'cns', '969123456783268'],
+      ['agendamentos de 2026 3408-2845 por unidade', 'agendamentos de 2026 [TELEFONE_1] por unidade', 'telefone', '34082845'],
+      ['agendamentos de 2026-3408-2845 por unidade', 'agendamentos de 2026-[TELEFONE_1] por unidade', 'telefone', '34082845'],
+      ['agendamentos do paciente (47) 94053-8609-2025-2026', 'agendamentos do paciente [TELEFONE_1]-2025-2026', 'telefone', '47940538609'],
+      ['agendamentos do paciente 47 9 4053-8609-2026', 'agendamentos do paciente [TELEFONE_1]-2026', 'telefone', '47940538609'],
+      ['agendamentos de 2025-2026-12 9 4502-3045 por unidade', 'agendamentos de 2025-2026-[TELEFONE_1] por unidade', 'telefone', '12945023045'],
+      ['agendamentos do paciente (47) 94053-8609-01/03 por unidade', 'agendamentos do paciente [TELEFONE_1]-01/03 por unidade', 'telefone', '47940538609'],
+      ['agendamentos do paciente 94053-8609 08:00 por unidade', 'agendamentos do paciente [TELEFONE_1] 08:00 por unidade', 'telefone', '940538609'],
+    ];
+    for (const [texto, esperado, tipo, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect(r.texto, texto).toBe(esperado);
+      expect(r.substituicoes, texto).toEqual([{ marcador: `[${tipo.toUpperCase()}_1]`, tipo, valor }]);
+    }
+  });
+
+  it('C6M2V-G3: o fixo com o DDD entre parênteses ou depois do +55, com as metades que parecem anos, vira marcador também sem o rótulo; sem o DDD marcado, os dois anos ficam', () => {
+    const casos: [texto: string, valor: string][] = [
+      ['Agendamentos do paciente (11) 2012-2034', '1120122034'],
+      ['Agendamentos do paciente +55 11 2012-2034', '1120122034'],
+      ['Agendamentos do paciente (11) 2019-2020', '1120192020'],
+      ['Faltas do paciente (11) 2012 2034', '1120122034'],
+    ];
+    for (const [texto, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect(r.substituicoes, texto).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }]);
+      expect(r.texto, texto).toBe(texto.replace(/ [(+].*$/, ' [TELEFONE_1]'));
+    }
+    for (const t of ['Atendimentos de 2019-2020', 'Faltas por profissional 2012 2034', 'Atendimentos de 2025-2026 por unidade']) {
+      const r = mascararPedido(t);
+      expect(r.texto, t).toBe(t);
+      expect(r.substituicoes, t).toEqual([]);
+    }
+  });
+
+  it('C6M2V-M1 e C6M2V-M7: o CPF de dígito errado com espaços seguido de " / " e a data continua mascarado, e o DDD do celular colado à data continua no marcador', () => {
+    expect(isValidCpf('07338595001')).toBe(false);
+    for (const t of [
+      'agendamentos do paciente 073 385 950 01 / 01/03/2026 por unidade',
+      'agendamentos do paciente 073 385 950 01 / 03/2026 por unidade',
+      'agendamentos do paciente 073 385 950 01 / 01/03/2026 - 31/03/2026 por unidade',
+      'agendamentos do paciente 073385950 01 / 01/03/2026 por unidade',
+    ]) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: '07338595001' }]);
+      expect(r.texto, t).not.toMatch(/073 ?385 ?950/);
+    }
+    const casos: [texto: string, valor: string][] = [
+      ['agendamentos de 01/03/2026-11 9 8765-4321 por unidade', '11987654321'],
+      ['agendamentos de 01/03/2026/12 9 4502-3045 por unidade', '12945023045'],
+      ['agendamentos de 2026-03-01/47 9 4053-8609 por unidade', '47940538609'],
+    ];
+    for (const [texto, valor] of casos) expect(mascararPedido(texto).substituicoes, texto).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }]);
+  });
+
+  it('C6M2V-M2 a C6M2V-M5: o mês em mm/aa e o mês seguido de quantidade ficam como vieram; "C.P.F.", "CPF do paciente", " . ", "telefones" e os outros itens da lista são lidos; o código, os anos e o horário não viram telefone; o rótulo colado não entra no e-mail', () => {
+    for (const t of [
+      'Agendamentos sem telefone de 03/26 - 05/26',
+      'Pacientes sem celular: 03/26 - 05/26',
+      'Pacientes sem CPF de 03/26 - 05/26 (100 pacientes)',
+      'Agendamentos sem telefone fixo de 03/2026 - 100 pacientes',
+      'Agendamentos sem CPF nº 2026-03 - 100 pacientes',
+      'código no sistema anterior 912345678',
+      'Encaminhamentos do protocolo ENC-2026-1234567',
+      'Pacientes sem telefone 2024 2025 2026',
+      'Agendamentos com contato de 0700-1300',
+    ]) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    expect(isValidCpf('38412790598')).toBe(false);
+    for (const t of ['CPF do paciente 384,127,905,98', 'C.P.F. 384,127,905,98', 'agendamentos do paciente 384 . 127 . 905 - 98']) {
+      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: '38412790598' }]);
+    }
+    const listas: [texto: string, valores: string[]][] = [
+      ['Agendamentos dos telefones 32123456 e 32124567', ['32123456', '32124567']],
+      ['Agendamentos do telefone 32123456 e 32124567', ['32123456', '32124567']],
+      ['telefones 3212-3456, 3212-3457 ou 32123458', ['32123456', '32123457', '32123458']],
+    ];
+    for (const [texto, valores] of listas)
+      expect(
+        mascararPedido(texto).substituicoes.map((s) => s.valor),
+        texto,
+      ).toEqual(valores);
+    for (const t of ['pessoas com e-mail=ana@exemplo.com', 'pessoas com contato/ana@exemplo.com']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([{ marcador: '[EMAIL_1]', tipo: 'email', valor: 'ana@exemplo.com' }]);
+      expect(r.texto, t).toBe(t.replace('ana@exemplo.com', '[EMAIL_1]'));
     }
   });
 

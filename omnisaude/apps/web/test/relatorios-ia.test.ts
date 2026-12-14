@@ -273,6 +273,23 @@ describe('o pedido', () => {
     expect(textoDasMascaras({ cpf: 0, cns: 0, telefone: 0, email: 0 })).toBe('');
   });
 
+  it('C6M2V-M6: o aviso da máscara conta o que a API vai trocar: a máscara do texto como vai à API (pedidoParaEnviar), com o caractere de controle colado no número já trocado por espaço', () => {
+    const daApi = (texto: string) => textoDasMascaras(mascararPedido(pedidoParaEnviar(texto)).mascaras);
+    for (const texto of [
+      'Agendamentos do telefone 63.\u000198765.\u00014321',
+      'Agendamentos do celular 3212.\u001f3456',
+      'Agendamentos do telefone 529.\u0001982.\u0001248.\u000126',
+      'Agendamentos do paciente 529\u0001982\u0001248\u000126',
+    ]) {
+      const quais = daApi(texto);
+      expect(avisoDaMascara(texto), JSON.stringify(texto)).toBe(quais ? `Antes de ir para a IA, serão trocados por marcadores: ${quais}.` : null);
+    }
+    // A tela não avisa o telefone que a API manda como veio ("63. 98765. 4321": o ponto seguido de espaço é o fim da
+    // frase) e avisa o CPF que a API troca (o caractere de controle vira espaço e junta os grupos).
+    expect(avisoDaMascara('Agendamentos do telefone 63.\u000198765.\u00014321')).toBeNull();
+    expect(avisoDaMascara('Agendamentos do paciente 529\u0001982\u0001248\u000126')).toBe('Antes de ir para a IA, serão trocados por marcadores: 1 CPF.');
+  });
+
   it('depois da resposta, o que foi trocado (as máscaras da resposta)', () => {
     expect(notaDasMascaras({ cpf: 1, cns: 0, telefone: 0, email: 0 })).toBe('Trocados por marcadores antes de ir para a IA: 1 CPF.');
     expect(notaDasMascaras({ cpf: 2, cns: 0, telefone: 1, email: 0 })).toBe('Trocados por marcadores antes de ir para a IA: 2 CPFs e 1 telefone.');
