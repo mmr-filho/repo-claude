@@ -170,7 +170,7 @@ describe('sql-guard: ataques', () => {
 describe('sql-guard: parâmetros ($1) só com allowParams (compilador dos relatórios)', () => {
   const comParametros: SqlGuardPolicy = { ...policy, allowParams: true };
 
-  it('o padrão (BI) continua recusando o parâmetro', async () => {
+  it('o padrão continua recusando o parâmetro', async () => {
     expect((await rejected('SELECT * FROM bi.atendimentos WHERE id = $1')).join()).toMatch(/Parâmetros posicionais/);
     expect((await rejected('SELECT * FROM bi.atendimentos LIMIT $1')).join()).toMatch(/Parâmetros posicionais/);
   });
@@ -199,7 +199,7 @@ describe('sql-guard: parâmetros ($1) só com allowParams (compilador dos relat�
 describe('sql-guard: teto de nós da árvore (maxNodes)', () => {
   const grande = `SELECT 1 FROM bi.atendimentos WHERE ${Array.from({ length: 1500 }, (_, i) => `unidade = '${i}'`).join(' OR ')}`;
 
-  it('o padrão (5.000 nós, o do BI) recusa a árvore grande; com maxNodes maior (relatórios), ela passa', async () => {
+  it('o padrão (5.000 nós) recusa a árvore grande; com maxNodes maior (relatórios), ela passa', async () => {
     const padrao = await validateBiQuery(grande, { ...policy, maxLength: 100_000 });
     expect(padrao.ok ? [] : padrao.errors).toContain('Consulta complexa demais para ser analisada.');
     const maior = await validateBiQuery(grande, { ...policy, maxLength: 100_000, maxNodes: 50_000 });

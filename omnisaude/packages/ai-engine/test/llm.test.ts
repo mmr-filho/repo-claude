@@ -76,6 +76,49 @@ describe('AnthropicLlmClient', () => {
   });
 });
 
+describe('AnthropicLlmClient: prazo e cancelamento de quem chama (entrega 6)', () => {
+  /** Cliente que captura também as opções do pedido (o segundo argumento do parse). */
+  function stubComOpcoes(reply: Record<string, unknown> | Error) {
+    const opcoes: unknown[] = [];
+    const client = {
+      beta: {
+        messages: {
+          parse: async (_params: Record<string, unknown>, options?: unknown) => {
+            opcoes.push(options);
+            if (reply instanceof Error) throw reply;
+            return reply;
+          },
+        },
+      },
+    } as unknown as Anthropic;
+    return { client, opcoes };
+  }
+
+  it('repassa o sinal e o prazo ao SDK só quando vêm (as outras tarefas seguem como antes)', async () => {
+    const { client, opcoes } = stubComOpcoes(ok);
+    const llm = new AnthropicLlmClient({ client });
+    const cancelar = new AbortController();
+    await llm.generateStructured({ system: 's', content: 'x', schema, signal: cancelar.signal, timeoutMs: 1234 });
+    await llm.generateStructured({ system: 's', content: 'x', schema });
+    expect(opcoes[0]).toEqual({ signal: cancelar.signal, timeout: 1234 });
+    expect(opcoes[1]).toBeUndefined();
+  });
+
+  it('o cancelamento vira indisponível sem repetir; a saída que o zod do SDK recusa vira fora do formato', async () => {
+    const cancelado = stubComOpcoes(new Anthropic.APIUserAbortError());
+    const e1 = await new AnthropicLlmClient({ client: cancelado.client }).generateStructured({ system: 's', content: 'x', schema }).catch((e) => e);
+    expect(e1).toBeInstanceOf(LlmUnavailableError);
+    expect(e1.retryable).toBe(false);
+    const foraDoFormato = stubComOpcoes(new Anthropic.AnthropicError('Failed to parse structured output: ZodError: situacao inválida'));
+    await expect(new AnthropicLlmClient({ client: foraDoFormato.client }).generateStructured({ system: 's', content: 'x', schema })).rejects.toBeInstanceOf(LlmOutputError);
+    // Outro erro do SDK sem status segue como veio.
+    const outro = stubComOpcoes(new Anthropic.AnthropicError('configuração inválida'));
+    const e3 = await new AnthropicLlmClient({ client: outro.client }).generateStructured({ system: 's', content: 'x', schema }).catch((e) => e);
+    expect(e3).toBeInstanceOf(Anthropic.AnthropicError);
+    expect(e3).not.toBeInstanceOf(LlmOutputError);
+  });
+});
+
 describe('FakeLlmClient', () => {
   it('valida respostas roteirizadas contra o schema', async () => {
     const fake = new FakeLlmClient([{ answer: 'a' }, { wrong: true }]);

@@ -35,4 +35,12 @@ describe('configurações do tenant', () => {
     expect(tenantSettings({ regulacaoEnabled: null }).regulacaoEnabled).toBe(true);
     expect(tenantSettings({ regulacaoEnabled: false }).regulacaoEnabled).toBe(false);
   });
+
+  it('deixa a IA de relatórios desligada sem a chave e liga só com true (entrega 6)', () => {
+    expect(tenantSettings({}).iaRelatoriosEnabled).toBe(false);
+    expect(tenantSettings({ iaRelatoriosEnabled: 'sim' }).iaRelatoriosEnabled).toBe(false);
+    expect(tenantSettings({ iaRelatoriosEnabled: true }).iaRelatoriosEnabled).toBe(true);
+    // Independente da IA dos outros recursos.
+    expect(tenantSettings({ aiEnabled: true }).iaRelatoriosEnabled).toBe(false);
+  });
 });

@@ -9,7 +9,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 |---|---|---|
 | `master_auth_db` com tenants, licenças, credenciamento e roteamento | ✅ | `packages/database/prisma/master` |
 | Banco dedicado por tenant, migrações automatizadas | ✅ | provisionamento por CLI e por `POST /api/platform/tenants` |
-| Réplica de leitura para BI/Text-to-SQL | ✅ | streaming no Docker Compose; papel `omni_bi` só lê as views `bi.*` |
+| Réplica de leitura para os relatórios | ✅ | streaming no Docker Compose; papel `omni_bi` só lê as views `bi.*` (os relatórios leem as `bi.rel_*`; o BI conversacional, que também a usava, saiu na entrega 6 da Fase 1) |
 | Prontuário transversal na rede do tenant | ✅ | linha do tempo única (`/patients/:id/timeline`) |
 | NestJS + DDD + Prisma com conexões dinâmicas | ✅ | um `PrismaClient` por banco, LRU |
 | Next.js 14+, Tailwind, componentes acessíveis | ✅ | Next 16, Tailwind 4, componentes próprios sobre Radix (padrão shadcn) |
@@ -17,7 +17,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Redis + BullMQ, WebSockets/SSE | ✅ | jobs de WhatsApp, RNDS e SIGTAP; Socket.IO para painel e censo; na Cloudflare, Cron Triggers |
 | Cloudflare R2 | ✅ | API S3 com SHA-256 conferido na leitura |
 | Docker multi-stage Debian-slim, Compose e Kubernetes | ✅ | manifestos k8s de referência (bancos e Redis como serviços gerenciados) |
-| Publicação 100% Cloudflare (Workers, Containers, PlanetScale, R2) | 🟡 | `apps/cloudflare`; Worker e container testados localmente com `wrangler dev`; falta o primeiro deploy na conta |
+| Publicação 100% Cloudflare (Workers, Containers, PlanetScale, R2) | 🟡 | `apps/cloudflare`; no ar em `mm.api.br/omnisaude`: cada push no branch de produção publica (as entregas da Fase 1 saíram assim, a partir de 08/12/2026); os itens de conta da seção *Publicação* de [`PENDENCIAS.md`](PENDENCIAS.md) que não foram conferidos seguem com a TI |
 
 ## 3. IA multimodal e acessibilidade
 
@@ -60,7 +60,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Produtividade por profissional, categoria e unidade | ✅ | |
 | SLAs e não conformidades | ✅ | |
 | Gerador de pautas de reunião | ✅ | determinístico (sem depender de IA) |
-| BI conversacional com Text-to-SQL blindado por AST | ✅ | exemplo da especificação devolve exatamente os pacientes esperados |
+| Relatórios pedidos em português: a IA monta a especificação do construtor, conferida pela mesma validação, sem SQL vindo de fora | 🟡 | Fase 1, entrega 6 (feita em 13/12/2026 e publicada em 14/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "IA que monta a especificação"): testada com respostas roteirizadas; o uso de verdade depende da chave do provedor, do aval do encarregado de dados e da avaliação com o modelo de verdade. O BI conversacional (Text-to-SQL), que aceitava SQL vindo do navegador, saiu nessa entrega |
 | Exportação CSV / PDF / dashboards | 🟡 | CSV no servidor; PDF pela impressão do navegador; gráficos sugeridos pela IA |
 
 ## 6. Governança de acesso e auditoria
@@ -146,7 +146,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Farmácia (estoque, NF-e/De-Para, transferências, etiquetas Datamatrix, dispensação, controlados) | ✅ | |
 | Beira-leito (leitura de pulseira e dose, POP com dupla checagem, 5 certos com som) | ✅ | |
 | Leitos (censo em tempo real, internação, transferência, alta, leito reservado pela central) | ✅ | |
-| Faturamento, gestão, BI conversacional, busca ativa, POPs, auditoria | ✅ | BI sem chave de IA oferece consultas prontas |
+| Faturamento, gestão, busca ativa, POPs, auditoria | ✅ | o BI conversacional, verificado aqui antes, saiu na entrega 6 da Fase 1 (a IA dos relatórios o substitui, na tela de Relatórios) |
 | Chamada de intérprete de Libras | 🟡 | fila e sinalização verificadas; vídeo não testado sem intérprete conectado |
 | App Android (Capacitor) | 🟡 | projeto nativo gerado e sincronizado (câmera, microfone, ML Kit, GPS); a tela do ACS trabalha sem internet; APK não compilado aqui por falta do Android SDK |
 
@@ -229,7 +229,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
   identidade na tela, encaminha, responde e a resposta aparece no app do cidadão, que avalia; a pesquisa de
   satisfação do atendimento encerrado é respondida no app e o painel mostra a nota, o NPS e o comentário.
 - Imagem Docker da API construída e executada: migrações, login com contexto e consulta de BI na conexão
-  somente leitura.
+  somente leitura (o BI saiu na entrega 6 da Fase 1; a conexão somente leitura serve hoje aos relatórios).
 - Exportação estática do front-end e `cap sync android` concluídos.
 - Publicação na Cloudflare com `wrangler dev` e a imagem real da API: primeira partida num PostgreSQL vazio
   com papel administrador sem superusuário (como o do PlanetScale), login e contexto no navegador, WebSocket

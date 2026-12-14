@@ -401,7 +401,7 @@ export function nomeDoArquivo(daApi: string | null | undefined, titulo: string, 
   return daApi?.trim() || nomeArquivoRelatorio(titulo, formato, hoje);
 }
 
-export const ROTULOS_ORIGEM: Record<OrigemExecucao, string> = { FIXO: 'Relatório pronto', MODELO: 'Modelo', AVULSO: 'Construtor', IA: 'Assistente' };
+export const ROTULOS_ORIGEM: Record<OrigemExecucao, string> = { FIXO: 'Relatório pronto', MODELO: 'Modelo', AVULSO: 'Construtor', IA: 'Montado com a IA' };
 
 /** O que foi feito: "Gerado na tela" ou "Baixado em PDF". */
 export function acaoDaExecucao(e: Pick<ExecucaoRelatorio, 'acao' | 'formato'>): string {

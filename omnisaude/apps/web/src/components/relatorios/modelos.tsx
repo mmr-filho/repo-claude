@@ -14,7 +14,7 @@ import {
   type ResultadoRelatorio,
   type ResumoModeloRelatorio,
 } from '@omnisaude/shared/relatorios';
-import { AlertTriangle, ArrowLeft, Copy, FilePlus2, Lock, Pencil, Play, PowerOff, Share2, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Copy, FilePlus2, Lock, Pencil, Play, PowerOff, Share2, Sparkles, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConsulta } from '@/components/consolidacao/consulta';
 import { useDataHora } from '@/components/consolidacao/fuso';
@@ -174,12 +174,14 @@ type Confirmacao = { tipo: 'excluir' | 'compartilhar' | 'descompartilhar'; model
 
 /**
  * Aba "Relatórios Personalizados": os modelos (os meus e os compartilhados), com busca por nome, descrição e dono, e as
- * ações de cada um pelo papel (abrir, alterar, duplicar, compartilhar, excluir). "Novo relatório" abre o construtor.
+ * ações de cada um pelo papel (abrir, alterar, duplicar, compartilhar, excluir). "Novo relatório" abre o construtor;
+ * "Montar com a IA" (com a IA disponível), o construtor com o painel da IA.
  */
 export function ListaDeModelos({
   catalogo,
   pode,
   onNovo,
+  onNovoComIa,
   onAbrir,
   onEditar,
   focar,
@@ -190,6 +192,8 @@ export function ListaDeModelos({
   /** Foco no título da lista ao montar (a pessoa voltou do construtor ou de um modelo). */
   focar?: boolean;
   onNovo: () => void;
+  /** Abre o construtor com o painel da IA; sem ele (a IA não está disponível), o botão não aparece. */
+  onNovoComIa?: () => void;
   onAbrir: (m: ResumoModeloRelatorio) => void;
   onEditar: (m: ModeloRelatorio) => void;
 }) {
@@ -289,9 +293,16 @@ export function ListaDeModelos({
               </Field>
             </div>
             {pode.personalizar && (
-              <Button onClick={onNovo} className="sm:mb-6">
-                <FilePlus2 className="h-4 w-4" aria-hidden /> Novo relatório
-              </Button>
+              <div className="flex flex-wrap gap-2 sm:mb-6">
+                {onNovoComIa && (
+                  <Button variant="secondary" onClick={onNovoComIa}>
+                    <Sparkles className="h-4 w-4" aria-hidden /> Montar com a IA
+                  </Button>
+                )}
+                <Button onClick={onNovo}>
+                  <FilePlus2 className="h-4 w-4" aria-hidden /> Novo relatório
+                </Button>
+              </div>
             )}
           </div>
           <div role="group" aria-label="Mostrar" className="flex flex-wrap gap-1">

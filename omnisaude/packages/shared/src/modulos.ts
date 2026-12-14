@@ -3,8 +3,9 @@
  * ficam gravadas nas preferências de cada instituição, então não se renomeiam nem se reaproveitam. Sem a lista
  * (ausente ou nula), a instituição tem todos os módulos, como a demonstração e as instituições anteriores à Fase 1.
  *
- * O módulo desligado sai do menu da web (além da permissão do papel). Na API, só o BI conversacional recusa as rotas
- * (/api/bi/*, 403 MODULO_DESLIGADO), porque aceita SQL; os demais módulos continuam respondendo a quem tem a permissão.
+ * O módulo desligado sai do menu da web (além da permissão do papel). Na API, só os relatórios recusam as rotas
+ * (/api/relatorios/*, 403 MODULO_DESLIGADO); os demais módulos continuam respondendo a quem tem a permissão. A chave
+ * "bi" fica sem efeito na API: o BI conversacional, que aceitava SQL, saiu na entrega 6.
  */
 export const MODULOS = [
   'pessoas',

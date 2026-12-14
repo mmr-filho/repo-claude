@@ -1,7 +1,6 @@
 import { MODULOS, moduloDoMenu, type Modulo, type Permission } from '@omnisaude/shared';
 import {
   Activity,
-  BarChart3,
   BedDouble,
   BookOpenCheck,
   Bot,
@@ -98,7 +97,6 @@ export const NAV: NavItem[] = [
   // busca antecipada do link: a tela traz o validador das especificações (zod, uns 670 KB), que só baixa para quem a abre.
   { href: '/relatorios', label: 'Relatórios', icon: FileChartColumn, any: ['relatorios.ler', 'relatorios.personalizar'], prefetch: false },
   { href: '/gestao', label: 'Gestão', icon: Activity, any: ['gestao.paineis'] },
-  { href: '/bi', label: 'BI conversacional', icon: BarChart3, any: ['bi.consultar'] },
   { href: '/servico-social', label: 'Busca ativa', icon: MessagesSquare, any: ['busca_ativa.gerir'] },
   { href: '/pops', label: 'POPs', icon: BookOpenCheck, any: ['pop.consultar'] },
   { href: '/auditoria', label: 'Auditoria', icon: ClipboardList, any: ['auditoria.ler'] },

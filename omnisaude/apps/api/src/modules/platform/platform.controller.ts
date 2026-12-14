@@ -66,6 +66,8 @@ const updateSchema = z.object({
       ditadoEnabled: z.boolean().optional(),
       /** Regulação própria no atendimento e no menu (desligada, só os encaminhamentos; as rotas da regulação continuam). */
       regulacaoEnabled: z.boolean().optional(),
+      /** IA que monta a especificação do construtor de relatórios (entrega 6; também precisa da chave do provedor). */
+      iaRelatoriosEnabled: z.boolean().optional(),
     })
     .optional(),
 });

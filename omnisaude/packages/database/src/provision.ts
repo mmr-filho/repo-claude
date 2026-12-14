@@ -70,11 +70,11 @@ export class ProvisionamentoRecusado extends Error {
 
 /**
  * Preferências da instituição nova criada pela plataforma ou pelo tenant:create: simulador, IA (OCR, ditado
- * estruturado pela IA, BI conversacional e assistente do WhatsApp) e ditado clínico por voz desligados e, se
+ * estruturado pela IA e assistente do WhatsApp), IA dos relatórios e ditado clínico por voz desligados e, se
  * informados, só os módulos escolhidos (sem a lista, todos). A plataforma liga o resto depois, por PATCH.
  */
 export function preferenciasDaInstituicaoNova(modulos?: readonly string[] | null): Partial<TenantSettings> {
-  return { aiEnabled: false, assistantEnabled: false, simulador: false, ditadoEnabled: false, ...(modulos ? { modulos: MODULOS.filter((m) => modulos.includes(m)) } : {}) };
+  return { aiEnabled: false, assistantEnabled: false, simulador: false, ditadoEnabled: false, iaRelatoriosEnabled: false, ...(modulos ? { modulos: MODULOS.filter((m) => modulos.includes(m)) } : {}) };
 }
 
 /** Lista de módulos digitada (tenant:create): chaves separadas por vírgula, ou "fase1" para o conjunto da Fase 1. */

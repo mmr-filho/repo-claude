@@ -11,18 +11,18 @@ import type { Linha } from './resultado';
 /**
  * Execução dos relatórios (docs/RELATORIOS.md, "Execução"): pool só de leitura (papel omni_bi, search_path = bi),
  * transação READ ONLY num retrato só do banco (REPEATABLE READ) e sem JIT, tempo limite da tela ou da exportação
- * contado desde a chegada (a espera pela vez entra), no máximo 2 relatórios por instituição ao mesmo tempo (o pool de 4
- * conexões é dividido com o BI) e o validateBiQuery como segunda barreira de todo SQL gerado.
+ * contado desde a chegada (a espera pela vez entra), no máximo 2 relatórios por instituição ao mesmo tempo (o pool tem 4
+ * conexões) e o validateBiQuery como segunda barreira de todo SQL gerado.
  */
 
 /** Relatórios rodando ao mesmo tempo por instituição; os outros esperam a vez (a espera conta no tempo limite). */
 export const RELATORIOS_SIMULTANEOS = 2;
 /** Linhas por FETCH na exportação. */
 export const LOTE_EXPORTACAO = 1000;
-/** Tamanho máximo do SQL gerado (o padrão do guarda, 20.000, é o do BI; a maior especificação passa disso). */
+/** Tamanho máximo do SQL gerado (o padrão do guarda é 20.000; a maior especificação passa disso). */
 export const TAMANHO_MAXIMO_SQL = 200_000;
 /**
- * Nós da árvore do SQL que o guarda analisa (o padrão, 5.000, é o do BI): a maior especificação do sintético, com os
+ * Nós da árvore do SQL que o guarda analisa (o padrão do guarda é 5.000): a maior especificação do sintético, com os
  * grupos vazios e o limite, passa de 5.600 (o teste de segurança compila a maior de cada fonte e confere a folga).
  */
 export const NOS_MAXIMOS_SQL = 20_000;
@@ -150,7 +150,7 @@ export class ExecucaoRelatorios {
     }
   }
 
-  /** A conexão do pool dentro do prazo (o BI usa o mesmo pool); a que chegar tarde volta para o pool. */
+  /** A conexão do pool dentro do prazo; a que chegar tarde volta para o pool. */
   private async conectar(pool: Pool, prazo: number): Promise<PoolClient> {
     const conexao = pool.connect();
     let relogio: NodeJS.Timeout | undefined;

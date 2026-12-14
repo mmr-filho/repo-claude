@@ -4,9 +4,7 @@ export type LlmEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type LlmImageMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
 
-export type LlmContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'image'; mediaType: LlmImageMediaType; data: string /* base64 */ };
+export type LlmContentPart = { type: 'text'; text: string } | { type: 'image'; mediaType: LlmImageMediaType; data: string /* base64 */ };
 
 export interface StructuredRequest<S extends z.ZodType> {
   /** Instruções estáveis (candidatas a cache no provedor). */
@@ -15,8 +13,12 @@ export interface StructuredRequest<S extends z.ZodType> {
   schema: S;
   maxTokens?: number;
   effort?: LlmEffort;
-  /** Rótulo da tarefa, para logs e trilha de auditoria (ex.: "text-to-sql"). */
+  /** Rótulo da tarefa, para logs e trilha de auditoria (ex.: "relatorios-ia"). */
   task?: string;
+  /** Cancela o pedido (o prazo de quem chama): o cliente desiste da chamada e das repetições. */
+  signal?: AbortSignal;
+  /** Prazo desta chamada no provedor, em ms (padrão: o do cliente). */
+  timeoutMs?: number;
 }
 
 export interface StructuredResponse<T> {

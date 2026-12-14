@@ -20,7 +20,7 @@ O que cada concorrente faz melhor, em uma linha:
 - **Inovadora**: prontuário certificado SBIS/CFM (NGS2), lista de espera e regulação, comunicação com o cidadão (lembretes, cancelamento, pesquisa de satisfação), vigilância sanitária muito completa (alvará digital, autos, livro de farmácia), endemias com roteirização e mapas de calor, e o chatbot **Ivi** (WhatsApp, agendamento, lembretes, triagem).
 - **MV**: sala de situação e gestão à vista, regulação de leitos da rede inteira, auditoria de duplicidade de exames, app do ACS/ACE com sincronização sem internet, Imuniza MV, Portal/App do Cidadão.
 
-E onde o OmniSaúde já está à frente dos três: IA aplicada ao atendimento (OCR de documentos, ditado para SOAP, copiloto de prescrição com interações, Text-to-SQL blindado), rastreabilidade de medicamentos GS1 do fornecedor ao leito (5 certos), trilha de auditoria com hash encadeado, acessibilidade em Libras e arquitetura multitenant com um banco por contratante (consórcios). Nenhum concorrente anuncia algo equivalente. Esses pontos devem ser preservados como diferencial enquanto a amplitude é construída.
+E onde o OmniSaúde já está à frente dos três: IA aplicada ao atendimento e à gestão (OCR de documentos, ditado para SOAP, copiloto de prescrição com interações, relatórios pedidos em português e montados pela IA no construtor, conferidos pela mesma validação e sem SQL vindo de fora), rastreabilidade de medicamentos GS1 do fornecedor ao leito (5 certos), trilha de auditoria com hash encadeado, acessibilidade em Libras e arquitetura multitenant com um banco por contratante (consórcios). Nenhum concorrente anuncia algo equivalente. Esses pontos devem ser preservados como diferencial enquanto a amplitude é construída.
 
 ## 2. Mapa de cobertura por domínio
 
@@ -61,13 +61,13 @@ Legenda: ✅ tem · 🟡 parcial · ⏳ não tem · — não encontrado nas font
 | App/portal do cidadão (agenda, lembretes, exames, vacinas, medicamentos, TFD) | ✅ iOS/Android | ✅ | ✅ | ⏳ |
 | Chatbot de IA para o cidadão (WhatsApp 24h) | — | ✅ Ivi | — | ⏳ (tem WhatsApp transacional) |
 | Ouvidoria e pesquisa de satisfação | — | ✅ | ✅ | ⏳ |
-| BI, sala de situação, gestão à vista, metas | ✅ | ✅ | ✅ | ✅ BI conversacional, produtividade, SLAs; sem sala de situação |
+| BI, sala de situação, gestão à vista, metas | ✅ | ✅ | ✅ | ✅ relatórios com construtor e IA, produtividade, SLAs; sem sala de situação |
 | Contratos de prestadores e auditoria de duplicidade | ✅ | — | ✅ | ⏳ |
 | Consórcio intermunicipal (rateio, lançamentos) | ✅ | — | — | 🟡 tenant do tipo consórcio; sem rateio |
 | Patrimônio, gastos, manutenção | ✅ | ✅ (hospital) | — | ⏳ |
 | RNDS (RAC, imunização, dispensação, sumário de alta) | ✅ | — | ✅ | ✅ contra o simulador |
 | Acessibilidade (Libras, painel com voz) | — | 🟡 painel com voz | — | ✅ |
-| IA clínica (OCR, ditado, copiloto, Text-to-SQL) | — | — | — | ✅ |
+| IA clínica e de gestão (OCR, ditado, copiloto, relatórios pedidos em português) | — | — | — | ✅ |
 
 ## 3. Estrutura-alvo do sistema
 
@@ -118,7 +118,7 @@ OmniSaúde
 │   ├── CID-1 App/portal: agenda, lembretes,         │   └── FAT-4 Auditoria de duplicidade e glosas
 │   │         exames, vacinas (certificado),         │
 │   │         medicamentos, TFD, fila                ├── GES  Gestão e BI
-│   ├── CID-2 Assistente de IA no WhatsApp (24h)     │   ├── GES-1 Produtividade, SLAs, pautas, BI ✅
+│   ├── CID-2 Assistente de IA no WhatsApp (24h)     │   ├── GES-1 Produtividade, SLAs, pautas, relatórios ✅
 │   ├── CID-3 Ouvidoria e pesquisa de satisfação     │   ├── GES-2 Sala de situação e gestão à vista
 │   └── CID-4 Meu SUS Digital (dados via RNDS)       │   ├── GES-3 Consórcio: rateio e lançamentos
 │                                                    │   └── GES-4 Patrimônio, gastos, manutenção
@@ -129,7 +129,7 @@ OmniSaúde
 │   ├── INT-4 SINAN, SI-PNI, Hórus/BNAFAR, SNCR          ├── PLT-3 Georreferenciamento e mapas
 │   ├── INT-5 e-SUS Regulação                            ├── PLT-4 LGPD: consentimento, expurgo, relatórios
 │   └── INT-6 APIs públicas (estoque, agenda,            ├── PLT-5 Acessibilidade: Libras, voz ✅
-│             vínculos) para outros sistemas             └── PLT-6 IA: OCR, ditado, copiloto, Text-to-SQL ✅
+│             vínculos) para outros sistemas             └── PLT-6 IA: OCR, ditado, copiloto, relatórios ✅
 ```
 
 ## 4. Ondas de entrega

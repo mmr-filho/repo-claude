@@ -31,6 +31,7 @@ import {
   type MinimasDoTextoPdf,
   type MinimasUsadasPdf,
 } from './relatorios-pdf';
+import type { DisponibilidadeIa } from './relatorios-ia';
 import { ROLE_LABELS, type Permission } from './roles';
 
 // ─── Versão, limites e tetos ──────────────────────────────────────────────────
@@ -62,6 +63,12 @@ export const LIMITES_RELATORIO = {
   descricaoModelo: 500,
   titulo: 120,
   linhasDoDetalhe: 3,
+  /**
+   * IA que monta a especificação (entrega 6): o tamanho do pedido, as tentativas (a primeira e as de correção), o prazo
+   * do pedido inteiro e os limites de uso, contados em report_ai_requests (o do usuário na última hora; o da instituição
+   * no dia, no fuso dela).
+   */
+  ia: { pedidoMinimo: 5, pedido: 1000, tentativas: 3, prazoMs: 90_000, porUsuarioPorHora: 20, porInstituicaoPorDia: 300 },
 } as const;
 
 /** Linhas por página na tela. Os totais e subtotais vêm prontos da API, de todas as linhas (não só as da página). */
@@ -2877,6 +2884,26 @@ export const ERROS_RELATORIO = {
   LINHAS_DEMAIS: { status: 422, mensagem: 'O relatório passa do limite de linhas do formato. Use um período ou filtro menor.' },
   CONSULTA_DEMORADA: { status: 422, mensagem: 'A consulta demorou demais. Use um período ou filtro menor.' },
   CONSULTA_FALHOU: { status: 422, mensagem: 'Não foi possível gerar o relatório. Tente de novo; se continuar, avise o suporte.' },
+  /** IA de relatórios desligada na instituição (settings.iaRelatoriosEnabled). Nada é gravado. */
+  IA_DESATIVADA: { status: 403, mensagem: 'A IA de relatórios está desligada nesta instituição.' },
+  /**
+   * Sem provedor configurado no servidor (detalhes { motivo: 'SEM_PROVEDOR' }; nada é gravado) ou provedor fora do ar ou
+   * no limite dele ({ motivo: 'PROVEDOR', pedidoId }).
+   */
+  IA_INDISPONIVEL: { status: 503, mensagem: 'A IA de relatórios está indisponível no momento. Tente de novo em instantes.' },
+  /** Detalhes: { limite: 'usuario' | 'instituicao', maximo, tenteDeNovoEm (ISO), segundos, pedidoId }. */
+  LIMITE_IA: { status: 429, mensagem: 'Você chegou ao limite de pedidos à IA. Tente de novo mais tarde.' },
+  /** Detalhes: { pedidoId, tentativas, erros: ErroEspecificacao[] (os da última tentativa, com o caminho da resposta). */
+  IA_NAO_MONTOU: { status: 422, mensagem: 'A IA não conseguiu montar um relatório válido com esse pedido. Reformule o pedido ou monte pelos campos.' },
+  /** Detalhes: { pedidoId }. */
+  IA_RECUSOU: { status: 422, mensagem: 'A IA não pôde atender a esse pedido. Descreva só o relatório que você quer: os dados, os filtros e o período.' },
+  /** Detalhes: { pedidoId }. */
+  IA_DEMOROU: { status: 503, mensagem: 'A IA demorou demais para responder. Tente de novo em instantes.' },
+  /**
+   * `pedidoIa` que não vale para a execução: não existe ou é de outra pessoa (motivo NAO_ENCONTRADO), não montou
+   * (NAO_MONTADO) ou a especificação executada não é a que a IA montou (ESPECIFICACAO_DIFERENTE). Detalhes: { motivo }.
+   */
+  PEDIDO_IA_INVALIDO: { status: 400, mensagem: 'O pedido à IA informado não vale para esta execução. Depois de mudar o relatório, execute sem o pedido (origem AVULSO).' },
 } as const;
 export type CodigoErroRelatorio = keyof typeof ERROS_RELATORIO;
 
@@ -2933,6 +2960,7 @@ export const ROTAS_RELATORIOS = {
   executarFixo: { metodo: 'POST', caminho: '/relatorios/fixos/:id/executar', permissoes: ['relatorios.ler'] },
   exportarFixo: { metodo: 'POST', caminho: '/relatorios/fixos/:id/exportar', permissoes: ['relatorios.exportar'], exigeTambem: ['relatorios.ler'] },
   historico: { metodo: 'GET', caminho: '/relatorios/historico', permissoes: ['relatorios.ler', 'relatorios.personalizar'] },
+  montarComIa: { metodo: 'POST', caminho: '/relatorios/ia/montar', permissoes: ['relatorios.personalizar'] },
 } as const satisfies Record<string, RotaRelatorio>;
 export type NomeRotaRelatorio = keyof typeof ROTAS_RELATORIOS;
 
@@ -2957,12 +2985,35 @@ const pagina = z.number().int().min(1).max(PAGINA_MAXIMA_RELATORIO).nullish();
 const formato = z.enum(LISTA_FORMATOS_EXPORTACAO);
 /** De onde veio a especificação avulsa: o construtor ou a IA (o histórico e a auditoria guardam). */
 const origemAvulsa = z.enum(['AVULSO', 'IA']).nullish();
+/**
+ * O pedido à IA que montou a especificação (id de report_ai_requests): vai com a origem IA e só com ela. A API confere
+ * que é do próprio usuário, que montou e que a especificação é a montada (400 PEDIDO_IA_INVALIDO).
+ */
+const pedidoIa = z.string().regex(UUID, 'Id do pedido à IA inválido').nullish();
+const origemComPedido = (p: { origem?: 'AVULSO' | 'IA' | null; pedidoIa?: string | null }) => (p.origem === 'IA') === !!p.pedidoIa;
+const MSG_ORIGEM_IA = 'A origem IA vai com o id do pedido à IA (pedidoIa), e o pedidoIa só com a origem IA.';
 export const valorFormularioSchema = z.union([z.string(), z.boolean(), z.array(z.string()), z.strictObject({ de: z.string().nullish(), ate: z.string().nullish() }), z.null()]);
 
 /** POST /relatorios/executar. A especificação passa por `validarEspecificacao` (erros com código e caminho). */
-export const pedidoExecutarSchema = z.strictObject({ especificacao: z.unknown(), pagina, titulo: textoCurto(LIMITES_RELATORIO.titulo).nullish(), origem: origemAvulsa });
+export const pedidoExecutarSchema = z
+  .strictObject({ especificacao: z.unknown(), pagina, titulo: textoCurto(LIMITES_RELATORIO.titulo).nullish(), origem: origemAvulsa, pedidoIa })
+  .refine(origemComPedido, { message: MSG_ORIGEM_IA, path: ['pedidoIa'] });
 /** POST /relatorios/exportar. */
-export const pedidoExportarSchema = z.strictObject({ especificacao: z.unknown(), formato, titulo: textoCurto(LIMITES_RELATORIO.titulo).nullish(), origem: origemAvulsa });
+export const pedidoExportarSchema = z
+  .strictObject({ especificacao: z.unknown(), formato, titulo: textoCurto(LIMITES_RELATORIO.titulo).nullish(), origem: origemAvulsa, pedidoIa })
+  .refine(origemComPedido, { message: MSG_ORIGEM_IA, path: ['pedidoIa'] });
+/**
+ * POST /relatorios/ia/montar: o pedido em linguagem natural, de 5 a 1.000 caracteres (a quebra de linha e a tabulação
+ * passam; os outros caracteres de controle, não).
+ */
+export const pedidoMontarIaSchema = z.strictObject({
+  pedido: z
+    .string()
+    .trim()
+    .min(LIMITES_RELATORIO.ia.pedidoMinimo, `Descreva o relatório (ao menos ${LIMITES_RELATORIO.ia.pedidoMinimo} caracteres).`)
+    .max(LIMITES_RELATORIO.ia.pedido, `O pedido vai até ${numeroBr(LIMITES_RELATORIO.ia.pedido)} caracteres.`)
+    .refine((s) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(s), 'Texto com caractere inválido (de controle)'),
+});
 /** POST /relatorios/modelos. */
 export const pedidoCriarModeloSchema = z.strictObject({
   nome: nomeModelo,
@@ -3000,6 +3051,7 @@ export const consultaOpcoesSchema = z.object({ busca: textoCurto(100).optional()
 
 export type PedidoExecutar = z.infer<typeof pedidoExecutarSchema>;
 export type PedidoExportar = z.infer<typeof pedidoExportarSchema>;
+export type PedidoMontarIa = z.infer<typeof pedidoMontarIaSchema>;
 export type PedidoCriarModelo = z.infer<typeof pedidoCriarModeloSchema>;
 export type PedidoAlterarModelo = z.infer<typeof pedidoAlterarModeloSchema>;
 export type PedidoDuplicarModelo = z.infer<typeof pedidoDuplicarModeloSchema>;
@@ -3033,6 +3085,12 @@ export interface RespostaCatalogo {
   tetos: typeof TETO_LINHAS_RELATORIO;
   tamanhoPagina: number;
   limites: typeof LIMITES_RELATORIO;
+  /**
+   * A IA que monta a especificação (POST /relatorios/ia/montar): disponível ou não, por quê e os limites. Sem
+   * relatorios.personalizar ou com a IA desligada na instituição, o painel some; sem provedor no servidor, aparece
+   * desativado, com a mensagem.
+   */
+  ia: DisponibilidadeIa;
 }
 
 /** Item de GET /relatorios/opcoes/:lista (só o que está no escopo do usuário; o valor é o id). */
@@ -3214,9 +3272,10 @@ export interface HistoricoRelatorios {
 // ─── Auditoria ────────────────────────────────────────────────────────────────
 
 /**
- * Ações na trilha encadeada da instituição (AuditService.record, na mesma transação que grava report_runs ou
- * report_models). entityType "ReportRun" (execução e exportação; entityId = id da execução) ou "ReportModel" (modelos;
- * entityId = id do modelo). `recusar`: a especificação pediu fonte ou campo que o papel não vê (403).
+ * Ações na trilha encadeada da instituição (AuditService.record, na mesma transação que grava report_runs,
+ * report_models ou report_ai_requests). entityType "ReportRun" (execução e exportação; entityId = id da execução),
+ * "ReportModel" (modelos; entityId = id do modelo) ou "ReportAiRequest" (pedido à IA, `iaMontar`, com PedidoIaAuditoria;
+ * entityId = id do pedido). `recusar`: a especificação pediu fonte ou campo que o papel não vê (403).
  */
 export const ACOES_AUDITORIA_RELATORIO = {
   executar: 'relatorio.executar',
@@ -3227,6 +3286,7 @@ export const ACOES_AUDITORIA_RELATORIO = {
   modeloDuplicar: 'relatorio.modelo.duplicar',
   modeloCompartilhar: 'relatorio.modelo.compartilhar',
   modeloExcluir: 'relatorio.modelo.excluir',
+  iaMontar: 'relatorio.ia_montar',
 } as const;
 export type AcaoAuditoriaRelatorio = (typeof ACOES_AUDITORIA_RELATORIO)[keyof typeof ACOES_AUDITORIA_RELATORIO];
 
@@ -3271,6 +3331,8 @@ export interface ResumoAuditoriaRelatorio {
   ms: number;
   /** sha256 (hex) do JSON da especificação normalizada, calculado na API. */
   especificacaoHash: string;
+  /** Na origem IA: o pedido à IA que montou a especificação (report_ai_requests). Ausente nas outras origens. */
+  pedidoIa?: string;
 }
 
 /**
@@ -3282,6 +3344,8 @@ export interface RecusaAuditoriaRelatorio {
   origem: OrigemExecucao;
   relatorioId: string | null;
   modeloId: string | null;
+  /** Na origem IA: o pedido à IA (report_ai_requests). Ausente nas outras origens. */
+  pedidoIa?: string;
   fonte: FonteRelatorio;
   erros: ErroEspecificacao[];
 }
@@ -3321,3 +3385,7 @@ export function resumoParaAuditoria(spec: EspecificacaoNormalizada, dados: Dados
     camposSensiveis: campos.filter(sensivel),
   };
 }
+
+// ─── IA que monta a especificação (entrega 6) ─────────────────────────────────
+
+export * from './relatorios-ia';

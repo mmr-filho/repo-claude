@@ -1,10 +1,11 @@
 'use client';
 
 import { campoDaFonte, fonteDoCatalogo, rotuloDoCampo, rotuloOperador, type CampoCatalogo, type FonteRelatorio, type RespostaOpcoes } from '@omnisaude/shared/relatorios';
-import { Trash2 } from 'lucide-react';
+import { AlertTriangle, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/input';
+import { cn } from '@/lib/cn';
 import { useApi } from '@/lib/hooks';
 import { editorDoFiltro, filtroComCampo, filtroComOperador, opcoesDaEnumeracao, opcoesDeCampos, type FiltroTela, type OpcaoDoSeletor } from './construtor-estado';
 import { SeletorOpcoes, useOpcoesDaLista } from './controles';
@@ -98,7 +99,8 @@ function ValoresDaEnumeracao({ id, campo, valores, onChange, erro, onNome }: { i
 
 /**
  * Uma linha de filtro (também a condição do totalizador): o campo, a condição com o rótulo do contrato e o valor pelo
- * tipo: data com atalhos de período, lista para a enumeração e a referência, sim ou não, texto e número.
+ * tipo: data com atalhos de período, lista para a enumeração e a referência, sim ou não, texto e número. `pendencia`: o
+ * que a IA deixou para a pessoa decidir neste filtro (a linha fica em destaque, com a mensagem, até ter valor).
  */
 export function LinhaFiltro({
   filtro,
@@ -113,6 +115,7 @@ export function LinhaFiltro({
   onRemover,
   nomes,
   onNome,
+  pendencia,
 }: {
   filtro: FiltroTela;
   fonte: FonteRelatorio;
@@ -126,6 +129,7 @@ export function LinhaFiltro({
   rotuloRemover: string;
   onChange: (f: FiltroTela) => void;
   onRemover: () => void;
+  pendencia?: string;
 } & NomesDasOpcoes) {
   // O campo fora do catálogo do papel (modelo de outra pessoa) aparece com o rótulo do catálogo completo, para o erro explicar.
   const campo = campos.find((c) => c.chave === filtro.campo) ?? campoDaFonte(fonteDoCatalogo(fonte), filtro.campo);
@@ -222,8 +226,16 @@ export function LinhaFiltro({
     );
 
   return (
-    <fieldset className="min-w-0 rounded-lg border border-slate-200 p-3">
+    <fieldset className={cn('min-w-0 rounded-lg border p-3', pendencia ? 'border-amber-400 bg-amber-50' : 'border-slate-200')}>
       <legend className="sr-only">{legenda}</legend>
+      {pendencia && (
+        <p className="mb-3 flex items-start gap-2 text-sm text-amber-900">
+          <AlertTriangle className="mt-px h-4 w-4 shrink-0 text-amber-700" aria-hidden />
+          <span>
+            <span className="font-semibold">Pendência da IA:</span> {pendencia}
+          </span>
+        </p>
+      )}
       <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,13rem)_minmax(0,11rem)_minmax(0,1fr)_auto] md:items-start">
         <Field label="Campo" htmlFor={ids.campo} error={erro(`${prefixo}.campo`, true)}>
           <Select

@@ -100,6 +100,50 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
   mínima da coluna pelo maior rótulo e por uma amostra do código, com o cuidado de não mudar a página dos AG validada
   com o legado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 5).
 
+## IA de relatórios e o fim do BI conversacional (entrega 6, [`RELATORIOS.md`](RELATORIOS.md))
+
+- **Ajuste por conversa** ("agora só a UBS Centro", "tire o telefone"): a IA recebe a especificação atual e o pedido de
+  ajuste e devolve a especificação mudada. Hoje cada pedido monta do zero, e o ajuste é feito no construtor.
+- **As views antigas do BI** (`bi.unidades`, `bi.pacientes`, `bi.condicoes`, `bi.atendimentos`,
+  `bi.classificacoes_risco`, `bi.agendamentos`, `bi.dispensacoes`, `bi.prescricoes`, `bi.exames`, `bi.estoque`,
+  `bi.leitos`, `bi.internacoes`, `bi.producao` e `bi.busca_ativa`, da `0002_bi_e_auditoria`): sem uso desde que o BI
+  conversacional saiu da API. Saem numa migração própria (com o grant ao `omni_bi`), e o que a gestão pedir delas
+  (estoque, dispensações, leitos, produção) vira fonte do construtor, com o escopo e as permissões dos relatórios.
+- **A chave `bi` dos módulos** (`MODULOS` e `MODULO_INFO` em `packages/shared/src/modulos.ts`): continua aceita, sem
+  efeito, porque a plataforma recusa a lista de módulos com chave desconhecida (400) e uma lista gravada ou enviada com
+  ela deixaria de valer; sai junto com a limpeza das listas gravadas que a tenham (e com o endereço `/bi` da web, que
+  hoje abre os Relatórios Personalizados).
+- **A permissão `bi.consultar`** (do GESTOR): sem efeito desde a entrega 6; sai na revisão dos perfis (ou vira a
+  permissão de um painel de indicadores, se houver).
+- **A tabela do histórico do BI** (`bi_query_logs`, da `0001_init`, com o SQL e a pergunta de cada consulta antiga):
+  fica como está, sem migração na Fase 1; decidir com a instituição se o conteúdo é guardado (exportado) ou apagado, e
+  então tirar a tabela do `schema.prisma` numa migração.
+- **Tokens do cache** na IA de relatórios: o cliente da Anthropic devolve só os tokens de entrada fora do cache, e o
+  registro (`report_ai_requests`) e o script de avaliação somam esses; contar também os lidos e os gravados no cache dá
+  o custo de verdade de cada pedido.
+
+Da correção da entrega 6 (13/12/2026):
+
+- **Escolher a pessoa citada pelo nome num passo seguro**: hoje o filtro por profissional, agenda ou usuário citado pelo
+  nome volta como pendência (as listas deles não vão ao modelo, e o id que não veio da mensagem volta à correção). A
+  API, sem o modelo, poderia procurar o nome do pedido nas opções que o usuário já pode ver (a mesma rota de opções do
+  construtor) e oferecer a escolha na própria pendência ("2 profissionais com esse nome"), sem mandar nome nenhum ao
+  provedor.
+- **Mostrar o período que a IA supôs**: quando o pedido não diz o período (o mês atual, os últimos 24 meses da fila) ou
+  diz o mês sem o ano, a explicação conta a suposição; a tela poderia destacá-la junto do período do construtor, com um
+  atalho para trocar.
+- **Máscara com o contexto**: o par de números de 4 dígitos ligados por hífen, com ou sem espaços, e começando por 2 a
+  5 ("agendas 3001-3010", "3001 - 3010") sai como telefone. Separar um fixo de um intervalo de códigos pelo contexto (a
+  palavra antes, o "a" ou o "até" entre os números) ou deixar a pessoa desfazer, no aviso da tela, um marcador que não é
+  dado pessoal.
+- **Cancelar no servidor**: "Cancelar" no painel só para de esperar, e o pedido segue na API até o fim. Uma rota de
+  cancelamento pararia o laço (o prazo já usa um `AbortController`) e fecharia o pedido com uma situação própria.
+- **Fechar o pedido "em andamento" depois de uma queda**: uma varredura que fecha como `FALHOU`, com a trilha, a linha
+  `EM_ANDAMENTO` mais velha que o prazo do pedido (90 s), em vez de deixá-la contando no limite até sair da janela.
+- **Aviso de nome no pedido**: a tela avisa sempre para não escrever nomes de pacientes; um aviso enquanto a pessoa
+  digita, quando o pedido parece ter um nome próprio (as maiúsculas, um "do paciente", "da paciente"), reforçaria sem
+  mascarar (nome não se reconhece com segurança).
+
 ## Atendimento e encaminhamentos (ideias do desenho da entrega 3, [`ATENDIMENTO.md`](ATENDIMENTO.md))
 
 - Atendimento odontológico no fluxo novo (odontograma, procedimentos por dente e face, a produção da odontologia); na
@@ -135,4 +179,7 @@ Ideias novas de outras frentes que surgirem durante a Fase 1 entram neste arquiv
 - Ditado no navegador pela Web Speech API (no Chrome, o reconhecimento roda em servidor do Google): registrar na tabela
   LGPD ou trocar por reconhecimento local.
 - Perfis configuráveis por instituição (hoje os papéis são fixos no código).
+- Menu com grupos (Agenda, Atendimento, Relatórios, Administração). Na Fase 1 o menu da UNIRG ficou sem grupos: são 13
+  itens para a gestão, 10 para a recepção e menos para os outros papéis ([`DECISOES-FASE-1.md`](DECISOES-FASE-1.md),
+  fechamento da fase). Entra se a gestão pedir ou se o menu crescer.
 - Credenciamento real na RNDS (CADSUS de verdade), que depende do e-CNPJ e do IP de saída da instituição.

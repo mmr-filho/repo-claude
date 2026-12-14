@@ -9,7 +9,7 @@ export interface DbCredentials {
   password: string;
 }
 
-/** oltp: aplicação; readonly: BI na réplica (papel omni_bi); admin: CREATE DATABASE no provisionamento. */
+/** oltp: aplicação; readonly: relatórios na réplica (papel omni_bi); admin: CREATE DATABASE no provisionamento. */
 export type CredentialPurpose = 'oltp' | 'readonly' | 'admin';
 export type CredentialsResolver = (ref: string, purpose: CredentialPurpose) => DbCredentials;
 
@@ -170,7 +170,7 @@ export class TenantConnectionManager {
   }
 
   /**
-   * Pool para BI/Text-to-SQL: réplica de leitura (ou o primário, se não houver réplica),
+   * Pool só de leitura dos relatórios: réplica de leitura (ou o primário, se não houver réplica),
    * com o papel omni_bi, search_path restrito ao schema "bi", transações somente leitura e timeout.
    */
   async readonlyPool(tenantId: string): Promise<Pool> {

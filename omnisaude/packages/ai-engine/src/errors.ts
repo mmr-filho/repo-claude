@@ -30,14 +30,3 @@ export class LlmUnavailableError extends AiEngineError {
     super(message, options);
   }
 }
-
-/** A pergunta não pôde ser convertida em uma consulta segura. */
-export class TextToSqlError extends AiEngineError {
-  constructor(
-    message: string,
-    readonly errors: string[],
-    readonly lastSql?: string,
-  ) {
-    super(message);
-  }
-}

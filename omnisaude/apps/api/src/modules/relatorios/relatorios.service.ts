@@ -65,6 +65,8 @@ import { EscritorPdf } from './exportacao/pdf';
 import type { DadosExportacao, EscritorArquivo } from './exportacao/tipos';
 import { EscritorXlsx } from './exportacao/xlsx';
 import { RegistroRelatoriosFixos } from './fixos';
+import { conferirPedidoIa } from './ia/pedido-ia';
+import { ProvedorIaRelatorios } from './ia/provedor';
 import { ModelosRelatorios } from './modelos.service';
 import { erroRelatorio, MotorRelatorios, type EntradaMotor, type ResumoRelatorio } from './motor';
 
@@ -123,6 +125,14 @@ function novoEscritor(formato: FormatoExportacao, dados: DadosExportacao): Escri
   return new EscritorPdf(dados);
 }
 
+/** Quem pede a execução avulsa: a origem do pedido (AVULSO ou IA) e, na IA, o pedido à IA que montou a especificação. */
+const quemAvulso = (body: PedidoExecutar | PedidoExportar): QuemPede => ({
+  origem: body.origem ?? 'AVULSO',
+  relatorioId: null,
+  modeloId: null,
+  ...(body.pedidoIa ? { pedidoIa: body.pedidoIa } : {}),
+});
+
 /** Valores dos campos do formulário (as listas), para dar nome aos ids. */
 const textosDoFormulario = (valores: ValoresFormulario) => Object.values(valores).flatMap((v) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : []));
 
@@ -136,6 +146,7 @@ export class RelatoriosService {
     private readonly modelos: ModelosRelatorios,
     private readonly fixos: RegistroRelatoriosFixos,
     private readonly audit: AuditService,
+    private readonly provedorIa: ProvedorIaRelatorios,
   ) {}
 
   // ─── Catálogo e opções ──────────────────────────────────────────────────────
@@ -158,6 +169,7 @@ export class RelatoriosService {
       tetos: TETO_LINHAS_RELATORIO,
       tamanhoPagina: TAMANHO_PAGINA_RELATORIO,
       limites: LIMITES_RELATORIO,
+      ia: this.provedorIa.disponibilidade(ctx),
     };
   }
 
@@ -177,7 +189,11 @@ export class RelatoriosService {
     return { itens: achados.slice(0, q.limite ?? 50) };
   }
 
-  private async itensDaLista(ctx: RequestContext, lista: ListaOpcoes, unidade: string | null): Promise<OpcaoLista[]> {
+  /**
+   * Os itens de uma lista, na unidade dada (null: a rede). A IA de relatórios usa as unidades, as unidades solicitantes e
+   * os tipos de vaga na mensagem ao modelo (nunca as listas de pessoas).
+   */
+  async itensDaLista(ctx: RequestContext, lista: ListaOpcoes, unidade: string | null): Promise<OpcaoLista[]> {
     const juntar = (partes: (string | null | undefined)[]) => partes.filter(Boolean).join(' · ') || null;
     const distintos = (textos: string[]) => [...new Set(textos)].sort((a, b) => a.localeCompare(b, 'pt-BR')).join(', ');
     switch (lista) {
@@ -237,13 +253,13 @@ export class RelatoriosService {
   // ─── Execução e exportação ──────────────────────────────────────────────────
 
   async executar(ctx: RequestContext, body: PedidoExecutar): Promise<ResultadoRelatorio> {
-    const p = await this.preparar(ctx, body.especificacao, { origem: body.origem ?? 'AVULSO', relatorioId: null, modeloId: null }, body.titulo);
+    const p = await this.preparar(ctx, body.especificacao, quemAvulso(body), body.titulo);
     return this.rodar(ctx, p, body.pagina ?? 1);
   }
 
   async exportar(ctx: RequestContext, body: PedidoExportar): Promise<ArquivoRelatorio> {
     exigirRota(ctx, 'exportar');
-    const p = await this.preparar(ctx, body.especificacao, { origem: body.origem ?? 'AVULSO', relatorioId: null, modeloId: null }, body.titulo);
+    const p = await this.preparar(ctx, body.especificacao, quemAvulso(body), body.titulo);
     return this.baixar(ctx, p, body.formato);
   }
 
@@ -295,6 +311,8 @@ export class RelatoriosService {
     const hoje = hojeDe(ctx);
     const fontes = catalogoDoUsuario(ctx);
     const { spec, avisos } = await this.validacao.validar(ctx, entrada, quem, fontes, hoje);
+    // Origem IA: a especificação é a que a IA montou para esta pessoa (400 PEDIDO_IA_INVALIDO, sem gravar, senão).
+    if (quem.pedidoIa) await conferirPedidoIa(ctx, quem.pedidoIa, sha256(canonicalJson(spec)));
     const fonte = fontes.find((f) => f.chave === spec.fonte)!;
     const t = titulo?.trim() || fonte.rotulo;
     const filtrosComValor = [...spec.filtros, ...(spec.filtrosDoDetalhe ?? [])];
@@ -448,6 +466,7 @@ export class RelatoriosService {
       erro: a.erro,
       ms: a.ms,
       especificacaoHash,
+      ...(p.quem.pedidoIa ? { pedidoIa: p.quem.pedidoIa } : {}),
     });
     await ctx.db.$transaction(async (tx) => {
       await tx.reportRun.create({

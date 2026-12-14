@@ -669,3 +669,212 @@ contavam colunas diferentes):
   do tipo de vaga quando o relatório tem a coluna, e o contrato junta o cadastro às colunas, como a API); e, quando os
   valores sem colisão não cabem juntos, as colunas abrem mão deles uma a uma, a que pede mais largura primeiro, e só
   essa sai cortada, com o aviso. O PDF dos AG não muda (sem a marca do layout do construtor, nenhuma coluna cede).
+
+### Entrega 6, IA para saída de dados (13/12/2026)
+
+O pedido em português vira a especificação do construtor, conferida pela mesma validação, e nada mais sai do servidor
+além do esquema e do pedido mascarado. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
+especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 100),
+em "Decisões".
+
+Do orquestrador:
+
+- Na aba Relatórios Personalizados, o campo "Descreva o relatório" e o botão "Montar com a IA". A IA devolve só a
+  especificação, um título e uma explicação curta, e a pessoa revisa antes da prévia, do arquivo e do modelo; a IA nunca
+  executa nada nem vê linha de dado. A execução é a de sempre (`POST /relatorios/executar` e `/relatorios/exportar`), com
+  a origem `IA` enquanto a especificação não muda e `AVULSO` depois de qualquer mudança. O ajuste por conversa vai para o
+  backlog.
+- A rota `POST /relatorios/ia/montar` (`relatorios.personalizar`, módulo `relatorios`) usa o catálogo de quem pede
+  (`catalogoPermitido` com as permissões do papel e as chaves da instituição); a especificação só sai montada se passar
+  por `validarEspecificacao` com esse catálogo e as opções da API (hoje e chaves), e a execução valida de novo.
+- Interruptor próprio, `settings.iaRelatoriosEnabled`, independente do `aiEnabled`: desligado nas instituições novas e
+  na UNIRG, ligado na demonstração; e a chave `ANTHROPIC_API_KEY` no servidor. O catálogo diz a disponibilidade e o
+  motivo: desligada ou sem `relatorios.personalizar`, o painel some; sem provedor, aparece desativado, com a mensagem. Na
+  rota, desligada dá 403 `IA_DESATIVADA` e sem chave, 503 `IA_INDISPONIVEL`.
+- Ao modelo vão o prompt de sistema estável, com o catálogo do usuário em JSON determinístico, e a mensagem com a data de
+  hoje e o fuso, os nomes das unidades e dos tipos de vaga e o pedido mascarado. Nunca linhas, resultados nem nomes de
+  pacientes, profissionais ou usuários: o filtro por uma pessoa volta como pendência.
+- CPF, CNS, telefone e e-mail viram `[CPF_1]`, `[CNS_1]`, `[TELEFONE_1]` e `[EMAIL_1]`; os valores voltam só nos valores
+  de filtro, e o marcador em outro lugar vai ao laço de correção ou sai. A tela avisa para não escrever nomes e mostra
+  quando houve máscara.
+- A resposta do modelo é um objeto sem recursão, com todas as propriedades presentes e `additionalProperties: false`
+  (situação montado, fora do escopo ou esclarecer; título, explicação, pendências, motivo e especificação). Com erro, os
+  erros da validação voltam ao modelo, até 3 tentativas; sem nenhuma válida, 422 `IA_NAO_MONTOU`.
+- Migração `0041_relatorios_ia` (a tabela `report_ai_requests`, só tabela e índices novos) e a trilha encadeada
+  `relatorio.ia_montar` na mesma transação, com o sha256 do pedido, e não o texto; toda situação fica registrada. A
+  execução e a exportação levam a origem `IA` e o `pedidoIa`, conferido (o mesmo usuário e montado) e incluído no
+  conteúdo da trilha. Limites: 20 pedidos por usuário por hora e 300 por instituição por dia (429 `LIMITE_IA`); pedido de
+  5 a 1.000 caracteres; a guarda segue a do histórico (pendência da UNIRG).
+- O módulo `bi` e o `TextToSqlEngine` saem (outra etapa); o `sql-guard` fica.
+- Modelo `claude-opus-5-5` pelo `AnthropicLlmClient`, esforço medium (`OMNI_AI_MODEL` troca); prazo de 90 s no pedido
+  inteiro (503 `IA_DEMOROU`); recusa, 422 `IA_RECUSOU`; provedor fora, 503 `IA_INDISPONIVEL`.
+- O script de avaliação é de outra etapa e reaproveita as funções do motor.
+- Com `OMNI_AI_SIMULADO=1` e fora da produção, a API usa um modelo simulado (`FakeLlmClient` roteirizado); em produção
+  a variável é ignorada, com um aviso no log.
+
+Da etapa do motor (execução):
+
+- Na resposta, só `motivo` e `especificacao` aceitam null: a saída estruturada aceita até 16 propriedades com união de
+  tipos e 24 opcionais por pedido, e a especificação v1 com os opcionais em null passaria disso. A especificação da
+  resposta é a v1 sem null (o vazio é "", [], o período "nenhum", -1 nas casas decimais e 0 no limite) e com os valores
+  de filtro em texto; `converterRespostaIa` a leva à v1.
+- O SDK leva as enumerações e os limites do esquema para a descrição e confere a resposta com o zod no cliente: essa
+  falha vira `LlmOutputError` e vai ao laço de correção (só ela: os outros erros do SDK seguem como eram).
+- O pedido grava em duas fases, sob a trava da tabela: a reserva `EM_ANDAMENTO`, que já conta no limite, e o
+  fechamento, com a linha e uma única entrada da trilha na mesma transação. A trilha guarda só o hash do conteúdo, então
+  o conteúdo fica na coluna `audit_payload` (como em `report_runs`). O pedido barrado pelo limite também grava (linha e
+  trilha), e o erro interno inesperado fecha como `FALHOU` e responde 500; o pedido inválido, sem permissão, com a chave
+  desligada ou sem provedor não grava, porque nada saiu do servidor.
+- O limite do usuário é uma janela móvel de uma hora; o da instituição, o dia no fuso dela. A linha barrada não conta, a
+  em andamento conta, e com os dois limites vale o que libera mais tarde (a mensagem diz a hora, ou "amanhã").
+- A conferência do `pedidoIa` também compara o sha256 da especificação normalizada com o da montada: a especificação
+  mudada com o `pedidoIa` dá 400 `PEDIDO_IA_INVALIDO`, sem gravar. O esquema exige a origem `IA` com o `pedidoIa` e o
+  `pedidoIa` só com ela.
+- Os marcadores saem numerados pela ordem em que aparecem no pedido; os valores voltam só no valor de filtro de um campo
+  da mesma máscara, e o texto do modelo que volta à tela (título, explicação, pendências, motivo) sai sem eles ("[CPF]").
+- Na mensagem, cada lista vai só quando o catálogo do usuário a usa: as unidades no escopo dele, as solicitantes e os
+  tipos de vaga. O prompt de sistema do GESTOR tem uns 98 mil caracteres com a regulação própria ligada (da ordem de 28
+  mil tokens) e uns 89 mil sem ela, como na UNIRG, e fica no cache do provedor.
+- O interruptor fica gravado como `false` na instituição nova e não vira recurso do login: a tela lê `catalogo.ia`, que
+  junta a permissão, a chave e o provedor. A demonstração liga o interruptor (etapa da demonstração).
+- O modelo simulado é um cliente novo a cada chamada e reconhece os pedidos de exemplo pelo texto mascarado
+  (`PEDIDOS_SIMULADOS_IA`, com o que cada um devolve, em [`RELATORIOS.md`](RELATORIOS.md)).
+
+Da etapa do BI, da demonstração e da avaliação (execução):
+
+- O módulo `bi` saiu inteiro da API (controlador, serviço, catálogo e o registro no `app.module`), com o
+  `TextToSqlEngine`, o teste dele e o `TextToSqlError`; o `sql-guard` ficou, com os comentários e os testes falando só
+  dos relatórios. As rotas `/bi/*` dão o 404 padrão do Nest (sem `code`), com ou sem sessão; o `bi.test.ts` confere as
+  cinco, que o SQL no corpo não chega ao banco e que o papel `omni_bi` não lê tabela nem escreve.
+- A chave `bi` e a permissão `bi.consultar` ficaram sem efeito, e o que depende delas continua (a plataforma aceita e
+  normaliza a chave; o GESTOR tem a permissão). A guarda de módulo só serve aos relatórios, e o teste da instituição nova
+  passou a conferi-la por eles. `bi_query_logs` e as views antigas do schema `bi` ficam, sem migração (backlog).
+- Nenhuma outra rota recebe SQL do cliente: nos esquemas zod não há campo de SQL ou consulta, e o SQL montado em código
+  (conciliação da vigilância, território, `SET LOCAL` dos relatórios) vem só de constantes e de números calculados.
+- A demonstração grava `iaRelatoriosEnabled: true` na carga do zero; na partida, a chave entra no mesmo `UPDATE` do
+  simulador e do ditado, só quando nunca foi escrita (o valor gravado vence no `||`), e o `false` da plataforma fica.
+- O script de avaliação fica em `apps/api/scripts` (o `tsconfig.json` da API só compila `src/`, e o vitest só lê
+  `test/`), com um `tsconfig.json` que aponta os pacotes para as fontes, para o `tsx` rodar sem compilar. Não usa o banco
+  (listas sintéticas pela regra de escopo da API) e roda a recepção com o catálogo dela, embora na produção ela não tenha
+  `relatorios.personalizar`.
+- Na conferência, filtro ou grupo a mais (fora dos aceitos do caso) é erro e campo a mais não é; o período confere o
+  tipo e as datas resolvidas com o mesmo "hoje"; o fora do escopo aceita também a recusa do modelo. Os tokens de entrada
+  não contam o cache (o cliente não os devolve), e o relatório avisa.
+
+Da etapa da tela (execução):
+
+- As regras do painel ficam sem React (`ia-regras.ts`, testáveis sem navegador), e o painel (`painel-ia.tsx`) só as
+  liga ao construtor. O painel fica no relatório novo (o vazio, a cópia e o histórico): aberto no vazio e pelo botão
+  "Montar com a IA" da lista, fechado na cópia e no histórico; o modelo salvo que se altera não tem o painel.
+- A origem da execução sai da comparação: enquanto a especificação normalizada do construtor é a que a IA montou (a
+  ordem das chaves e os nulos não contam; o título fica fora), a prévia e o arquivo levam a da IA, sem transformar, com
+  a origem `IA` e o `pedidoIa`; depois de qualquer mudança, a do construtor, com `AVULSO`. Se a API recusa o `pedidoIa`
+  (`PEDIDO_IA_INVALIDO`), a tela repete como `AVULSO`, sem a pessoa perceber.
+- A resposta montada preenche o construtor direto quando ninguém mexeu nele; com mudanças que a pessoa fez, pergunta
+  antes de substituir ("Usar o que a IA montou substitui tudo o que está nele"). O fora do escopo e o esclarecer nunca
+  mexem no construtor.
+- As pendências ficam no lugar delas: no filtro do campo (resolvida quando ele ganha valor), como um filtro a
+  adicionar (o campo filtra, mas não há filtro dele) ou só na lista do painel.
+- Cada recusa da API tem o título, a mensagem e o que fazer: tentar de novo (o provedor fora, a demora, a rede, o
+  tempo esgotado na borda), montar à mão (desligada, sem provedor, o limite, não montou, com os erros da última
+  tentativa) ou reescrever (a recusa do modelo). A hora do limite sai no fuso da instituição.
+- "Cancelar" (e o Esc) só para de esperar: o pedido que já chegou à API segue, conta no limite e fica registrado, e o
+  construtor não muda. A região viva anuncia o começo, a espera aos 30 s, a resposta e o cancelamento; Ctrl+Enter monta.
+- O pedido vai sem os caracteres de controle (o texto colado de um PDF) e sem os espaços das pontas, e o aviso do que
+  vai trocado por marcador usa a mesma `mascararPedido` da API. Os exemplos do painel são só os das fontes do papel (até
+  quatro), e o modelo simulado monta todos.
+- O endereço antigo `/bi` leva a `/relatorios?aba=personalizados&ia=1` (sem a IA, só à aba), o item "BI
+  conversacional" saiu do menu e do Início, e a busca global acha Relatórios por "bi" e "inteligência artificial" ("ia"
+  saiu: casava com muitas telas e o corte de oito resultados tirava os Relatórios). O histórico mostra a origem
+  "Montado com a IA".
+
+Da correção (verificação em três frentes, segurança, tela no navegador e qualidade da IA; quatro graves):
+
+- A máscara do pedido foi refeita: em vez de uma lista de jeitos de escrever, cada número do pedido é lido como grupos
+  de dígitos (separados por espaço, ponto, hífen, barra ou parênteses, com o "+" do país) e classificado pelos formatos
+  do CPF, do CNS e do telefone (o celular e o fixo, com os DDDs do país, o +55 e o 0 da discagem) e pelo rótulo que vem
+  antes ("CPF", "cartão do SUS", "telefone fixo", "código"...). Na dúvida, mascara: 11 ou 15 dígitos em até 5 grupos são
+  CPF ou CNS, e o par "3001-3010" sai como telefone (aceito; pendência). Depois de "código", "protocolo" ou
+  "prontuário", só o CPF ou o CNS válido vira marcador (o código de 11 dígitos não se perde como `[CPF_1]`). O e-mail
+  com acento sai inteiro. Data, hora, quantidade, dinheiro, CBO, CNES, CEP, CNPJ, SIGTAP e intervalo de anos continuam
+  intactos (o teste confere uma lista deles, e os 69 textos de exemplo e da avaliação saíram sem falso positivo).
+- O filtro de referência só passa com um id das listas que foram na mensagem (`conferirListas`, com
+  `listasEnviadasIa`): o de profissional, agenda ou usuário (listas que não vão ao modelo) ou o de uma unidade fora da
+  lista volta ao laço de correção, com a instrução de tirar o filtro e deixar a pendência. Era um relatório montado que
+  sairia vazio (a validação aceita qualquer id bem formado), e a recepção montava o filtro pela unidade de outra.
+- A chave que o modelo escreve volta citada no erro (`FONTE_DESCONHECIDA`, `CAMPO_DESCONHECIDO`): com um caractere
+  nulo, a gravação do registro falhava (400, a linha ficava `EM_ANDAMENTO` e sem trilha). O texto dos erros sai sem
+  caractere de controle (no laço, na tela e no registro), e a falha ao gravar o fechamento tenta fechar como `FALHOU`
+  (com a trilha) antes de responder 500; só se essa também falhar a linha fica `EM_ANDAMENTO`, com o erro no log.
+- O prompt resolve o mês ou a data sem o ano pelo que o pedido conta: o que já aconteceu fica na ocorrência mais recente
+  que já começou, e o que vai acontecer (vagas, cotas e agendamentos para a frente), na próxima que ainda não terminou;
+  o ano vai na explicação. A regra antiga ("com o ano da data de hoje") errava nas duas viradas. No que está pendente ou
+  em aberto (a fila), sem período no pedido, os últimos 24 meses (o maior período em meses que cabe nos 732 dias), com
+  um exemplo no prompt (os encaminhamentos aguardando vaga por destino) no lugar do de encaminhamentos por destino e
+  situação nos últimos 30 dias. A avaliação ganhou o dia por caso e três casos (o mês sem o ano nas duas viradas e a
+  fila sem período): 36 por papel.
+- Na tela: "Tentar de novo" leva o foco ao pedido; o Esc cancela em qualquer ponto do painel; o painel some quando o
+  relatório novo vira modelo (a regra lia o modelo da abertura, e um pedido novo trocava o modelo salvo sem perguntar);
+  o subtítulo só fala da IA com o painel ativo; e o texto do modelo quebra a palavra comprida (no celular, a página
+  rolava 50 a 75 px de lado).
+- Nos documentos: os tamanhos do prompt (com e sem a regulação), o que o `aiEnabled` liga (o OCR, o ditado estruturado
+  e o assistente), as menções ao BI em README, STATUS, ROADMAP e PENDENCIAS, a seção da tela em
+  [`RELATORIOS.md`](RELATORIOS.md) e estas decisões da tela.
+- Ficam como estão: a especificação gravada em `report_ai_requests` leva o valor recolocado no filtro (o CPF), como a
+  de `report_runs` (o texto do pedido fica mascarado; o prazo de guarda dos dois é pendência da UNIRG); e o nome
+  digitado não é mascarado (a tela avisa). As provas da verificação viraram testes regulares (a máscara no shared e na API, a conferência das listas e o
+  caractere de controle no ai-engine e na API, as regras de período no ai-engine e a falha do fechamento na API), que
+  falham no código de antes.
+
+Da segunda correção (reverificação da máscara; um grave e três menores):
+
+- O número colado de um PDF, do Word ou de uma página passava sem máscara ao provedor e ao registro: com o hífen
+  tipográfico, o inseparável, o travessão ou o sinal de menos, com " - " ou dois espaços entre os grupos, com a quebra
+  de linha, a tabulação, o espaço fino ou um caractere invisível (o espaço de largura zero, o hífen suave), também logo
+  depois de "CPF" ou "cartão SUS" (a seção da máscara em [`RELATORIOS.md`](RELATORIOS.md) prometia, depois de "CPF", os
+  11 primeiros dígitos "escritos de qualquer jeito"). O pedido agora se normaliza antes da máscara (`normalizarPedido`:
+  NFC, a largura total como a comum, sem os caracteres de formatação, todo traço como hífen, a quebra de linha como uma
+  quebra comum e os outros espaços como um espaço), e é o texto normalizado que vai ao modelo, ao registro e ao aviso da
+  tela.
+- Na leitura dos números, o hífen e a barra ligam os grupos com ou sem espaços em volta, e os espaços (também a quebra
+  de linha) ligam como o espaço; a vírgula e o ponto seguido de espaço continuam começando outro número. Depois de
+  "CPF" e de "CNS", "cartão" ou "carteirinha", os grupos ligados por até quatro caracteres que não sejam letra contam
+  até os 11 ou os 15 dígitos; com menos, o número se lê como qualquer outro, e o que nenhum formato reconheceu ainda é o
+  documento a partir de 9 dígitos (o CPF sem os verificadores) ou de 11 (o CNS).
+- Rede de segurança no fim da máscara: o CPF e o CNS válidos, com até três caracteres que não sejam letra entre os
+  grupos ("529,982,247,25", "164;8598;7320;0008"), viram marcador; com o dígito errado, não, para não esconder uma lista
+  de códigos separados por vírgula. O que ainda não se pega fica escrito em [`RELATORIOS.md`](RELATORIOS.md) (letras
+  entre os grupos, algarismos de outra escrita e, sem o rótulo, o documento de dígito errado separado por vírgula).
+- Sem rótulo, 11 ou 15 dígitos em até 5 grupos ganham da divisão que só achou telefone e deixa dígitos de fora: o CPF em
+  4-4-3 ("5299 8224 725") saía "[TELEFONE_1] 725". O preço da dúvida continua o da correção anterior: o par de 4
+  dígitos ligado por hífen, agora também com espaços ("3001 - 3010"), sai como telefone, e "20 98765-4321" (com um DDD
+  que não existe) sai como CPF.
+- O e-mail aceita, na parte local, os sinais que o padrão admite (o apóstrofo, "!", "#", "+", "/", "=", "{", "~"...) e a
+  letra com o acento combinado, e a aspa antes dele fica no texto: "maria.d'avila@exemplo.com" e o "joão" com o acento
+  combinado deixavam o começo fora do marcador.
+- A mensagem ao modelo leva das unidades, além do id e do nome, o CNES, o código do sistema anterior e a situação
+  ("externa", "inativa"), como a lista de opções do construtor, e dos tipos de vaga o "inativo": é cadastro da
+  instituição, ajuda o modelo a achar a unidade citada pelo CNES ou pelo código antigo e já era assim desde o motor (o
+  teste do ai-engine confere). Ficou como está; a decisão do orquestrador fala das listas que vão (as unidades e os
+  tipos de vaga, nunca as de pessoas), e os documentos que descrevem a mensagem passaram a dizer o detalhe
+  ([`RELATORIOS.md`](RELATORIOS.md), "O que vai ao modelo" e decisão 87; [`PENDENCIAS.md`](PENDENCIAS.md), o item do
+  aval jurídico; [`ARQUITETURA.md`](ARQUITETURA.md)).
+- As provas da reverificação viraram testes regulares, que falham no código de antes: no shared, cada separador de texto
+  colado com cada jeito de escrever o CPF, o CNS e o telefone (com e sem rótulo), a rede de segurança, o documento
+  incompleto depois do rótulo, o CPF em 4-4-3, o e-mail e uma lista de textos sem dado pessoal que só se normalizam; na
+  API, o pedido colado de PDF ponta a ponta (provedor, registro e trilha); na web, o aviso da máscara com o texto
+  colado.
+
+### Fechamento da fase (14/12/2026)
+
+- O menu da UNIRG fica sem grupos. Com os módulos da fase, são 13 itens para a gestão, 10 para a recepção e de 3 a 8
+  para os outros papéis: agrupar não ajuda. O critério 1 ("Aparência moderna") fica pronto sem isso, e o menu com grupos
+  foi para o [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md), se a gestão pedir.
+- A máscara do pedido à IA dos relatórios para de mudar na entrega 6. A verificação 3 achou 0 graves e 13 menores,
+  quase todos para o lado seguro (mascarar demais) ou de grafia rara. Cada rodada de correção trouxe efeitos colaterais,
+  e a IA fica desligada até a instituição ter a chave e o aval da LGPD. Os 13 ficam escritos no preço da dúvida e no
+  "Não pega" ([`RELATORIOS.md`](RELATORIOS.md), "Máscara do pedido") e se revisam junto com a avaliação do modelo de
+  verdade, antes de ligar a chave ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6).
+- Os critérios de aceite 1 a 3 do [`FASE-1.md`](FASE-1.md), que estavam como no inventário de 07/12, passaram a dizer o
+  que foi entregue e o que falta (o logotipo da UNIRG nos PDFs; os testes automáticos de acessibilidade e em tablet e o
+  aviso de erro que some em 7 s; a importação real, que depende do encarregado de dados e do formato da exportação).

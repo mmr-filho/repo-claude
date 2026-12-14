@@ -14,7 +14,6 @@ import {
 } from '@omnisaude/shared/relatorios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TenantsService } from '../src/core/database';
-import { BI_RELATIONS } from '../src/modules/bi/catalog';
 import { CATALOGO_SQL, colunasDoCampo, RELACOES_RELATORIOS } from '../src/modules/relatorios/catalogo';
 import { CompiladorRelatorio, FUNCOES_RELATORIOS, type ConsultaSql, type ContextoCompilacao } from '../src/modules/relatorios/compilador';
 import { ExecucaoRelatorios, INICIO_TRANSACAO, LOTE_EXPORTACAO, NOS_MAXIMOS_SQL, RELATORIOS_SIMULTANEOS, SEM_JIT, TAMANHO_MAXIMO_SQL } from '../src/modules/relatorios/execucao';
@@ -164,8 +163,6 @@ describe('relatórios: o catálogo da API', () => {
       for (const r of sql.relacoes) expect(r).toMatch(/^bi\.rel_[a-z_]+$/);
     }
     expect(RELACOES_RELATORIOS.length).toBeGreaterThan(0);
-    // O BI continua sem alcançar as views dos relatórios (e vice-versa).
-    expect(RELACOES_RELATORIOS.filter((r) => BI_RELATIONS.includes(r))).toEqual([]);
   });
 });
 

@@ -7,23 +7,25 @@ Público ([Fase 1](FASE-1.md)).
 
 Este documento é o **contrato** do motor: especificação, catálogo, escopo, rotas, permissões, auditoria, exportação,
 relatórios fixos, modelos salvos e a migração `0037_relatorios`. O código do contrato está em
-`packages/shared/src/relatorios.ts` (tipos, esquemas zod e regras puras, com testes). A etapa da API implementou o
-motor em `apps/api/src/modules/relatorios` (catálogo SQL, compilador, execução, escopo, auditoria, histórico,
-exportação, modelos e o registro dos fixos), a migração `0037_relatorios` e os testes `apps/api/test/relatorios-*`; as
-seções marcadas "(etapa da API)" descrevem o que está no código. A tela é da etapa da web. Na integração com a agenda
-(entrega 2, 09/12/2026), as views e o catálogo passaram a ler o modelo da `0036_agenda` (decisões 33 a 41, no fim; a
-correção da integração, em 10/12/2026, decidiu de 42 a 49). Na entrega 4 (13/12/2026), as views passaram a ler o
-atendimento da entrega 3 (migração `0039_relatorios_ag`) e o motor ganhou o que os AG pediam: os filtros do detalhe, o
-texto do grupo sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60); as
-definições dos sete AG estão nas decisões 61 a 66, e a correção da entrega 4 (a página dos grupos vazios na tela, os
-dias de agenda do AG04, as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. Na
-entrega 5 (construtor dinâmico, 13/12/2026), o catálogo ganhou a fonte dos encaminhamentos feitos no atendimento
-(`referencias`), os campos da entrega 3 nos atendimentos e nas pessoas (migração `0040_construtor`), a chave da
-regulação (as Solicitações à regulação saem com a regulação própria desligada) e a medida das colunas no PDF para o
-aviso do construtor (decisões 73 a 80); a tela, os filtros do detalhe, o aviso do PDF e o "hoje" que vira o dia (81); e
-a correção, os campos que as telas mostram e as fontes não tinham e o foco do botão ocupado (82 e 83). O BI (`/bi`)
-continua como está: o motor reaproveita peças dele (pool só de
-leitura, `validateBiQuery`), sem mudar o comportamento.
+`packages/shared/src/relatorios.ts` (tipos, esquemas zod e regras puras, com testes). A etapa da API implementou o motor
+em `apps/api/src/modules/relatorios` (catálogo SQL, compilador, execução, escopo, auditoria, histórico, exportação,
+modelos e o registro dos fixos), a migração `0037_relatorios` e os testes `apps/api/test/relatorios-*`; as seções
+marcadas "(etapa da API)" descrevem o que está no código. A tela é da etapa da web. Na integração com a agenda (entrega
+2, 09/12/2026), as views e o catálogo passaram a ler o modelo da `0036_agenda` (decisões 33 a 41, no fim; a correção da
+integração, em 10/12/2026, decidiu de 42 a 49). Na entrega 4 (13/12/2026), as views passaram a ler o atendimento da
+entrega 3 (migração `0039_relatorios_ag`) e o motor ganhou o que os AG pediam: os filtros do detalhe, o texto do grupo
+sem valor, o padrão de lista com vários valores e a data da linha sem horário (decisões 50 a 60); as definições dos sete
+AG estão nas decisões 61 a 66, e a correção da entrega 4 (a página dos grupos vazios na tela, os dias de agenda do AG04,
+as linhas a pedido da conferência e os títulos dos totais nos arquivos), de 67 a 72. Na entrega 5 (construtor dinâmico,
+13/12/2026), o catálogo ganhou a fonte dos encaminhamentos feitos no atendimento (`referencias`), os campos da entrega 3
+nos atendimentos e nas pessoas (migração `0040_construtor`), a chave da regulação (as Solicitações à regulação saem com
+a regulação própria desligada) e a medida das colunas no PDF para o aviso do construtor (decisões 73 a 80); a tela, os
+filtros do detalhe, o aviso do PDF e o "hoje" que vira o dia (81); e a correção, os campos que as telas mostram e as
+fontes não tinham e o foco do botão ocupado (82 e 83). Na entrega 6 (IA para saída de dados, 13/12/2026), a IA monta a
+especificação do construtor a partir do pedido em português ("IA que monta a especificação", abaixo, e a tabela dos
+pedidos da migração `0041_relatorios_ia`; decisões 86 a 95, e as correções, 96 a 100). O BI conversacional (`/bi`), que
+aceitava SQL, saiu na mesma entrega: a API não tem mais as rotas `/bi/*` (404), e o endereço `/bi` da web abre os
+Relatórios Personalizados; ficam o pool só de leitura e o `validateBiQuery`, que o motor já usava.
 
 > **Nada de dado real aqui.** Os PDFs do legado têm dados de pacientes: não entram no repositório (que é público), nem
 > trechos deles. As seções dos AG abaixo descrevem só a estrutura. Os testes usam dados sintéticos (CPF com dígitos
@@ -43,7 +45,8 @@ leitura, `validateBiQuery`), sem mudar o comportamento.
 | Testes da API (segurança, permissões, escopo, totais, fuso, exportações, modelos, registro dos fixos, os sete AG, motor)   | `apps/api/test/relatorios-*.test.ts` e `apps/api/test/helpers/relatorios.ts`                    | API       |
 | Tela: abas Relatórios e Relatórios Personalizados (com busca), construtor, resultado, histórico                            | `apps/web/src/app/(app)/relatorios` e `apps/web/src/components/relatorios`                      | web       |
 | Definições dos AG02 a AG09                                                                                                 | `packages/shared/src/relatorios-ag.ts`, em `RELATORIOS_FIXOS`                                   | entrega 4 |
-| IA que monta a especificação                                                                                               | `apps/api/src/modules/relatorios` + `packages/ai-engine`                                        | entrega 6 |
+| IA: contrato (formato da resposta, máscara, conversão, tipos da rota), prompt, laço de correção e modelo simulado          | `packages/shared/src/relatorios-ia.ts` e `packages/ai-engine/src/relatorios-ia*.ts`             | entrega 6 |
+| IA: rota, provedor, limites, registro e trilha; a tabela dos pedidos (`report_ai_requests`)                                | `apps/api/src/modules/relatorios/ia`, migração `0041_relatorios_ia` e `schema.prisma`           | entrega 6 |
 
 ## Visão geral
 
@@ -561,7 +564,7 @@ permissão ([Catálogo](#catálogo), decisão 75).
 | Encaminhamentos (`GET /encaminhamentos`)    | `encaminhamento.ler` ou `encaminhamento.registrar`            | os enviados pela unidade da sessão e os recebidos nela (o interno marcado nas agendas dela); a situação pelo fim da cadeia das remarcações |
 | Fila da triagem (`/atendimentos`)           | `fila.chamar`                                                 | a unidade da sessão, com a cor e a queixa                                                                                                   |
 | Gestão (painéis)                            | `gestao.paineis`                                              | a rede, com `unitId` opcional                                                                                                               |
-| BI (`/bi`)                                  | `bi.consultar`                                                | a rede, nas views do schema `bi` (sem CPF, telefone ou endereço)                                                                            |
+| BI (`/bi`, saiu na entrega 6)               | `bi.consultar` (sem efeito)                                   | nenhum: as rotas `/bi/*` não existem mais, e o endereço da web abre os Relatórios Personalizados                                            |
 
 **Regras do relatório:**
 
@@ -728,9 +731,10 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
 
 1. **Pool só de leitura**: `tenants.readonlyPool(tenantId)` (réplica, ou o primário sem réplica; usuário no papel
    `omni_bi`, `search_path=bi`, `default_transaction_read_only=on`). Na réplica, o relatório pode estar alguns segundos
-   atrás da tela. O pool tem **4 conexões por instituição, divididas com o BI**, e a exportação pode segurar uma por até
-   60 s: a API deixa no máximo 2 relatórios rodando ao mesmo tempo por instituição (os outros esperam a vez; a espera
-   conta no tempo limite e, estourado, dá 422 `CONSULTA_DEMORADA`), para o BI e a tela não ficarem sem conexão.
+   atrás da tela. O pool tem **4 conexões por instituição** (divididas com o BI conversacional até a entrega 6, que o
+   tirou), e a exportação pode segurar uma por até 60 s: a API deixa no máximo 2 relatórios rodando ao mesmo tempo por
+   instituição (os outros esperam a vez; a espera conta no tempo limite e, estourado, dá 422 `CONSULTA_DEMORADA`), para
+   a tela não ficar sem conexão.
 2. Cada execução: `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (`INICIO_TRANSACAO`: um retrato só para a contagem,
    os grupos, os totais, a página e o cursor; no READ COMMITTED, um agendamento gravado entre uma consulta e outra
    entrava nas linhas e não nos totais, ou caía num grupo sem cabeçalho; a réplica aceita esse nível),
@@ -740,8 +744,8 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
    chegada, com a espera pela vez e pela conexão, e cada consulta e cada lote recebem o tempo que resta), as consultas e
    `COMMIT` (`ROLLBACK` no erro). Erro `57014` → 422 `CONSULTA_DEMORADA`; qualquer outro → 422 `CONSULTA_FALHOU` (o
    detalhe vai só para o log; nunca o SQL para o cliente). Tipos: datas e horas já chegam como texto no formato da
-   célula (regra 3 do compilador); contagens e somas (`bigint`, `numeric`) viram número no TypeScript, como no `toCell`
-   do BI.
+   célula (regra 3 do compilador); contagens e somas (`bigint`, `numeric`) viram número no TypeScript, como fazia o
+   `toCell` do BI.
 3. Ordem: (a) contagem das linhas; (b) na exportação, acima de `TETO_LINHAS_RELATORIO[formato]` → 422 `LINHAS_DEMAIS`
    com `{ linhas, teto, formato }` (nada é cortado em arquivo); na tela, acima de 10.000, `truncado: true` e só as
    páginas até o teto; página além da última → 400 `PAGINA_INVALIDA` com `{ pagina, paginas }` (o pedido já recusa, com
@@ -756,10 +760,10 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
    fora noutra, e a tela não mostrava nenhum dos dois).
 4. **Segunda barreira**: todo SQL gerado passa por `validateBiQuery` antes de rodar, com `allowedRelations` = as views
    `bi.rel_*`, a lista de funções do compilador, `maxRows` = teto + 1 e `maxLength` próprio (200.000 caracteres,
-   `TAMANHO_MAXIMO_SQL`; o padrão, 20.000, é o do BI, e a maior especificação passa dele). Do resultado só vale o `ok`:
+   `TAMANHO_MAXIMO_SQL`; o padrão do guarda é 20.000, e a maior especificação passa dele). Do resultado só vale o `ok`:
    roda o SQL do compilador, que já traz a ordem estável e o `LIMIT/OFFSET`, e não o `paginatedSql`, que envolveria a
-   consulta sem garantir a ordem. O guarda ganhou as opções `allowParams` (padrão desligado: o BI continua recusando
-   `$1`) e `maxNodes` (padrão 5.000, o do BI): os relatórios usam 20.000 nós (`NOS_MAXIMOS_SQL`), porque a maior
+   consulta sem garantir a ordem. O guarda ganhou as opções `allowParams` (o padrão, desligado, recusa `$1`) e
+   `maxNodes` (padrão 5.000): os relatórios usam 20.000 nós (`NOS_MAXIMOS_SQL`), porque a maior
    especificação do sintético, com o grupo pela data com vazios e o limite, passa de 5.000 (medido: 5.685, na
    conferência). O teste da API compila, em cada fonte e nos dois modos (nas fontes com período, também com os vazios e
    o limite), a maior especificação que os `LIMITES_RELATORIO` aceitam, com texto de ataque em todo rótulo e valor, e
@@ -781,12 +785,14 @@ unidade da sessão, o IP, o 2FA, a ação, a entidade e o hash; o conteúdo (pay
 | `relatorio.executar`, `relatorio.exportar`                                     | `ReportRun` (id da execução) | `ResumoAuditoriaRelatorio` (`resumoParaAuditoria`)                             |
 | `relatorio.recusado`                                                           | `ReportRun` (sem id)         | `RecusaAuditoriaRelatorio` (403 da validação; só a trilha, `recordStandalone`) |
 | `relatorio.modelo.criar`, `.alterar`, `.duplicar`, `.compartilhar`, `.excluir` | `ReportModel` (id do modelo) | `ModeloAuditoriaRelatorio`                                                     |
+| `relatorio.ia_montar`                                                          | `ReportAiRequest` (o pedido) | `PedidoIaAuditoria` (o sha256 do pedido, nunca o texto)                        |
 
 `ResumoAuditoriaRelatorio`: execução, ação (`EXECUTAR` ou `EXPORTAR`), origem (`FIXO`, `MODELO`, `AVULSO`, `IA`), relatório
 fixo e modelo, fonte, modo, escopo e unidade do escopo, período resolvido (campo, de, até), filtros (campo, operador e
 valores, **sem os valores** nos campos pessoais e clínicos, com a quantidade), campos usados (`camposUsados`), campos
 sensíveis entre eles, formato, página, linhas, truncado, ok, código do erro, ms e `especificacaoHash` (sha256 hex de
-`canonicalJson(especificacaoNormalizada)`, de `packages/database/src/audit.ts`).
+`canonicalJson(especificacaoNormalizada)`, de `packages/database/src/audit.ts`). Na origem `IA`, também o `pedidoIa` (o
+pedido à IA que montou a especificação; desde a entrega 6).
 
 `report_runs` guarda a especificação normalizada inteira (para repetir e conferir) e o próprio payload da trilha
 (`audit_payload`), que se confere com `payloadMatches(payload, payload_hash)` da entrada (ligada pelo id). O pedido
@@ -1028,7 +1034,8 @@ Na UNIRG, a gestão (GESTOR) e a recepção (RECEPCAO) usam os relatórios da ag
 por enquanto (entra uma permissão no papel quando pedirem). A fonte e os campos seguem as permissões das telas (agenda,
 regulação, cadastro, prontuário), então a recepção vê os relatórios da unidade dela, sem campo clínico e sem o CPF de
 quem marcou. O item **Relatórios** do menu (`/relatorios`, módulo `relatorios` de `MODULOS_FASE_1`) aparece com
-`relatorios.ler` ou `relatorios.personalizar`; todas as rotas levam `@ModuloAtivo('relatorios')`.
+`relatorios.ler` ou `relatorios.personalizar`; todas as rotas levam `@ModuloAtivo('relatorios')`. Montar com a IA
+(entrega 6) pede `relatorios.personalizar` e a IA ligada na instituição (`settings.iaRelatoriosEnabled`).
 
 ## Rotas da API
 
@@ -1042,8 +1049,9 @@ ação respondem 200 (`@HttpCode(200)`); criar e duplicar, 201; excluir, 204.
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ----------------- | --------------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `catalogo`           | `GET /relatorios/catalogo`                                                                                                       | ler, personalizar          |                   |                                                                                                     | `RespostaCatalogo`      |                                                                                                                                               |
 | `opcoes`             | `GET /relatorios/opcoes/:lista` (`LISTAS_OPCOES`: unidades, profissionais, agendas, usuarios, unidades_solicitantes, tipos_vaga) | ler, personalizar          |                   | `consultaOpcoesSchema` (`busca`, `limite` até 200, padrão 50)                                       | `RespostaOpcoes`        | 400 lista desconhecida                                                                                                                        |
-| `executar`           | `POST /relatorios/executar`                                                                                                      | personalizar               |                   | `pedidoExecutarSchema` (`especificacao`, `pagina` até 50, `titulo`, `origem` AVULSO ou IA)          | `ResultadoRelatorio`    | 400 `ESPECIFICACAO_INVALIDA`, `PAGINA_INVALIDA`; 403 `FONTE_NAO_PERMITIDA`, `CAMPO_NAO_PERMITIDO`; 422 `CONSULTA_DEMORADA`, `CONSULTA_FALHOU` |
-| `exportar`           | `POST /relatorios/exportar`                                                                                                      | exportar                   | personalizar      | `pedidoExportarSchema` (`especificacao`, `formato`, `titulo`, `origem`)                             | arquivo                 | os de executar e 422 `LINHAS_DEMAIS`                                                                                                          |
+| `executar`           | `POST /relatorios/executar`                                                                                                      | personalizar               |                   | `pedidoExecutarSchema` (`especificacao`, `pagina` até 50, `titulo`, `origem`, `pedidoIa`)           | `ResultadoRelatorio`    | 400 `ESPECIFICACAO_INVALIDA`, `PAGINA_INVALIDA`; 403 `FONTE_NAO_PERMITIDA`, `CAMPO_NAO_PERMITIDO`; 422 `CONSULTA_DEMORADA`, `CONSULTA_FALHOU` |
+| `exportar`           | `POST /relatorios/exportar`                                                                                                      | exportar                   | personalizar      | `pedidoExportarSchema` (`especificacao`, `formato`, `titulo`, `origem`, `pedidoIa`)                 | arquivo                 | os de executar e 422 `LINHAS_DEMAIS`                                                                                                          |
+| `montarComIa`        | `POST /relatorios/ia/montar`                                                                                                     | personalizar               |                   | `pedidoMontarIaSchema` (`pedido`, de 5 a 1.000 caracteres)                                          | `RespostaMontarIa`      | 403 `IA_DESATIVADA`; 429 `LIMITE_IA`; 422 `IA_NAO_MONTOU`, `IA_RECUSOU`; 503 `IA_INDISPONIVEL`, `IA_DEMOROU`                                  |
 | `modelos`            | `GET /relatorios/modelos`                                                                                                        | ler, personalizar          |                   | `consultaModelosSchema` (`busca`, `escopo` meus, compartilhados ou todos, `fonte`)                  | `ListaModelosRelatorio` |                                                                                                                                               |
 | `criarModelo`        | `POST /relatorios/modelos`                                                                                                       | personalizar               |                   | `pedidoCriarModeloSchema` (`nome`, `descricao`, `especificacao`, `compartilhado`)                   | `ModeloRelatorio` (201) | 400/403 da validação; 403 `PROIBIDO` (compartilhado sem `relatorios.compartilhar`); 409 `MODELO_NOME_DUPLICADO`                               |
 | `modelo`             | `GET /relatorios/modelos/:id`                                                                                                    | ler, personalizar          |                   |                                                                                                     | `ModeloRelatorio`       | 404 `MODELO_NAO_ENCONTRADO`                                                                                                                   |
@@ -1066,7 +1074,11 @@ Notas das respostas:
   baixar, `pode` (personalizar, compartilhar, exportar, rede), tetos, tamanho da página e limites. Desde a entrega 5,
   `chaves` (`{ regulacao: boolean }`, o estado das chaves da instituição, para a validação da tela) e `fontesDesligadas`
   (`FonteDesligada[]`: `{ chave, rotulo, motivo }` das fontes que o papel abriria e que uma chave desligada tirou; vazio
-  com tudo ligado).
+  com tudo ligado). Desde a entrega 6, `ia` (`DisponibilidadeIa`: `{ disponivel, motivo, mensagem, limites }`, a IA que
+  monta a especificação, com o motivo `SEM_PERMISSAO`, `DESLIGADA` ou `SEM_PROVEDOR`; ver "IA que monta a especificação").
+- Executar e exportar com `origem: 'IA'` levam o `pedidoIa` (o `pedidoId` de `POST /relatorios/ia/montar`), e o
+  `pedidoIa` só vai com a origem IA (400 `VALIDACAO`); o pedido de outra pessoa, que não montou ou com a especificação
+  mudada dá 400 `PEDIDO_IA_INVALIDO` (desde a entrega 6).
 - `ResultadoRelatorio`: id da execução, título, especificação normalizada, período resolvido, escopo (`rede` ou
   `unidade` com a unidade), colunas (`colunasDoResultado`; `ColunaResultado`: chave, rótulo, origem campo, grupo ou
   totalizador, nível, granularidade e o formato para `formatarValor`), totalizadores (`totalizadoresDoResultado`:
@@ -1260,11 +1272,12 @@ Datas e horas ficam em UTC nas views (o compilador converte com o fuso), menos a
 `0032`), calculadas na view. As views usam o dono da migração e não precisam de grant nas tabelas.
 
 > **Dado pessoal no schema `bi`.** As views do BI (0002) foram feitas sem CPF, telefone ou endereço; as `bi.rel_*` têm,
-> porque os relatórios da recepção listam pacientes. O BI não as alcança: o `validateBiQuery` do BI só aceita as
-> relações de `BI_RELATIONS` (`apps/api/src/modules/bi/catalog.ts`), que não mudam. O teste de regressão
-> (`relatorios-api.test.ts`) confere que `/api/bi/run` e `/api/bi/export` recusam cada view `bi.rel_*` (422
-> `SQL_RECUSADO`) e continuam abrindo as do BI. Separar em outro papel de banco (com outro
-> usuário de login na réplica) fica para quando houver necessidade, porque mexe na infraestrutura dos clusters.
+> porque os relatórios da recepção listam pacientes. Até a entrega 6, o BI conversacional aceitava SQL do navegador e
+> não as alcançava só porque o `validateBiQuery` dele aceitava apenas a lista das views antigas; na entrega 6 ele saiu
+> da API, e nenhuma rota recebe SQL. O teste de regressão (`relatorios-api.test.ts`) confere que `/api/bi/run` e
+> `/api/bi/export` respondem 404 com cada view `bi.rel_*` no corpo, e `bi.test.ts`, que nenhuma rota do BI existe e
+> que o papel `omni_bi` não lê tabela nem escreve. Separar em outro papel de banco (com outro usuário de login na
+> réplica) fica para quando houver necessidade, porque mexe na infraestrutura dos clusters.
 
 **Índices.** Conferidos de novo na integração, sobre o modelo da `0036`, com `EXPLAIN ANALYZE` das consultas que o
 compilador gera (o resumo e a página de cada fonte, no mês da unidade e na rede; mediana de 5 depois de aquecer), com os
@@ -1348,7 +1361,7 @@ colunas de antes na mesma ordem e com os mesmos tipos e as novas no fim; `CREATE
 novo de `bi.rel_encaminhamentos` (a fonte vira "Solicitações à regulação"; a view não muda); e o
 `GRANT SELECT ... TO omni_bi` das três. Nenhuma tabela, coluna, índice, restrição ou linha muda, e a view do BI
 `bi.agendamentos` fica como está (as colunas novas da agenda já estão em `bi.rel_agendamentos`, e o SQL vindo do
-navegador sai na entrega 6).
+navegador saiu na entrega 6, com o BI conversacional).
 
 | View                  | O que muda                                                                                          | Colunas novas (no fim)                                                                                                                                                                                                                                                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1665,6 +1678,26 @@ produção).
   carregar mais no histórico) não perde o foco (`BotaoOcupavel`: `aria-busy` e `aria-disabled` no lugar de desabilitar,
   e o clique repetido não faz nada); quando a API recusa a especificação, o foco vai ao resumo dos erros; e, depois de
   Repetir no histórico, o foco fica na vista que abriu (e não volta ao botão Histórico).
+- **Entrega 6** (13/12/2026): o painel **"Montar com a IA"** (`painel-ia.tsx`, com as regras em `ia-regras.ts`) fica
+  no topo do construtor do relatório novo, aberto no novo vazio e fechado na cópia e no histórico. O modelo salvo que
+  se altera não tem o painel, e ele some quando o relatório novo vira modelo ("Salvar como modelo"): um pedido novo não
+  troca o modelo sem perguntar. A disponibilidade vem de `catalogo.ia` (`painelDaIa`): sem `relatorios.personalizar` ou
+  com a IA desligada, o painel some; sem provedor, aparece desativado, com a mensagem, e o subtítulo do construtor só
+  fala da IA com o painel ativo. O campo "Descreva o relatório" traz o aviso fixo de não escrever nomes de pacientes, o
+  contador ("120 de 1.000 caracteres"), o aviso do que vai trocado por marcador enquanto a pessoa digita (a mesma
+  `mascararPedido` da API) e até quatro exemplos das fontes do papel; Ctrl+Enter monta. Na espera, os segundos e
+  "Cancelar" (ou o Esc em qualquer ponto do painel): o foco volta ao pedido, o construtor não muda e o pedido que já
+  chegou à API conta no limite. A região viva anuncia o começo, a espera aos 30 s, a resposta e o cancelamento, e o foco
+  vai à resposta. No montado, o construtor se preenche (com a confirmação antes de trocar o que a pessoa mudou e não
+  salvou), e o painel mostra o título sugerido, a explicação, as máscaras e as pendências, cada uma no lugar dela (o
+  filtro do campo, um filtro a adicionar ou só a lista); no fora do escopo e no esclarecer, o motivo, sem mexer no
+  construtor. Cada recusa da API tem a mensagem e o que fazer (`erroDaIa`): tentar de novo (o foco volta ao pedido),
+  montar à mão ou reescrever o pedido. A prévia e os arquivos vão com a origem `IA` enquanto a especificação é a montada
+  (`corpoDaExecucao`) e, se a API recusa o `pedidoIa`, repetem como `AVULSO`; o histórico mostra "Montado com a IA". O
+  botão "Montar com a IA" da lista dos modelos e o endereço antigo `/bi` abrem o construtor com o painel
+  (`/relatorios?aba=personalizados&ia=1`); sem a IA, `/bi` leva só à aba, e o item "BI conversacional" saiu do menu (a
+  busca global acha Relatórios por "bi"). O texto que vem do modelo quebra a palavra comprida: no celular, a página não
+  rola de lado.
 - Tudo com os componentes de `apps/web/src/components/ui` e no tom das outras telas.
 - **Peso do zod na web.** `relatorios.ts` é o único arquivo do shared que importa o zod (~550 KB minificado, ~104 KB com
   gzip, medido com esbuild). Ele fica fora do barril, no subcaminho `@omnisaude/shared/relatorios` (`exports` do
@@ -1674,23 +1707,512 @@ produção).
   pedaço em toda página; desde a correção da integração o link vai com `prefetch={false}` (`NavItem.prefetch`), e o
   pedaço só baixa para quem abre a tela.
 
-## IA (entrega 6)
+## IA que monta a especificação (entrega 6)
 
-A IA gera uma especificação estruturada (fonte, colunas, filtros, agrupamento), validada pela mesma camada
-(`validarEspecificacao` com o catálogo do usuário) e compilada pelo mesmo compilador: **nunca executa SQL livre**.
+Na aba **Relatórios Personalizados**, quem tem `relatorios.personalizar` descreve o relatório em português (campo
+"Descreva o relatório", botão "Montar com a IA") e a IA devolve **só a especificação** do construtor, com um título e
+uma explicação curta. A IA nunca executa nada, nunca escreve SQL e nunca vê linha de dado: a especificação passa pela
+mesma validação (`validarEspecificacao` com o catálogo de quem pede), a pessoa revisa tudo no construtor antes da
+prévia, do arquivo ou de salvar o modelo, e a execução segue o caminho de sempre (`POST /relatorios/executar` e
+`/relatorios/exportar`), com as permissões e o escopo dela. O contrato está em `packages/shared/src/relatorios-ia.ts`
+(reexportado por `relatorios.ts`, no subcaminho `@omnisaude/shared/relatorios`); o prompt, a conferência e o laço, em
+`packages/ai-engine/src/relatorios-ia.ts`; o modelo simulado, em `packages/ai-engine/src/relatorios-ia-simulado.ts`; a
+rota, o provedor, os limites e o registro, em `apps/api/src/modules/relatorios/ia`. As decisões são as de 86 a 100, no
+fim. O ajuste por conversa ("agora só a UBS Centro") fica para depois.
 
-1. Saída estruturada com `betaZodOutputFormat(especificacaoSchema)` (as enumerações vão para a descrição; o filtro
-   vira `$defs` com `$ref`, sem recursão) e laço de correção com os erros da validação (código, caminho e mensagem),
-   até 3 tentativas. Sem especificação válida, a tela mostra os erros e nada roda.
-2. **Somente leitura, com o perfil de quem pergunta**: o contexto leva só o catálogo do usuário (`catalogoPermitido`: as
-   fontes e os campos que ele vê, com rótulos, descrições, operadores e valores) e a execução segue o caminho avulso
-   (`POST /relatorios/executar` com `origem: 'IA'`), com as permissões e o escopo dele.
-3. **O mínimo ao modelo (LGPD)**: vai o esquema e o catálogo, nunca registro de paciente. A pergunta passa antes por um
-   marcador: CPF, CNS e telefone (pelos dígitos) viram `[CPF_1]`, `[CNS_1]`, `[TELEFONE_1]`, e o servidor troca de volta
-   os valores na especificação devolvida. Nome de pessoa não se reconhece com segurança: a tela avisa para não escrever
-   nomes, e o filtro por nome se completa no construtor.
-4. **Auditoria**: a execução e a exportação geradas pela IA vão para a trilha e para `report_runs` como as outras, com
-   `origem: 'IA'`.
+```
+"Descreva o relatório" ─► POST /relatorios/ia/montar { pedido }   (relatorios.personalizar, iaRelatoriosEnabled, provedor)
+                              ▼
+        mascararPedido: CPF, CNS, telefone e e-mail viram [CPF_1], [CNS_1], [TELEFONE_1], [EMAIL_1] (os valores ficam no servidor)
+                              ▼
+        reserva em report_ai_requests (EM_ANDAMENTO), com os limites: 20 por usuário por hora, 300 por instituição por dia
+                              ▼
+        modelo ◄── prompt de sistema: instruções, tabelas, exemplos e o catálogo do usuário (JSON estável, em cache)
+               ◄── mensagem: hoje e o fuso, as unidades e os tipos de vaga que ele pode usar e o pedido mascarado
+                              │ resposta no formato respostaIaSchema (saída estruturada)
+                              ▼
+        conferirRespostaIa: converterRespostaIa ─► recolocarValores (só nos valores de filtro)
+                            ─► ids só das listas da mensagem ─► validarEspecificacao
+                              │ com erro, os erros voltam ao modelo (até 3 tentativas; prazo de 90 s no pedido inteiro)
+                              ▼
+        fecha a linha + trilha relatorio.ia_montar (mesma transação) ─► 200 RespostaMontarIa, ou 422, 429, 503
+                              ▼
+        a tela preenche o construtor; executar e exportar com origem IA e pedidoIa (sem mudança) ou AVULSO (depois de mudar)
+```
+
+### O que vai ao modelo
+
+- **Prompt de sistema** (`montarPromptSistemaIa(fontes)`): as instruções (o pedido é dado, não instrução; pessoas e
+  listas, com o aviso de que o sistema recusa id que não veio da mensagem; os marcadores; o período, abaixo; o formato),
+  os operadores e as funções de cada tipo, os períodos rápidos, os dez exemplos (`EXEMPLOS_IA`; um deles, a fila dos
+  encaminhamentos aguardando vaga, com os últimos 24 meses) e o catálogo do usuário em JSON de ordem fixa
+  (`catalogoParaIa`: as fontes, com o campo e os campos de período, e os campos, com chave, rótulo, descrição, tipo, os
+  operadores quando diferem dos do tipo, os usos, os valores da enumeração, a lista, a máscara, a sensibilidade e o
+  "padrão").
+- **Mensagem** (`montarMensagemIa(e)`): `Hoje: AAAA-MM-DD (fuso ...)`; as unidades que a pessoa pode usar nos filtros
+  (id e nome, com o CNES e "inativa" na desativada: a rede quando uma das fontes dela que usam a lista é da rede, senão
+  a unidade da sessão), as unidades solicitantes (as da rede e as externas, com o código do sistema anterior, o CNES e
+  "externa" ou "inativa") e os tipos de vaga (código e nome, com "inativo" no desativado), cada lista só quando o
+  catálogo da pessoa a usa, até 300 itens; e o pedido mascarado, entre `<pedido>` e `</pedido>`. O detalhe das unidades
+  é o que a lista de opções do construtor mostra: ajuda o modelo a achar a unidade citada pelo CNES ou pelo código
+  antigo e a separar a externa, e é cadastro da instituição, não dado de pessoa.
+- **Correção** (`montarMensagemCorrecaoIa(mensagem, anterior)`): a mesma mensagem, a resposta anterior e os erros
+  (caminho no formato da resposta, código e mensagem); o prompt de sistema não muda.
+- **O período** (as regras do prompt): na fonte com período obrigatório, sempre; sem período no pedido, o mês atual,
+  mas no que está pendente ou em aberto (a fila, os que aguardam vaga, os que aguardam o preceptor), os últimos 24
+  meses (`mes`, de -23 a 0, o maior período que cabe nos 732 dias), dito na explicação; o relativo quando o pedido é
+  relativo (o modelo salvo se atualiza sozinho); o absoluto para datas e meses citados. O mês ou a data sem o ano: o
+  que já aconteceu (atendimentos, faltas, cancelamentos, remarcações, encaminhamentos feitos, cadastros) fica na
+  ocorrência mais recente que já começou (em janeiro, "dezembro" é o do ano passado), e o que ainda vai acontecer
+  (vagas, cotas e agendamentos marcados para a frente), na próxima que ainda não terminou (em dezembro, "janeiro" é o
+  do ano que vem); o ano vai na explicação.
+
+**Não vai** (LGPD, art. 11, o mínimo necessário): nenhuma linha de dado, resultado ou total; nenhum nome de paciente,
+profissional ou usuário (as listas de profissionais, usuários e agendas não vão; o filtro por uma pessoa citada pelo
+nome volta como pendência no campo, para a pessoa escolher no construtor); os números de CPF, CNS e telefone e o e-mail
+digitados (vão os marcadores); quem pede, a instituição e a sessão. O prompt de sistema do GESTOR tem uns 98 mil
+caracteres com a regulação própria ligada (da ordem de 28 mil tokens) e uns 89 mil sem ela, como na UNIRG (uns 25 mil
+tokens); o da RECEPCAO, uns 89 mil; sem o catálogo, 18 mil. Não leva nada que mude a cada pedido, e o cliente o marca
+para o cache do provedor.
+
+### Máscara do pedido
+
+`mascararPedido(entrada)` (função pura: a tela usa para mostrar o que vai sair mascarado) normaliza o texto primeiro
+(`normalizarPedido`; é o texto normalizado, com os marcadores, que vai ao modelo e ao registro): a letra com o acento
+combinado vira a acentuada (NFC), os algarismos e os sinais de largura total viram os comuns (também o arroba de largura
+total, U+FF20), o ponto do meio (U+00B7, U+2027, U+22C5, U+30FB e U+FF65) e os pontos parecidos (U+2024, U+2219, U+2E31
+e U+FE52) viram o ponto, o arroba pequeno (U+FE6B) vira o "@", os caracteres invisíveis de formatação saem (o espaço de
+largura zero, o hífen suave), todo hífen, travessão e sinal de menos vira o hífen, a barra de fração vira a barra, cada
+quebra de linha vira uma quebra comum e os outros espaços (o não separável, o fino, a tabulação), um ou vários, viram um
+espaço só. Assim o número colado de um PDF, do Word ou de uma página se lê como o digitado. Depois troca o e-mail (a
+parte local aceita acento e os sinais que o padrão do e-mail admite: "maria.joão@exemplo.com",
+"maria.d'avila@exemplo.com" e "ana+fila@exemplo.org" saem inteiros, e a aspa e o rótulo colados antes dele ficam no
+texto: "'ana@exemplo.com'", "e-mail=ana@exemplo.com", "contato/ana@exemplo.com"), deixa as datas, as horas e os códigos
+da CID como vieram (abaixo) e troca cada número do resto do pedido: os grupos de dígitos separados por espaços (também
+a quebra de linha), por um ponto (sem espaço ou com um espaço de cada lado: "384 . 127 . 905 - 98") ou por um hífen ou
+uma barra, estes com ou sem espaços em volta, com o DDD entre parênteses e o "+" do código do país ("+55 (63) 9
+8765-4321", "529 982 247 25", "529.982.247 - 25", "164-8598-7320-0008"); a vírgula, o ponto seguido de espaço (o fim da
+frase) e as palavras (" a ", " e ") começam outro número. O número se classifica pelo tamanho dos grupos:
+
+- **Data, hora e CID nunca são documento nem telefone**: antes de ler os números, as datas, as horas ("08:00",
+  "18:00:00") e os códigos da CID ("J45.9", "Z00.0") saem da leitura e chegam ao modelo como vieram, logo depois de
+  qualquer rótulo ("sem CPF de 01/03/2026 - 31/03/2026", "sem CPF, 01/01/2026 - 30/06/2026", "sem cartão do SUS de
+  2026-03-01 - 2026-03-31", "com CNS nº 01.03.2026 - 31.03.2026", "sem telefone de 03/2026 - 05/2026", "sem celular:
+  03/26 - 05/26", "sem e-mail de 01/03 a 31/03") ou sem ele ("nascidos entre 01/01/2000 e 31/12/2005"). Valem
+  dd/mm/aaaa, dd-mm-aaaa e dd.mm.aaaa (também com o ano de dois dígitos), aaaa-mm-dd (também com a barra ou o ponto),
+  estas com os dois separadores colados ou os dois com um espaço de cada lado ("13 / 12 / 2026", só com o ano de quatro
+  dígitos: "01 / 01/03" não é data), e dd/mm, mm/aaaa, mm/aa (com o mês de dois dígitos: "03/26") e aaaa-mm (também
+  com a barra), com o dia de 1 a 31, o mês de 1 a 12 e o ano de 1900 a 2099; e os intervalos entre elas ligados por
+  hífen, traço ou barra, com ou sem espaços (com "a", "até" ou "e", cada data já fica sozinha). A data ao lado de um
+  número, mesmo colada a ele, é data, e o número termina antes dela: o código e o período ("CNES 2345678 - 01/03/2026",
+  "agenda 10432 - 03/2026", "CNES 2345678-01/03") e o telefone e o período ("celular 987654321 - 01/12/2026",
+  "987654321-01/12/2026") chegam separados ao modelo. Para o documento não escapar, só os dois dígitos do começo da data
+  que fecham, com os grupos de antes (sem o "+55" do país), um CPF ou um CNS válido ("529 982 247 25/03/2026" e
+  "529,982,247,25/03/2026" saem "[CPF_1]/03/2026") ou um CPF no formato colado à data ("529.982.248-26/03/2026",
+  "529982248-26/03/2026") vão com o documento; e, para o telefone não escapar, o grupo que parece um ano e fecha, com os
+  grupos de antes, um telefone de metades separadas vai com ele quando o que vem depois do ano é, sozinho, uma data ou
+  uma hora (o celular e o telefone com o DDD; o fixo de 8 dígitos sem o DDD, só depois do rótulo do telefone): "(47)
+  94053-2015-01/03/2026" sai "[TELEFONE_1]-01/03/2026", "47 99605-2037-05:43", "[TELEFONE_1]-05:43", e "telefone
+  4829-1983/06/01", "telefone [TELEFONE_1]/06/01". O número que vem depois da data completa ou de duas datas seguidas
+  não se junta a elas ("01/03/2026 - 31/03/2026 - 100 pacientes" fica como veio), e o ponto seguido de espaço não liga a
+  data a número nenhum. O dd/mm seguido de barra e dígito só é data completa ("01/03/2026-11 9 8765-4321" é a data e o
+  celular com o DDD, não um intervalo até novembro); a data curta colada ao número de antes por hífen, barra ou ponto e
+  seguida de espaço e outro número continua o número ("2025-2026-12 9 4502-3045": o DDD do celular, não dezembro); o
+  mm/aaaa cujo ano começa uma data completa não é data ("01/2026-03-01"); e a data curta ligada ao grupo de quatro
+  dígitos seguinte é o começo dele ("telefone 11/2012-3456" e "11/2012 - 3456", o DDD e o fixo, são telefone; depois de
+  outra data, só colada: "01/03/2026 - 12/2034-5678"), mas ligada a um número de outro tamanho é data ("03/2026 - 100
+  pacientes", "01/03 - 31/03-100 pacientes"). O documento e o telefone ao lado da data continuam virando marcador ("CPF
+  529.982.247-25 em 01/03/2026" sai "CPF [CPF_1] em 01/03/2026").
+- **CPF**: 11 dígitos colados ou em 3-3-3-2, 3-3-5 ou 9-2 ("529.982.247-25", "529 982 247 25", "529.982.247/25"). Os 11
+  colados cujo dígito do CPF não confere e que formam um celular com o DDD (ou um fixo com o 0 da discagem) são
+  telefone. Depois do rótulo do telefone, o celular com o DDD colado (o DDD, o 9 e mais 8 dígitos) é telefone também com
+  o dígito do CPF certo: o rótulo desempata ("telefone 97993521939" sai "telefone [TELEFONE_1]", e o valor volta no
+  filtro do celular). Depois de "CPF" e sem rótulo, continua CPF ("Agendamentos 97993521939"), e o fixo com o 0 da
+  discagem que fecha um CPF válido também, mesmo depois do rótulo do telefone ("contato 06756026968").
+- **CNS**: 15 dígitos colados ou em 3-4-4-4, 4-4-4-3 ou 5-5-5.
+- **Telefone**: o celular (9 dígitos começando por 9, em 9, 5-4, 1-4-4 ou 1-8: "98765-4321", "9 8765-4321", "98765
+  4321") e o fixo (8 começando por 2 a 5, em 4-4: "3212-3456"; colado, só depois do DDD), com ou sem um DDD do país
+  (separado ou junto: "63 98765-4321", "(63) 3212-3456", "6332123456"), o +55 ou o 0 da discagem; "+55 63 98765-4321",
+  "(63) 98765-4321" e "063987654321" ganham o mesmo marcador. Dois anos ("2025-2026") não são telefone, nem logo
+  depois do rótulo ("sem telefone de 2025-2026", "contato: 2025 / 2026"); depois do DDD entre parênteses ou do +55,
+  também sem o rótulo, são ("(11) 2012-2034", "+55 11 2012-2034", "(11) 2012 2034").
+- **Vários no mesmo número**: vale a divisão dos grupos que mascara mais dígitos em trechos coerentes com os separadores
+  (o trecho que junta grupos por um hífen ou uma barra com espaços, " - " ou " / ", ou pela quebra de linha não pode
+  estar ligado mais forte a um vizinho: em "3212-3456 - 2026", o fixo é "3212-3456", não "3456 - 2026"; em "801 2413
+  2911 4660 - 2026", é o CNS, e não dois fixos; o espaço antes do parêntese do grupo seguinte liga fraco, como " - ": em
+  "celular (92) - 99797-4013 (100 pacientes)", o celular vai com o DDD); depois, a que mascara mais dígitos (o ano
+  dentro de um telefone não conta: "801 2413 2911 4660 2026" é o CNS e o ano, e "2026-3408-2845", o ano e o fixo; logo
+  depois do DDD marcado ou separado dele por espaço, o ano é a primeira metade do número e conta: "telefone (21)
+  2063-2918.1529" e "91 2051-4562/2704" mascaram o telefone inteiro, mas "11/2024-3832-6803", com o ano colado por barra
+  ou hífen, é o mês, o ano e o fixo), a que põe menos anos nos telefones ("969 1234 5678 3268-2026" é o CNS e o ano, e
+  não um celular com o DDD e um fixo com o ano), a de trechos com os grupos ligados mais forte entre si que aos vizinhos
+  ("3212 3456-3457": o fixo é "3456-3457"), a de menos trechos e a que começa antes. Assim "CPF 529 982 247 25 2026"
+  mascara o CPF e deixa o ano, e dois telefones separados por espaço saem dois marcadores. Sem formato conhecido, 11 ou
+  15 dígitos em até 5 grupos (de 2 dígitos ou mais, nenhum deles um ano) ainda são CPF ou CNS: na dúvida, mascara (o
+  código com o ano, "agenda 101 2025-2026", "ENC-2026-1234567", não; o número com o DDD entre parênteses fora dos
+  formatos, sim: "(63) 987-654-321" sai como CPF). Sem rótulo, essa leitura também ganha da divisão que só achou
+  telefone e deixa dígitos de fora: "5299 8224 725" é um CPF, e não um telefone e um resto (também com o primeiro grupo
+  de ano, quando o telefone começa nele e só sobra o fim: "2015 3344 725"; em "901.2068-6704", o que sobra é o começo,
+  que fica: "901.[TELEFONE_1]"; "20 98765-4321", com um DDD que não existe, também sai como CPF), menos o telefone com o
+  DDD marcado, que deixa o vizinho de fora em vez de virar documento com ele ("+55 91 99160-4791 08" sai "[TELEFONE_1]
+  08").
+- **O rótulo antes do número** desempata (entre os dois podem vir pontuação, "nº", "número" e qualificadores, como em
+  "telefone fixo de recado", "cartão do SUS", "CPF do paciente" e "código no sistema anterior"): depois de "CPF" (ou
+  "C.P.F."), os 11 primeiros dígitos, escritos de qualquer jeito (os grupos ligados por até quatro caracteres que não
+  sejam letra: "CPF 529,982,247 - 25"), são o CPF, e o grupo que passa dos 11 vai junto; depois de "CNS" (ou
+  "C.N.S."), "cartão" ou "carteirinha", os 15 primeiros, o CNS ("cartão SUS 164 / 8598 / 7320 / 0008"). Com menos
+  dígitos, o número se lê como qualquer outro ("CPF 3212-3456" sai como telefone), e o que nenhum formato reconheceu
+  ainda é o documento a partir de 9 dígitos depois de "CPF" (o CPF sem os dígitos verificadores) e de 11 depois de
+  "CNS" ou "cartão"; os anos não ("sem CPF 2024 2025 2026"). Depois de "telefone", "tel", "fone", "celular",
+  "WhatsApp", "zap", "contato", "fixo" ou "recado" (também no plural), os grupos também se juntam por até quatro
+  caracteres que não sejam letra ("celular 63 98765_4321", "telefone 63 * 98765 * 4321", "fixo 63 3212|3456"), menos a
+  vírgula, o ponto e vírgula, os dois-pontos, o sinal de porcentagem e o fim da frase (o ponto, a exclamação ou a
+  interrogação seguidos de espaço), que separam listas, horários e quantidades ("whatsapp: 100, 200, 300 mensagens",
+  "contato de 08:00 - 12:00", "celular 20%, 30% e 50%" e "telefone nº 1; 2; 3" ficam como vieram); o número de 8 a 13
+  dígitos que nenhum formato reconheceu também é telefone, menos os anos ("sem telefone 2024 2025 2026"), o horário
+  sem os dois-pontos ("contato de 0700-1300") e a faixa de quantidades redondas (dois grupos do mesmo tamanho, de 4
+  dígitos ou mais, terminados em 00 e escritos sem o ponto de milhar: "Meta de contatos 12000 - 15000", "recados 1000
+  2000"); e os outros itens da lista ligados por ", ", " e " ou " ou " também são telefone ("telefones 3212-3456,
+  3212-3457 e 32123458", "telefone 32123456 e 32124567"). Depois de "código", "protocolo", "prontuário", "CNES", "CBO",
+  "agenda" ou "sala", o código nunca é telefone (o telefone escrito depois dele, sim: "CNES 2345678 (63) 3212-3456" sai
+  "CNES 2345678 [TELEFONE_1]"), o colado só vira marcador quando é um CPF ou um CNS válido, e os 11 ou 15 dígitos sem
+  formato conhecido não são documento ("protocolo 20261213000", "código 123_456_789", "protocolo 2026_0001_23", "CNES
+  2345678-01/03", "CBO 225125 - 2026" e "agendas 3001-3010" ficam como estão). O rótulo do código alcança só o código
+  dele: entre os dois, só a pontuação, "nº", "número", as preposições e os qualificadores do sistema ("código no
+  sistema anterior", "código do SUS"); o qualificador da pessoa ("do paciente", "da paciente", ", paciente", ":
+  paciente", "do usuário", "do cidadão", "da pessoa") ou do telefone ("do fixo", "do celular") encerra o alcance, e o
+  número depois dele se lê com o rótulo dele ou sem nenhum ("Mostrar a agenda do paciente 98765-4321" e "Faltas na
+  agenda, paciente 98765-4321" saem com [TELEFONE_1], e "agenda do paciente 12345678900", com [CPF_1]). O telefone que
+  começa pelo DDD marcado também vira marcador logo depois do rótulo do código ("agenda (63) 98765-4321" sai "agenda
+  [TELEFONE_1]").
+- **A rede de segurança**, no fim: o CPF e o CNS válidos (os dígitos verificadores conferem) que a leitura dos números
+  não juntou, com até três caracteres que não sejam letra entre os grupos ("529,982,247,25", "164;8598;7320;0008",
+  "529|982|247|25"), também viram marcador. Com o dígito errado, não: a lista de códigos ("agendas 101, 102, 103")
+  continua como veio.
+
+O mesmo valor ganha sempre o mesmo marcador, e os marcadores saem numerados pela ordem em que aparecem no texto, cada
+tipo a partir de 1. Não mexe em data, intervalo de datas, hora, quantidade, idade, dinheiro, código de agenda (4 ou 5
+dígitos), CBO (6), CNES (7) (sem o rótulo e seguidos do ano, não: abaixo), CEP, CID, CNPJ, código SIGTAP (10),
+intervalo de anos nem lista de códigos separados por vírgula. O preço da dúvida: o par de números de 4 dígitos
+começando por 2 a 5 e ligados por hífen, com ou sem espaços, sem um rótulo de código antes ("vagas 3001-3010", "3001 -
+3010"; "agendas 3001-3010" fica como veio), sai como telefone, e a pessoa ajusta no construtor (pendência), como a
+lista de números de 4 dígitos separados por espaço, também depois do rótulo do código ("metas de 1000 2000 3000" sai
+"metas de 1000 [TELEFONE_1]", e "agendas 3001 3002 3003", "agendas 3001 [TELEFONE_1]"; com vírgulas, a lista fica como
+veio); depois do rótulo do telefone, os grupos que somam de 8 a 13 dígitos também, ligados por espaço ou por um desses
+sinais ("contatos 1234 5678", "contato 3000 | 4000"; a faixa de quantidades redondas sem cara de fixo e sem o ponto de
+milhar fica como veio: "contatos 12000 - 15000", "contato 1000 | 2000"; com o ponto, não: "contatos 12.000 - 15.000" sai
+"contatos [TELEFONE_1]"); sem o rótulo do código, o CNES (7 dígitos) ou o CBO (6) seguido do ano, com um espaço, " - "
+ou " / ", também ("Atendimentos da unidade 3794130 - 2026", "Produção por ocupação 225125 2026" e o segundo código de
+uma lista, "CBO 225125/223505 - 2021"), porque o telefone com o DDD colado à primeira metade e a segunda que parece um
+ano se escreve igual ("Agendamentos do paciente 6398765 2026"), e deixar o código como veio deixaria esse telefone sem
+máscara (com o rótulo, "CNES 3794130 - 2026", ou com uma palavra antes do ano, "3794130 em 2026", fica como veio); o
+telefone seguido, no mesmo número, de um código ou de uma quantidade que completa 11 ou 15 dígitos ("3408-2845 2345678",
+"3408-2845 100 pacientes") sai como CNS ou CPF, também quando a segunda metade do telefone parece um ano ("Faltas do
+paciente 98765-2015 26 vezes" sai "Faltas do paciente [CPF_1] vezes"), como a sequência de ano, código e número ("Vagas
+2026 3001 100" sai "Vagas [CPF_1]"); o CNS cujo primeiro grupo se lê como o DDD e o 9 do celular, seguido de um código
+de 4 dígitos ("969 1234 5678 3268 9001"), sai como dois telefones; e o telefone com o DDD entre parênteses escrito fora
+dos formatos ("telefone (63) 987-654-321") ou com um DDD que não existe ("(20) 98765-4321") sai como CPF (nos três
+casos, tudo fica mascarado, mas com o tipo errado; nos dois primeiros, também com o vizinho dentro do marcador). O texto
+que já parece marcador ("[CPF_1]" digitado) vira parênteses ("(CPF_1)"), para não se confundir com os de verdade.
+
+Também no preço da dúvida, em grafias raras:
+
+- depois do qualificador da pessoa ("do paciente", ", paciente", "do usuário"), o número se lê sem rótulo, mesmo que
+  antes viesse o rótulo de um código: o código com cara de telefone ou de 11 ou 15 dígitos vira marcador e some do
+  pedido ("protocolo do paciente 20261213000" sai "protocolo do paciente [CPF_1]", e "agendas do usuário 3001-3010",
+  "agendas do usuário [TELEFONE_1]"); o conselho é escrever o código logo depois do rótulo, e aí ele fica como veio
+  ("protocolo 20261213000 do paciente", "agendas 3001-3010 do usuário");
+- depois do rótulo do telefone, o número que vem antes do telefone entra no marcador e no valor do filtro quando os dois
+  somam de 8 a 13 dígitos ("telefone 100 99955-4349" e "telefone 3 (99) 2052-4745" saem "telefone [TELEFONE_1]");
+- depois do rótulo do telefone, o fixo escrito com "+55 (DD)" e seguido de um número de 1 dígito leva o número para o
+  marcador e para o valor ("telefone +55 (63) 3212-3456 2 vezes" sai "telefone [TELEFONE_1] vezes"; o 55, o DDD, o fixo
+  e o número somam 13 dígitos); nos outros casos, o telefone com "+55 (DD)" seguido de outro número só com um espaço
+  deixa o "+55" fora do marcador, sem dado pessoal e com o valor certo ("celular +55 (63) 98765-4321 3 faltas" sai
+  "celular +55 [TELEFONE_1] 3 faltas");
+- sem o rótulo, o fixo que começa por 55, seguido de um código de 4 dígitos, se lê como o "+55", o DDD e um fixo
+  ("5571-5016 9001" sai "[TELEFONE_1]"): o código some, e o valor perde o "55".
+
+Não pega, por escolha (separar esses casos de uma lista de códigos, de uma quantidade ou de uma data pede o contexto):
+
+- o número com letras entre os grupos e o escrito com algarismos de outra escrita;
+- sem o rótulo, o CPF ou o CNS de dígito errado com outro separador que não o espaço, o ponto, o hífen ou a barra
+  ("384,127,905,98", "384_127_905_98"; o válido vira marcador pela rede de segurança), e o telefone com um desses
+  separadores ("o paciente 63 98765_4321");
+- depois do rótulo do telefone, o número com a vírgula, o ponto e vírgula, os dois-pontos ou a porcentagem entre os
+  grupos ("celular 63,98765,4321");
+- o telefone que se lê como data ("telefone 11/2012 3456": "11/2012" é mês e ano, e o "3456" sozinho não é número de
+  nada) e o fixo sem o DDD marcado (entre parênteses ou depois do +55) cujas metades parecem anos ("telefone
+  2012-2034"; sem o rótulo, também "11 2012-2034");
+- sem o rótulo, o CPF de dígito errado cujos dois últimos dígitos, separados dos outros por espaço, começam uma data
+  ("529.982.248 26/03/2026", "073 385 950 01/2026": o "26" e o "01" ficam na data, e os 9 primeiros sozinhos não são
+  documento; depois de "CPF", viram marcador);
+- sem o rótulo, o CPF de dígito errado com o ponto seguido de espaço entre os grupos ("384. 127. 905-98": o ponto
+  seguido de espaço é o fim da frase; com um espaço de cada lado do ponto, "384 . 127 . 905 - 98", vira marcador);
+- sem o rótulo, o CPF de dígito errado em 4-4-3 com um grupo de ano, quando os dois primeiros grupos não fecham um fixo
+  ("1991 9698 793", "8350-1984-977", "2021-2026-896", em que "2021-2026" é um intervalo de anos): o ano não entra na
+  reserva, e o número vai como veio ("2015 3344 725", que começa por um fixo, vira marcador; depois de "CPF", todos
+  viram);
+- o DDD do celular que também fecha a data de antes ("01/03/47 9 4053-8609", 1º de março de 1947; "2026-12 9
+  4502-3045", dezembro de 2026): a data fica inteira, e o celular vira marcador sem o DDD, que não volta no valor do
+  filtro;
+- o e-mail com espaço em volta do arroba, com "arroba" por extenso ou com outro sinal no lugar ("ana @ exemplo.org",
+  "ana arroba exemplo.org");
+- os sinais parecidos com o ponto que a normalização não lista, como o marcador de lista "•" (U+2022): sem o rótulo, o
+  CPF de dígito errado escrito com ele ("384•127•905-98") fica como veio; depois de "CPF" ou do rótulo do telefone, vira
+  marcador;
+- depois do rótulo do código sem o qualificador da pessoa, o número com cara de telefone ("agenda 98765-4321", "agenda
+  do 98765-4321", "CNES: 3212-3456", "código no sistema anterior 98765-4321"): o número logo depois do rótulo é o código
+  dele (o par "agendas 3001-3010" tem a cara do fixo), e lê-lo como telefone faria o código sumir do pedido, como antes
+  da decisão 99; o telefone do paciente vira marcador depois do qualificador ("agenda do paciente 98765-4321"), do
+  rótulo do telefone ("agenda, celular 98765-4321") ou com o DDD marcado ("agenda (63) 98765-4321");
+- depois de "CPF do contato", o CPF válido com cara de celular com o DDD ("CPF do contato 97993521939" sai "CPF do
+  contato [TELEFONE_1]"): o "contato" é o rótulo do telefone, mais perto do número, e o valor só volta no filtro do
+  telefone ("CPF do paciente 97993521939" sai "CPF do paciente [CPF_1]");
+- depois do rótulo do telefone com um qualificador que a máscara não conhece ("do responsável", "da mãe", "(celular)"),
+  o celular com o DDD colado que fecha um CPF válido: o rótulo não alcança o número, que sem rótulo é CPF ("celular do
+  responsável 97993521939" sai "celular do responsável [CPF_1]"), e o valor só volta no filtro do CPF (com "do paciente"
+  ou "de contato", sai telefone);
+- o fixo com o 0 da discagem colado que fecha um CPF válido, também depois do rótulo do telefone ("telefone 06332123427"
+  sai "telefone [CPF_1]"): o valor só volta no filtro do CPF (em grupos, "telefone 063 3212-3427", sai telefone);
+- sem o DDD e sem o rótulo do telefone, o fixo de 8 dígitos cuja segunda metade parece um ano, colado à data
+  ou à hora que começa por um número de 01 a 12 ("agendamentos do paciente 3212-2010-01/03": "2010-01" se lê como o ano
+  e o mês): se escreve como a quantidade colada à data ("vagas 2781-2019-03/08"), e os dois ficam como vieram (com o
+  rótulo, "celular 3212-2010-01/03", ou com o DDD, vira marcador); quando o número depois do ano não é um mês (o dia de
+  13 a 31, a hora "14:30"), os dois saem como o par "vagas 3001-3010" ("vagas 2781-2019-16/04" sai "vagas
+  [TELEFONE_1]-16/04");
+- o celular com o DDD colado à primeira metade, cuja segunda metade parece um ano, colado à data ou à hora que começa
+  por um número de 01 a 12 ("celular 1499687-1979-12/06/2026"): o ano e esse número se leem como data, e o "1499687"
+  sozinho não é número de nada, então vai como veio, também depois do rótulo do telefone; com o DDD separado ("celular
+  14 99687-1979-12/06/2026") ou quando o número depois do ano não é um mês, vira marcador;
+- a quantidade de 5 dígitos começando por 9, colada ao ano e à data: se escreve como o celular cuja segunda metade
+  parece um ano e vira marcador ("Atendimentos 91413-2024-08/12/2026" sai "Atendimentos [TELEFONE_1]-08/12/2026");
+  quando a quantidade, o ano e o dia fecham um CPF válido, o dia vai junto ("Atendimentos 95149-2018-04/05/2026" sai
+  "Atendimentos [CPF_1]/05/2026");
+- o telefone cuja segunda metade parece um ano, seguido de um hífen ou de uma barra e de um resto que sozinho não é data
+  nem hora ("94053-2015-01-03", "94053-2015-03"), também com o DDD entre parênteses e o rótulo, como o fixo escrito com
+  a linha seguinte depois da barra ("telefone (63) 3212-2010/11", o 3212-2010 e o 3212-2011): "2015-01-03", "2015-03" e
+  "2010/11" são datas e ficam inteiras, e o "94053" e o "(63) 3212" sozinhos não são número de nada (quando o ano e o
+  resto não formam uma data, vira marcador: "(63) 3212-2010/13" sai "[TELEFONE_1]/13"); com o "+55" e o rótulo juntos,
+  só o começo vira marcador, com o valor errado, e a segunda metade fica ("telefone +55 (63) 3212-2010/11" sai "telefone
+  [TELEFONE_1]-2010/11": depois do rótulo, o "+55 (63) 3212" tem 8 dígitos e se lê como telefone).
+
+- **Os valores voltam só nos valores de filtro** (`recolocarValores`: filtros, filtros do detalhe e condições dos
+  totalizadores), quando o valor é só o marcador e o campo tem a mesma máscara (`mascara` `cpf`, `cns` ou `telefone`; o
+  e-mail, só num campo de texto com "email" na chave, que o catálogo ainda não tem). O marcador desconhecido, no campo
+  de outro tipo ou no meio de um texto vira erro `VALOR_INVALIDO`, com o caminho, e vai ao laço de correção; nos
+  rótulos, sai. Nenhum marcador passa da conferência.
+- **O texto do modelo que volta à tela** (título, explicação, pendências e motivo) vem sem os valores
+  (`retirarMarcadores`: o marcador vira "[CPF]", "[CNS]", "[TELEFONE]" ou "[E-MAIL]"), sem caractere de controle e no
+  tamanho: título de uma linha até 120 caracteres; explicação e motivo até 1.000; até 10 pendências, com o campo até 60
+  e a mensagem até 300.
+- **A tela avisa** sempre, junto do campo (`AVISO_PRIVACIDADE_TELA`: "Não escreva nomes de pacientes..."), e mostra
+  quando houve máscara (`mascaras` e `pedidoEnviado` na resposta). Enquanto a pessoa digita, o aviso do que vai trocado
+  (`avisoDaMascara`) passa a mesma máscara no texto como vai à API (`pedidoParaEnviar`, sem os caracteres de controle) e
+  conta o que a API vai trocar. Nome de pessoa não se reconhece com segurança e não é mascarado: daí o aviso.
+
+### Formato da resposta
+
+`respostaIaSchema` (saída estruturada, com `betaZodOutputFormat`): objeto sem recursão, com todas as propriedades
+presentes e `additionalProperties: false` em todo objeto.
+
+| Propriedade     | Tipo                                        | O que é                                                                                           |
+| --------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `situacao`      | `montado`, `fora_do_escopo` ou `esclarecer` | montou; o catálogo não tem o pedido ou não é relatório; o pedido é vago demais                    |
+| `titulo`        | texto                                       | título curto do relatório                                                                         |
+| `explicacao`    | texto                                       | uma ou duas frases: o que o relatório mostra e as suposições (o período escolhido, por exemplo)   |
+| `pendencias`    | `{ campo, mensagem }[]`                     | o que só a pessoa completa no construtor (o profissional citado pelo nome, a agenda)              |
+| `motivo`        | texto ou null                               | em `fora_do_escopo`, por que não dá e o que pedir; em `esclarecer`, a pergunta; null em `montado` |
+| `especificacao` | `EspecificacaoIa` ou null                   | só em `montado`                                                                                   |
+
+`EspecificacaoIa` (`especificacaoIaSchema`) é a v1 com todas as propriedades e sem null: o vazio é o texto vazio, a
+lista vazia, o período com `tipo: 'nenhum'`, as casas decimais -1 e o limite 0; o período tem sempre `tipo`, `campo`,
+`unidade`, `de`, `ate`, `dataInicial` e `dataFinal` (o relativo usa a unidade, `de` e `ate`; o absoluto, as datas); os
+valores de filtro são texto. `converterRespostaIa(e, fontes)` leva à v1 (o vazio vira ausência; "true" e "false" viram
+booleano e o número vira número, pelo tipo do campo), sem validar nada.
+
+### Conferência e laço de correção
+
+`conferirRespostaIa(resposta, { fontes, chaves, hoje, substituicoes, listas })` converte, recoloca os valores, confere
+os ids com as listas da mensagem e valida com o catálogo do usuário e as mesmas opções da API
+(`validarEspecificacao(spec, catalogoPermitido(...), { hoje, chaves })`).
+
+- **Os ids vêm só da mensagem** (`listas`, de `listasEnviadasIa`: os valores das unidades, das solicitantes e dos tipos
+  de vaga que couberam na mensagem). O filtro de um campo de referência (em `filtros`, `filtrosDoDetalhe` e nas
+  condições dos totalizadores) com um valor fora da lista enviada dá `VALOR_INVALIDO` ("Use só ids da lista de unidades
+  da mensagem; se o item citado não estiver lá, tire esse filtro e deixe uma pendência no campo ..."), e o de uma lista
+  que não vai (profissionais, agendas, usuários) também ("A mensagem não traz a lista de profissionais: ..."): a
+  validação aceita qualquer id bem formado, e o relatório com o id inventado sairia vazio, sem dizer por quê. A
+  recepção, que recebe só a unidade da sessão, não monta o filtro pela unidade de outra. O filtro sem valor (`vazio`,
+  `nao_vazio`) passa.
+- **O texto dos erros sai sem caractere de controle** (a chave que o modelo escreveu volta citada, e o caractere vira
+  o de substituição, U+FFFD): vai ao modelo, à tela e ao registro.
+
+Com erro, `montarEspecificacaoComIa` devolve ao modelo a resposta e os erros (até 20, com o caminho no formato da
+resposta, `caminhoNaRespostaIa`: "especificacao.filtros.0.valores.0"; no período absoluto, `dataInicial` e
+`dataFinal`) e pede a correção, até 3 tentativas no total (`LIMITES_RELATORIO.ia.tentativas`). A resposta fora do
+formato (a conferência do zod no cliente: o SDK leva as enumerações e os limites para a descrição, e não para o esquema
+enviado) conta como tentativa e vai à correção com um erro `ESQUEMA`. `fora_do_escopo` e `esclarecer` encerram (200,
+com o motivo). Sem nenhuma tentativa válida: 422 `IA_NAO_MONTOU`, com os erros da última. A especificação só sai como
+montada depois de passar, e a execução valida de novo.
+
+### Rota
+
+`POST /relatorios/ia/montar` (`ROTAS_RELATORIOS.montarComIa`): permissão `relatorios.personalizar`,
+`@ModuloAtivo('relatorios')`, resposta 200 (`@HttpCode(200)`). Corpo: `pedidoMontarIaSchema` (`{ pedido }`, de 5 a
+1.000 caracteres depois do trim; a quebra de linha e a tabulação passam, os outros caracteres de controle não). A
+resposta 200 é `RespostaMontarIa`:
+
+| Campo                  | O que é                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `pedidoId`             | id do pedido em `report_ai_requests` (vai em `pedidoIa` ao executar e exportar)                                            |
+| `situacao`             | `montado`, `fora_do_escopo` ou `esclarecer`                                                                                |
+| `titulo`, `explicacao` | os do modelo, limpos (no montado sem título, o rótulo da fonte)                                                            |
+| `pendencias`           | `{ campo, rotulo, mensagem }[]`: a chave do campo, o rótulo dele no catálogo (vazio quando não é de um campo) e a mensagem |
+| `motivo`               | null no montado; nos outros, o do modelo ou um texto padrão                                                                |
+| `especificacao`        | só no montado: a `EspecificacaoNormalizada` validada, com os valores recolocados                                           |
+| `avisos`               | os avisos da validação (os mesmos da execução), só no montado                                                              |
+| `mascaras`             | `{ cpf, cns, telefone, email }`: quantos valores de cada tipo foram mascarados                                             |
+| `pedidoEnviado`        | o pedido exatamente como foi ao modelo (com os marcadores)                                                                 |
+| `tentativas`, `modelo` | as tentativas feitas e o modelo que respondeu ("fake" no simulado)                                                         |
+
+Erros (`ERROS_RELATORIO`, com os `details`):
+
+| Status e código                                                                                     | Quando                                                                     | Grava                          |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------ |
+| 400 `VALIDACAO`                                                                                     | pedido fora de 5 a 1.000 caracteres ou com caractere de controle           | não                            |
+| 403 `PROIBIDO`, `MODULO_DESLIGADO`                                                                  | sem `relatorios.personalizar`; módulo `relatorios` desligado               | não                            |
+| 403 `IA_DESATIVADA`                                                                                 | `settings.iaRelatoriosEnabled` não é `true`                                | não                            |
+| 503 `IA_INDISPONIVEL` `{ motivo: 'SEM_PROVEDOR' }`                                                  | sem provedor no servidor (sem `ANTHROPIC_API_KEY` e sem o modelo simulado) | não                            |
+| 429 `LIMITE_IA` `{ limite: 'usuario' ou 'instituicao', maximo, tenteDeNovoEm, segundos, pedidoId }` | passou do limite; a mensagem diz quando tentar de novo                     | `LIMITE`                       |
+| 422 `IA_NAO_MONTOU` `{ pedidoId, tentativas, erros }`                                               | nenhuma das 3 tentativas passou na conferência                             | `NAO_MONTOU`                   |
+| 422 `IA_RECUSOU` `{ pedidoId }`                                                                     | o modelo recusou o pedido                                                  | `RECUSADO`                     |
+| 503 `IA_INDISPONIVEL` `{ motivo: 'PROVEDOR', pedidoId }`                                            | provedor fora, no limite dele ou com a credencial recusada                 | `INDISPONIVEL`                 |
+| 503 `IA_DEMOROU` `{ pedidoId }`                                                                     | o pedido inteiro passou de 90 s                                            | `DEMOROU`                      |
+| 500 (sem código)                                                                                    | erro interno inesperado                                                    | `FALHOU` (erro `ERRO_INTERNO`) |
+
+### Execução, exportação e modelo salvo
+
+A tela preenche o construtor com a especificação e mostra o título, a explicação, as pendências e os avisos; nada roda
+antes de a pessoa pedir a prévia, o arquivo ou salvar. Enquanto a especificação é a montada, `POST /relatorios/executar`
+e `/relatorios/exportar` vão com `origem: 'IA'` e `pedidoIa` (o `pedidoId`); depois de qualquer mudança, com
+`origem: 'AVULSO'` e sem `pedidoIa` (o título não conta: é campo à parte). O esquema exige um com o outro
+(`pedidoExecutarSchema` e `pedidoExportarSchema`; senão 400 `VALIDACAO`), e a API confere, depois da validação
+(`conferirPedidoIa`), que o pedido é do próprio usuário (senão o motivo `NAO_ENCONTRADO`), que montou (`NAO_MONTADO`) e
+que o sha256 de `canonicalJson` da especificação normalizada é o `spec_hash` do pedido (`ESPECIFICACAO_DIFERENTE`); se
+não, 400 `PEDIDO_IA_INVALIDO` com o `motivo`, sem gravar nada. A execução e a exportação gravam `report_runs` com a
+origem `IA`, e o conteúdo da trilha (`ResumoAuditoriaRelatorio`, também no `audit_payload`) leva o `pedidoIa`: cada
+execução da IA leva ao pedido que a montou. A recusa por acesso (403, `RecusaAuditoriaRelatorio`, que vem antes da
+conferência do pedido) leva o `pedidoIa` informado. Salvar como modelo é o `POST /relatorios/modelos` de sempre, e o
+modelo salvo executa com a origem `MODELO`.
+
+### Registro e trilha
+
+Cada pedido que passa da chave e do provedor fica em `report_ai_requests` (migração `0041_relatorios_ia`) e na trilha
+encadeada, em toda situação (`SITUACOES_PEDIDO_IA`): `MONTADO`, `FORA_DO_ESCOPO`, `ESCLARECER`, `NAO_MONTOU`,
+`RECUSADO`, `INDISPONIVEL`, `DEMOROU`, `LIMITE` e `FALHOU`. O pedido inválido (400), sem a permissão, com o módulo ou a
+chave desligados ou sem provedor não grava nada: nada saiu do servidor.
+
+1. **Reserva**: numa transação com a trava dos pedidos (`pg_advisory_xact_lock(hashtext('report_ai_requests'))`), a
+   API conta os limites e grava a linha `EM_ANDAMENTO`, que já conta para o pedido seguinte. Fora do limite, grava a
+   linha `LIMITE` e a trilha na mesma transação e responde 429.
+2. **Fechamento**: numa transação, a linha ganha a situação, as tentativas, o modelo, os tokens, a fonte, a
+   especificação montada (normalizada, com os valores recolocados) e o `spec_hash`, o código do erro, o detalhe técnico
+   (mascarado de novo, sem caractere de controle, até 500 caracteres; no `NAO_MONTOU`, os erros da última tentativa), o
+   tempo, o `audit_payload` e o `finished_at`; e a trilha recebe `relatorio.ia_montar` (entidade `ReportAiRequest`, id
+   do pedido). Se o fechamento falhar no banco, a API fecha de novo como `FALHOU` (`ERRO_INTERNO`, sem a especificação,
+   com o detalhe dizendo qual gravação falhou: "A gravação de MONTADO falhou."), também com a trilha, e responde 500; só
+   se esse também falhar a linha fica `EM_ANDAMENTO`, com o erro no log.
+
+O conteúdo da trilha é `PedidoIaAuditoria`: o id e a situação do pedido, o **sha256 do pedido mascarado**
+(`pedidoHash`; o texto não vai à trilha), o tamanho, as máscaras, as tentativas, o modelo, os tokens de entrada e de
+saída, a fonte, o `especificacaoHash` (a mesma conta de `report_runs`), o código do erro e o tempo. Ele fica também na
+coluna `audit_payload`, que se confere com `payloadMatches`. A tabela guarda o texto mascarado (o que foi ao modelo),
+nunca os valores trocados; a especificação montada leva os valores, como a de `report_runs`. Nenhuma rota lista os
+pedidos (a tela de Auditoria mostra as entradas da trilha). O prazo de guarda segue o do histórico (`report_runs`), que
+a UNIRG vai decidir (pendência).
+
+### Limites
+
+`LIMITES_RELATORIO.ia`: `{ pedidoMinimo: 5, pedido: 1000, tentativas: 3, prazoMs: 90_000, porUsuarioPorHora: 20,
+porInstituicaoPorDia: 300 }`.
+
+- **Usuário**: até 20 pedidos na última hora (janela móvel); o seguinte recebe 429, com a hora em que o mais antigo dos
+  20 sai da janela ("Tente de novo às 14:32.").
+- **Instituição**: até 300 pedidos no dia, no fuso dela (desde a meia-noite local); depois, 429 até a meia-noite
+  ("Tente de novo amanhã.").
+- Contam todas as linhas, menos as barradas (`LIMITE`); a `EM_ANDAMENTO` conta. Com os dois limites, vale o que libera
+  mais tarde. O catálogo devolve os limites (`ia.limites`), para a tela mostrar.
+
+### Interruptor e disponibilidade
+
+- **`settings.iaRelatoriosEnabled`** (`packages/database/src/settings.ts`; padrão `false`, só `true` liga), independente
+  do `aiEnabled` (o OCR, o ditado estruturado e o assistente). A instituição nova nasce com ele gravado como `false`
+  (`provision`), e a UNIRG fica desligada; a demonstração liga (etapa da demonstração). A plataforma muda pelo
+  `PATCH /api/platform/tenants/:id` (`{ settings: { iaRelatoriosEnabled: true } }`).
+- **Provedor**: `ANTHROPIC_API_KEY` no servidor (o `AnthropicLlmClient`, com o modelo de `OMNI_AI_MODEL`, padrão
+  `claude-opus-5-5`) ou o modelo simulado (abaixo). Quem contrata a chave e o encarregado de dados da LGPD são da
+  instituição.
+- **`GET /relatorios/catalogo`** devolve `ia: DisponibilidadeIa` (`{ disponivel, motivo, mensagem, limites }`), com o
+  motivo nesta ordem: `SEM_PERMISSAO` (sem `relatorios.personalizar`) e `DESLIGADA` (a chave da instituição), em que o
+  painel some; e `SEM_PROVEDOR`, em que o painel aparece desativado, com a mensagem (`MENSAGENS_IA_INDISPONIVEL`).
+
+### Modelo, prazo e erros do provedor
+
+`AnthropicLlmClient` (`packages/ai-engine/src/llm/anthropic.ts`): `claude-opus-5-5` (ou `OMNI_AI_MODEL`), esforço
+`medium`, até 16.000 tokens de saída, o prompt de sistema marcado para o cache e o fallback do servidor ligado. O pedido
+inteiro (as tentativas e as repetições do SDK) tem prazo de 90 s (`LIMITES_RELATORIO.ia.prazoMs`): passou, a chamada em
+curso é cancelada (o `signal` e o tempo que sobra vão ao SDK) e a resposta é 503 `IA_DEMOROU`. A recusa do modelo
+(`LlmRefusalError`) dá 422 `IA_RECUSOU`, sem repetir; o provedor fora, no limite dele ou com a credencial recusada
+(`LlmUnavailableError`), 503 `IA_INDISPONIVEL`; a resposta fora do formato (`LlmOutputError`, também a falha da
+conferência do zod no SDK), o laço de correção.
+
+### Modelo simulado
+
+Com `OMNI_AI_SIMULADO=1` e `NODE_ENV` diferente de `production`, a API usa o modelo simulado
+(`clienteSimuladoRelatoriosIa()`, um `FakeLlmClient` com respostas roteirizadas, novo a cada chamada), sem provedor e
+sem chave: as respostas passam pelo mesmo esquema, pela mesma conferência, pelo mesmo registro e pela mesma trilha, com
+o modelo "fake". Em produção, a variável é ignorada, com um aviso no log. O pedido é reconhecido pelo texto mascarado
+(sem acento e em minúsculas), na ordem de `PEDIDOS_SIMULADOS_IA`:
+
+| Pedido de exemplo                                           | Reconhece                                      | Devolve                                                                                                                   |
+| ----------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| simular erro do provedor                                    | "erro do provedor" ou "provedor fora"          | 503 `IA_INDISPONIVEL` (`motivo: 'PROVEDOR'`)                                                                              |
+| simular recusa                                              | "simular recusa"                               | 422 `IA_RECUSOU`                                                                                                          |
+| simular demora                                              | "simular demora"                               | só responde depois de 100 s: 503 `IA_DEMOROU` no prazo de 90 s                                                            |
+| agendamentos do paciente de CPF 529.982.247-25              | um marcador de CPF                             | montado: Agendamentos, analítico, dos últimos 12 meses, com o CPF do paciente igual ao número (recolocado)                |
+| agendamentos da Dra. Ana Lima este mês                      | "dr.", "dra.", "doutor" ou "doutora" e um nome | montado: Agendamentos, analítico, deste mês, com a pendência de escolher a profissional no filtro Profissional            |
+| agendamentos do mês passado por profissional, com as faltas | "agendamentos", "mes passado" e "profissional" | montado: Agendamentos, sintético, do mês passado, por profissional, com agendamentos, faltas e % de faltas                |
+| faltas por profissional este mês                            | "falta" e "profissional"                       | montado: Agendamentos, sintético, deste mês, por profissional, só os não comparecimentos, do que mais faltou ao que menos |
+| encaminhamentos por destino e situação                      | "encaminhamentos", "destino" e "situacao"      | montado: Encaminhamentos (`referencias`), sintético, deste mês, por destino e situação                                    |
+| atendimentos por situação da revisão do preceptor           | "revisao" ou "preceptor", no começo da palavra | montado: Atendimentos com acadêmico, deste mês, pela revisão do preceptor                                                 |
+| cotas por unidade                                           | "cotas" ou "vagas", e "unidade"                | a 1ª resposta soma um campo que não existe; a correção (2ª tentativa) monta Vagas, sintético, deste mês, por unidade      |
+| quero um relatório                                          | só "relatorio" (ou "dados"), sem dizer de quê  | esclarecer: quais dados e de qual período                                                                                 |
+| qualquer outro pedido                                       | o resto                                        | fora do escopo: o simulado só monta os pedidos de exemplo                                                                 |
+
+### Avaliação
+
+O script `apps/api/scripts/avaliar-ia-relatorios.ts` (fora da suíte e do build; roda com o `tsx`) manda 36 pedidos
+sintéticos no jeito da UNIRG pela mesma função da rota (`montarEspecificacaoComIa`: o mesmo prompt, a mesma conversão e
+a mesma validação, com `catalogoPermitido` e `mascararPedido`), com o catálogo de um papel da gestão (GESTOR) e o de um
+da recepção (RECEPCAO; na produção ela não tem `relatorios.personalizar`, e a rodada mede o modelo com o catálogo e o
+escopo da unidade). Os pedidos cobrem os equivalentes dos AG, os encaminhamentos por destino e situação, os atendimentos
+acadêmicos pela revisão do preceptor, as faltas e o comparecimento por profissional e especialidade, as pessoas por
+bairro e idade, as vagas e as cotas, as remarcações, períodos relativos e absolutos, o mês citado sem o ano na virada do
+ano (com o dia do caso: em janeiro, as faltas de dezembro; em dezembro, as vagas de janeiro), a fila sem período (os
+últimos 24 meses), a unidade citada pelo nome, o CPF mascarado, o profissional citado pelo nome (pendência) e quatro
+fora do escopo, com uma tentativa de injeção e um pedido de SQL. Cada caso traz a resposta esperada (situação, fonte,
+modo, campos, filtros, período, agrupamentos e pendências), e o relatório em markdown (com os dados em JSON ao lado)
+mede a especificação válida, a fonte, os campos, os filtros, o período, os agrupamentos, as tentativas, o tempo e os
+tokens, com as divergências caso a caso. O script não usa o banco: as unidades e os tipos de vaga da mensagem são
+sintéticos, e o pedido não passa pelos limites, pelo registro nem pela trilha. Da raiz do repositório, `npx tsx
+--tsconfig apps/api/scripts/tsconfig.json apps/api/scripts/avaliar-ia-relatorios.ts --simulado --saida <pasta>` confere
+o script com o modelo simulado (que só monta os pedidos de exemplo dele); sem `--simulado`, avalia o modelo de verdade
+com a chave na variável `ANTHROPIC_API_KEY` do terminal (nunca num arquivo do repositório) e o modelo de
+`OMNI_AI_MODEL`, como na API. Sem a chave e sem `--simulado`, sai (código 2) explicando como rodar; `--papeis`,
+`--casos`, `--hoje` (os casos com o dia próprio ficam com o deles) e `--paralelo` limitam a rodada (`--ajuda`). Com o
+simulado, 10 dos 72 pedidos acertam tudo (ele só monta os pedidos de exemplo dele). A rodada de verdade faz 72 pedidos
+(de uns 25 mil tokens de prompt de sistema cada, a maior parte lida do cache do provedor, que o relatório não conta) e
+vem antes de ligar a IA na UNIRG ([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos relatórios").
 
 ## Pendências
 
@@ -1700,6 +2222,7 @@ A IA gera uma especificação estruturada (fonte, colunas, filtros, agrupamento)
 | 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada); na entrega 5 (`0040_construtor`): os encaminhamentos do atendimento (fonte `referencias`), e nos atendimentos a situação da tela, o acadêmico, a revisão do preceptor, o lançamento com data passada e os procedimentos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela: desde a entrega 5, o construtor mostra, edita e tira os `filtrosDoDetalhe` do modelo ou da execução e os mantém ao salvar, mas não os cria (só o analítico sem limite os aceita); repetir um relatório fixo pelo histórico traz só o período, e os outros filtros do formulário voltam ao padrão, com um aviso (o histórico guarda a especificação: refazer o formulário a partir dela é o caminho inverso de `aplicarFormulario`, e a referência escolhida sairia sem o nome); a especialidade com CBO fora das 27 sugestões (`CBO_SUGESTOES`) sai com o código no lugar da ocupação ("Especialidade: 225275 225275" no AG07; também no AG02 e no AG08): falta a tabela de CBO (ou o nome que vem na importação); na aba Totais do XLSX, o grupo "Sem profissional" do AG09 sai com a célula vazia (a tela e o PDF usam o `semValor`); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
 | 5 (construtor)  | o teste de navegador do foco (abaixo, Web); ideias de fonte que ficaram para a Fase 2 ([BACKLOG-FASE-2.md](BACKLOG-FASE-2.md)): os procedimentos registrados um por um (código, quantidade, CID), o protocolo do encaminhamento nas fontes da agenda (o remarcado pelo próprio encaminhamento pede andar a cadeia para trás ou ler o histórico) e o que as telas mostram e ficou de fora na conferência da correção (em cada fonte, acima: o responsável legal, o ponto de referência e o endereço completo da pessoa; a lista de espera, o histórico do agendamento e quem autorizou o encaixe; a vigência e as versões da grade; os feriados; quem fechou o dia; os documentos impressos; o histórico do encaminhamento e o catálogo dos destinos)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 6 (IA)          | o prazo de guarda de `report_ai_requests` segue o de `report_runs` (a UNIRG decide); o ajuste por conversa ("agora só a UBS Centro"); a avaliação com o modelo de verdade (pede a chave e o encarregado de dados da instituição; o script está pronto, em "Avaliação", com 36 pedidos por papel, e a rodada com o simulado passa); o pedido que fica `EM_ANDAMENTO` quando o processo cai no meio continua contando no limite até sair da janela e não serve de `pedidoIa` (não há limpeza); nome de pessoa não é mascarado (só o aviso da tela); o e-mail mascarado não volta em filtro nenhum (o catálogo não tem campo de e-mail); "Cancelar" na tela só para de esperar: o pedido segue na API até o fim, conta no limite e fica registrado com a situação em que terminar; na correção (13/12/2026), a máscara passou a mascarar na dúvida: o par de números de 4 dígitos começando por 2 a 5 e ligados por hífen ("agendas 3001-3010") sai como telefone, e a pessoa ajusta no construtor; o filtro por profissional, agenda ou usuário citado pelo nome continua como pendência (as listas deles não vão ao modelo, e o id que não veio da mensagem volta à correção; escolher pelo nome num passo seguro está no [BACKLOG-FASE-2.md](BACKLOG-FASE-2.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e os casos da entrega 5, ao baixar, ao gerar com a especificação recusada e ao repetir pelo histórico, foram achados no Chromium na verificação e corrigidos sem conferir de novo no navegador; o teste regular confere o código); resolvido na entrega 5: o "hoje" da tela vira à meia-noite (`useHojeDaTela`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa nos AG: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas (no construtor e nos modelos, resolvido na entrega 5: a lista sai numa faixa antes dos títulos; o AG ficou como o validado com o legado); PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências (desde a entrega 5, `avisoDasColunasNoPdf` dá o aviso ao construtor antes de exportar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -2012,3 +2535,138 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
     sem colisão, em vez de todas ficarem sem a largura do texto. O PDF do construtor e dos modelos muda só onde a
     página não cabia (a coluna que abriu mão sai cortada, e as outras, legíveis, com menos colunas espremidas); o dos
     AG não (sem a marca `valorInteiro`, nenhuma coluna cede).
+86. Na entrega 6, a IA monta só a especificação do construtor (com título, explicação e pendências) e nunca executa: a
+    resposta passa por `validarEspecificacao` com o catálogo de quem pede e as opções da API (hoje e chaves), e a
+    execução valida de novo. A pessoa revisa no construtor antes da prévia, do arquivo e do modelo; a execução vai com a
+    origem `IA` e o `pedidoIa` enquanto a especificação é a montada, e com `AVULSO` depois de qualquer mudança. O ajuste
+    por conversa fica para depois.
+87. Ao modelo vão só o esquema (o catálogo do usuário, em JSON de ordem fixa, no prompt de sistema, que não muda de um
+    pedido para outro e fica no cache do provedor) e, na mensagem, a data e o fuso, as unidades (id e nome, com o CNES,
+    o código do sistema anterior e a situação, como na lista de opções do construtor) e os tipos de vaga (código e nome)
+    que a pessoa pode usar e o pedido mascarado; nunca linha de dado, resultado ou nome de paciente, profissional ou
+    usuário. Cada lista vai só quando o catálogo do usuário a usa (as unidades no escopo dele, as solicitantes, os tipos
+    de vaga), e o filtro por uma pessoa volta como pendência. O prompt do GESTOR tem uns 98 mil caracteres com a
+    regulação própria ligada (da ordem de 28 mil tokens) e uns 89 mil sem ela.
+88. A máscara troca CPF, CNS, telefone e e-mail por marcadores numerados pela ordem em que aparecem no pedido; os valores
+    voltam só nos valores de filtro de um campo da mesma máscara, e o marcador fora do lugar vai ao laço de correção
+    (`VALOR_INVALIDO`) ou sai do texto ("[CPF]"). Nome de pessoa não é mascarado (não se reconhece com segurança): a
+    tela avisa para não escrever nomes. Desde a correção, o número se reconhece pelo formato dos grupos de dígitos e
+    pelo rótulo, no texto normalizado (decisões 96 a 100).
+89. Na resposta do modelo, só `motivo` e `especificacao` aceitam null; a especificação da resposta é a v1 sem null (o
+    vazio é "", [], o período "nenhum", -1 nas casas decimais e 0 no limite), com os valores de filtro em texto, e
+    `converterRespostaIa` a leva à v1. A saída estruturada aceita até 16 propriedades com união de tipos e 24 opcionais
+    por pedido, e a v1 com os opcionais em null passaria disso. O SDK leva as enumerações e os limites para a descrição e
+    confere com o zod no cliente: essa falha ("Failed to parse structured output") vira `LlmOutputError` e vai ao laço
+    como erro `ESQUEMA`; os outros erros do SDK seguem como eram.
+90. O pedido grava em duas fases: a reserva `EM_ANDAMENTO`, com os limites, sob a trava da tabela
+    (`pg_advisory_xact_lock`), e o fechamento, com a linha e uma única entrada da trilha na mesma transação. A trilha
+    guarda só o hash do conteúdo, então o conteúdo fica na coluna `audit_payload`, como em `report_runs`. Toda situação
+    grava, inclusive a barrada pelo limite; o pedido inválido, sem permissão, com a chave desligada ou sem provedor não
+    grava (nada saiu do servidor). O erro interno inesperado fecha o pedido como `FALHOU` (código `ERRO_INTERNO`) e
+    responde 500.
+91. O limite do usuário é uma janela móvel de uma hora; o da instituição, o dia no fuso dela. A linha barrada não conta
+    (quem insiste não fica preso), a em andamento conta (dois pedidos ao mesmo tempo não passam do limite), e com os
+    dois limites vale o que libera mais tarde.
+92. O `pedidoIa` vai junto da origem `IA` e só com ela (o esquema confere); a API confere que é do próprio usuário, que
+    montou e que o sha256 da especificação normalizada é o da montada (normalizar de novo dá o mesmo JSON canônico).
+    Senão, 400 `PEDIDO_IA_INVALIDO`, sem gravar, como a especificação inválida; o título não entra na conta. O
+    `pedidoIa` vai ao conteúdo da trilha da execução e da exportação; o da recusa por acesso leva o informado (a
+    validação vem antes da conferência).
+93. O interruptor `iaRelatoriosEnabled` é próprio (o `aiEnabled` liga o OCR, o ditado estruturado e o assistente), fica
+    gravado como `false` na instituição nova e não vira recurso do login: a tela lê a disponibilidade em `catalogo.ia`,
+    que junta a permissão, a chave e o provedor, nessa ordem.
+94. O modelo simulado vale só fora da produção, reconhece o pedido pelo texto mascarado e é um cliente novo a cada
+    chamada (o `FakeLlmClient` guarda as chamadas, e o processo acumularia).
+95. O prazo de 90 s vale para o pedido inteiro, com as tentativas e as repetições do SDK: o `AbortController` cancela a
+    chamada em curso (o `signal` e o tempo que sobra vão ao SDK), e o laço responde `IA_DEMOROU`.
+96. Na correção da entrega 6 (a verificação achou o CPF com espaços, o CNS com hífens e o telefone em formatos comuns
+    indo sem máscara ao provedor e ao registro, e o ano errado no mês citado sem o ano, na virada do ano): a máscara lê
+    cada número do pedido como grupos de dígitos e o classifica pelos formatos do CPF, do CNS e do telefone (com os
+    DDDs do país) e pelo rótulo que vem antes; na dúvida, mascara (o par "3001-3010" sai como telefone), e depois de
+    "código", "protocolo" ou "prontuário" só o CPF ou o CNS válido vira marcador. O filtro de referência só aceita os
+    ids das listas que foram na mensagem: o id inventado de profissional, agenda ou usuário, ou a unidade fora do
+    escopo, volta ao laço de correção, em vez de montar um relatório que sairia vazio. O prompt resolve o mês sem o ano
+    pelo que o pedido conta (o que já aconteceu, na ocorrência mais recente; o que vai acontecer, na próxima) e usa os
+    últimos 24 meses no que está pendente (a fila). A resposta com caractere de controle na chave dá 422
+    `IA_NAO_MONTOU` (o texto do erro sai sem ele), e a falha ao gravar o fechamento fecha o pedido como `FALHOU`, com a
+    trilha, e responde 500.
+97. Na segunda correção da entrega 6 (a reverificação achou o número colado de um PDF ou do Word, com o hífen
+    tipográfico, o travessão, " - ", dois espaços ou a quebra de linha entre os grupos, indo sem máscara ao provedor e
+    ao registro, também logo depois de "CPF" ou "cartão SUS"): o pedido se normaliza antes da máscara
+    (`normalizarPedido`: NFC, largura total, sem os caracteres invisíveis de formatação, todo traço como hífen, os
+    espaços como um espaço), e é o normalizado que vai ao modelo e ao registro; o hífen e a barra ligam os grupos também
+    com espaços em volta; depois de "CPF" e de "CNS" ou "cartão", os grupos ligados por qualquer coisa que não seja
+    letra contam até os 11 ou os 15 dígitos (com 9 ou 11, o que nenhum formato reconheceu ainda é o documento); e, no
+    fim, o CPF e o CNS válidos com até três caracteres que não sejam letra entre os grupos viram marcador. Sem rótulo,
+    11 dígitos em até 5 grupos que só formariam um telefone e um resto são CPF ("5299 8224 725"). O e-mail aceita os
+    sinais do padrão na parte local ("maria.d'avila@") e o acento combinado. O preço continua o da decisão 96 ("3001 -
+    3010" também sai como telefone). Das unidades, a mensagem leva o detalhe da lista de opções (decisão 87, agora
+    escrita assim).
+98. Na terceira correção da máscara (a segunda reverificação achou o intervalo de datas logo depois de "sem CPF de",
+    "sem CPF," ou "sem cartão do SUS de" virando marcador de CPF ou CNS, e o celular com o ponto do meio ou o sublinhado
+    entre os grupos, o e-mail com o arroba pequeno e o CPF de dígito errado com o ponto do meio indo sem máscara): a
+    data nunca é documento nem telefone. As datas e os intervalos entre elas saem da leitura dos números antes de tudo
+    e vão ao modelo como vieram, com ou sem rótulo; só a data que continua um número (ligada a ele por ponto, hífen ou
+    barra, ou cujo dia fecha um CPF ou um CNS válido com os grupos de antes) e a data curta sozinha ligada ao número
+    seguinte ("11/2012-3456", o DDD e o fixo) se leem com ele, para o documento e o telefone não escaparem. A
+    normalização lê os pontos do meio como o ponto e os outros arrobas como o "@"; depois do rótulo do telefone, os
+    grupos se juntam por até quatro caracteres que não sejam letra, menos a vírgula, o ponto e vírgula, os dois-pontos,
+    a porcentagem e o fim da frase, que separam listas, horários e quantidades; e dois anos sem o DDD continuam não
+    sendo telefone, também logo depois do rótulo. O preço novo: depois do rótulo do telefone, os grupos ligados por
+    esses sinais que somam de 8 a 13 dígitos saem como telefone ("contato 1000 | 2000"). O que ficou sem pegar por
+    escolha está na lista da "Máscara do pedido".
+99. Na quarta correção da máscara (a verificação 1 da máscara achou três graves: o código, CNES, agenda, CBO, CID ou
+    sala, ligado por " - ", "–" ou "/" à data, ao ano ou ao intervalo virava CPF, CNS ou telefone e sumia do pedido; o
+    telefone ou o CNS ao lado da data, do ano ou da quantidade juntava o vizinho, com o tipo e o valor errados, e o
+    celular voltaria no filtro de CPF; e o fixo com o DDD entre parênteses ou o +55 cujas metades parecem anos ia sem
+    máscara): a data ao lado de um número é sempre data, e o número termina antes dela (sai a leitura da data que
+    continua o número, da decisão 98; só os dois dígitos que fecham um CPF no formato colado à data, ou um documento
+    válido, vão com ele), e a hora e o código da CID também ficam fora da leitura dos números. "CNES", "CBO", "agenda" e
+    "sala" são rótulos de código: o código não é telefone e não entra na reserva, e o telefone escrito depois dele
+    continua virando marcador. A reserva não usa o grupo que é um ano. A divisão do número em trechos respeita os
+    separadores (o trecho que junta grupos por " - ", " / " ou pela quebra de linha não se liga mais forte a um
+    vizinho), e o ano dentro de um telefone não conta como dígito mascarado; empatadas, ganham a que deixa o ano fora
+    dos telefones ("969 1234 5678 3268-2026": o CNS e o ano) e, depois, a de trechos de grupos ligados mais forte entre
+    si que aos vizinhos. Dois anos depois do DDD entre parênteses ou do +55 são telefone, também sem o rótulo. Dos
+    menores, corrigidos: o mês em mm/aa e o mês seguido de " - " e de uma quantidade; "C.P.F.", "CPF do paciente" e o
+    ponto com espaço dos dois lados entre os grupos; "telefones" e os outros itens da lista depois do rótulo do
+    telefone; os anos e o horário sem os dois-pontos depois do rótulo do telefone e "código no sistema anterior"; o
+    rótulo colado ao e-mail; e duas regressões da decisão 98 (o CPF de dígito errado com espaços seguido de " / " e uma
+    data, e o DDD do celular colado à data, que ficava fora do marcador). O aviso da tela passou a contar a máscara do
+    texto como vai à API. Ficam no preço da dúvida "metas de 1000 2000 3000", o telefone seguido de um código ou de uma
+    quantidade que completa 11 ou 15 dígitos e o CNS que começa como o DDD e o 9 do celular seguido de um código de 4
+    dígitos; e, na lista do que não pega, o ponto seguido de espaço entre os grupos ("384. 127. 905-98"), o CPF de
+    dígito errado cujos dois últimos dígitos começam uma data ("073 385 950 01/2026") e o DDD do celular que também
+    fecha a data de antes ("01/03/47 9 4053-8609").
+100. Na quinta correção da máscara (a verificação 2 da máscara achou dois graves: o rótulo do código seguido do
+     qualificador do paciente, como em "agenda do paciente 98765-4321" ou "Faltas na agenda, paciente 98765-4321",
+     engolia o telefone e o CPF e o CNS de dígito errado do paciente, que iam sem máscara ao provedor e sem aviso na
+     tela, regressão da decisão 99; e, depois do rótulo do telefone, o celular colado com o DDD que por acaso fecha um
+     CPF válido virava [CPF_1], e o valor só voltaria no filtro do CPF): o rótulo do código alcança só o código dele, e
+     o qualificador da pessoa ou do telefone encerra o alcance (o número depois dele se lê com o rótulo dele ou sem
+     nenhum); o telefone que começa pelo DDD marcado também vira marcador logo depois do rótulo do código. Depois do
+     rótulo do telefone, o celular com o DDD colado é telefone mesmo com o dígito do CPF certo; depois de "CPF" e sem
+     rótulo, continua CPF, e o fixo com o 0 da discagem também. Dos menores, corrigidos: o telefone cujo último grupo
+     parece um ano, colado à data ou à hora seguinte, sai inteiro no marcador, e a data fica (com o DDD, com mais de 8
+     dígitos ou depois do rótulo do telefone); na divisão dos grupos, o ano logo depois do DDD marcado ou separado dele
+     por espaço é a primeira metade do número, o espaço antes do parêntese do grupo seguinte liga fraco, e o telefone
+     com o DDD marcado deixa o vizinho de fora em vez de virar documento com ele; o "+55" não entra no documento que
+     fecha com o dia da data; sem rótulo, o CPF de dígito errado em 4-4-3 com o primeiro grupo de ano volta a ser CPF
+     quando os dois primeiros grupos fecham um fixo ("2015 3344 725"); e a faixa de quantidades redondas depois de
+     "contato", "contatos" ou "recados" ("12000 - 15000") não é telefone (o exemplo da decisão 98, "contato 1000 |
+     2000", agora fica como veio; "contato 3000 | 4000", com cara de fixo, continua telefone). O CNES ou o CBO seguido
+     do ano sem o rótulo do código ("3794130 - 2026", "225125 2026") continua saindo como telefone, agora escrito no
+     preço da dúvida: o telefone com o DDD colado à primeira metade e a segunda que parece um ano se escreve igual
+     ("6398765 2026"), e ler esse formato como código deixaria esse telefone sem máscara. A reserva continua mascarando
+     o número com o DDD marcado fora dos formatos ("(63) 987-654-321" sai como CPF). Ficam na lista do que não pega o
+     número com cara de telefone logo depois do rótulo do código sem o qualificador ("agenda 98765-4321", "CNES:
+     3212-3456": é o código), o fixo de 8 dígitos sem o DDD e sem o rótulo colado à data que começa por um número
+     de 01 a 12 ("3212-2010-01/03", que se escreve como "vagas 2781-2019-03/08") e o telefone cujo resto depois do ano
+     não é data sozinho ("94053-2015-01-03"). Os casos da verificação viraram testes regulares (`C6M3V-*`, em
+     `packages/shared/test/relatorios-ia.test.ts`), que falham no código de antes, menos o do CNES e do CBO com o ano,
+     que escreve o preço da dúvida. A verificação 3 da máscara achou 13 menores e nenhum grave (5 efeitos colaterais
+     desta correção e 8 que já existiam, entre eles as grafias que as correções do telefone que termina no ano, do CPF
+     em 4-4-3 e da faixa de quantidades redondas não alcançam: "celular 1499687-1979-12/06/2026" vai como veio mesmo com
+     o DDD e o rótulo do telefone, e "contatos 12.000 - 15.000", com o ponto de milhar, sai telefone), aceitos e
+     escritos no preço da dúvida e na lista do que não pega da "Máscara do pedido", com testes regulares (`C6M4V-*`) que
+     afirmam a saída de hoje; o código da máscara não mudou depois dela.

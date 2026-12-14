@@ -23,5 +23,5 @@ export const CATALOGO_SQL: Readonly<Record<FonteRelatorio, FonteSql>> = {
   conferencia: CONFERENCIA_SQL,
 };
 
-/** As views dos relatórios: a lista de relações do validador (allowedRelations). O BI não as alcança (BI_RELATIONS não muda). */
+/** As views dos relatórios: a lista de relações do validador (allowedRelations). */
 export const RELACOES_RELATORIOS: readonly string[] = [...new Set(Object.values(CATALOGO_SQL).flatMap((f) => f.relacoes))].sort();

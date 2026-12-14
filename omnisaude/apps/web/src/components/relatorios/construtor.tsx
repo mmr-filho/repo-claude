@@ -8,15 +8,18 @@ import {
   MODOS_RELATORIO,
   ROTULOS_MODO_RELATORIO,
   rotuloDoCampo,
+  type CampoCatalogo,
   type ErroEspecificacao,
   type EspecificacaoRelatorio,
   type FontePermitida,
   type FormatoExportacao,
   type ModeloRelatorio,
+  type PendenciaRespostaIa,
   type RespostaCatalogo,
+  type RespostaMontarIa,
   type ResultadoRelatorio,
 } from '@omnisaude/shared/relatorios';
-import { AlertTriangle, ArrowLeft, Play, Plus, Save } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Play, Plus, Save, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,14 +54,27 @@ import {
 import { EscolherColunas, LinhaColuna, LinhaGrupo, LinhaOrdem, LinhaTotal } from './construtor-partes';
 import { AtalhosDePeriodo, IntervaloDeDatas } from './controles';
 import { LinhaFiltro, type ErroNoCampo } from './filtro';
+import { alvosDaPendencia, aplicacaoDaResposta, confirmarAntesDeTrocar, corpoDaExecucao, painelDaIa, pedidoIaRecusado, pendenciaAberta, pendenciasNaTela, type PendenciaNaTela, type VinculoIa } from './ia-regras';
+import { ID_DO_PEDIDO_IA, PainelIa } from './painel-ia';
 import { avisoDoPdf, chaveDoRelativo, erroDoRelatorio, intervaloDoAtalho } from './relatorios-regras';
 import { AreaDoResultado, BotaoOcupavel, BotoesExportar, useCadastroDoPdf, useExecucao, useExportacao } from './resultado';
 import { DialogoSalvarModelo } from './salvar-modelo';
 
-/** Como o construtor abre: vazio (escolher a fonte), com um modelo para alterar ou com uma especificação do histórico. */
+/**
+ * Como o construtor abre: vazio (escolher a fonte), com um modelo para alterar ou com uma especificação do histórico.
+ * `ia`: com o painel "Montar com a IA" aberto e o foco no pedido (o botão da lista e o endereço antigo do BI).
+ */
 export interface AberturaConstrutor {
   estado?: EstadoConstrutor;
   modelo?: ModeloRelatorio;
+  ia?: boolean;
+}
+
+/** O que a prévia e o arquivo usam: a especificação do construtor, o título e o vínculo com o pedido à IA que a montou. */
+interface Pronto {
+  especificacao: EspecificacaoRelatorio;
+  titulo: string;
+  vinculo: VinculoIa | null;
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
@@ -66,7 +82,9 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 /**
  * Construtor de relatórios: fonte, período, colunas (ordem por botões, sem arrastar), filtros por tipo, grupos,
  * totais e ordenação, com a validação do contrato em tempo real (o erro no próprio campo, depois que a pessoa mexe nele,
- * ou em todos ao gerar), a prévia na tela, os arquivos e o modelo salvo.
+ * ou em todos ao gerar), a prévia na tela, os arquivos e o modelo salvo. No relatório novo, o painel "Montar com a IA"
+ * preenche o construtor pelo pedido em português (com as pendências marcadas no lugar delas); a prévia e o arquivo vão
+ * com a origem IA enquanto a especificação é a que a IA montou, e AVULSO depois de qualquer mudança.
  */
 export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }: { catalogo: RespostaCatalogo; hoje: string; abertura: AberturaConstrutor; onFechar: () => void; onModeloSalvo: () => void }) {
   const toast = useToast();
@@ -78,8 +96,15 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   const [nomes, setNomes] = useState<Record<string, string>>({});
   const [colunasAberto, setColunasAberto] = useState(false);
   const [salvar, setSalvar] = useState<'novo' | 'alterar' | null>(null);
-  const [executado, setExecutado] = useState<{ especificacao: EspecificacaoRelatorio; titulo: string } | null>(null);
+  const [executado, setExecutado] = useState<Pronto | null>(null);
   const [aviso, setAviso] = useState('');
+  // A IA (entrega 6), só no relatório novo (some quando ele vira modelo, salvo no meio do caminho): o painel (some, ou
+  // fica desativado com o motivo, pela disponibilidade do catálogo), aberto no novo vazio e pelo "Montar com a IA",
+  // fechado na cópia e no histórico; o vínculo da especificação com o pedido que a montou (a origem IA) e as pendências.
+  const painel = modelo ? null : painelDaIa(catalogo.ia);
+  const [iaAberta, setIaAberta] = useState(() => !!abertura.ia || !abertura.estado);
+  const [vinculo, setVinculo] = useState<VinculoIa | null>(null);
+  const [pendenciasIa, setPendenciasIa] = useState<PendenciaRespostaIa[]>([]);
   // A lista das fontes abre fechada quando o construtor já vem com a fonte (o modelo, a cópia, o histórico): a escolhida
   // e "Trocar a fonte" (no celular, as fontes com a descrição ocupam algumas telas antes do período); no novo, aberta.
   const [listaDasFontes, setListaDasFontes] = useState(() => !abertura.estado?.fonte);
@@ -90,10 +115,14 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   useEffect(() => {
     if (focoNoResumo) resumo.current?.focus();
   }, [focoNoResumo]);
-  // Foco no título ao abrir o construtor (o botão que o abriu some com a lista).
+  // Foco no título ao abrir o construtor (o botão que o abriu some com a lista); aberto pelo "Montar com a IA", no pedido.
   const tituloDaVista = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    tituloDaVista.current?.focus();
+    const pedido = abertura.ia ? document.querySelector<HTMLTextAreaElement>(`#${ID_DO_PEDIDO_IA}:not(:disabled)`) : null;
+    if (pedido) pedido.focus();
+    else tituloDaVista.current?.focus();
+    // Só ao abrir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const execucao = useExecucao();
   const exportacao = useExportacao(hoje);
@@ -121,6 +150,11 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   };
   const alterado = !!modelo && !!conf && especificacaoMudou(modelo.especificacao, conf.especificacao);
   const desatualizado = !!executado && !!conf && (executado.titulo !== titulo || especificacaoMudou(executado.especificacao, conf.especificacao));
+  // A origem da próxima execução: IA enquanto a especificação é a que a IA montou; depois de mudar, AVULSO.
+  const origemIa = useMemo(() => !!vinculo && !!conf && corpoDaExecucao(vinculo, conf.especificacao).origem === 'IA', [vinculo, conf]);
+  const pendencias = useMemo(() => pendenciasNaTela(pendenciasIa, estado, fonte), [pendenciasIa, estado, fonte]);
+  const pendenciaDoFiltro = (uid: string) => pendencias.find((p) => p.lugar.tipo === 'filtro' && p.lugar.uid === uid && pendenciaAberta(p));
+  const filtrosPendentes = pendencias.flatMap((p) => (p.lugar.tipo === 'novo_filtro' ? [{ ...p, campo: p.lugar.campo }] : []));
 
   const erro: ErroNoCampo = (caminho, exato = false, rotulo) => {
     if (!estado || !(mostrarTodos || tocados.has(blocoDoCaminho(caminho, estado)))) return undefined;
@@ -152,6 +186,8 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
     setTocados(new Set());
     setMostrarTodos(false);
     setErrosDaApi([]);
+    // As pendências da IA eram da fonte anterior.
+    setPendenciasIa([]);
   };
   const trocarAFonte = () => {
     setListaDasFontes(true);
@@ -159,17 +195,32 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   };
 
   /** A especificação pronta para a API, ou null (e os erros à mostra). */
-  const pronto = (): { especificacao: EspecificacaoRelatorio; titulo: string } | null => {
+  const pronto = (): Pronto | null => {
     if (!conf?.normalizada) {
       mostrarErros();
       return null;
     }
-    return { especificacao: conf.especificacao, titulo };
+    return { especificacao: conf.especificacao, titulo, vinculo };
   };
-  const executar = (p: { especificacao: EspecificacaoRelatorio; titulo: string }, pagina: number) =>
+  /** A API não aceitou o pedido à IA (a especificação não é a que ela montou, por exemplo): daqui em diante, AVULSO. */
+  const esquecerVinculo = () => {
+    setVinculo(null);
+    setExecutado((x) => (x ? { ...x, vinculo: null } : x));
+  };
+  const pedirExecucao = async (p: Pronto, pagina: number): Promise<ResultadoRelatorio> => {
+    const corpo = corpoDaExecucao(p.vinculo, p.especificacao);
+    try {
+      return await api.post<ResultadoRelatorio>('/relatorios/executar', { ...corpo, pagina, titulo: p.titulo });
+    } catch (err) {
+      if (corpo.origem !== 'IA' || !pedidoIaRecusado(err)) throw err;
+      esquecerVinculo();
+      return api.post<ResultadoRelatorio>('/relatorios/executar', { especificacao: p.especificacao, pagina, titulo: p.titulo, origem: 'AVULSO' });
+    }
+  };
+  const executar = (p: Pronto, pagina: number) =>
     execucao.executar(async () => {
       try {
-        return await api.post<ResultadoRelatorio>('/relatorios/executar', { especificacao: p.especificacao, pagina, titulo: p.titulo, origem: 'AVULSO' });
+        return await pedirExecucao(p, pagina);
       } catch (err) {
         const e = erroDoRelatorio(err);
         if (e.erros.length) {
@@ -188,7 +239,13 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
   };
   const baixar = (formato: FormatoExportacao) => {
     const p = pronto();
-    if (p) void exportacao.baixar(formato, p.titulo, '/relatorios/exportar', { especificacao: p.especificacao, titulo: p.titulo, origem: 'AVULSO' });
+    if (!p) return;
+    const corpo = corpoDaExecucao(p.vinculo, p.especificacao);
+    void exportacao.baixar(formato, p.titulo, '/relatorios/exportar', { ...corpo, titulo: p.titulo }, undefined, (err) => {
+      if (corpo.origem !== 'IA' || !pedidoIaRecusado(err)) return null;
+      esquecerVinculo();
+      return { especificacao: p.especificacao, titulo: p.titulo, origem: 'AVULSO' };
+    });
   };
   const abrirSalvar = (modo: 'novo' | 'alterar') => {
     if (pronto()) setSalvar(modo);
@@ -200,11 +257,48 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
     onModeloSalvo();
   };
   const fechar = () => {
-    const pendente = modelo ? alterado : !!estado && tocados.size > 0;
+    // O que a IA montou e não foi salvo também se perde.
+    const pendente = modelo ? alterado : !!estado && (tocados.size > 0 || !!vinculo);
     if (pendente && !window.confirm('Sair do construtor sem salvar? As mudanças se perdem.')) return;
     onFechar();
   };
   const anunciarPosicao = (nome: string, posicao: number, total: number) => setAviso(`${nome}: posição ${posicao} de ${total}.`);
+
+  /** O construtor com o que a IA montou: o estado novo (a fonte escolhida, fechada), o vínculo e as pendências; a prévia anterior sai. */
+  const aplicarIa = (r: RespostaMontarIa) => {
+    const a = aplicacaoDaResposta(r, catalogo.fontes);
+    if (!a) return;
+    setEstado(a.estado);
+    setVinculo(a.vinculo);
+    setPendenciasIa(a.pendencias);
+    setTocados(new Set());
+    setMostrarTodos(false);
+    setErrosDaApi([]);
+    setListaDasFontes(!catalogo.fontes.some((f) => f.chave === a.estado.fonte));
+    setExecutado(null);
+    execucao.limpar();
+    exportacao.limparErro();
+  };
+  /** Leva à pendência: o valor do filtro do campo ou a caixa das pendências do cartão Filtros. */
+  const irParaPendencia = (p: PendenciaNaTela) => {
+    const alvo = alvosDaPendencia(p)
+      .map((id) => document.getElementById(id))
+      .find((el) => !!el);
+    alvo?.scrollIntoView({ block: 'center' });
+    alvo?.focus({ preventScroll: true });
+  };
+  /** "Montar à mão": leva à fonte (a escolhida ou a primeira da lista). */
+  const montarAMao = () => {
+    const alvo = document.querySelector<HTMLElement>('input[name="construtor-fonte"]:checked') ?? document.querySelector<HTMLElement>('input[name="construtor-fonte"]') ?? document.getElementById('construtor-fonte');
+    alvo?.scrollIntoView({ block: 'center' });
+    alvo?.focus({ preventScroll: true });
+  };
+  /** O filtro do campo da pendência, com o foco no valor (a caixa da pendência some com ele). */
+  const adicionarFiltroDaPendencia = (campo: CampoCatalogo) => {
+    const novo = novoFiltro(campo);
+    mudar((e) => ({ ...e, filtros: [...e.filtros, novo] }));
+    setTimeout(() => (document.getElementById(`filtro-${novo.uid}-valor-0`) ?? document.getElementById(`filtro-${novo.uid}-campo`))?.focus(), 0);
+  };
 
   // Período: o atalho ativo, "Intervalo" ou "Sem período".
   const periodo = estado?.periodo;
@@ -230,10 +324,19 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
           <h2 ref={tituloDaVista} tabIndex={-1} className="text-lg font-semibold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
             {modelo ? `Alterar modelo: ${modelo.nome}` : 'Novo relatório'}
           </h2>
-          <p className="text-sm text-slate-600">Escolha a fonte, o período, as colunas e os filtros. Gere a prévia, baixe o arquivo ou salve como modelo.</p>
+          <p className="text-sm text-slate-600">
+            {painel?.visivel && painel.ativo ? 'Descreva o relatório para a IA montar, ou escolha a fonte, o período, as colunas e os filtros.' : 'Escolha a fonte, o período, as colunas e os filtros.'} Gere a prévia,
+            baixe o arquivo ou salve como modelo.
+          </p>
           {modelo && alterado && (
             <Badge tone="amber" className="mt-1">
               Alterações não salvas
+            </Badge>
+          )}
+          {vinculo && (
+            <Badge tone={origemIa ? 'violet' : 'slate'} className="mt-1">
+              {origemIa && <Sparkles className="h-3 w-3" aria-hidden />}
+              {origemIa ? 'Montado com a IA' : 'Mudado depois da IA'}
             </Badge>
           )}
         </div>
@@ -244,6 +347,22 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
       <p role="status" aria-live="polite" className="sr-only">
         {aviso}
       </p>
+
+      {painel?.visivel && (
+        <PainelIa
+          painel={painel}
+          limites={catalogo.ia?.limites}
+          fuso={catalogo.fusoHorario}
+          fontes={catalogo.fontes}
+          aberto={iaAberta}
+          onAlternar={() => setIaAberta((a) => !a)}
+          sujo={confirmarAntesDeTrocar(estado, tocados)}
+          onMontado={aplicarIa}
+          pendencias={pendencias}
+          onIrPara={irParaPendencia}
+          onManual={montarAMao}
+        />
+      )}
 
       {mostrarTodos && erros.length > 0 && estado && (
         <div ref={resumo} tabIndex={-1} role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600">
@@ -460,6 +579,30 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
           <Card>
             <CardHeader title="Filtros" description="Todos os filtros valem juntos. Num mesmo filtro, os valores escolhidos valem um ou outro." />
             <CardBody className="flex flex-col gap-3">
+              {/* As pendências da IA num campo sem filtro (a pessoa citada pelo nome, por exemplo): o filtro a adicionar. */}
+              {filtrosPendentes.length > 0 && (
+                <div id="construtor-pendencias" tabIndex={-1} className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
+                  <p className="flex items-center gap-2 font-semibold">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden /> {filtrosPendentes.length === 1 ? 'Pendência da IA' : 'Pendências da IA'}
+                  </p>
+                  <ul className="mt-1 flex flex-col gap-2">
+                    {filtrosPendentes.map((p) => (
+                      <li key={p.chave} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <span className="min-w-0 break-words">{p.mensagem}</span>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="shrink-0 self-start sm:self-auto"
+                          disabled={estado.filtros.length >= LIMITES_RELATORIO.filtros}
+                          onClick={() => adicionarFiltroDaPendencia(p.campo)}
+                        >
+                          <Plus className="h-4 w-4" aria-hidden /> Adicionar o filtro {p.rotulo}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {estado.filtros.length > 0 && (
                 <ol className="flex flex-col gap-3">
                   {estado.filtros.map((f, i) => (
@@ -473,6 +616,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
                         hoje={hoje}
                         legenda={`Filtro ${i + 1}`}
                         rotuloRemover={`Tirar o filtro ${i + 1}`}
+                        pendencia={pendenciaDoFiltro(f.uid)?.mensagem}
                         onChange={(novo) => mudar((e) => ({ ...e, filtros: e.filtros.map((x) => (x.uid === novo.uid ? novo : x)) }), `filtro:${f.uid}`)}
                         onRemover={() => {
                           mudar((e) => ({ ...e, filtros: e.filtros.filter((x) => x.uid !== f.uid) }), 'filtros');

@@ -3213,6 +3213,39 @@ model ReportRun {
   @@map("report_runs")
 }
 
+/// Pedido à IA que monta a especificação do construtor (entrega 6; migração 0041_relatorios_ia).
+model ReportAiRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  unitId       String    @map("unit_id") @db.Uuid
+  role         String    @db.VarChar(40)
+  /// O pedido mascarado, exatamente como foi ao modelo.
+  requestText  String    @map("request_text")
+  requestHash  String    @map("request_hash") @db.Char(64)
+  /// { cpf, cns, telefone, email }: quantos valores a máscara trocou.
+  masks        Json
+  /// SITUACOES_PEDIDO_IA (EM_ANDAMENTO, MONTADO, FORA_DO_ESCOPO, ESCLARECER, NAO_MONTOU, RECUSADO, INDISPONIVEL, DEMOROU, LIMITE ou FALHOU).
+  status       String    @db.VarChar(20)
+  attempts     Int       @default(0)
+  model        String?   @db.VarChar(100)
+  inputTokens  Int?      @map("input_tokens")
+  outputTokens Int?      @map("output_tokens")
+  source       String?   @db.VarChar(30)
+  spec         Json?
+  specHash     String?   @map("spec_hash") @db.Char(64)
+  error        String?   @db.VarChar(40)
+  errorDetail  String?   @map("error_detail") @db.VarChar(500)
+  ms           Int?
+  /// O conteúdo da entrada da trilha (PedidoIaAuditoria), gravado quando o pedido fecha.
+  auditPayload Json?     @map("audit_payload")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  finishedAt   DateTime? @map("finished_at")
+
+  @@index([userId, createdAt(sort: Desc)], map: "report_ai_requests_user")
+  @@index([createdAt], map: "report_ai_requests_created")
+  @@map("report_ai_requests")
+}
+
 model LibrasCall {
   id            String    @id @default(uuid(7)) @db.Uuid
   roomId        String    @unique @map("room_id")

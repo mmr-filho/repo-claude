@@ -16,6 +16,7 @@ import {
   pedidoExportarFixoSchema,
   pedidoExportarModeloSchema,
   pedidoExportarSchema,
+  pedidoMontarIaSchema,
   type ListaOpcoes,
   type PedidoAlterarModelo,
   type PedidoCompartilharModelo,
@@ -27,12 +28,14 @@ import {
   type PedidoExportar,
   type PedidoExportarFixo,
   type PedidoExportarModelo,
+  type PedidoMontarIa,
 } from '@omnisaude/shared/relatorios';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { ModuloAtivo } from '../../core/modulo.guard';
 import { zv } from '../../core/zod';
+import { IaRelatoriosService } from './ia/ia.service';
 import { ModelosRelatorios } from './modelos.service';
 import { RelatoriosService, type ArquivoRelatorio } from './relatorios.service';
 
@@ -59,6 +62,7 @@ export class RelatoriosController {
   constructor(
     private readonly relatorios: RelatoriosService,
     private readonly modelos: ModelosRelatorios,
+    private readonly ia: IaRelatoriosService,
   ) {}
 
   @Get('catalogo')
@@ -85,6 +89,19 @@ export class RelatoriosController {
   @RequirePermission('relatorios.exportar')
   async exportar(@Ctx() ctx: RequestContext, @Body(zv(pedidoExportarSchema)) body: PedidoExportar, @Res({ passthrough: true }) res: Response) {
     return arquivo(res, await this.relatorios.exportar(ctx, body));
+  }
+
+  /**
+   * A IA monta a especificação do pedido em linguagem natural (docs/RELATORIOS.md, "IA que monta a especificação"): só
+   * devolve a especificação validada com o catálogo do usuário, para a tela revisar; não executa nada. 403 IA_DESATIVADA
+   * (chave da instituição), 503 IA_INDISPONIVEL (sem provedor ou provedor fora), 429 LIMITE_IA, 422 IA_NAO_MONTOU ou
+   * IA_RECUSOU, 503 IA_DEMOROU.
+   */
+  @Post('ia/montar')
+  @HttpCode(200)
+  @RequirePermission('relatorios.personalizar')
+  montarComIa(@Ctx() ctx: RequestContext, @Body(zv(pedidoMontarIaSchema)) body: PedidoMontarIa) {
+    return this.ia.montar(ctx, body);
   }
 
   // ─── Modelos ────────────────────────────────────────────────────────────────

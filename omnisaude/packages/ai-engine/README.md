@@ -1,15 +1,16 @@
 # @omnisaude/ai-engine
 
-Camada de IA do OmniSaúde: Text-to-SQL blindado, copiloto de prescrição, linhas de cuidado, leitura de documentos (OCR), ditado clínico (Speech-to-SOAP) e comandos de voz.
+Camada de IA do OmniSaúde: IA que monta relatórios (a especificação do construtor, nunca SQL), guarda do SQL de leitura dos relatórios, copiloto de prescrição, linhas de cuidado, leitura de documentos (OCR), ditado clínico (Speech-to-SOAP) e comandos de voz.
 
-Tudo o que é regra clínica ou de segurança roda **localmente e de forma determinística**. O modelo de linguagem só entra onde precisa interpretar linguagem ou imagem (gerar SQL, ler um documento, organizar um ditado), e sempre por trás da interface `LlmClient`.
+Tudo o que é regra clínica ou de segurança roda **localmente e de forma determinística**. O modelo de linguagem só entra onde precisa interpretar linguagem ou imagem (montar a especificação de um relatório, ler um documento, organizar um ditado), e sempre por trás da interface `LlmClient`.
 
 ## Módulos
 
 | Módulo | O que faz | Usa IA? |
 |---|---|---|
-| `sql-guard` | Valida o SQL com o parser real do PostgreSQL (libpg-query, PG 18) e pagina | Não |
-| `text-to-sql` | Pergunta do gestor → SQL sobre as visões `bi.*`, validado pelo `sql-guard` | Sim |
+| `sql-guard` | Valida o SQL com o parser real do PostgreSQL (libpg-query, PG 18) e pagina: a segunda barreira do SQL que o compilador dos relatórios gera | Não |
+| `relatorios-ia` | Pedido do gestor (mascarado) → especificação do construtor de relatórios, conferida pela mesma validação da tela; nunca SQL | Sim |
+| `relatorios-ia-simulado` | Modelo simulado da IA de relatórios: respostas roteirizadas para pedidos de exemplo, sem provedor (só fora da produção) | Não |
 | `clinical-copilot` | Interações, alergias e reatividade cruzada, função renal, gestação, idade, condições, duplicidade, dose máxima | Não |
 | `protocols` | CID-10/CIAP-2 → protocolo do Ministério da Saúde + exames SIGTAP | Não |
 | `ocr` | Imagem do documento → dados do cadastro; heurística para texto de OCR comum; validação | Opcional |
@@ -21,18 +22,24 @@ Tudo o que é regra clínica ou de segurança roda **localmente e de forma deter
 
 ```ts
 import {
-  AnthropicLlmClient, FakeLlmClient, TextToSqlEngine, validateBiQuery,
+  AnthropicLlmClient, FakeLlmClient, montarEspecificacaoComIa, validateBiQuery,
   analyzePrescription, suggestCarePathway, LlmDocumentExtractor, parseDocumentText,
   validateExtraction, structureSoap, heuristicSoap, parseVoiceCommand,
 } from '@omnisaude/ai-engine';
 
-// Text-to-SQL: só o catálogo e a pergunta vão ao modelo.
-const engine = new TextToSqlEngine({ llm: new AnthropicLlmClient(), catalog, maxRows: 1000 });
-const { paginatedSql, explanation, chart } = await engine.generate(
-  'Hipertensos de 40 a 65 anos que retiraram hidroclorotiazida no 1º trimestre e não consultaram nos últimos 6 meses',
-  { today: '2026-10-30', timeZone: 'America/Sao_Paulo', limit: 100, offset: 0 },
-);
-// Execute paginatedSql na réplica: papel somente-leitura, search_path = bi, statement_timeout.
+// IA de relatórios: só o catálogo do usuário (o esquema) e o pedido mascarado vão ao modelo, nunca linha de dado.
+// mascararPedido e catalogoPermitido vêm de @omnisaude/shared/relatorios (docs/RELATORIOS.md, "IA que monta a especificação").
+const pedido = mascararPedido('faltas por profissional no mês passado');
+const r = await montarEspecificacaoComIa({
+  llm: new AnthropicLlmClient(),
+  fontes: catalogoPermitido(permissoes, { chaves }),
+  chaves,
+  hoje: '2026-12-13',
+  fuso: 'America/Araguaina',
+  pedido: { texto: pedido.texto, substituicoes: pedido.substituicoes },
+});
+// r.situacao: MONTADO, FORA_DO_ESCOPO, ESCLARECER, NAO_MONTOU, RECUSADO, INDISPONIVEL ou DEMOROU.
+// Em MONTADO, r.especificacao passou por validarEspecificacao; a tela revisa e executa pelo caminho de sempre.
 
 // Copiloto de prescrição
 const analysis = analyzePrescription({
@@ -70,7 +77,7 @@ parseVoiceCommand('chamar próximo');         // { intent: 'CHAMAR_PROXIMO' }
 O `AnthropicLlmClient`:
 
 - usa **saída estruturada** (`client.beta.messages.parse` + `betaZodOutputFormat`), então toda resposta chega validada pelo schema Zod;
-- define `output_config.effort` explicitamente por tarefa (`low` para OCR e SOAP, `medium` para SQL); o pensamento adaptativo é o padrão do modelo e não é configurado;
+- define `output_config.effort` explicitamente por tarefa (`low` para OCR e SOAP, `medium` para a IA de relatórios); o pensamento adaptativo é o padrão do modelo e não é configurado;
 - marca o prompt de sistema para **cache** (`cache_control: ephemeral`), já que ele é estável por tarefa e por tenant;
 - liga o **fallback no servidor** para recusas por política (`fallbacks: "default"` com o beta `server-side-fallback-2026-07-01`). Desligue com `serverSideFallback: false` (ex.: em Bedrock/Vertex, onde o parâmetro não existe);
 - trata `stop_reason: "refusal"` (`LlmRefusalError`) e `max_tokens` (`LlmOutputError`) antes de ler a resposta, e converte erros do SDK em `LlmUnavailableError` com `retryable`.
@@ -79,7 +86,7 @@ O `AnthropicLlmClient`:
 
 | Recurso | Enviado ao provedor de IA | Observação |
 |---|---|---|
-| Text-to-SQL | Catálogo das visões (nomes, tipos, descrições) e a pergunta | **Nenhum dado de paciente.** O resultado é executado localmente. |
+| IA de relatórios | Catálogo de campos do usuário (nomes, tipos, descrições), as unidades (nome, CNES e código do sistema anterior) e os tipos de vaga que ele pode usar e o pedido, com CPF, CNS, telefone e e-mail mascarados | **Nenhum dado de paciente.** A especificação é validada e executada localmente. |
 | OCR com IA | **Imagem do documento** do cidadão | Dado pessoal. Ativar só com base legal e contrato com o operador; há o caminho sem IA (`parseDocumentText` sobre OCR local). |
 | Speech-to-SOAP com IA | **Transcrição da consulta** | Dado pessoal sensível (saúde). Mesma ressalva; sem IA usa `heuristicSoap`. |
 | STT (Whisper) | Nada: o servidor é autohospedado na rede do tenant | — |
@@ -87,12 +94,14 @@ O `AnthropicLlmClient`:
 
 A API deve oferecer uma **chave por tenant** (e idealmente por recurso) para ligar ou desligar o envio de dados pessoais ao provedor, registrar cada chamada na trilha de auditoria (`task`, modelo devolvido em `StructuredResponse.model`) e nunca enviar mais do que o necessário.
 
-## Segurança do Text-to-SQL
+## Guarda do SQL (`sql-guard`)
 
-O `validateBiQuery` aceita apenas **uma** instrução `SELECT` e percorre a árvore inteira com **listas de permissão**:
+Nenhum SQL vem da IA nem do navegador: o compilador dos relatórios monta o SQL com os nomes do mapa da API e os valores
+como parâmetros, e o `validateBiQuery` é a segunda barreira dele. Aceita apenas **uma** instrução `SELECT` e percorre a
+árvore inteira com **listas de permissão**:
 
-- tipos de nó do parser (qualquer construção desconhecida é recusada: `XmlExpr`, `ColumnDef`, `LockingClause`, `ParamRef`, comandos...);
-- relações: só as visões do catálogo; nomes sem schema resolvem para `bi` (a execução precisa usar `search_path = bi`); CTEs respeitam o escopo do PostgreSQL (sem `RECURSIVE`, uma CTE não enxerga as posteriores, para que um nome não resolva para uma tabela real);
+- tipos de nó do parser (qualquer construção desconhecida é recusada: `XmlExpr`, `ColumnDef`, `LockingClause`, comandos...; `ParamRef` só com `allowParams`, que o compilador dos relatórios liga);
+- relações: só as da lista (`allowedRelations`, as views `bi.rel_*` dos relatórios); nomes sem schema resolvem para `bi` (a execução precisa usar `search_path = bi`); CTEs respeitam o escopo do PostgreSQL (sem `RECURSIVE`, uma CTE não enxerga as posteriores, para que um nome não resolva para uma tabela real);
 - funções (`DEFAULT_ALLOWED_FUNCTIONS`), operadores, tipos de conversão (`::regclass` é recusado) e funções SQL (`current_user` é recusado);
 - sem `SELECT INTO`, `FOR UPDATE/SHARE`, CTEs com escrita, múltiplas instruções.
 
