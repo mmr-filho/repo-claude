@@ -770,7 +770,7 @@ describe('máscara do pedido (mascararPedido)', () => {
     }
   });
 
-  it('C6M3V-M3: sem rótulo, o CPF de dígito errado em 4-4-3 com o primeiro grupo "de ano" continua CPF; o número que deixa de fora só o começo, não', () => {
+  it('C6M3V-M3: sem rótulo, o CPF de dígito errado em 4-4-3 com o primeiro grupo "de ano" continua CPF quando os dois primeiros grupos fecham um fixo ("2015 3344"); o número que deixa de fora só o começo, não', () => {
     expect(isValidCpf('20153344725')).toBe(false);
     for (const t of ['2015 3344 725', 'agendamentos do paciente 2015 3344 725']) {
       expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: '20153344725' }]);
@@ -807,6 +807,193 @@ describe('máscara do pedido (mascararPedido)', () => {
       ['contatos 1234 5678', '12345678'],
     ];
     for (const [t, valor] of fixos) expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }]);
+  });
+
+  // Verificação 3 da máscara (C6M4V): 13 menores aceitos sem mudar o código (decisão 100). Os testes afirmam a saída de
+  // hoje, escrita em RELATORIOS.md ("Máscara do pedido"): no preço da dúvida (mascara demais, ou com o tipo ou o valor
+  // errado) e na lista do que não pega.
+  it('C6M4V-R1 (preço da dúvida): depois do qualificador da pessoa, o código com cara de telefone ou de 11 ou 15 dígitos se lê sem rótulo e vira marcador; escrito logo depois do rótulo, fica como veio', () => {
+    const casos: [texto: string, saida: string, tipo: TipoMascaraIa, valor: string][] = [
+      ['protocolo do paciente 20261213000', 'protocolo do paciente [CPF_1]', 'cpf', '20261213000'],
+      ['protocolo do paciente 202612130001234', 'protocolo do paciente [CNS_1]', 'cns', '202612130001234'],
+      ['protocolo, paciente 20261213000', 'protocolo, paciente [CPF_1]', 'cpf', '20261213000'],
+      ['CBO do cidadão 20260215512 em março', 'CBO do cidadão [CPF_1] em março', 'cpf', '20260215512'],
+      ['código do paciente 1234567890', 'código do paciente [TELEFONE_1]', 'telefone', '1234567890'],
+      ['prontuário da paciente 912345678', 'prontuário da paciente [TELEFONE_1]', 'telefone', '912345678'],
+      ['agendas do usuário 3001-3010', 'agendas do usuário [TELEFONE_1]', 'telefone', '30013010'],
+      ['Remarcações da agenda do usuário 5282-5351 de 01/03/2026 a 31/03/2026', 'Remarcações da agenda do usuário [TELEFONE_1] de 01/03/2026 a 31/03/2026', 'telefone', '52825351'],
+    ];
+    for (const [texto, saida, tipo, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: `[${tipo.toUpperCase()}_1]`, tipo, valor }] });
+    }
+    // O conselho: o código escrito logo depois do rótulo fica como veio (com o qualificador depois dele, ou sem nenhum).
+    for (const t of ['protocolo 20261213000 do paciente', 'agendas 3001-3010 do usuário', 'código 1234567890 do paciente', 'protocolo 20261213000', 'agendas 3001-3010', 'código 1234567890']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+  });
+
+  it('C6M4V-R2 (Não pega): depois de "CPF do contato", o CPF válido com cara de celular com o DDD sai telefone (o "contato" é o rótulo do telefone, mais perto do número); depois de "CPF do paciente", sai CPF', () => {
+    const celularCpf = completeCpf('979935219'); // 97993521939: o DDD 97, o 9 e mais 8, com o dígito do CPF certo
+    for (const t of [`CPF do contato ${celularCpf}`, `Agendamentos pelo CPF do contato ${celularCpf}`]) {
+      const r = mascararPedido(t);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, t).toEqual({ texto: t.replace(celularCpf, '[TELEFONE_1]'), substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: celularCpf }] });
+    }
+    expect(mascararPedido(`CPF do paciente ${celularCpf}`).substituicoes).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: celularCpf }]);
+  });
+
+  it('C6M4V-R3 (preço da dúvida): o telefone cuja segunda metade parece um ano, seguido de uma quantidade que completa 11 dígitos, sai como CPF com a quantidade dentro do marcador, como a sequência de ano, código e número', () => {
+    const casos: [texto: string, saida: string, valor: string][] = [
+      ['Faltas do paciente 98765-2015 26 vezes', 'Faltas do paciente [CPF_1] vezes', '98765201526'],
+      ['Agendamentos 98765-2015 10 dias', 'Agendamentos [CPF_1] dias', '98765201510'],
+      ['3212-2010 100 pacientes', '[CPF_1] pacientes', '32122010100'],
+      ['Vagas 2026 3001 100', 'Vagas [CPF_1]', '20263001100'],
+      ['Metas 2025 3000 100', 'Metas [CPF_1]', '20253000100'],
+    ];
+    for (const [texto, saida, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[CPF_1]', tipo: 'cpf', valor }] });
+    }
+  });
+
+  it('C6M4V-R4 (Não pega): a quantidade de 5 dígitos começando por 9, colada ao ano e à data, sai como o celular cuja segunda metade parece um ano; quando ela, o ano e o dia fecham um CPF válido, o dia vai junto', () => {
+    const casos: [texto: string, saida: string, valor: string][] = [
+      ['Atendimentos 91413-2024-08/12/2026', 'Atendimentos [TELEFONE_1]-08/12/2026', '914132024'],
+      ['Atendimentos 99080-2017-02/12/2026', 'Atendimentos [TELEFONE_1]-02/12/2026', '990802017'],
+      ['Atendimentos 99889-2026-21/01/2026', 'Atendimentos [TELEFONE_1]-21/01/2026', '998892026'],
+    ];
+    for (const [texto, saida, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }] });
+    }
+    const cpf = completeCpf('951492018'); // 95149201804: a quantidade, o ano e o dia
+    const r = mascararPedido(`Atendimentos ${cpf.slice(0, 5)}-${cpf.slice(5, 9)}-${cpf.slice(9)}/05/2026`);
+    expect({ texto: r.texto, substituicoes: r.substituicoes }).toEqual({ texto: 'Atendimentos [CPF_1]/05/2026', substituicoes: [{ marcador: '[CPF_1]', tipo: 'cpf', valor: cpf }] });
+  });
+
+  it('C6M4V-R5 (preço da dúvida): depois do rótulo do telefone, o número de 1 dígito depois do fixo escrito com "+55 (DD)" entra no marcador e no valor; nos outros casos, o "+55" fica fora do marcador, com o valor certo', () => {
+    const casos: [texto: string, saida: string, valor: string][] = [
+      ['telefone +55 (63) 3212-3456 2 vezes', 'telefone [TELEFONE_1] vezes', '63321234562'],
+      ['telefone +55 (19) 3833-7537 3', 'telefone [TELEFONE_1]', '19383375373'],
+      ['celular +55 (63) 98765-4321 3 faltas', 'celular +55 [TELEFONE_1] 3 faltas', '63987654321'],
+      ['telefone +55 (63) 3212-3456 10 vezes', 'telefone +55 [TELEFONE_1] 10 vezes', '6332123456'],
+      ['+55 (63) 3212-3456 3 vezes', '+55 [TELEFONE_1] 3 vezes', '6332123456'],
+    ];
+    for (const [texto, saida, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }] });
+    }
+  });
+
+  it('C6M4V-P1 (Não pega): o celular com o DDD colado à primeira metade e a segunda que parece um ano, colado à data ou à hora que começa por um número de 01 a 12, vai como veio, também depois do rótulo do telefone; com o DDD separado, ou sem o mês depois do ano, vira marcador', () => {
+    for (const t of [
+      'celular 1499687-1979-12/06/2026',
+      'Remarcações 1499687-1979-12/06/2026',
+      'agendamentos do paciente 6398765-2015-01/03/2026',
+      'Faltas do paciente celular 8697774-1982–01-02-2027',
+      'celular 1499687-1979-08:30',
+    ]) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    const casos: [texto: string, saida: string][] = [
+      ['celular 14 99687-1979-12/06/2026', 'celular [TELEFONE_1]-12/06/2026'],
+      ['celular 1499687-1979-13/06/2026', 'celular [TELEFONE_1]-13/06/2026'],
+      ['celular 1499687-1979-14:30', 'celular [TELEFONE_1]-14:30'],
+    ];
+    for (const [texto, saida] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '14996871979' }] });
+    }
+  });
+
+  it('C6M4V-P2 (Não pega): sem rótulo, o CPF de dígito errado em 4-4-3 com um grupo de ano vai como veio quando os dois primeiros grupos não fecham um fixo (o 19xx no primeiro grupo, o ano no segundo depois de um primeiro que não começa por 2 a 5, dois anos); depois de "CPF", vira marcador', () => {
+    for (const t of ['1991 9698 793', 'Faltas do paciente 1995 3021 753 por unidade', 'agendamentos do paciente 1990.7473.045', '8350-1984-977', 'agendamentos do paciente 2021-2026-896']) {
+      expect(isValidCpf(t.replace(/\D/g, '')), t).toBe(false);
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    for (const t of ['CPF 1991 9698 793', 'CPF 8350-1984-977', 'CPF 2021-2026-896']) expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: t.replace(/\D/g, '') }]);
+  });
+
+  it('C6M4V-P3 (preço da dúvida): a faixa de quantidades redondas com o ponto de milhar depois de "contatos" ou "recados" sai como telefone; sem o ponto, fica como veio', () => {
+    const casos: [texto: string, saida: string, valor: string][] = [
+      ['contatos 12.000 - 15.000', 'contatos [TELEFONE_1]', '1200015000'],
+      ['Meta de contatos 12.000 - 15.000', 'Meta de contatos [TELEFONE_1]', '1200015000'],
+      ['Contatos 12.000 - 15.000 por mês', 'Contatos [TELEFONE_1] por mês', '1200015000'],
+      ['Recados 10.000 - 12.000', 'Recados [TELEFONE_1]', '1000012000'],
+      ['Unidades com contatos 7.000 - 6.000', 'Unidades com contatos [TELEFONE_1]', '70006000'],
+    ];
+    for (const [texto, saida, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }] });
+    }
+    for (const t of ['contatos 12000 - 15000', 'contato 1000 | 2000']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+  });
+
+  it('C6M4V-P4 (Não pega): depois do rótulo do telefone com um qualificador que a máscara não conhece, o celular com o DDD colado que fecha um CPF válido sai CPF; com "do paciente" ou "de contato", sai telefone', () => {
+    const celularCpf = completeCpf('979935219'); // 97993521939
+    for (const t of [`celular do responsável ${celularCpf}`, `telefone da mãe ${celularCpf}`, `telefone (celular) ${celularCpf}`]) {
+      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: celularCpf }]);
+    }
+    for (const t of [`celular do paciente ${celularCpf}`, `celular de contato ${celularCpf}`]) {
+      expect(mascararPedido(t).substituicoes, t).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: celularCpf }]);
+    }
+  });
+
+  it('C6M4V-P5 (Não pega): o fixo de 8 dígitos ou a quantidade colada ao ano e à data ou à hora fica como veio só quando o número depois do ano é um mês; com o dia de 13 a 31 ou a hora "14:30", sai como o par "vagas 3001-3010"', () => {
+    for (const t of ['vagas 2781-2019-03/08', 'vagas 2781-2019-12/04', 'agendamentos do paciente 3212-2010-08:15', 'Senha 2243-2021-08:15']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    const casos: [texto: string, saida: string, valor: string][] = [
+      ['vagas 2781-2019-16/04', 'vagas [TELEFONE_1]-16/04', '27812019'],
+      ['Vagas 5547-2024-16/04 por profissional', 'Vagas [TELEFONE_1]-16/04 por profissional', '55472024'],
+      ['vagas 2781-2019-14:30', 'vagas [TELEFONE_1]-14:30', '27812019'],
+      ['Senha 2243-2021-00:15', 'Senha [TELEFONE_1]-00:15', '22432021'],
+      ['agendamentos do paciente 3212-2010-16/04', 'agendamentos do paciente [TELEFONE_1]-16/04', '32122010'],
+    ];
+    for (const [texto, saida, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }] });
+    }
+  });
+
+  it('C6M4V-P6 (preço da dúvida): depois do rótulo do telefone, o número antes do telefone entra no marcador e no valor; sem o rótulo, o "55" do começo de um fixo seguido de um código de 4 dígitos se lê como o código do país', () => {
+    const casos: [texto: string, saida: string, valor: string][] = [
+      ['telefone 100 99955-4349', 'telefone [TELEFONE_1]', '100999554349'],
+      ['telefone 3 (99) 2052-4745', 'telefone [TELEFONE_1]', '39920524745'],
+      ['5571-5016 9001', '[TELEFONE_1]', '7150169001'],
+    ];
+    for (const [texto, saida, valor] of casos) {
+      const r = mascararPedido(texto);
+      expect({ texto: r.texto, substituicoes: r.substituicoes }, texto).toEqual({ texto: saida, substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor }] });
+    }
+  });
+
+  it('C6M4V-P7 (Não pega): o telefone cuja segunda metade parece um ano, seguido de uma barra ou de um hífen e de um resto que sozinho não é data (a linha seguinte: "(63) 3212-2010/11"), vai como veio, também com o DDD marcado e o rótulo; quando o ano e o resto não formam uma data, vira marcador', () => {
+    for (const t of ['telefone (63) 3212-2010/11', 'Agendamentos do paciente (63) 3212-1999/03', 'telefone (47) 94053-2015-03']) {
+      const r = mascararPedido(t);
+      expect(r.substituicoes, t).toEqual([]);
+      expect(r.texto, t).toBe(normalizarPedido(t));
+    }
+    const r = mascararPedido('(63) 3212-2010/13');
+    expect({ texto: r.texto, substituicoes: r.substituicoes }).toEqual({ texto: '[TELEFONE_1]/13', substituicoes: [{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '6332122010' }] });
+  });
+
+  it('C6M4V-P8 (Não pega): o fixo com o 0 da discagem colado que fecha um CPF válido sai CPF também depois do rótulo do telefone, e o valor só volta no filtro do CPF; em grupos, sai telefone', () => {
+    const fixoCpf = completeCpf('063321234'); // 06332123427: o 0 da discagem, o DDD 63 e o fixo 3212-3427
+    expect(mascararPedido(`telefone ${fixoCpf}`).substituicoes).toEqual([{ marcador: '[CPF_1]', tipo: 'cpf', valor: fixoCpf }]);
+    expect(mascararPedido('telefone 063 3212-3427').substituicoes).toEqual([{ marcador: '[TELEFONE_1]', tipo: 'telefone', valor: '6332123427' }]);
   });
 
   it('retirarMarcadores troca o marcador pelo nome do dado, sem o valor', () => {
