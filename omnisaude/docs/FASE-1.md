@@ -611,36 +611,36 @@ e o CPF de dígito errado com o ponto do meio iam sem máscara. A verificação 
 o código (CNES, agenda, CBO, CID, sala) ligado à data ou ao ano virava documento ou telefone e sumia do pedido; o
 telefone ou o CNS ao lado da data, do ano ou da quantidade juntava o vizinho; e o fixo com o DDD entre parênteses ou o
 +55 cujas metades parecem anos ia sem máscara. A verificação 2 achou dois graves (decisão 100): o rótulo do código
-seguido do qualificador do paciente ("agenda do paciente 98765-4321") engolia o telefone e o documento de dígito
-errado, que iam sem máscara (regressão da decisão 99), e, depois do rótulo do telefone, o celular colado com o DDD que
-fecha um CPF válido virava CPF. Todos foram corrigidos, com os menores baratos e testes novos. A verificação 3 achou 0
-graves e 13 menores, em grafias raras, aceitos sem mudar o código: estão no preço da dúvida e no "Não pega" da
-"Máscara do pedido", com testes que afirmam a saída de hoje, e se revisam com a avaliação do modelo de verdade, antes
-de ligar a chave. Ficam também em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 6) o CNES ou o CBO seguido do ano sem o
-rótulo do código, que sai como telefone, e o número com cara de telefone logo depois do rótulo do código, que vai como
-veio.
+seguido do qualificador do paciente ("agenda do paciente 98765-4321") engolia o telefone e o documento de dígito errado,
+que iam sem máscara (regressão da decisão 99), e, depois do rótulo do telefone, o celular colado com o DDD que fecha um
+CPF válido virava CPF. Todos foram corrigidos, com os menores baratos e testes novos. A verificação 3 achou 0 graves e
+13 menores, em grafias raras, aceitos sem mudar o código: estão no preço da dúvida e no "Não pega" da "Máscara do
+pedido", com testes que afirmam a saída de hoje, e se revisam com a avaliação do modelo de verdade, antes de ligar
+`iaRelatoriosEnabled` na UNIRG. Ficam em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 6) os 13 casos raros e dois casos
+aceitos na correção da verificação 2: o CNES ou o CBO seguido do ano sem o rótulo do código, que sai como telefone, e o
+número com cara de telefone logo depois do rótulo do código, que vai como veio.
 
-**Publicação (14/12/2026):** conferida antes de publicar, das 4h36 às 4h45 de Brasília: tipos sem erro; 2.994 testes
-em 267 arquivos (bibliotecas 781, web 973, API 1.240), todos passando; exportação estática gerada; o build da
-Cloudflare reproduzido num checkout limpo do commit (instalação, exportação e API). Ensaio da partida como na
-publicação, com o retrato do banco antes e depois: a API nova aplicando a `0041` sobre a demonstração na `0040` criou
-só a tabela `report_ai_requests` (vazia) e os índices dela, sem mudar nenhuma linha das tabelas; a partida ligou
+**Publicação (14/12/2026):** conferida antes de publicar, das 4h36 às 4h53 de Brasília: tipos sem erro; 2.994 testes em
+267 arquivos (bibliotecas 781, web 973, API 1.240), todos passando; exportação estática gerada; o build da Cloudflare
+reproduzido num checkout limpo do commit (instalação, exportação e API). Ensaio da partida como na publicação, com o
+retrato do banco antes e depois: a API nova aplicando a `0041` sobre a demonstração na `0040` criou só a tabela
+`report_ai_requests` (vazia) e os índices dela, sem mudar nenhuma linha das tabelas; a partida ligou
 `iaRelatoriosEnabled` na demonstração, e a segunda partida não mudou nada. Conferência pela API, como no Worker e sem a
 chave do provedor: o catálogo com a IA indisponível (`SEM_PROVEDOR`), a rota nova com 503 sem gravar, as rotas antigas
 do BI com 404, a recepção sem o painel (`SEM_PERMISSAO`) e a acadêmica sem acesso aos relatórios. Teste de fumaça com a
-API compilada e a exportação estática servida como no Worker: sem a chave, 56 verificações (as telas da fase em cada
-papel, os AG e o construtor com a prévia e o PDF, o `/bi` levando aos Relatórios Personalizados e o painel desativado
-com o motivo, também a 375 px); com o modelo simulado, 10 (montado, prévia e PDF, o CPF com marcador e de volta no
-filtro, fora do escopo, esclarecer, provedor fora, recusa e cancelar com o Esc). A `0041` entrou em
-`migracoes-publicadas.json`. Em produção, as mesmas conferências pela API e as da entrega 5 passaram, com 28
-verificações no navegador (gestão, acadêmica e recepção).
+API compilada e a exportação estática servida como no Worker: sem a chave, 56 verificações (as telas da fase e, como a
+demonstração tem todos os módulos, 16 telas de fora da fase; os AG e o construtor com a prévia e o PDF; o `/bi` levando
+aos Relatórios Personalizados e o painel desativado com o motivo, também a 375 px); com o modelo simulado, 10 (montado,
+prévia e PDF, o CPF com marcador e de volta no filtro, fora do escopo, esclarecer, provedor fora, recusa e cancelar com
+o Esc). A `0041` entrou em `migracoes-publicadas.json`. Em produção, as mesmas conferências pela API e as da entrega 5
+passaram, com 28 verificações no navegador (gestão, acadêmica e recepção).
 
 **O que falta para o uso real da IA dos relatórios:**
 
 - A instituição decidir quem contrata a chave do provedor e o encarregado de dados aprovar o envio do catálogo e do
   pedido mascarado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6 e linha Transversal).
 - Antes de cadastrar a chave, desligar as duas IAs da demonstração, que tem a senha pública (`aiEnabled` e
-  `iaRelatoriosEnabled`): a chave vale para o servidor inteiro.
+  `iaRelatoriosEnabled`), e de novo se ela for recriada: a chave vale para o servidor inteiro.
 - Com a chave, rodar a avaliação com o modelo de verdade (36 pedidos no jeito da UNIRG, para a gestão e a recepção),
   rever com ela os casos aceitos da máscara e, com o resultado, ligar `iaRelatoriosEnabled` na UNIRG pela plataforma
   ([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos relatórios").

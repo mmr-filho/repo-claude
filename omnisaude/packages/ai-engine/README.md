@@ -27,7 +27,8 @@ import {
   validateExtraction, structureSoap, heuristicSoap, parseVoiceCommand,
 } from '@omnisaude/ai-engine';
 
-// IA de relatórios: só o catálogo do usuário (o esquema) e o pedido mascarado vão ao modelo, nunca linha de dado.
+// IA de relatórios: vão ao modelo o catálogo do usuário, a data, as unidades, os tipos de vaga e o pedido mascarado,
+// nunca linha de dado.
 // mascararPedido e catalogoPermitido vêm de @omnisaude/shared/relatorios (docs/RELATORIOS.md, "IA que monta a especificação").
 const pedido = mascararPedido('faltas por profissional no mês passado');
 const r = await montarEspecificacaoComIa({

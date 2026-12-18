@@ -672,10 +672,10 @@ contavam colunas diferentes):
 
 ### Entrega 6, IA para saída de dados (13/12/2026)
 
-O pedido em português vira a especificação do construtor, conferida pela mesma validação, e nada mais sai do servidor
-além do esquema e do pedido mascarado. O contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a
-especificação", a rota no quadro das rotas e a migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 100),
-em "Decisões".
+O pedido em português vira a especificação do construtor, conferida pela mesma validação; ao modelo vão o catálogo de
+quem pede, a data, as unidades e os tipos de vaga que ela pode usar e o pedido mascarado, nunca linhas de dados. O
+contrato está em [`RELATORIOS.md`](RELATORIOS.md) ("IA que monta a especificação", a rota no quadro das rotas e a
+migração `0041_relatorios_ia`), e a lista numerada (decisões 86 a 100), em "Decisões".
 
 Do orquestrador:
 
@@ -873,10 +873,10 @@ Da segunda correção (reverificação da máscara; um grave e três menores):
 - A máscara do pedido à IA dos relatórios para de mudar na entrega 6. A verificação 3 da máscara (14/12/2026), feita
   depois das três correções desse dia ([`RELATORIOS.md`](RELATORIOS.md), decisões 98 a 100), achou 0 graves e 13
   menores, todos em grafias raras: 9 para o lado seguro (mascarar demais ou com o tipo errado) e 4 que deixam o número
-  passar sem marcador. Cada rodada de correção trouxe efeitos colaterais,
-  e a IA fica desligada até a instituição ter a chave e o aval da LGPD. Os 13 ficam escritos no preço da dúvida e no
-  "Não pega" ([`RELATORIOS.md`](RELATORIOS.md), "Máscara do pedido") e se revisam junto com a avaliação do modelo de
-  verdade, antes de ligar a chave ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6).
+  passar sem marcador. Cada rodada de correção trouxe efeitos colaterais, e a IA fica desligada até a instituição ter a
+  chave e o aval da LGPD. Os 13 ficam escritos no preço da dúvida e no "Não pega" ([`RELATORIOS.md`](RELATORIOS.md),
+  "Máscara do pedido") e se revisam junto com a avaliação do modelo de verdade, antes de ligar `iaRelatoriosEnabled` na
+  UNIRG ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6).
 - Os critérios de aceite 1 a 3 do [`FASE-1.md`](FASE-1.md), que estavam como no inventário de 07/12, passaram a dizer o
   que foi entregue e o que falta (o logotipo da UNIRG nos PDFs; os testes automáticos de acessibilidade e em tablet e o
   aviso de erro que some em 7 s; a importação real, que depende do encarregado de dados e do formato da exportação).

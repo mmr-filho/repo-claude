@@ -103,7 +103,7 @@ substitui a senha pública da demonstração nessa conta.
    | `PLATFORM_ADMIN_EMAIL` | opcional: seu e-mail como login da plataforma (padrão `plataforma@omnisaude.dev`) |
    | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | passo 2 |
    | `R2_BUCKET` | `omnisaude-documentos` |
-   | `ANTHROPIC_API_KEY` | opcional: OCR de documentos, ditado estruturado e IA dos relatórios (cada instituição liga a sua; ver [IA dos relatórios](#ia-dos-relatórios)) |
+   | `ANTHROPIC_API_KEY` | opcional (OCR de documentos, ditado estruturado e IA dos relatórios), mas não cadastre agora: a chave vale para o servidor inteiro, e a demonstração, que tem a senha pública, nasce com as duas IAs ligadas. Cadastre depois do primeiro acesso, como em [IA dos relatórios](#ia-dos-relatórios) |
 
    Use **Secret** para tudo isso: segredos sobrevivem aos deploys. As variáveis de texto do `wrangler.jsonc`
    (`vars`) são regravadas a cada deploy, e uma variável criada no painel com o mesmo nome seria apagada.
@@ -287,7 +287,8 @@ mascarado ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6 e linha Transversal). Na 
    servidor. Monte o relatório pelos campos.") e a rota responde 503 `IA_INDISPONIVEL`. A chave vale para o servidor
    inteiro: antes de cadastrá-la, desligue as duas IAs da demonstração, que tem a senha pública
    (`PATCH /omnisaude/api/platform/tenants/<id da demo>` com
-   `{"settings": {"aiEnabled": false, "iaRelatoriosEnabled": false}}`; a partida não as religa).
+   `{"settings": {"aiEnabled": false, "iaRelatoriosEnabled": false}}`; a partida não as religa, mas a instituição `demo`
+   criada de novo nasce com as duas ligadas: com a chave no servidor, desligue-as de novo logo que ela subir).
 2. **Antes de ligar na UNIRG, a avaliação:** com o aval do encarregado de dados da instituição, rode do seu computador
    o script de avaliação contra o modelo de verdade, com a chave só no terminal, e leia o relatório (as divergências
    mostram, caso a caso, o que o modelo montou) com quem vai usar. Na pasta `omnisaude`, com as dependências instaladas

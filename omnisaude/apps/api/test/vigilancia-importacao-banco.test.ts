@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { zipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
+import { ImportacaoService } from '../src/modules/vigilancia/importacao.service';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 
 /**
@@ -15,6 +16,8 @@ import { pgAvailable, startTestApp, type TestApp } from './harness';
 
 const enabled = await pgAvailable();
 const N = 60_000;
+/** A espera de sempre do pedido, devolvida no fim (este arquivo a aumenta). */
+const ESPERA_PADRAO = ImportacaoService.esperaMs;
 
 describe.runIf(enabled)('importação com banco: heap e laço de eventos num envio de 60 mil linhas', () => {
   let t: TestApp;
@@ -22,11 +25,15 @@ describe.runIf(enabled)('importação com banco: heap e laço de eventos num env
   const auth = (tk: string) => ({ authorization: `Bearer ${tk}` });
 
   beforeAll(async () => {
+    // O teste mede o heap e o laço de eventos, não a velocidade: com a máquina ocupada (outras suítes ao mesmo tempo), a
+    // aplicação das 60 mil linhas passava dos 20 s da espera e a API respondia 202 em vez de 200.
+    ImportacaoService.esperaMs = 200_000;
     t = await startTestApp('vigimpbanco');
     vig = await t.login('vigilancia', 'Vigilância em Saúde', 'VIGILANCIA_EPIDEMIOLOGICA');
   }, 120_000);
 
   afterAll(async () => {
+    ImportacaoService.esperaMs = ESPERA_PADRAO;
     await t?.close();
   });
 

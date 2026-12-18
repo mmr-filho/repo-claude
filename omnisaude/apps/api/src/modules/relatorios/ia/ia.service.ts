@@ -30,13 +30,13 @@ import { ProvedorIaRelatorios } from './provedor';
 
 /**
  * IA que monta a especificação do construtor (docs/RELATORIOS.md, "IA que monta a especificação"; POST
- * /relatorios/ia/montar). O pedido é mascarado (CPF, CNS, telefone e e-mail viram marcadores antes de sair do servidor);
- * o modelo recebe o catálogo do usuário (só o esquema) e o pedido mascarado, nunca linha de dado; a resposta é convertida
- * para a v1, os valores voltam só nos filtros e a especificação passa por `validarEspecificacao` com o catálogo e as
- * opções da API, com o laço de correção e o prazo (`montarEspecificacaoComIa`). A IA não executa nada: a tela revisa e
- * executa pelo caminho de sempre (origem IA e `pedidoIa`). Cada pedido fica em report_ai_requests e na trilha
- * (relatorio.ia_montar, sem o texto), na mesma transação, inclusive o que não montou, o recusado, a falha do provedor e o
- * barrado pelo limite.
+ * /relatorios/ia/montar). O pedido é mascarado (CPF, CNS, telefone e e-mail viram marcadores antes de sair do
+ * servidor); o modelo recebe o catálogo do usuário (o esquema), a data, as unidades, os tipos de vaga e o pedido
+ * mascarado, nunca linha de dado; a resposta é convertida para a v1, os valores voltam só nos filtros e a especificação
+ * passa por `validarEspecificacao` com o catálogo e as opções da API, com o laço de correção e o prazo
+ * (`montarEspecificacaoComIa`). A IA não executa nada: a tela revisa e executa pelo caminho de sempre (origem IA e
+ * `pedidoIa`). Cada pedido fica em report_ai_requests e na trilha (relatorio.ia_montar, sem o texto), na mesma
+ * transação, inclusive o que não montou, o recusado, a falha do provedor e o barrado pelo limite.
  */
 
 /** O pedido mascarado, como fica na tabela e na trilha. */
