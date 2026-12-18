@@ -1,5 +1,5 @@
-import { colunasNoPdf, cortarTextoPdf, PAGINA_PDF, type ColunaNoPdf, type LayoutColuna, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from 'pdf-lib';
+import { colunasNoPdf, cortarTextoPdf, PAGINA_PDF, recusaDoPdf, type ColunaNoPdf, type LayoutColuna, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
+import { cleanText, degrees, drawLinesOfText, lineSplit, PDFArray, PDFContentStream, PDFDocument, PDFName, PDFPage, PDFRawStream, PDFRef, StandardFonts, rgb, type PDFFont, type RGB } from 'pdf-lib';
 import { toWinAnsi } from '../../signatures/pdf';
 import type { LinhaResultado, ResumoRelatorio } from '../motor';
 import type { GrupoMontado } from '../resultado';
@@ -19,6 +19,11 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
  * `colunasNoPdf`, do pacote compartilhado, que o construtor também usa para avisar: pesos, com a largura mínima do valor
  * de formato fixo; título em até duas linhas, número à direita, texto cortado com reticências) ou em linhas de texto, a
  * linha do sintético e o total geral no fim.
+ *
+ * Memória (docs/RELATORIOS.md, decisão 101): o pdf-lib guarda o que se desenha até o `save` (uns 2 KB por texto). Aqui
+ * a folha pronta vira os bytes já comprimidos (`compactar`) e o texto usa uma chave fixa por fonte (`escrever`): o que
+ * fica por folha é pouco, e o peso que o PDF aceita (`recusaDoPdf`, conferido pelo motor antes do `inicio`) cabe no
+ * orçamento. O desenho cede a vez ao laço de eventos a cada POR_VEZ linhas, grupos ou folhas.
  */
 
 const A4 = PAGINA_PDF.a4;
@@ -36,6 +41,15 @@ const ESPACO_CELULA = PAGINA_PDF.espacoCelula;
 const LINHAS_TITULO_COLUNA = PAGINA_PDF.linhasTituloColuna;
 /** Entre os totais de um rodapé ("Total de Agendados: 4     Total Sem Agenda: 0"); a linha só quebra entre um e outro. */
 const SEPARADOR_TOTAIS = '     ';
+/**
+ * Linhas (ou grupos) desenhadas de uma vez: depois delas o escritor cede a vez ao laço de eventos (o desenho é síncrono
+ * e um lote de 1.000 linhas do AG02 leva meio segundo; o motor aguarda o `linhas`).
+ */
+const POR_VEZ = 100;
+const ceder = () => new Promise<void>((r) => setImmediate(r));
+/** A cor e a entrelinha (TL) que o `drawText` do pdf-lib usa sem as opções: o conteúdo de `escrever` sai igual ao dele. */
+const PRETO = rgb(0, 0, 0);
+const ENTRELINHA_PDFLIB = 24;
 const CINZA = rgb(0.35, 0.35, 0.35);
 const LINHA = rgb(0.75, 0.75, 0.75);
 const FUNDO_GRUPO = rgb(0.93, 0.93, 0.93);
@@ -96,6 +110,11 @@ export class EscritorPdf implements EscritorArquivo {
 
   constructor(private readonly dados: DadosExportacao) {
     this.formato_ = formatosDoResultado(dados.colunas, dados.totalizadores);
+  }
+
+  /** O PDF pesado demais para a memória (`TETO_PESO_PDF`): o motor recusa antes do `inicio`. */
+  recusa(resumo: ResumoRelatorio) {
+    return recusaDoPdf(this.dados.spec, this.dados.layout, resumo);
   }
 
   async inicio(resumo: ResumoRelatorio) {
@@ -171,17 +190,18 @@ export class EscritorPdf implements EscritorArquivo {
     for (const f of this.dados.filtrosDescritos) this.texto(f, { fonte: this.regular, tamanho: TAM.info, quebrar: true });
   }
 
-  linhas(lote: LinhaResultado[]) {
+  async linhas(lote: LinhaResultado[]) {
     for (const linha of lote) {
-      this.gruposAte(this.indice);
+      await this.abrirGrupos(this.indice);
       this.detalhe(linha);
       this.indice++;
+      if (this.indice % POR_VEZ === 0) await ceder();
     }
   }
 
   async arquivo(): Promise<Buffer> {
     const { spec, layout } = this.dados;
-    this.gruposAte(Number.POSITIVE_INFINITY);
+    await this.abrirGrupos(Number.POSITIVE_INFINITY);
     while (this.pilha.length) this.fechar();
     this.imprimirPendentes();
     const semGrupo = spec.modo === 'sintetico' && spec.agrupamentos.length === 0;
@@ -193,27 +213,41 @@ export class EscritorPdf implements EscritorArquivo {
       this.texto(itens, { fonte: this.negrito, tamanho: TAM.total });
     }
     for (const obs of layout.observacoes ?? []) this.texto(obs, { fonte: this.italico, tamanho: TAM.info, quebrar: true, antes: 4 });
+    this.compactar(this.pagina);
 
-    // Segunda passada: "Página X de Y".
+    // Segunda passada: "Página X de Y", no invólucro do documento, num conteúdo novo depois do da folha (pequeno: sai
+    // sem compressão, que custaria uma compressão a mais por folha no `save`).
     const paginas = this.doc.getPages();
-    paginas.forEach((p, i) => {
+    for (const [i, p] of paginas.entries()) {
       const t = toWinAnsi(`Página ${i + 1} de ${paginas.length}`);
       const w = this.regular.widthOfTextAtSize(t, TAM.info);
-      p.drawText(t, { x: this.largura - MARGEM - w, y: this.altura - MARGEM - TAM.instituicao, size: TAM.info, font: this.regular, color: CINZA });
-    });
+      this.escrever(t, { x: this.largura - MARGEM - w, y: this.altura - MARGEM - TAM.instituicao, size: TAM.info, font: this.regular, color: CINZA }, p);
+      this.compactar(p, false);
+      if ((i + 1) % POR_VEZ === 0) await ceder();
+    }
     return Buffer.from(await this.doc.save());
   }
 
   // ─── Grupos ─────────────────────────────────────────────────────────────────
 
-  /** Abre (e fecha) os grupos que começam até a linha `indice`, como a tela: o de fora antes dos de dentro. */
-  private gruposAte(indice: number) {
+  /** Abre os grupos até a linha `indice`, cedendo a vez a cada POR_VEZ (os grupos vazios em sequência podem ser muitos). */
+  private async abrirGrupos(indice: number) {
+    while (this.gruposAte(indice, POR_VEZ)) await ceder();
+  }
+
+  /**
+   * Abre (e fecha) até `maximo` grupos que começam até a linha `indice`, como a tela: o de fora antes dos de dentro.
+   * Devolve true quando parou no máximo (pode haver mais).
+   */
+  private gruposAte(indice: number, maximo: number): boolean {
     const grupos = this.resumo.grupos;
-    while (this.proximo < grupos.length && grupos[this.proximo]!.inicio <= indice) {
+    for (let n = 0; this.proximo < grupos.length && grupos[this.proximo]!.inicio <= indice; n++) {
+      if (n === maximo) return true;
       const g = grupos[this.proximo++]!;
       while (this.pilha.length && this.pilha[this.pilha.length - 1]!.grupo.nivel >= g.nivel) this.fechar();
       this.abrir(g);
     }
+    return false;
   }
 
   private layoutDoNivel(nivel: number): LayoutGrupo | undefined {
@@ -267,7 +301,7 @@ export class EscritorPdf implements EscritorArquivo {
     const altura = tamanho * ENTRELINHA * 1.4;
     const x = MARGEM + (nivel - 1) * RECUO;
     this.pagina.drawRectangle({ x, y: this.y - altura + 2, width: this.largura - MARGEM - x, height: altura - 1, color: FUNDO_GRUPO });
-    this.pagina.drawText(this.cortar(texto, this.negrito, tamanho, this.largura - MARGEM - x - 4), { x: x + 3, y: this.y - tamanho * 1.1, size: tamanho, font: this.negrito });
+    this.escrever(this.cortar(texto, this.negrito, tamanho, this.largura - MARGEM - x - 4), { x: x + 3, y: this.y - tamanho * 1.1, size: tamanho, font: this.negrito });
     this.y -= altura;
     this.corpoNaPagina = true;
   }
@@ -296,7 +330,7 @@ export class EscritorPdf implements EscritorArquivo {
       const textos = layout.detalhe.linhas.map((l) => textoDasPartes(l, spec, null, ler, this.formato_).texto).filter(Boolean);
       const altura = Math.max(1, textos.length) * TAM.corpo * ENTRELINHA + 3;
       this.espaco(altura);
-      textos.forEach((t, i) => this.pagina.drawText(this.cortar(t, this.regular, TAM.corpo, this.largura - 2 * MARGEM), { x: MARGEM, y: this.y - TAM.corpo * (1 + i * ENTRELINHA), size: TAM.corpo, font: this.regular }));
+      textos.forEach((t, i) => this.escrever(this.cortar(t, this.regular, TAM.corpo, this.largura - 2 * MARGEM), { x: MARGEM, y: this.y - TAM.corpo * (1 + i * ENTRELINHA), size: TAM.corpo, font: this.regular }));
       this.y -= altura;
       this.pagina.drawLine({ start: { x: MARGEM, y: this.y + 1.5 }, end: { x: this.largura - MARGEM, y: this.y + 1.5 }, thickness: 0.3, color: LINHA });
       this.corpoNaPagina = true;
@@ -316,7 +350,7 @@ export class EscritorPdf implements EscritorArquivo {
   private celula(c: Coluna, texto: string, fonte: PDFFont) {
     if (!texto) return;
     const t = this.cortar(texto, fonte, TAM.corpo, c.largura - 2 * ESPACO_CELULA);
-    this.pagina.drawText(t, { x: this.xNaColuna(c, fonte.widthOfTextAtSize(t, TAM.corpo)), y: this.y - TAM.corpo, size: TAM.corpo, font: fonte });
+    this.escrever(t, { x: this.xNaColuna(c, fonte.widthOfTextAtSize(t, TAM.corpo)), y: this.y - TAM.corpo, size: TAM.corpo, font: fonte });
   }
 
   /** Onde começa, na coluna, um texto de largura `w` (pelo alinhamento dela). */
@@ -363,12 +397,17 @@ export class EscritorPdf implements EscritorArquivo {
   }
 
   private novaPagina() {
-    this.pagina = this.doc.addPage([this.largura, this.altura]);
+    if (this.pagina) this.compactar(this.pagina);
+    const folha = this.doc.addPage([this.largura, this.altura]);
+    // O desenho vai num invólucro só desta folha (o do documento fica sem conteúdo guardado): quando a folha fica pronta,
+    // `compactar` troca o conteúdo pelos bytes comprimidos e os operadores saem da memória com o invólucro.
+    this.pagina = PDFPage.of(folha.node, folha.ref, this.doc);
+    for (const fonte of [this.regular, this.negrito, this.italico]) folha.node.setFontDictionary(PDFName.of(fonte.name), fonte.ref);
     this.corpoNaPagina = false;
     const { dados } = this;
     let y = this.altura - MARGEM;
     for (const l of this.cabecalho) {
-      this.pagina.drawText(l.texto, { x: MARGEM, y: y - l.tamanho, size: l.tamanho, font: l.fonte, color: l.cor });
+      this.escrever(l.texto, { x: MARGEM, y: y - l.tamanho, size: l.tamanho, font: l.fonte, color: l.cor });
       y -= l.tamanho * ENTRELINHA;
     }
     y -= 3;
@@ -376,7 +415,7 @@ export class EscritorPdf implements EscritorArquivo {
     y -= 4;
     if (this.colunas && !this.titulosDepoisDosFiltros) y = this.titulosDasColunas(this.colunas, y);
     const usuario = toWinAnsi(`Usuário: ${dados.usuario}`);
-    this.pagina.drawText(usuario, { x: MARGEM, y: MARGEM - TAM.rodape, size: TAM.rodape, font: this.regular, color: CINZA });
+    this.escrever(usuario, { x: MARGEM, y: MARGEM - TAM.rodape, size: TAM.rodape, font: this.regular, color: CINZA });
     this.y = y;
     // A área de uma página com os títulos (a da lista dos filtros também: eles vêm depois dela).
     this.areaUtil = (this.titulosDepoisDosFiltros ? y - this.alturaDosTitulos : y) - (MARGEM + TAM.rodape * 2.5);
@@ -386,10 +425,27 @@ export class EscritorPdf implements EscritorArquivo {
     this.corpoNaPagina = false;
   }
 
+  /**
+   * A folha pronta: o conteúdo desenhado nela (os operadores do pdf-lib, uns 2 KB por texto, guardados até o `save`)
+   * vira os bytes já comprimidos, os mesmos que o `save` escreveria (ou, com `comprimir` false, os bytes sem
+   * compressão). O desenho da folha não muda; nada mais se desenha no invólucro dela (a segunda passada desenha no do
+   * documento, num conteúdo novo).
+   */
+  private compactar(folha: PDFPage, comprimir = true) {
+    const conteudo = folha.node.Contents();
+    if (!(conteudo instanceof PDFArray)) return;
+    for (const ref of conteudo.asArray()) {
+      const fluxo = ref instanceof PDFRef ? this.doc.context.lookup(ref) : undefined;
+      if (!(ref instanceof PDFRef && fluxo instanceof PDFContentStream)) continue;
+      if (!comprimir) fluxo.dict.delete(PDFName.of('Filter'));
+      this.doc.context.assign(ref, PDFRawStream.of(fluxo.dict, comprimir ? fluxo.getContents() : fluxo.getUnencodedContents()));
+    }
+  }
+
   /** Os títulos coluna a coluna a partir de `y`, alinhados pelo topo (o de duas linhas desce mais), e o fio embaixo; devolve onde as linhas começam. */
   private titulosDasColunas(colunas: Coluna[], y: number): number {
     for (const c of colunas)
-      c.titulo.forEach((t, i) => this.pagina.drawText(t, { x: this.xNaColuna(c, this.negrito.widthOfTextAtSize(t, TAM.corpo)), y: y - TAM.corpo - i * TAM.corpo * ENTRELINHA, size: TAM.corpo, font: this.negrito }));
+      c.titulo.forEach((t, i) => this.escrever(t, { x: this.xNaColuna(c, this.negrito.widthOfTextAtSize(t, TAM.corpo)), y: y - TAM.corpo - i * TAM.corpo * ENTRELINHA, size: TAM.corpo, font: this.negrito }));
     y -= Math.max(1, ...colunas.map((c) => c.titulo.length)) * TAM.corpo * ENTRELINHA + 2;
     this.pagina.drawLine({ start: { x: MARGEM, y: y + 1 }, end: { x: this.largura - MARGEM, y: y + 1 }, thickness: 0.4, color: LINHA });
     return y - 2;
@@ -415,13 +471,25 @@ export class EscritorPdf implements EscritorArquivo {
     }
     linhas.forEach((l, i) => {
       if (!junto && i > 0) this.espaco(passo);
-      this.pagina.drawText(l, { x, y: this.y - o.tamanho, size: o.tamanho, font: o.fonte });
+      this.escrever(l, { x, y: this.y - o.tamanho, size: o.tamanho, font: o.fonte });
       this.y -= passo;
     });
     this.corpoNaPagina = true;
   }
 
   // ─── Texto ──────────────────────────────────────────────────────────────────
+
+  /**
+   * Texto na folha, com os operadores do `drawText` do pdf-lib (o conteúdo sai igual ao dele) e a chave fixa da fonte (o
+   * nome dela, registrado em toda folha em `novaPagina`). O `drawText` com `font` cria uma chave nova a cada texto: uma
+   * entrada nos recursos da folha e um nome no cache de nomes do pdf-lib, que nunca é limpo (uns 100 bytes por texto do
+   * maior PDF que o processo já gerou).
+   */
+  private escrever(texto: string, o: { x: number; y: number; size: number; font: PDFFont; color?: RGB }, folha = this.pagina) {
+    const linhas = lineSplit(cleanText(texto)).map((l) => o.font.encodeText(l));
+    const opcoes = { color: o.color ?? PRETO, font: PDFName.of(o.font.name), size: o.size, x: o.x, y: o.y, lineHeight: ENTRELINHA_PDFLIB };
+    folha.pushOperators(...drawLinesOfText(linhas, { ...opcoes, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) }));
+  }
 
   /**
    * Corta com reticências o que não cabe (como o legado), com a conta do pacote compartilhado (`cortarTextoPdf`, a mesma

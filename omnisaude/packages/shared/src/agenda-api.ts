@@ -866,6 +866,21 @@ export interface ComprovanteAgendamento {
 
 // ─── Lista de espera e absenteísmo (vêm de /scheduling) ───────────────────────
 
+/**
+ * A vaga oferecida pela lista de espera (o agendamento cancelado): só a vaga, sem a pessoa que cancelou. Na agenda por
+ * ordem de chegada, `ficha` é a ficha do agendamento cancelado, mas a marcação dá a menor ficha livre do turno: a tela
+ * mostra só o turno. `encaixe`: a vaga cancelada era um encaixe (usa a cota de encaixes, não aparece como vaga da grade).
+ */
+export interface VagaOfertada {
+  agenda: AgendaRef;
+  /** AAAA-MM-DD. */
+  data: string;
+  /** Início do horário (ISO); na ficha, o horário de chegada daquela ficha. */
+  inicio: string;
+  ficha: number | null;
+  encaixe: boolean;
+}
+
 export interface ItemListaEspera {
   id: string;
   paciente: PacienteRef;
@@ -874,6 +889,8 @@ export interface ItemListaEspera {
   motivo: string | null;
   situacao: 'AGUARDANDO' | 'OFERTADO' | 'AGENDADO' | 'DESISTIU';
   ofertadoAgendamentoId: string | null;
+  /** A vaga oferecida (dia, hora e agenda), quando houve oferta e o agendamento ainda existe; senão null. */
+  vagaOfertada: VagaOfertada | null;
   criadoEm: string;
 }
 

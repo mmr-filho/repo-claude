@@ -41,10 +41,22 @@ export function useTelaLarga(minPx = 1024): boolean {
   return larga;
 }
 
+/** As barras fixas no rodapé que estão na tela, com a altura de cada uma (a pilha de avisos sobe acima da maior). */
+const barrasNoRodape = new Map<HTMLElement, number>();
+
+/** A variável CSS `--folga-do-rodape` no <html>: a altura da maior barra; sem barra, nenhuma (a pilha fica a 1rem). */
+function publicarFolgaDoRodape() {
+  const maior = Math.max(0, ...barrasNoRodape.values());
+  const html = document.documentElement;
+  if (maior > 0) html.style.setProperty('--folga-do-rodape', `${maior}px`);
+  else html.style.removeProperty('--folga-do-rodape');
+}
+
 /**
  * A barra fixa no rodapé da página (gravar e cancelar do editor) não cobre o campo que recebe o foco (WCAG 2.4.11): enquanto
  * ela está na tela, a rolagem da página deixa embaixo a folga da altura dela (que muda quando a barra quebra em linhas).
- * Devolve a ref de callback para a barra.
+ * A mesma altura vai para a variável `--folga-do-rodape`, e os avisos (ui/toast.tsx) sobem acima da barra em vez de cobrir
+ * o botão principal dela. Devolve a ref de callback para a barra.
  */
 export function useFolgaDoRodape() {
   const [barra, setBarra] = useState<HTMLElement | null>(null);
@@ -54,6 +66,8 @@ export function useFolgaDoRodape() {
     const antes = html.style.scrollPaddingBottom;
     const ajustar = () => {
       html.style.scrollPaddingBottom = `${barra.offsetHeight + 16}px`;
+      barrasNoRodape.set(barra, barra.offsetHeight);
+      publicarFolgaDoRodape();
     };
     ajustar();
     const observador = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(ajustar);
@@ -61,6 +75,8 @@ export function useFolgaDoRodape() {
     return () => {
       observador?.disconnect();
       html.style.scrollPaddingBottom = antes;
+      barrasNoRodape.delete(barra);
+      publicarFolgaDoRodape();
     };
   }, [barra]);
   return setBarra;

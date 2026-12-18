@@ -2,6 +2,7 @@
 
 import type { Permission, Role } from '@omnisaude/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAvisos } from '@/components/ui/toast';
 import { api, ApiError, setUnauthorizedHandler } from './api';
 import { meStore, tokenStore } from './storage';
 import type { Assignment, Me } from './types';
@@ -40,6 +41,9 @@ const Ctx = createContext<SessionValue | null>(null);
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  // O erro fica na tela até alguém fechar, e o texto pode ter nome de paciente: os avisos saem na saída, na sessão
+  // recusada (401) e na troca de lotação (o computador da recepção é compartilhado).
+  const { limpar: limparAvisos } = useAvisos();
 
   const refresh = useCallback(async () => {
     if (!tokenStore.get()) {
@@ -69,10 +73,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setUnauthorizedHandler(() => {
       tokenStore.clear();
       meStore.clear();
+      limparAvisos();
       setMe(null);
     });
     void refresh();
-  }, [refresh]);
+  }, [refresh, limparAvisos]);
 
   const value = useMemo<SessionValue>(
     () => ({
@@ -98,6 +103,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         tokenStore.set(res.token);
         pendingToken = null;
         pendingAssignments = [];
+        limparAvisos();
         const me = await api.get<Me>('/auth/me');
         meStore.set(me);
         setMe(me);
@@ -111,12 +117,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         tokenStore.clear();
         meStore.clear();
         pendingToken = null;
+        limparAvisos();
         setMe(null);
       },
       refresh,
       can: (...permissions) => !!me && permissions.some((p) => me.permissions.includes(p)),
     }),
-    [me, loading, refresh],
+    [me, loading, refresh, limparAvisos],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

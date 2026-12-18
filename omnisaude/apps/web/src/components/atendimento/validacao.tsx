@@ -4,6 +4,7 @@ import { SOAP_LABELS, validarComentarioDevolucao, type ItemFilaPreceptoria, type
 import { FileSignature, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ATALHO_SALVAR, errosDoPedido } from '@/components/agenda/agenda-regras';
+import { useFolgaDoRodape } from '@/components/agenda/hooks';
 import { CodesInput } from '@/components/clinical/codes-input';
 import { parseStoredCode, type ClinicalNote, type CodeRef, type EncounterDetail } from '@/components/clinical/types';
 import { Button } from '@/components/ui/button';
@@ -96,6 +97,8 @@ export function ConferenciaDoRegistro({ item, onSaiu, acoes }: { item: ItemFilaP
   const [validando, setValidando] = useState(false);
   const [erros, setErros] = useState<{ campos: Record<string, string>; geral: string | null }>({ campos: {}, geral: null });
   const [anuncio, setAnuncio] = useState('');
+  // Os avisos sobem acima da barra do Devolver e do Validar e assinar (não cobrem o botão que deu o erro).
+  const rodape = useFolgaDoRodape();
   const unidadeTipo = me?.context.unitType ?? '';
   const comProcedimentos = mostrarProcedimentos(unidadeTipo);
   const sexo = item.paciente.sexo === 'F' || item.paciente.sexo === 'M' ? item.paciente.sexo : undefined;
@@ -222,7 +225,7 @@ export function ConferenciaDoRegistro({ item, onSaiu, acoes }: { item: ItemFilaP
               onCritica={setCritica}
             />
           )}
-          <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 rounded-lg border border-slate-200 bg-white/95 px-3 py-3 shadow-sm">
+          <div ref={rodape} className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 rounded-lg border border-slate-200 bg-white/95 px-3 py-3 shadow-sm">
             <Button variant="secondary" onClick={() => setDevolvendo(true)} title="Devolver ao acadêmico (D)" aria-keyshortcuts="D">
               <Undo2 className="h-4 w-4" aria-hidden /> Devolver
             </Button>

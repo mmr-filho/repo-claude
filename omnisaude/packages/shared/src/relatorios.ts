@@ -84,6 +84,67 @@ export const TAMANHO_PAGINA_HISTORICO = 50;
  */
 export const TETO_LINHAS_RELATORIO = { tela: 10_000, pdf: 30_000, xlsx: 100_000, csv: 200_000 } as const;
 
+/**
+ * Teto do peso do PDF (docs/RELATORIOS.md, decisão 101), além do teto das linhas. O PDF fica na memória até o fim, e o
+ * que pesa é o que se desenha (`pesoDoPdf`): cada linha com os textos dela mais um, cada grupo que começa folha nova com
+ * 18 e cada outro grupo com 3. Com a folha pronta compactada e a chave fixa das fontes, o pior caso no teto (folhas só
+ * com o cabeçalho do grupo, como o AG09 sem agendamentos: 16.666 folhas) usa uns 125 MB de heap, dentro do orçamento de
+ * 150 MB de um PDF; as linhas pesam bem menos (o AG02 com 30.000 linhas, uns 17 MB). Acima, 422 LINHAS_DEMAIS com o
+ * motivo 'peso' (o PDF vai até menos linhas, na proporção) ou 'paginas' (só os grupos já passam do teto).
+ */
+export const TETO_PESO_PDF = 300_000;
+/** Peso do grupo que começa folha nova (`quebraPagina`) e do grupo que não começa. */
+const PESO_FOLHA = 18;
+const PESO_GRUPO = 3;
+
+/** Por que o arquivo não sai: as linhas passam do teto do formato; o PDF pesa demais; só os grupos do PDF já pesam demais. */
+export type MotivoLinhasDemais = 'linhas' | 'peso' | 'paginas';
+
+/** Detalhes do 422 LINHAS_DEMAIS. `teto`: as linhas que o formato aceita (no motivo 'peso', na proporção; 0 em 'paginas'). */
+export interface DetalhesLinhasDemais {
+  linhas: number;
+  teto: number;
+  formato: FormatoExportacao;
+  motivo: MotivoLinhasDemais;
+}
+
+/** Mensagem da API (e do histórico) quando o PDF é recusado pelo peso ou pelas páginas, não pelas linhas. */
+export const MENSAGEM_PDF_GRANDE = 'O PDF ficaria grande demais (colunas, grupos ou páginas). Baixe em Excel (XLSX) ou CSV, ou use um período ou filtro menor.';
+
+/**
+ * O peso do PDF (`TETO_PESO_PDF`) pelo layout e pela contagem: as linhas, cada uma com os textos dela mais um (as colunas
+ * do detalhe, as linhas de texto ou, no sintético, as colunas da linha), e os grupos (18 o que começa folha nova, 3 os
+ * outros). No sintético, os grupos do último nível são as linhas e não vêm de novo nos grupos.
+ */
+export function pesoDoPdf(
+  spec: EspecificacaoNormalizada,
+  layout: Pick<LayoutRelatorio, 'grupos' | 'detalhe'>,
+  resumo: { totalLinhas: number; grupos: readonly { nivel: number }[] },
+): { linhas: number; grupos: number } {
+  const niveis = spec.agrupamentos.length;
+  const d = layout.detalhe;
+  const textos = d.modo === 'colunas' ? d.colunas.length : d.modo === 'linhas' ? d.linhas.length : spec.modo === 'sintetico' && niveis > 0 ? (layout.grupos[niveis - 1]?.linha?.length ?? colunasDoResultado(spec).length) : 0;
+  let grupos = 0;
+  for (const g of resumo.grupos) grupos += layout.grupos[g.nivel - 1]?.quebraPagina ? PESO_FOLHA : PESO_GRUPO;
+  return { linhas: resumo.totalLinhas * (textos + 1), grupos };
+}
+
+/**
+ * A recusa do PDF pelo peso (null: cabe): 'paginas' quando só os grupos passam do teto; senão 'peso', com as linhas que
+ * cabem na proporção (entre 1 e o teto das linhas do PDF).
+ */
+export function recusaDoPdf(
+  spec: EspecificacaoNormalizada,
+  layout: Pick<LayoutRelatorio, 'grupos' | 'detalhe'>,
+  resumo: { totalLinhas: number; grupos: readonly { nivel: number }[] },
+): { teto: number; motivo: 'peso' | 'paginas' } | null {
+  const peso = pesoDoPdf(spec, layout, resumo);
+  const total = peso.linhas + peso.grupos;
+  if (total <= TETO_PESO_PDF) return null;
+  if (peso.grupos > TETO_PESO_PDF) return { teto: 0, motivo: 'paginas' };
+  return { teto: Math.max(1, Math.min(TETO_LINHAS_RELATORIO.pdf, Math.floor((resumo.totalLinhas * TETO_PESO_PDF) / total))), motivo: 'peso' };
+}
+
 /** Última página possível da tela (o teto da tela em páginas de 200: 50); acima disso, o pedido nem passa da validação. */
 export const PAGINA_MAXIMA_RELATORIO = Math.ceil(TETO_LINHAS_RELATORIO.tela / TAMANHO_PAGINA_RELATORIO);
 
@@ -2617,6 +2678,56 @@ export function aplicarFormulario(def: Pick<DefinicaoRelatorioFixo, 'especificac
   return { ...def.especificacao, filtros, periodo };
 }
 
+/**
+ * Os valores do formulário de uma execução do relatório fixo (repetir do histórico): o caminho de volta do
+ * `aplicarFormulario`, a partir da especificação gravada (normalizada). Tira os filtros fixos da definição; cada campo
+ * do formulário, na ordem, pega o primeiro filtro que sobrou do campo dele com o operador do tipo (o período, o absoluto
+ * no campo dele; as datas, "entre", "a partir de" ou "até"; a lista, "é"; o texto, "contém"; o sim ou não, "é"). O
+ * valor volta como foi gravado: no campo com máscara, o texto só com os dígitos. O campo sem filtro fica vazio (na
+ * execução ele estava vazio), não no padrão. `completo`: a mesma fonte, todos os filtros fixos achados, nenhum filtro
+ * sobrando e o período obrigatório achado; senão a definição mudou desde a execução (a tela pede para conferir).
+ */
+export function formularioDaExecucao(
+  def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'>,
+  spec: Pick<EspecificacaoNormalizada, 'fonte' | 'periodo' | 'filtros'>,
+): { valores: Record<string, ValorFormulario>; completo: boolean } {
+  const fixa = normalizarEspecificacao(def.especificacao);
+  let completo = spec.fonte === fixa.fonte;
+  const restantes = [...spec.filtros];
+  const mesmo = (a: FiltroNormalizado, b: FiltroNormalizado) => a.campo === b.campo && a.operador === b.operador && JSON.stringify(a.valores) === JSON.stringify(b.valores);
+  for (const f of fixa.filtros) {
+    const i = restantes.findIndex((r) => mesmo(r, f));
+    if (i < 0) completo = false;
+    else restantes.splice(i, 1);
+  }
+  const tirar = (campo: string, operadores: readonly Operador[]) => {
+    const i = restantes.findIndex((r) => r.campo === campo && operadores.includes(r.operador));
+    return i < 0 ? undefined : restantes.splice(i, 1)[0];
+  };
+  const valores: Record<string, ValorFormulario> = {};
+  for (const f of def.formulario) {
+    if (f.tipo === 'periodo') {
+      const p = spec.periodo;
+      const achou = p?.tipo === 'absoluto' && p.campo === f.campo;
+      valores[f.chave] = achou ? { de: p.de, ate: p.ate } : { de: null, ate: null };
+      if (!achou && f.obrigatorio) completo = false;
+    } else if (f.tipo === 'datas') {
+      const x = tirar(f.campo, ['entre', 'maior_igual', 'menor_igual']);
+      const [a = null, b = null] = (x?.valores ?? []).map(String);
+      valores[f.chave] = x?.operador === 'entre' ? { de: a, ate: b } : x?.operador === 'maior_igual' ? { de: a, ate: null } : x ? { de: null, ate: a } : { de: null, ate: null };
+    } else if (f.tipo === 'lista') valores[f.chave] = tirar(f.campo, ['igual'])?.valores.map(String) ?? [];
+    else if (f.tipo === 'texto') {
+      const v = tirar(f.campo, ['contem'])?.valores[0];
+      valores[f.chave] = typeof v === 'string' ? v : null;
+    } else {
+      const v = tirar(f.campo, ['igual'])?.valores[0];
+      valores[f.chave] = typeof v === 'boolean' ? v : null;
+    }
+  }
+  if (restantes.length) completo = false;
+  return { valores, completo };
+}
+
 const TIPOS_DO_FORMULARIO: Record<TipoCampoFormulario, readonly TipoCampo[]> = {
   periodo: ['data', 'data_hora'],
   datas: ['data', 'data_hora'],
@@ -2880,7 +2991,7 @@ export const ERROS_RELATORIO = {
   MODELO_NOME_DUPLICADO: { status: 409, mensagem: 'Você já tem um modelo com este nome.' },
   MODELO_ALTERADO: { status: 409, mensagem: 'O modelo foi alterado em outro lugar. Recarregue e tente de novo.' },
   PAGINA_INVALIDA: { status: 400, mensagem: 'Página fora do relatório.' },
-  /** Detalhes: { linhas, teto, formato }. */
+  /** Detalhes: `DetalhesLinhasDemais` ({ linhas, teto, formato, motivo }); o PDF recusado pelo peso vem com MENSAGEM_PDF_GRANDE. */
   LINHAS_DEMAIS: { status: 422, mensagem: 'O relatório passa do limite de linhas do formato. Use um período ou filtro menor.' },
   CONSULTA_DEMORADA: { status: 422, mensagem: 'A consulta demorou demais. Use um período ou filtro menor.' },
   CONSULTA_FALHOU: { status: 422, mensagem: 'Não foi possível gerar o relatório. Tente de novo; se continuar, avise o suporte.' },

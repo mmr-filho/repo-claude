@@ -282,7 +282,8 @@ export function SoapEditor({
   function falhou(err: unknown) {
     const e = errosDoPedido(err, { PROCEDIMENTO_BLOQUEADO: 'procedimentos' });
     setErrosServidor(e);
-    toast.error(e.geral ?? Object.values(e.campos)[0] ?? errorMessage(err));
+    // O erro geral já é anunciado pelo Alert (role="alert") do editor: o aviso aparece, mas não fala de novo.
+    toast.error(e.geral ?? Object.values(e.campos)[0] ?? errorMessage(err), { anunciar: !e.geral });
   }
 
   async function onSave() {

@@ -1,7 +1,7 @@
-import { chaveDoGrupo, formatarValor, type ColunaResultado, type ValorCelula } from '@omnisaude/shared/relatorios';
+import { chaveDoGrupo, formatarValor, type ColunaResultado, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
 import { strToU8, Zip, ZipDeflate } from 'fflate';
 import type { LinhaResultado, ResumoRelatorio } from '../motor';
-import { tituloComUnidade } from './apresentacao';
+import { formatosDoResultado, textoDasPartes, tituloComUnidade } from './apresentacao';
 import type { DadosExportacao, EscritorArquivo } from './tipos';
 
 /**
@@ -9,7 +9,8 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
  * mas em fluxo: a folha Dados é comprimida lote a lote, sem montar o XML inteiro na memória. Três folhas: **Dados** (a
  * tabela com tipos: número como número, data e data e hora como data com formato, texto em `inlineStr`, que nunca vira
  * fórmula; títulos em negrito, primeira linha congelada, filtro automático, largura pelo tipo), **Totais** (os grupos
- * com o nível, os valores, as linhas e os totais, e o total geral) e **Filtros** (o cabeçalho do relatório).
+ * com o nível, os valores, as linhas e os totais, e o total geral; o grupo sem valor com o `semValor` do layout, como no
+ * PDF) e **Filtros** (o cabeçalho do relatório).
  */
 
 const esc = (s: string) =>
@@ -58,6 +59,18 @@ function cortarCelula(valor: string): string {
   // Sem partir ao meio um caractere de dois códigos (um emoji, por exemplo).
   const fim = /[\uD800-\uDBFF]/.test(valor[MAXIMO_CELULA_XLSX - 2] ?? '') ? MAXIMO_CELULA_XLSX - 2 : MAXIMO_CELULA_XLSX - 1;
   return `${valor.slice(0, fim)}…`;
+}
+
+/**
+ * O texto do grupo sem valor na folha Totais: o `semValor` do layout (o mesmo do PDF) sem o texto fixo do começo do
+ * cabeçalho, que a coluna já tem no título ("Profissional: Sem profissional" → "Sem profissional"). null: sem `semValor`.
+ */
+function textoDoSemValor(g: LayoutGrupo | undefined): string | null {
+  if (!g?.semValor) return null;
+  const partes = g.cabecalho ?? [];
+  const fim = partes.findIndex((p) => !('texto' in p));
+  const rotulo = (fim < 0 ? partes : partes.slice(0, fim)).map((p) => ('texto' in p ? p.texto : '')).join('');
+  return rotulo && g.semValor.startsWith(rotulo) && g.semValor.length > rotulo.length ? g.semValor.slice(rotulo.length) : g.semValor;
 }
 
 const texto = (ref: string, valor: string, estilo = 0) => (valor === '' ? '' : `<c r="${ref}" t="inlineStr"${estilo ? ` s="${estilo}"` : ''}><is><t xml:space="preserve">${esc(cortarCelula(valor))}</t></is></c>`);
@@ -164,17 +177,36 @@ export class EscritorXlsx implements EscritorArquivo {
   }
 
   private folhaTotais(resumo: ResumoRelatorio): string {
-    const { colunas, totalizadores, spec } = this.info;
+    const { colunas, totalizadores, spec, layout } = this.info;
     // Os campos dos grupos (com os exibidos), mesmo os que também são colunas do detalhe.
     const deGrupo = [...new Set(spec.agrupamentos.flatMap((g) => [chaveDoGrupo(g), ...g.exibir]))].flatMap((k) => colunas.filter((c) => c.chave === k));
     const titulos = ['Nível', ...deGrupo.map((c) => c.rotulo), 'Linhas', ...totalizadores.map((t) => tituloComUnidade(t.rotulo, t, { percentual: true }))];
     const f = folha({ titulos, larguras: [10, ...deGrupo.map((c) => LARGURA[c.tipo]), 10, ...totalizadores.map(() => 14)], congelar: true });
+    const formato = formatosDoResultado(colunas, totalizadores);
+    // O grupo sem valor pelo critério do PDF (nenhum campo do cabeçalho do nível com valor): o texto do `semValor` na
+    // coluna do campo do nível, na linha do grupo e nas dos grupos de dentro dele (o código fica vazio).
+    const semValor = (nivel: number, valores: Record<string, ValorCelula>) => {
+      const textos = new Map<string, string>();
+      for (let n = 1; n <= nivel; n++) {
+        const g = layout.grupos[n - 1];
+        const t = textoDoSemValor(g);
+        const agrupamento = spec.agrupamentos[n - 1];
+        if (t && g?.cabecalho && agrupamento && !textoDasPartes(g.cabecalho, spec, n, (k) => valores[k], formato).temValor) textos.set(chaveDoGrupo(agrupamento), t);
+      }
+      return textos;
+    };
     const linhas: string[] = [];
     const linha = (nivel: string | number, valores: Record<string, ValorCelula>, quantas: number | null, totais: Record<string, ValorCelula>) => {
       const r = linhas.length + 2;
+      const textos = typeof nivel === 'number' ? semValor(nivel, valores) : new Map<string, string>();
       const celulas = [
         typeof nivel === 'number' ? numero(`A${r}`, nivel, ESTILO.numero) : texto(`A${r}`, nivel, ESTILO.titulo),
-        ...deGrupo.map((c, i) => celula(`${letraDaColuna(i + 1)}${r}`, valores[c.chave] ?? null, c)),
+        ...deGrupo.map((c, i) => {
+          const ref = `${letraDaColuna(i + 1)}${r}`;
+          const valor = valores[c.chave] ?? null;
+          const t = textos.get(c.chave);
+          return t && (valor === null || valor === '') ? texto(ref, t) : celula(ref, valor, c);
+        }),
         quantas === null ? '' : numero(`${letraDaColuna(deGrupo.length + 1)}${r}`, quantas, ESTILO.numero),
         ...totalizadores.map((t, i) => celula(`${letraDaColuna(deGrupo.length + 2 + i)}${r}`, totais[t.chave] ?? null, t)),
       ];

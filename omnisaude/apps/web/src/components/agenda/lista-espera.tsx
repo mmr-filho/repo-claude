@@ -23,6 +23,7 @@ import {
   TOM_DA_ESPERA,
   consultasDaEspera,
   corpoDaEspera,
+  descricaoDaVagaOfertada,
   especialidadesDasAgendas,
   juntarListasDeEspera,
   validarEspera,
@@ -180,6 +181,8 @@ export function ItensDaEspera({
               <p className="text-xs text-slate-600">
                 {nomeDaEspecialidade(item.cbo, agendas)} · na lista desde {fmtDateTimeTz(item.criadoEm, fuso)}
               </p>
+              {/* A vaga que a recepção oferece na ligação (o agendamento cancelado; na ficha, só o turno). */}
+              {item.situacao === 'OFERTADO' && item.vagaOfertada && <p className="text-xs text-slate-800">Vaga oferecida: {descricaoDaVagaOfertada(item.vagaOfertada, fuso)}</p>}
               {item.motivo && <p className="break-words text-xs text-slate-700">Motivo: {item.motivo}</p>}
             </div>
             {marca && ativo && (

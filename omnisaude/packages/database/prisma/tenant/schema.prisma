@@ -2122,6 +2122,7 @@ model Encounter {
   admission     Admission?
   production    ProductionRecord[]
   referrals     Referral[]
+  events        EncounterEvent[]
 
   @@unique([legacySource, legacyCode])
   @@index([patientId, startedAt])
@@ -2133,6 +2134,27 @@ model Encounter {
   @@index([formerAppointmentId])
   @@map("encounters")
   survey SatisfactionSurvey?
+}
+
+/// Histórico do atendimento (Fase 1, entrega 7; migração 0042_pendencias_da_equipe): o que aconteceu (kind: por ora só
+/// PRECEPTOR_TROCADO, CHECK encounter_events_tipo), quando, quem (usuário, papel e unidade da sessão), o motivo
+/// (obrigatório na troca de preceptor, com o usuário: CHECK encounter_events_motivo) e o que mudou (data: na troca,
+/// { academicoId, anteriorId, preceptorId }). O motivo fica aqui e não na trilha, que guarda o eventoId.
+model EncounterEvent {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  encounterId String   @map("encounter_id") @db.Uuid
+  kind        String   @db.VarChar(20)
+  at          DateTime @default(now())
+  userId      String?  @map("user_id") @db.Uuid
+  role        String?  @db.VarChar(30)
+  unitId      String?  @map("unit_id") @db.Uuid
+  reason      String?
+  data        Json     @default("{}")
+
+  encounter Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+
+  @@index([encounterId, at])
+  @@map("encounter_events")
 }
 
 enum RiskColor {
@@ -3244,6 +3266,23 @@ model ReportAiRequest {
   @@index([userId, createdAt(sort: Desc)], map: "report_ai_requests_user")
   @@index([createdAt], map: "report_ai_requests_created")
   @@map("report_ai_requests")
+}
+
+/// Logotipo da instituição no cabeçalho do PDF dos relatórios (Fase 1, entrega 7; migração 0042_pendencias_da_equipe).
+/// Uma linha só (id = 1). PNG ou JPEG (mimeType, conferido pelo conteúdo) de 1 a 307.200 bytes; largura e altura em
+/// pixels, lidas do cabeçalho do arquivo (a API limita a 600 no lado maior). updatedBy é nulo quando a equipe grava
+/// pela plataforma, sem usuário da instituição.
+model InstitutionLogo {
+  id        Int      @id @default(1) @db.SmallInt
+  mimeType  String   @map("mime_type") @db.VarChar(20)
+  content   Bytes
+  width     Int
+  height    Int
+  sha256    String   @db.Char(64)
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("institution_logo")
 }
 
 model LibrasCall {

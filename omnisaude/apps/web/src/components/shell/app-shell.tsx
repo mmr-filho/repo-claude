@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/misc';
-import { useToast } from '@/components/ui/toast';
+import { useCamadaDosAvisos, useToast } from '@/components/ui/toast';
 import { BASE_PATH, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { itensDoMenu, moduloLigado } from '@/lib/nav';
@@ -26,6 +26,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const toast = useToast();
   const [drawer, setDrawer] = useState(false);
+  // O clique no aviso não fecha a gaveta do menu; o Esc fecha antes o aviso que apareceu com ela aberta.
+  const camadaDaGaveta = useCamadaDosAvisos(drawer);
   const menuButton = useRef<HTMLButtonElement>(null);
   const [switcher, setSwitcher] = useState(false);
   const [pops, setPops] = useState(false);
@@ -109,6 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <D.Content
             className="no-print fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-white shadow-xl focus:outline-none lg:hidden"
             aria-describedby={undefined}
+            {...camadaDaGaveta}
             onCloseAutoFocus={(e) => {
               e.preventDefault();
               menuButton.current?.focus();

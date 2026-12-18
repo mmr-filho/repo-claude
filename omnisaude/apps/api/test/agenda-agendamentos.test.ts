@@ -17,6 +17,7 @@ import {
   type DetalheAgenda,
   type DetalheAgendamento,
   type EventoDoAgendamento,
+  type ItemListaEspera,
   type LinhaAbsenteismo,
   type ListaAgendamentos,
   type Permission,
@@ -837,7 +838,7 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     const desiste = await pessoa('Yara Desiste Teste');
     const item = await t.http().post('/api/agenda/lista-espera').set(auth(tk.recepcao)).send({ pacienteId: espera.id, cbo: '251605', prioridade: 5, motivo: 'Benefício negado' });
     expect(item.status, JSON.stringify(item.body)).toBe(201);
-    expect(item.body).toMatchObject({ situacao: 'AGUARDANDO', prioridade: 5, cbo: '251605', motivo: 'Benefício negado', paciente: { id: espera.id } });
+    expect(item.body).toMatchObject({ situacao: 'AGUARDANDO', prioridade: 5, cbo: '251605', motivo: 'Benefício negado', paciente: { id: espera.id }, vagaOfertada: null });
     // Quem marca é a assistente social; quem confirma e cancela, a recepção.
     const g = await marcado(ag.id, marcada.id, instante(d, '08:00'), { token: tk.social });
     const conf = await acao(g.id, 'confirmar', { canal: 'TELEFONE' });
@@ -849,6 +850,9 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     const canc = await acao(g.id, 'cancelar', { motivo: '  Pessoa internada no hospital  ', canal: 'TELEFONE' });
     expect(canc.status, JSON.stringify(canc.body)).toBe(200);
     expect(canc.body.ofertadaA).toMatchObject({ id: item.body.id, situacao: 'OFERTADO', ofertadoAgendamentoId: g.id });
+    // Qual vaga foi oferecida: só a vaga (agenda, dia, início, ficha e encaixe), sem a pessoa que cancelou.
+    const vagaDaOferta = { agenda: { id: ag.id, codigo: ag.codigo, nome: 'Serviço social (agendamentos)' }, data: d, inicio: instante(d, '08:00'), ficha: null, encaixe: false };
+    expect(canc.body.ofertadaA.vagaOfertada).toEqual(vagaDaOferta);
     const cancelado = canc.body.agendamento as DetalheAgendamento;
     expect(cancelado).toMatchObject({ situacao: 'CANCELADO', canalCancelamento: 'TELEFONE', motivoCancelamento: 'Pessoa internada no hospital', canceladoPor: { id: id.recepcao } });
     expect(linhas(cancelado.eventos)).toEqual([
@@ -859,17 +863,58 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     expect(cancelado.eventos.at(-1)!.dados).toEqual({ lote: null, ofertadaA: item.body.id });
     expect([await auditou('agenda.confirmar', g.id), await auditou('agenda.cancelar', g.id)]).toEqual([1, 1]);
     expect(erro(await acao(g.id, 'cancelar', { motivo: 'Cancelar de novo', canal: 'RECEPCAO' }))).toEqual([409, 'SITUACAO_NAO_PERMITE']);
-    // A pessoa da lista de espera fica com a vaga liberada: o item passa a AGENDADO.
+    // A lista (GET ?situacao=OFERTADO) mostra a mesma vaga, para a recepção dizer na ligação qual é.
+    const ofertados = (await t.http().get('/api/agenda/lista-espera?situacao=OFERTADO').set(auth(tk.recepcao)).expect(200)).body as ItemListaEspera[];
+    expect(ofertados.find((i) => i.id === item.body.id)?.vagaOfertada).toEqual(vagaDaOferta);
+    // A pessoa da lista de espera fica com a vaga liberada: o item passa a AGENDADO (a vaga continua no contrato).
     const daEspera = await marcado(ag.id, espera.id, instante(d, '08:00'), { listaEsperaId: item.body.id });
     expect(daEspera.eventos[0]!.dados).toMatchObject({ listaEsperaId: item.body.id });
-    const agendados = (await t.http().get('/api/agenda/lista-espera?situacao=AGENDADO').set(auth(tk.recepcao)).expect(200)).body as { id: string }[];
-    expect(agendados.map((i) => i.id)).toContain(item.body.id);
-    // Desistir: sai da lista; de novo, 409.
-    const item2 = (await t.http().post('/api/agenda/lista-espera').set(auth(tk.recepcao)).send({ pacienteId: desiste.id, cbo: '251605' }).expect(201)).body;
+    const agendados = (await t.http().get('/api/agenda/lista-espera?situacao=AGENDADO').set(auth(tk.recepcao)).expect(200)).body as ItemListaEspera[];
+    expect(agendados.find((i) => i.id === item.body.id)?.vagaOfertada).toEqual(vagaDaOferta);
+    // Desistir: sai da lista; de novo, 409. O item novo, sem oferta, vem sem vaga.
+    const item2 = (await t.http().post('/api/agenda/lista-espera').set(auth(tk.recepcao)).send({ pacienteId: desiste.id, cbo: '251605' }).expect(201)).body as ItemListaEspera;
+    expect([item2.situacao, item2.vagaOfertada]).toEqual(['AGUARDANDO', null]);
     const desistiu = await t.http().post(`/api/agenda/lista-espera/${item2.id}/desistir`).set(auth(tk.recepcao));
     expect([desistiu.status, desistiu.body.situacao]).toEqual([200, 'DESISTIU']);
     expect(erro(await t.http().post(`/api/agenda/lista-espera/${item2.id}/desistir`).set(auth(tk.recepcao)))).toEqual([409, 'SITUACAO_NAO_PERMITE']);
   });
+
+  it('vaga oferecida da ficha e do encaixe: a ficha e o início do agendamento cancelado e se era encaixe, só a vaga', async () => {
+    // CBO só deste teste: a oferta vai ao primeiro da lista do CBO na unidade.
+    const nutri = await profissional('Teresa Nutricao Vaga Teste', '223710');
+    const ag = await criarAgenda({ turnos: todoDia((x) => turnoFichas(x, '13:00', '17:00', 10)), encaixesPorDia: 2, profissionalId: nutri, cbo: '223710', nome: 'Nutrição (vaga oferecida)' });
+    const d = diaLivre(somarDias(hoje, 9));
+    const [daFicha, doEncaixe, primeira, segunda, encaixada] = await pessoas(5, 'Vaga Oferecida');
+    const naLista = async (pacienteId: string) => (await t.http().post('/api/agenda/lista-espera').set(auth(tk.recepcao)).send({ pacienteId, cbo: '223710' }).expect(201)).body as ItemListaEspera;
+    const itemDaFicha = await naLista(daFicha!.id);
+    const itemDoEncaixe = await naLista(doEncaixe!.id);
+    // Duas marcações no turno: a 1ª leva a ficha 1 (13:00), a 2ª a ficha 2 (13:01), que é a cancelada.
+    await marcado(ag.id, primeira!.id, instante(d, '13:00'));
+    const ficha2 = await marcado(ag.id, segunda!.id, instante(d, '13:00'));
+    expect([ficha2.ficha, ficha2.inicio, ficha2.encaixe]).toEqual([2, instante(d, '13:01'), false]);
+    const r = await t.http().post('/api/agenda/encaixes').set(auth(tk.recepcao)).send({ agendaId: ag.id, pacienteId: encaixada!.id, data: d, hora: '13:30', tipo: 'PRIMEIRA_CONSULTA', motivo: 'Pessoa chegou com encaminhamento urgente' });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const encaixe = r.body as DetalheAgendamento;
+    expect([encaixe.ficha, encaixe.encaixe]).toEqual([null, true]);
+
+    const agenda = { id: ag.id, codigo: ag.codigo, nome: 'Nutrição (vaga oferecida)' };
+    const c1 = await acao(ficha2.id, 'cancelar', { motivo: 'Pessoa viajou', canal: 'TELEFONE' });
+    expect(c1.status, JSON.stringify(c1.body)).toBe(200);
+    expect(c1.body.ofertadaA).toMatchObject({ id: itemDaFicha.id, vagaOfertada: { agenda, data: d, inicio: instante(d, '13:01'), ficha: 2, encaixe: false } });
+    const c2 = await acao(encaixe.id, 'cancelar', { motivo: 'Resolvido na UPA', canal: 'RECEPCAO' });
+    expect(c2.status, JSON.stringify(c2.body)).toBe(200);
+    expect(c2.body.ofertadaA).toMatchObject({ id: itemDoEncaixe.id, vagaOfertada: { agenda, data: d, inicio: instante(d, '13:30'), ficha: null, encaixe: true } });
+
+    const lista = (await t.http().get('/api/agenda/lista-espera?situacao=OFERTADO').set(auth(tk.recepcao)).expect(200)).body as ItemListaEspera[];
+    const vagas = new Map(lista.map((i) => [i.id, i.vagaOfertada]));
+    expect([vagas.get(itemDaFicha.id), vagas.get(itemDoEncaixe.id)]).toEqual([
+      { agenda, data: d, inicio: instante(d, '13:01'), ficha: 2, encaixe: false },
+      { agenda, data: d, inicio: instante(d, '13:30'), ficha: null, encaixe: true },
+    ]);
+    // Nenhum dado de quem cancelou na resposta (nem o nome, nem o id do cadastro).
+    const texto = JSON.stringify(lista);
+    expect([texto.includes(segunda!.nome), texto.includes(segunda!.id), texto.includes(encaixada!.nome), texto.includes(encaixada!.id)]).toEqual([false, false, false, false]);
+  }, 120_000);
 
   it('falta só depois do horário (na ficha, depois do fim do turno); baixa do dia; desfazer em até 7 dias; absenteísmo', async () => {
     const ag = await criarAgenda({

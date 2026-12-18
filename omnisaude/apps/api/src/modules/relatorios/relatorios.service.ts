@@ -21,6 +21,7 @@ import {
   situacaoDoFixo,
   TAMANHO_PAGINA_HISTORICO,
   TAMANHO_PAGINA_RELATORIO,
+  TEMPO_LIMITE_RELATORIO_MS,
   TETO_LINHAS_RELATORIO,
   totalizadoresDoResultado,
   validarFormulario,
@@ -67,6 +68,7 @@ import { EscritorXlsx } from './exportacao/xlsx';
 import { RegistroRelatoriosFixos } from './fixos';
 import { conferirPedidoIa } from './ia/pedido-ia';
 import { ProvedorIaRelatorios } from './ia/provedor';
+import { ExecucaoRelatorios } from './execucao';
 import { ModelosRelatorios } from './modelos.service';
 import { erroRelatorio, MotorRelatorios, type EntradaMotor, type ResumoRelatorio } from './motor';
 
@@ -147,6 +149,7 @@ export class RelatoriosService {
     private readonly fixos: RegistroRelatoriosFixos,
     private readonly audit: AuditService,
     private readonly provedorIa: ProvedorIaRelatorios,
+    private readonly execucao: ExecucaoRelatorios,
   ) {}
 
   // ─── Catálogo e opções ──────────────────────────────────────────────────────
@@ -388,17 +391,24 @@ export class RelatoriosService {
     };
   }
 
-  /** O arquivo inteiro (até o teto do formato), com as linhas em lotes do cursor. */
+  /**
+   * O arquivo inteiro (até o teto do formato), com as linhas em lotes do cursor. O PDF tem a vez do processo inteiro
+   * (`vezDoArquivo`): pega antes da consulta e solta com o arquivo pronto; a espera conta no tempo da exportação, contado
+   * desde a chegada.
+   */
   private async baixar(ctx: RequestContext, p: Preparada, formato: FormatoExportacao): Promise<ArquivoRelatorio> {
     const inicio = Date.now();
+    const prazo = inicio + TEMPO_LIMITE_RELATORIO_MS.exportacao;
     const execucaoId = uuidv7();
     const base = { execucaoId, acao: 'EXPORTAR' as const, formato, pagina: null };
     let resumo: ResumoRelatorio;
     let conteudo: Buffer;
     try {
       const escritor = novoEscritor(formato, await this.dadosDoArquivo(ctx, p, new Date(inicio)));
-      resumo = await this.motor.exportar(this.entrada(ctx, p), formato, escritor);
-      conteudo = await escritor.arquivo();
+      [resumo, conteudo] = await this.execucao.vezDoArquivo(formato, prazo, async () => {
+        const r = await this.motor.exportar(this.entrada(ctx, p), formato, escritor, prazo);
+        return [r, await escritor.arquivo()] as const;
+      });
     } catch (e) {
       throw await this.falhou(ctx, p, base, inicio, e);
     }

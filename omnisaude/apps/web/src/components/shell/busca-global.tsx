@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { PersonStatusBadges } from '@/components/patients/patient-search';
 import { moverAtivo, telaCorresponde } from '@/components/patients/combobox';
+import { useCamadaDosAvisos } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fmtDate, formatCns, formatCpf } from '@/lib/format';
@@ -77,6 +78,8 @@ export function BuscaGlobal() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // O clique no aviso não fecha a busca; o Esc fecha antes o aviso que apareceu com ela aberta.
+  const camada = useCamadaDosAvisos(open);
   const me = session.me;
   if (!me) return null;
   return (
@@ -97,7 +100,10 @@ export function BuscaGlobal() {
       </D.Trigger>
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px]" />
-        <D.Content className="fixed left-1/2 top-[8vh] z-50 flex max-h-[80dvh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-white shadow-2xl" aria-describedby={undefined}>
+        <D.Content className="fixed left-1/2 top-[8vh] z-50 flex max-h-[80dvh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+          aria-describedby={undefined}
+          {...camada}
+        >
           <D.Title className="sr-only">Buscar pessoas e telas</D.Title>
           {open && <Painel me={me} podePessoas={session.can('paciente.ler')} onIr={() => setOpen(false)} />}
         </D.Content>

@@ -1,4 +1,6 @@
+import { HttpStatus } from '@nestjs/common';
 import type { CodificacaoMigracao, FormatoArquivoMigracao } from '@omnisaude/shared';
+import { DomainError } from '../../../core/errors';
 
 /**
  * Leitura do arquivo do legado como uma tabela: cabeçalho e linhas de texto. É o ponto de troca da fonte: o CSV e a
@@ -30,8 +32,16 @@ export interface TabelaLida {
   linhas(): Generator<LinhaTabela>;
 }
 
-/** Arquivo que não dá para ler como tabela (a mensagem vai para a tela). */
-export class ErroArquivo extends Error {}
+/**
+ * Arquivo que não dá para ler como tabela (a mensagem vai para a tela): 422 ARQUIVO_RECUSADO. É um DomainError porque as
+ * linhas são lidas sob demanda: a recusa pode sair no meio de um percurso (o teto de linhas da folha, a parte que
+ * descompacta mais do que declara, o fluxo cortado), também fora do `lerTabela`, como no percurso dos exemplos do envio.
+ */
+export class ErroArquivo extends DomainError {
+  constructor(message: string) {
+    super('ARQUIVO_RECUSADO', message, HttpStatus.UNPROCESSABLE_ENTITY);
+  }
+}
 
 /** Teto de colunas lidas por linha (o modelo de pessoas tem 36). */
 export const MAX_COLUNAS = 200;

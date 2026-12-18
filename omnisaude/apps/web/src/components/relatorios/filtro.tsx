@@ -8,7 +8,7 @@ import { Field, Input, Select } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 import { useApi } from '@/lib/hooks';
 import { editorDoFiltro, filtroComCampo, filtroComOperador, opcoesDaEnumeracao, opcoesDeCampos, type FiltroTela, type OpcaoDoSeletor } from './construtor-estado';
-import { SeletorOpcoes, useOpcoesDaLista } from './controles';
+import { SeletorOpcoes, useNomesDosEscolhidos, useOpcoesDaLista } from './controles';
 import { ATALHOS_EM_DESTAQUE, atalhoDoPeriodo, intervaloDoAtalho } from './relatorios-regras';
 
 /** Erro de um caminho (já filtrado pelo "já mexeu" e sem o rótulo do campo na frente). */
@@ -59,12 +59,7 @@ function ValoresDaReferencia({ id, campo, valores, onChange, erro, nomes, onNome
   const [busca, setBusca] = useState('');
   const opcoes = useOpcoesDaLista(campo.lista, busca);
   // Escolhidos sem nome conhecido (modelo aberto, histórico): a lista completa dá o nome.
-  const semNome = valores.filter((v) => !nomes[v]);
-  const todas = useApi<RespostaOpcoes>(semNome.length && campo.lista ? `/relatorios/opcoes/${campo.lista}?limite=200` : null);
-  useEffect(() => {
-    for (const o of todas.data?.itens ?? []) if (semNome.includes(o.valor)) onNome(o.valor, o.rotulo);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todas.data]);
+  const { nomeDe } = useNomesDosEscolhidos(campo.lista, valores, nomes, onNome);
   return (
     <SeletorOpcoes
       id={id}
@@ -75,7 +70,7 @@ function ValoresDaReferencia({ id, campo, valores, onChange, erro, nomes, onNome
         if (escolhida) onNome(escolhida.valor, escolhida.rotulo);
         onChange(v);
       }}
-      nomeDe={(v) => nomes[v] ?? (todas.loading ? 'Carregando…' : 'Item fora da sua lista')}
+      nomeDe={nomeDe}
       busca={busca}
       onBusca={setBusca}
       remota

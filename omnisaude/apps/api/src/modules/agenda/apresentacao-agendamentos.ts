@@ -15,6 +15,7 @@ import {
   type EventoDoAgendamento,
   type ItemListaEspera,
   type UsuarioRef,
+  type VagaOfertada,
 } from '@omnisaude/shared';
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
 import { toWinAnsi } from '../signatures/pdf';
@@ -125,7 +126,11 @@ export async function detalhesDeAgendamento(db: Db, ids: readonly string[], opco
 
 // ─── Lista de espera ──────────────────────────────────────────────────────────
 
-/** Os itens da lista de espera com a pessoa (PacienteRef: sem CPF nem telefones, com o prontuário na unidade da lista). */
+/**
+ * Os itens da lista de espera com a pessoa (PacienteRef: sem CPF nem telefones, com o prontuário na unidade da lista) e,
+ * quando houve oferta, a vaga oferecida: a agenda, o dia, o início, a ficha e se era encaixe do agendamento cancelado,
+ * sem a pessoa que cancelou. O agendamento que não existe mais (a coluna não tem chave estrangeira) dá null.
+ */
 export async function itensListaEspera(
   db: Db,
   entradas: readonly { id: string; unitId: string; cbo: string; patientId: string; priority: number; reason: string | null; status: string; offeredAppointmentId: string | null; createdAt: Date }[],
@@ -133,14 +138,24 @@ export async function itensListaEspera(
 ): Promise<ItemListaEspera[]> {
   if (!entradas.length) return [];
   const pacientes = [...new Set(entradas.map((e) => e.patientId))];
-  const [pessoas, prontuarios] = await Promise.all([
+  const ofertados = [...new Set(entradas.flatMap((e) => (e.offeredAppointmentId ? [e.offeredAppointmentId] : [])))];
+  const [pessoas, prontuarios, ofertas] = await Promise.all([
     db.patient.findMany({ where: { id: { in: pacientes } }, select: { id: true, name: true, socialName: true, cns: true, birthDate: true, sex: true, deceasedAt: true, legacyCode: true } }),
     db.patientRecord.findMany({
       where: { patientId: { in: pacientes }, unitId: { in: [...new Set(entradas.map((e) => e.unitId))] } },
       orderBy: [{ createdAt: 'asc' }, { number: 'asc' }],
       select: { patientId: true, unitId: true, number: true },
     }),
+    ofertados.length
+      ? db.appointment.findMany({
+          where: { id: { in: ofertados } },
+          select: { id: true, date: true, startsAt: true, ticket: true, extra: true, schedule: { select: { id: true, code: true, name: true } } },
+        })
+      : [],
   ]);
+  const vaga = new Map<string, VagaOfertada>(
+    ofertas.map((a) => [a.id, { agenda: { id: a.schedule.id, codigo: a.schedule.code, nome: a.schedule.name }, data: dataTexto(a.date), inicio: a.startsAt.toISOString(), ficha: a.ticket, encaixe: a.extra }]),
+  );
   const pessoa = new Map(pessoas.map((p) => [p.id, p]));
   const prontuario = new Map<string, string>();
   for (const p of prontuarios) if (!prontuario.has(`${p.patientId}|${p.unitId}`)) prontuario.set(`${p.patientId}|${p.unitId}`, p.number);
@@ -156,6 +171,7 @@ export async function itensListaEspera(
         motivo: e.reason,
         situacao: e.status as ItemListaEspera['situacao'],
         ofertadoAgendamentoId: e.offeredAppointmentId,
+        vagaOfertada: e.offeredAppointmentId ? (vaga.get(e.offeredAppointmentId) ?? null) : null,
         criadoEm: e.createdAt.toISOString(),
       },
     ];

@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { Dialog as D } from 'radix-ui';
 import { useLayoutEffect, useRef } from 'react';
 import { cn } from '@/lib/cn';
+import { useCamadaDosAvisos } from './toast';
 
 /** Ctrl+Enter (Cmd+Enter no Mac), fora da composição de texto (o acento do teclado do celular): salvar o diálogo. */
 export function atalhoDeSalvar(e: { key: string; ctrlKey: boolean; metaKey: boolean; isComposing?: boolean }): boolean {
@@ -54,6 +55,8 @@ export function Dialog({
   useLayoutEffect(() => {
     if (open && typeof document !== 'undefined') abriu.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [open]);
+  // O clique no aviso não fecha o diálogo; o Esc fecha antes o aviso que apareceu depois que ele abriu (ui/toast.tsx).
+  const camada = useCamadaDosAvisos(open);
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
@@ -64,6 +67,7 @@ export function Dialog({
             width,
             fullScreenOnMobile && 'max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none',
           )}
+          {...camada}
           onKeyDown={(e) => {
             if (onSubmitShortcut && atalhoDeSalvar({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing })) {
               e.preventDefault();
