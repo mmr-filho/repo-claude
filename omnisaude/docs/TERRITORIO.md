@@ -180,8 +180,7 @@ auditada.
 - Leitura do CNEFE (`apps/api/test/territorio-cnefe-leitura.test.ts`): o arquivo do IBGE lido como antes (aspas, aspas
   dobradas, CRLF, marca do UTF-8, linha repetida, zip) e os tetos; num processo com o heap de 512 MB da produção, o zip
   de 98 KB com uma linha de 100 MB e o só de quebras de linha são recusados com menos de 1 MB de heap e menos de 1 s de
-  CPU (antes, os dois derrubavam o processo), e o CSV no teto de 40 MB (linhas de 4 KB com um caractere que leva o texto
-  a 2 bytes por caractere) fica em uns 300 MB acima da base, com o JSON da prévia.
+  CPU (antes, os dois derrubavam o processo), e o CSV no teto de 40 MB cabe no heap, com o JSON da prévia.
 - Localização em lote (`apps/api/test/territorio-quarteiroes-lote.test.ts`, `vigilancia-mapa-lote.test.ts` e
   `vigilancia-diagrama-quarteiroes.test.ts`): para cada ponto, o lote dá o mesmo quarteirão que a consulta de um ponto
   (dentro, na rua, na divisa, no empate, na malha importada duas vezes e com mais candidatos do que a consulta de um
@@ -202,13 +201,8 @@ auditada.
   primeiros pela área e pelo id: um quarteirão grande que contém o ponto pode ficar de fora. A religação de todos os
   imóveis não tem esse limite e pode divergir só nesse caso.
 - A base do CNEFE tem 2022 como referência: loteamentos novos não estão nela.
-- A prévia do CNEFE guarda uns 1,2 KB de heap por endereço (medido com endereços sintéticos, a leitura e o JSON), mais o
-  texto: no teto de 40 MB, o CNEFE de uns 230 mil endereços usa uns 270 MB acima da base, e o de 250 mil endereços
-  curtos com texto de 2 bytes por caractere, uns 400 MB, perto da folga da produção. O município com mais de uns 200 mil
-  endereços passa do teto (ler o CSV aos pedaços fica para depois). A aplicação lê de novo o JSON da prévia: medida com
-  o heap de 640 MB num processo de teste (uns 450 MB livres, menos que os uns 490 MB da produção), 230 mil endereços
-  sintéticos gravam em uns 11 s com uns 290 MB acima da base; pela rota, com a folga da produção, os 250 mil curtos
-  gravam em uns 13 s com uns 380 MB. A prévia e a aplicação não tomam a vez do processo, como as importações da
-  vigilância e da migração: duas no teto ao mesmo tempo não cabem no heap de 512 MB da produção. Baixar a memória da
-  prévia e fazer a prévia e a aplicação tomarem a vez do processo fica para a correção seguinte.
+- A prévia do CNEFE guarda os endereços e o JSON da prévia na memória do processo. O município com mais de uns 200 mil
+  endereços passa do teto (ler o CSV aos pedaços fica para depois). A aplicação lê de novo o JSON da prévia e grava por
+  lote. Baixar a memória da prévia e da aplicação e fazer as duas tomarem a vez do processo, como as importações da
+  vigilância e da migração, é a correção 7.1, em andamento.
 - O mapa de casos traz até 5.000 notificações por consulta (aviso na tela para encurtar o período).

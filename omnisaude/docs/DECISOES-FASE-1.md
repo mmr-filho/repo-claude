@@ -1094,30 +1094,24 @@ Leitores do CNEFE e do CNES (L1 e L2 da conferência dos leitores; [`TERRITORIO.
 - CNEFE (`territorio/leitor-malha.ts`): o CSV até 40 MB, cada linha até 4.096 bytes e até 250.000 linhas, conferidos nos
   bytes antes de virar texto, e o cabeçalho até 100 colunas; fora disso, 400 `ARQUIVO_INVALIDO`, como os outros defeitos
   do arquivo. Os campos saem de fatias da linha, só até a última coluna do cabeçalho. Os tetos de tamanho e de linhas
-  vêm da prévia, que guarda uns 1,2 KB de heap por endereço, mais o texto: só com o teto de linha, 37 mil linhas de 4 KB
-  (um zip de 529 KB) ainda derrubavam o processo. Medido com o heap de 512 MB: 40 MB de linhas de 4 KB com texto de 2
-  bytes por caractere ficam em uns 300 MB acima da base, o CNEFE sintético de 230 mil endereços em uns 270 MB e 250 mil
-  endereços curtos com texto de 2 bytes por caractere em uns 400 MB, perto da folga da produção. O município com mais de
-  uns 200 mil endereços passa dos 40 MB e é recusado: ler o CSV aos pedaços fica para depois. Impacto baixo.
+  vêm da prévia, que guarda os endereços na memória: só com o teto de linha, 37 mil linhas de 4 KB (um zip de 529 KB)
+  ainda derrubavam o processo. O município com mais de uns 200 mil endereços passa dos 40 MB e é recusado: ler o CSV
+  aos pedaços fica para depois. Impacto baixo.
 - CNES (`admin/csv.ts`, as planilhas de profissionais e de equipes): cada registro até 65.536 caracteres e até 50.000
   linhas com valor (o cabeçalho conta), conferidos antes de montar os valores; fora disso, 422 `PLANILHA_INVALIDA`, com
-  a linha em que o registro começa. Os valores saem de fatias do texto. Medido pela rota, com o heap de 512 MB: o pior
-  caso aceito (49.999 linhas de uns 200 caracteres com acento, perto dos 10 milhões de caracteres que a rota aceita)
-  fica em uns 250 MB acima da base. A planilha maior vai em arquivos menores, como pede a mensagem. Impacto baixo.
+  a linha em que o registro começa. Os valores saem de fatias do texto. A planilha maior vai em arquivos menores, como
+  pede a mensagem. Impacto baixo.
 - Aplicação do CNEFE (`territorio/importacao.service.ts`; achado desta conferência, de antes da entrega 7): a prévia
   aceita o município de uns 200 mil endereços, mas a aplicação gravava com `createMany` em lotes de 2.000, e o Prisma
   guarda os argumentos das 100 últimas chamadas (o caso da SIGTAP). Num processo de teste com o heap de 1 GB, 50 mil
   endereços sintéticos (um zip de 870 KB) prendiam uns 460 MB depois da aplicação; com o heap de 640 MB, o processo
   caía; e 230 mil não terminavam nos 120 s da transação. Agora a gravação é um INSERT por lote com um vetor por coluna,
   como a carga da CID-10, em lotes de até 2.000 endereços e uns 128 mil caracteres (com linhas de 4 KB, uns 16 endereços
-  por lote). Medido com o heap de 640 MB no processo de teste (uns 450 MB livres, menos que os uns 490 MB da produção):
-  230 mil endereços em uns 11 s e uns 290 MB acima da base, as linhas perto de 4 KB em uns 4 s e uns 340 MB, e menos de
-  30 MB presos depois; pela rota, com a folga da produção, 250 mil endereços curtos em uns 13 s e uns 380 MB. O banco
-  fica igual (campo a campo, e o código já gravado fica de fora, como no `skipDuplicates`). Impacto baixo.
-- O que fica, para a correção seguinte: baixar a memória da prévia do CNEFE e fazer as duas prévias e a aplicação do
-  CNEFE tomarem a vez do processo, como as importações da vigilância e da migração (duas no teto ao mesmo tempo não
-  cabem nos 512 MB). O leitor de zip da malha (`unzipSync`, até 150 MB descompactados) continua no backlog. Impacto
-  médio.
+  por lote): ficam menos de 30 MB presos depois. O banco fica igual (campo a campo, e o código já gravado fica de fora,
+  como no `skipDuplicates`). Impacto baixo.
+- O que fica, para a correção 7.1 (em andamento): baixar a memória das prévias do CNEFE e do CNES e da aplicação do
+  CNEFE e fazer as três tomarem a vez do processo, como as importações da vigilância e da migração. O leitor de zip da
+  malha (`unzipSync`, até 150 MB descompactados) continua no backlog. Impacto médio.
 
 Relatórios (PENDENCIAS 178, 181, 179 e 116; [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
 

@@ -729,12 +729,11 @@ caracteres (um JSON de 14 MB, dentro do que a rota aceita) também, com o heap d
 do texto, com tetos conferidos antes de montá-los: no CNEFE, o CSV até 40 MB, a linha até 4.096 bytes, até 250.000
 linhas e até 100 colunas no cabeçalho; no CNES, o registro até 65.536 caracteres e até 50.000 linhas. Medido com o heap
 de 512 MB da produção: os dois casos da conferência são recusados em menos de 0,5 s, com menos de 1 MB de heap no CNEFE
-e uns 30 MB no CNES (com o JSON do envio); o CNEFE de 250 mil endereços curtos com texto de 2 bytes por caractere fica
-em uns 400 MB acima da base, perto da folga da produção, e o pior caso aceito do CNES, em uns 250 MB. Baixar a memória
-da prévia do CNEFE e fazer as prévias tomarem a vez do processo fica para a correção seguinte. O município com mais de
-uns 200 mil endereços passa do teto do CNEFE. A aplicação do CNEFE, que gravava com o `createMany` e prendia uns 460 MB
-com 50 mil endereços (o Prisma guarda os argumentos das 100 últimas chamadas), passou a gravar um INSERT por lote com um
-vetor por coluna: 230 mil endereços em uns 11 s, com uns 290 MB acima da base, e menos de 30 MB presos depois.
+e uns 30 MB no CNES (com o JSON do envio). Baixar a memória das prévias do CNEFE e do CNES e fazer as prévias tomarem a
+vez do processo é a correção 7.1, em andamento. O município com mais de uns 200 mil endereços passa do teto do CNEFE. A
+aplicação do CNEFE, que gravava com o `createMany` e prendia uns 460 MB com 50 mil endereços (o Prisma guarda os
+argumentos das 100 últimas chamadas), passou a gravar um INSERT por lote com um vetor por coluna: 230 mil endereços em
+uns 11 s, e menos de 30 MB presos depois.
 
 **Revisões e correções:** cada frente passou por uma revisão adversarial e uma correção. Os quatro graves,
 corrigidos: na leitura do XLSX, o bloco sem compressão (o XLSX gravado com compressão 0) fazia a leitura parar calada

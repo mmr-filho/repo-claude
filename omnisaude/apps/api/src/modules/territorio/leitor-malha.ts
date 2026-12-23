@@ -256,12 +256,10 @@ export interface EnderecoCnefe {
  * Tetos do CSV do CNEFE. Nos bytes, antes de virar texto: o tamanho (40 MB, o CNEFE de um município de uns 200 mil
  * endereços), cada linha (a do IBGE tem uns 300 caracteres; o CR do fim não conta) e a quantidade de linhas. No
  * cabeçalho, as colunas (o CNEFE 2022 tem 34): as linhas de dados são lidas só até a última coluna dele. A prévia
- * guarda uns 1,2 KB de heap por endereço, mais o texto e as cópias dos campos longos: com 250 mil endereços curtos e
- * texto de 2 bytes por caractere, uns 400 MB acima da base (medido com o heap de 512 MB da produção; baixar essa
- * memória fica para a correção seguinte). Sem os tetos, a linha de 100 MB (num zip de 98 KB) era montada letra a letra,
- * o arquivo só de quebras de linha (150 MB num zip de uns 150 KB) virava um vetor de 150 milhões de linhas e, só com o
- * teto de linha, 37 mil linhas de 4 KB (140 MB num zip de 529 KB) não cabiam na prévia: os três derrubavam o processo
- * da API, de todas as instituições.
+ * guarda os endereços na memória (baixar essa memória é a correção 7.1). Sem os tetos, a linha de 100 MB (num zip de
+ * 98 KB) era montada letra a letra, o arquivo só de quebras de linha (150 MB num zip de uns 150 KB) virava um vetor de
+ * 150 milhões de linhas e, só com o teto de linha, 37 mil linhas de 4 KB (140 MB num zip de 529 KB) não cabiam na
+ * prévia: os três derrubavam o processo da API, de todas as instituições.
  */
 export const MAX_BYTES_CSV_CNEFE = 40 * 1024 * 1024;
 export const MAX_BYTES_LINHA_CNEFE = 4096;

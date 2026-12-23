@@ -974,8 +974,8 @@ AG09 com 29.808 linhas em 7.452 folhas estourava o heap de 512 MB. Desde a entre
 - **A conta do teto**: o orçamento de um PDF é de uns 150 MB de heap (o heap da produção é de 512 MB; a API ocupa uns 66
   MB, e outra carga do processo chega a uns 250 MB, como a importação da vigilância; a carga inteira da SIGTAP, a
   leitura e a gravação do pior caso aceito, fica em uns 146 MB, medida em apps/api/test/billing-sigtap-memoria.test.ts).
-  A conta supõe uma carga do processo de cada vez, e o processo aceita duas: as duas maiores e um PDF no teto, juntos,
-  passariam dos 512 MB (risco na entrega 7 de [PENDENCIAS.md](PENDENCIAS.md)). O caso mais caro por unidade são as
+  A conta supõe uma carga do processo de cada vez, e o processo aceita duas: a conta com as duas e um PDF está na
+  entrega 7 de [PENDENCIAS.md](PENDENCIAS.md). O caso mais caro por unidade são as
   folhas só com o cabeçalho do grupo: até 0,5 KB por unidade no pico, com o lixo. Dois terços do orçamento (100 MB) ÷
   0,5 KB = 204.800 → 200.000. Medido num processo filho com `--max-old-space-size=512`: no teto, 11.109 folhas do AG09
   sem agendados (peso 199.983), pico de 87 a 104 MB (heap e buffers; o maior com a suíte da API rodando ao lado), uns 70
