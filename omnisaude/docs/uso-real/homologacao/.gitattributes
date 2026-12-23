@@ -1,0 +1,2 @@
+# O CSV tem BOM e CRLF de propósito, para abrir certo no Excel: o git não mexe nas quebras de linha dele.
+REGISTRO-DE-RESULTADOS.csv -text

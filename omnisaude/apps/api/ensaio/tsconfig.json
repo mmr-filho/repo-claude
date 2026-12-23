@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "paths": {
+      "@omnisaude/shared": ["../../../packages/shared/src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}
