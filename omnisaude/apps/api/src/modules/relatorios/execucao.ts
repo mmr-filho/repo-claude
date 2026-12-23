@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { validateBiQuery } from '@omnisaude/ai-engine';
-import { ERROS_RELATORIO, TEMPO_LIMITE_RELATORIO_MS } from '@omnisaude/shared/relatorios';
+import { ERROS_RELATORIO, TEMPO_LIMITE_RELATORIO_MS, type FormatoExportacao } from '@omnisaude/shared/relatorios';
 import { types as pgTypes, type Pool, type PoolClient } from 'pg';
 import { TenantsService } from '../../core/database';
 import { DomainError } from '../../core/errors';
@@ -12,11 +12,16 @@ import type { Linha } from './resultado';
  * Execução dos relatórios (docs/RELATORIOS.md, "Execução"): pool só de leitura (papel omni_bi, search_path = bi),
  * transação READ ONLY num retrato só do banco (REPEATABLE READ) e sem JIT, tempo limite da tela ou da exportação
  * contado desde a chegada (a espera pela vez entra), no máximo 2 relatórios por instituição ao mesmo tempo (o pool tem 4
- * conexões) e o validateBiQuery como segunda barreira de todo SQL gerado.
+ * conexões), um PDF por vez no processo inteiro e o validateBiQuery como segunda barreira de todo SQL gerado.
  */
 
 /** Relatórios rodando ao mesmo tempo por instituição; os outros esperam a vez (a espera conta no tempo limite). */
 export const RELATORIOS_SIMULTANEOS = 2;
+/**
+ * PDFs ao mesmo tempo no processo inteiro, de todas as instituições (a produção é um processo só, com o heap de uns 512
+ * MB): o PDF fica na memória até o fim, e o teto do peso (`TETO_PESO_PDF`) é o orçamento de um PDF, não de vários.
+ */
+export const PDFS_SIMULTANEOS = 1;
 /** Linhas por FETCH na exportação. */
 export const LOTE_EXPORTACAO = 1000;
 /** Tamanho máximo do SQL gerado (o padrão do guarda é 20.000; a maior especificação passa disso). */
@@ -114,15 +119,31 @@ export interface SessaoLeitura {
 export class ExecucaoRelatorios {
   private readonly logger = new Logger('Relatorios');
   private readonly filas = new Map<string, Fila>();
+  private readonly pdfs = new Fila(PDFS_SIMULTANEOS);
 
   constructor(private readonly tenants: TenantsService) {}
 
   /**
+   * A vez do arquivo no processo: o PDF roda um de cada vez, de todas as instituições (os outros formatos não esperam).
+   * Quem baixa pega a vez antes da consulta e solta depois do arquivo pronto (o `arquivo()` fica fora da vez da
+   * instituição); a espera conta no `prazo` da exportação, o mesmo que vai para o `executar`.
+   */
+  async vezDoArquivo<T>(formato: FormatoExportacao, prazo: number, trabalho: () => Promise<T>): Promise<T> {
+    if (formato !== 'pdf') return trabalho();
+    const sair = await this.pdfs.entrar(prazo);
+    try {
+      return await trabalho();
+    } finally {
+      sair();
+    }
+  }
+
+  /**
    * Abre a transação de leitura e roda `trabalho` dentro do tempo limite. `teto`: linhas do formato (o maxRows do guarda
    * é o teto + 1). Erro do banco: 57014 (tempo) → CONSULTA_DEMORADA; o resto → CONSULTA_FALHOU, com o detalhe só no log.
+   * `prazo`: o fim do tempo limite, quando ele começou a contar antes (a espera pela vez do PDF); sem ele, desde agora.
    */
-  async executar<T>(tenantId: string, tipo: TipoExecucao, teto: number, trabalho: (sessao: SessaoLeitura) => Promise<T>): Promise<T> {
-    const prazo = Date.now() + TEMPO_LIMITE_RELATORIO_MS[tipo];
+  async executar<T>(tenantId: string, tipo: TipoExecucao, teto: number, trabalho: (sessao: SessaoLeitura) => Promise<T>, prazo = Date.now() + TEMPO_LIMITE_RELATORIO_MS[tipo]): Promise<T> {
     let fila = this.filas.get(tenantId);
     if (!fila) this.filas.set(tenantId, (fila = new Fila(RELATORIOS_SIMULTANEOS)));
     const sair = await fila.entrar(prazo);

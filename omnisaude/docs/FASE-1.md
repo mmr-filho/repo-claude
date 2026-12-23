@@ -50,9 +50,9 @@ atendimento realizado (AG07 e AG09) e o código do atendimento (AG09) existem de
 
 | Critério | Situação | O que falta |
 |---|---|---|
-| 1. Aparência moderna | pronto | Feito: o menu da UNIRG só com os módulos da fase, o nome da instituição no topo do menu e nos PDFs e as tabelas com quebras, subtotais e totais. Falta o logotipo nos PDFs: o campo na configuração da instituição e o desenho no cabeçalho do PDF (desenvolvimento nosso, pequeno) e o arquivo, que a UNIRG envia ([`PENDENCIAS.md`](PENDENCIAS.md), motor de relatórios). O menu fica sem grupos: com os itens da fase, agrupar não ajuda; vai para a Fase 2 se a gestão pedir ([`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) |
-| 2. Usabilidade moderna | parcial | Feito nas entregas 1 e 2: busca global (Ctrl+K), busca de pessoa pelo teclado, agendar a partir do paciente, atalhos de filtro nas listas, erro no próprio campo, contraste dos selos e "pular para o conteúdo"; as telas da fase foram conferidas no celular (375 px). Falta, da equipe: os testes automáticos de acessibilidade no navegador e em tablet, e o aviso de erro, que some em 7 s e é anunciado sem prioridade (`apps/web/src/components/ui/toast.tsx`) |
-| 3. Mesmos dados | parcial | O importador das seis entidades (pessoas, agendas, cotas do dia, agendamentos, atendimentos e encaminhamentos) está publicado (as pessoas desde a entrega 1, as demais nas entregas 2 e 3), com prévia, aplicação idempotente, de-para e conferência de totais, testado só com dados sintéticos. Falta a importação real, que depende do encarregado de dados (LGPD) e do formato da exportação do legado |
+| 1. Aparência moderna | pronto | Feito: o menu da UNIRG só com os módulos da fase, o nome da instituição no topo do menu e nos PDFs e as tabelas com quebras, subtotais e totais. O logotipo nos PDFs foi feito na entrega 7 (a gestão o envia em Administração > Instituição, e ele sai no cabeçalho de toda página dos PDFs dos relatórios); falta a gestão da UNIRG enviar o arquivo ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7). O menu fica sem grupos: com os itens da fase, agrupar não ajuda; vai para a Fase 2 se a gestão pedir ([`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)) |
+| 2. Usabilidade moderna | parcial | Feito nas entregas 1 e 2: busca global (Ctrl+K), busca de pessoa pelo teclado, agendar a partir do paciente, atalhos de filtro nas listas, erro no próprio campo, contraste dos selos e "pular para o conteúdo"; as telas da fase foram conferidas no celular (375 px). Feito na entrega 7: o aviso de erro fica até a pessoa fechar (× ou Esc) e é anunciado uma vez, com prioridade; o × e o Esc do aviso não fecham o diálogo nem a gaveta, também com vários avisos; a pilha não cobre o botão principal do diálogo; o foco volta a quem o tinha; na saída e no 401 os avisos saem, e o que chega depois não entra; e o item da lista de espera com a vaga oferecida diz qual. Também na entrega 7, a suíte no navegador (`npm run test:navegador`, rodada antes de cada publicação): a matriz do axe (as regras dele até a WCAG 2.2, níveis A e AA) em 40 estados das telas da fase, no computador (1366×860) e no tablet em pé e deitado (768×1024 e 1024×768), com 118 varreduras sem violação e sem exceção, depois de seis correções nas telas; o foco dos relatórios, do Gerar atendimentos e da Validação medido no `document.activeElement`; e os avisos no Chromium (o anúncio, o Esc e o ×, o foco e a pilha sobre os rodapés). Segue parcial: falta, da equipe, conferir com leitor de tela de verdade (NVDA, VoiceOver, TalkBack), porque o axe e o foco medido não provam o que o leitor fala nem o foco não encoberto (WCAG 2.4.11) por inteiro, com dois defeitos já conhecidos a conferir com ele (o 409 do Marcar e do Remarcar, dito no campo do horário e no aviso, pode ser lido duas vezes; e a pilha que já estava na tela fica fora da navegação do leitor enquanto um diálogo modal está aberto e ela tem algum aviso), além do × de um aviso, que fecha o menu suspenso aberto; e também o celular (375 px) na suíte, as incompletas do axe conferidas à mão e o foco depois da recusa na Validação ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7) |
+| 3. Mesmos dados | parcial | O importador das seis entidades (pessoas, agendas, cotas do dia, agendamentos, atendimentos e encaminhamentos) está publicado (as pessoas desde a entrega 1, as demais nas entregas 2 e 3), com prévia, aplicação idempotente, de-para e conferência de totais, testado só com dados sintéticos. Na entrega 7, os exemplos da importação passaram a esconder o CPF e o CNS e a ser apagados com o arquivo, cada leitura do detalhe vai para a trilha, e o XLSX passou a ser lido com tetos. Falta a importação real, que depende do encarregado de dados (LGPD; também o prazo de guarda do que fica depois da importação) e do formato da exportação do legado |
 | 4. Os 7 relatórios em tela, PDF e Excel | pronto | Feitos e publicados na entrega 4 (13/12/2026), conferidos com os PDFs do legado; falta conferi-los com quem usa nas primeiras semanas de uso (o AG08 em especial) |
 | 5. Construtor dinâmico | pronto | Feito e publicado na entrega 5 (13/12/2026): especificação estruturada, compilador seguro, escopo por perfil e unidade, modelos salvos e compartilhados, a tela do construtor e as fontes do que as entregas 1 a 3 criaram (com a fonte nova dos encaminhamentos). O que as telas mostram e ficou de fora entra se a gestão pedir |
 | 6. IA para saída de dados | parcial | Feita na entrega 6 (13/12/2026) e publicada em 14/12/2026: o pedido em português vira a especificação do construtor, conferida pela mesma validação, com o catálogo e o escopo de quem pede, e a pessoa revisa antes de gerar; ao modelo vão o catálogo de quem pede, a data, as unidades e os tipos de vaga que ela pode usar e o pedido, com CPF, CNS, telefone e e-mail trocados por marcadores (nunca linhas de dados); cada pedido fica registrado e na trilha encadeada, com limites de uso e um interruptor próprio; o BI que aceitava SQL vindo do navegador saiu. Falta, para o uso real: quem contrata a chave do provedor, o aval do encarregado de dados (LGPD), a avaliação com o modelo de verdade (o script está pronto), com a revisão dos casos aceitos da máscara, e ligar `iaRelatoriosEnabled` na UNIRG ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 6) |
@@ -87,6 +87,7 @@ entrega importa a parte do legado que ela cobre, com conferência de totais.
 | 4. Relatórios fixos (**feita** e publicada em 13/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "Os AG do legado") | Tela `/relatorios` com as abas e a busca; motor com quebras, subtotais e totais; PDF e Excel no servidor; CSV; permissões e auditoria; AG02, AG03, AG04, AG05, AG07, AG08 e AG09 conferidos com os PDFs do legado | Os 7 relatórios em tela, PDF e Excel |
 | 5. Construtor dinâmico (**feita** e publicada em 13/12/2026; [`RELATORIOS.md`](RELATORIOS.md)) | Especificação estruturada e compilador seguro; fontes de dados (agendamentos, atendimentos, encaminhamentos, pessoas, cotas); escopo por perfil e unidade; modelos salvos e compartilhados; tela do construtor | Relatórios personalizados salvos e reutilizados |
 | 6. IA para saída de dados (**feita** em 13/12/2026 e publicada em 14/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "IA que monta a especificação") | Pedido em linguagem natural vira especificação do construtor (ao modelo vão o catálogo, a data, as unidades, os tipos de vaga e o pedido, com CPF, CNS, telefone e e-mail mascarados; nunca linhas de dados), validada pela camada segura; saída em tela, PDF, XLSX e CSV; ajustar e salvar como modelo; auditoria encadeada; fim do SQL vindo do navegador no BI | Pedir um relatório em português e ajustá-lo (quando a instituição ligar a IA dos relatórios) |
+| 7. Pendências da equipe (**feita** em 22/12/2026 e publicada em 23/12/2026; seção 3, "Entrega 7") | As pendências das entregas 1 a 5 que dependiam só da equipe: a chave de busca do nome social e da mãe; a máscara e a guarda dos exemplos da importação e a leitura do XLSX com tetos; a data e o motivo do cancelamento na reimportação; a vaga oferecida na lista de espera; o logotipo e a memória do PDF dos relatórios, o "Sem profissional" do XLSX e a repetição com todos os filtros; o histórico da troca de preceptor, a assinatura da guia longa e a regra da emissão no acompanhamento do encaminhamento; o aviso de erro que fica até a pessoa fechar; a suíte no navegador (acessibilidade, foco e avisos), com o teste do foco das entregas 3 e 4; e os tetos da carga da SIGTAP | Os PDFs dos relatórios com o logotipo da instituição, os avisos de erro que não somem, a importação com os exemplos protegidos e as telas conferidas no navegador antes de cada publicação |
 
 ### Material do legado que cada entrega precisa
 
@@ -644,3 +645,164 @@ passaram, com 28 verificações no navegador (gestão, acadêmica e recepção).
 - Com a chave, rodar a avaliação com o modelo de verdade (36 pedidos no jeito da UNIRG, para a gestão e a recepção),
   rever com ela os casos aceitos da máscara e, com o resultado, ligar `iaRelatoriosEnabled` na UNIRG pela plataforma
   ([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos relatórios").
+
+### Entrega 7, Pendências da equipe (feita em 22/12/2026 e publicada em 23/12/2026)
+
+As pendências que dependiam só da equipe, do inventário do fim da fase: as das entregas 1 a 5 em
+[`PENDENCIAS.md`](PENDENCIAS.md) (66, 67, 68, 92, 94, 113, 116, 152, 153, 154, 178, 179, 181 e 204) e, do critério 2, o
+aviso de erro e a suíte no navegador; e mais o teto da carga da SIGTAP, achado na revisão da leitura do XLSX. Feita em
+frentes (banco; relatórios; atendimento e encaminhamentos; logotipo; leitura do XLSX; importação do legado; avisos e
+lista de espera; suíte no navegador; carga da SIGTAP), cada uma com desenho, crítica, implementação, revisão e
+correção (a da SIGTAP, sem desenho nem crítica, partiu do achado), com as decisões em
+[`DECISOES-FASE-1.md`](DECISOES-FASE-1.md) (entrega 7) e duas migrações novas, escritas à mão: a
+`0042_pendencias_da_equipe` (só as tabelas `encounter_events` e `institution_logo`) e a `0043_chave_do_nome` (a função
+da chave do nome e o recálculo das chaves que mudam). São duas porque o executor para na primeira falha: se a `0043`
+falhar (pela espera da trava em `patients` ou por um impasse), a `0042` já entrou, a API nova funciona e a `0043` volta
+na próxima partida. As duas entram em `migracoes-publicadas.json` na publicação.
+
+**O que passa a ser usado (depois da publicação):**
+
+- **Busca de pessoas** (PENDENCIAS-66): a mãe e o nome social com letras como ś, š e ć são achados como o nome civil,
+  pela regra de `personNameKey`; as letras sem decomposição (ł, ø, æ...) seguem achadas só pela grafia exata, como no
+  nome civil ([`PESSOA.md`](PESSOA.md)).
+- **Importação do legado** ([`MIGRACAO.md`](MIGRACAO.md)): o CPF e o CNS saem escondidos nos exemplos e nos cabeçalhos
+  da estrutura e no mapeamento guardado; os exemplos são apagados com o arquivo; cada leitura do detalhe vai para a
+  trilha; e a expiração de 7 dias roda de hora em hora na tarefa periódica `migracao`, sem depender de alguém abrir a
+  tela (PENDENCIAS-67; o prazo de guarda do que fica depois da importação passou para o encarregado de dados). O XLSX
+  é lido por um leitor de zip próprio, com tetos de linhas, colunas e textos: os três casos da crítica (a planilha
+  montada para prender o processo) são recusados em menos de meio segundo, e a legítima de 400 mil linhas dá o mesmo
+  resultado, no mesmo tempo de antes (PENDENCIAS-68). A reimportação guarda a data e o motivo do cancelamento do
+  legado, que vão para o `REMARCADO` da origem ligada na mesma aplicação (PENDENCIAS-94).
+- **Lista de espera** (PENDENCIAS-92): o item com a vaga oferecida diz qual (o dia, a hora e a agenda; na agenda por
+  ordem de chegada, o turno), para a recepção falar na ligação ([`AGENDA.md`](AGENDA.md)).
+- **Avisos** (critério 2): o erro fica até a pessoa fechar (× ou Esc) e é anunciado uma vez, com prioridade; o sucesso
+  e a informação ficam 5 s; o × e o Esc do aviso não fecham o diálogo nem a gaveta; a pilha sobe acima dos rodapés
+  fixos e do rodapé do diálogo; o foco volta a quem o tinha; e os avisos saem na saída, no 401 e na troca de lotação (o
+  texto pode ter nome de paciente, e o computador da recepção é compartilhado).
+- **Acessibilidade das telas** (critério 2; PENDENCIAS-113 e 154): seis correções que a suíte no navegador achou (o
+  contraste do aviso de acesso restrito, na tela de entrada, o nome do botão da busca e o do Desfazer chegada, o nome da
+  célula da semana na ordem do texto visível, os espaços entre os textos da célula e o tamanho dos links do resumo de
+  erros do cadastro); a pilha de avisos sobe pela posição da barra fixa, e não pela altura dela (no Gerar atendimentos
+  com a lista curta, a barra fica no meio da janela, e a pilha cobria o Registrar chegada), e o fim da página ganha a
+  altura da pilha; e, no Gerar atendimentos, o Registrar chegada do lote e o Chegada da linha ficam ocupados sem
+  desabilitar enquanto a API responde, com o foco no botão durante o pedido e depois da recusa.
+- **Relatórios** ([`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104): o logotipo da instituição no cabeçalho do PDF,
+  que a gestão envia, troca e remove em Administração > Instituição (PNG ou JPEG de até 300 KB e 600 pixels;
+  PENDENCIAS-116); o PDF grande cabe na memória da produção (a folha compactada, a recusa pelo peso, com a mensagem que
+  aponta o XLSX e o CSV, e um PDF por vez no processo; PENDENCIAS-178); o "Sem profissional" na aba Totais do XLSX do
+  AG09 (PENDENCIAS-181); e repetir um AG pelo histórico traz todos os filtros (PENDENCIAS-179).
+- **Atendimento e encaminhamentos** ([`ATENDIMENTO.md`](ATENDIMENTO.md)): a troca de preceptor guarda o motivo no
+  histórico do atendimento, com a marca "Preceptor trocado" no cabeçalho (PENDENCIAS-152); a guia de referência longa
+  não separa a assinatura do rodapé: se não cabem no fim da folha, passam juntos para a seguinte (PENDENCIAS-153); o
+  acompanhamento do encaminhamento externo recusa a realização e a data marcada antes do dia da emissão
+  (PENDENCIAS-204); e a carga da CID-10 lê o zip com teto (16 MB na soma e até 100.000 linhas por planilha).
+- **Carga da SIGTAP** (achado da revisão da leitura do XLSX; [`PENDENCIAS.md`](PENDENCIAS.md), entrega 7): o pacote fora
+  dos tetos (o tamanho de cada parte e da soma, as linhas de cada tabela, os caracteres por linha e as colunas do
+  layout) é recusado como inválido antes de chegar ao banco, com o motivo na tela e no histórico; a sincronização (o
+  botão e a tarefa mensal) reserva a carga do processo, como o envio (com o processo ocupado, fica o ERRO "Não iniciada"
+  no histórico), e baixa até 60 MB; e o pacote legítimo dá o mesmo resultado de antes.
+
+**Suíte no navegador** (PENDENCIAS-113 e 154; critério 2): `npm run test:navegador`, fora do `npm test`, gera as telas,
+sobe a API dos testes com dados sintéticos e abre o Chromium com o relógio em hoje às 13:00 no fuso da instituição. A
+matriz do axe varre as telas da fase (40 estados, com as abas, as gavetas, o editor da grade, o menu do tablet e a troca
+de lotação) no computador e nos tablets em pé e deitado, e falha na violação nova, na rolagem lateral e na exceção que
+deixa de acontecer; a lista de exceções começou e ficou vazia. Os testes de foco medem o `document.activeElement` nos
+relatórios, no Gerar atendimentos e na Validação, e os dos avisos conferem o anúncio, o Esc e o ×, o foco, a pilha sobre
+os rodapés de cinco telas com três erros à vista e a saída e o 401 com um pedido em voo. Achou um defeito de verdade: no
+Gerar atendimentos com a lista curta, a pilha cobria o Registrar chegada. Desde esta entrega, a suíte roda antes de cada
+publicação ([`PUBLICACAO.md`](PUBLICACAO.md), "Atualizações e operação"; como ela sobe, em
+[`ARQUITETURA.md`](ARQUITETURA.md)).
+
+**Teto da carga da SIGTAP** (decisão do orquestrador: o faturamento está fora do escopo da fase, mas é a segurança do
+processo que a UNIRG vai usar): antes, um zip honesto de uns 64 KB, com 64 MiB de quebras de linha, derrubava a API de
+todas as instituições em uns 4 s, pelo upload ou pela sincronização, e a demonstração pública tem usuários com o papel
+Faturamento, que faz a carga. Agora a leitura só descompacta as partes que usa, com tetos de tamanho, de linhas, de
+caracteres por linha e de linhas × colunas, e a gravação lê os pares em lotes de 2.500. Medido com o heap de 512 MB da
+produção: o caso da revisão é recusado em 0,02 s de CPU, sem descompactar, e a carga inteira do pior caso aceito fica em
+uns 146 MB acima da base, em uns 24 s. Os tetos ficam a conferir com o primeiro pacote real.
+
+**Teto dos leitores do CNEFE e do CNES** (decisão do orquestrador: os dois leitores estão fora dos arquivos da entrega,
+mas são o mesmo defeito dos achados 3 e 4 da revisão do conjunto, já em produção e ao alcance das contas públicas da
+demonstração): antes, o zip de 98 KB com uma linha de 100 MB na prévia do CNEFE derrubava a API de todas as
+instituições, mesmo com 1 GB de heap, e a planilha de profissionais do CNES com um valor entre aspas de 7,4 milhões de
+caracteres (um JSON de 14 MB, dentro do que a rota aceita) também, com o heap de 512 MB. Agora os valores saem de fatias
+do texto, com tetos conferidos antes de montá-los: no CNEFE, o CSV até 40 MB, a linha até 4.096 bytes, até 250.000
+linhas e até 100 colunas no cabeçalho; no CNES, o registro até 65.536 caracteres e até 50.000 linhas. Medido com o heap
+de 512 MB da produção: os dois casos da conferência são recusados em menos de 0,5 s, com menos de 1 MB de heap no CNEFE
+e uns 30 MB no CNES (com o JSON do envio); o CNEFE de 250 mil endereços curtos com texto de 2 bytes por caractere fica
+em uns 400 MB acima da base, perto da folga da produção, e o pior caso aceito do CNES, em uns 250 MB. Baixar a memória
+da prévia do CNEFE e fazer as prévias tomarem a vez do processo fica para a correção seguinte. O município com mais de
+uns 200 mil endereços passa do teto do CNEFE. A aplicação do CNEFE, que gravava com o `createMany` e prendia uns 460 MB
+com 50 mil endereços (o Prisma guarda os argumentos das 100 últimas chamadas), passou a gravar um INSERT por lote com um
+vetor por coluna: 230 mil endereços em uns 11 s, com uns 290 MB acima da base, e menos de 30 MB presos depois.
+
+**Revisões e correções:** cada frente passou por uma revisão adversarial e uma correção. Os quatro graves,
+corrigidos: na leitura do XLSX, o bloco sem compressão (o XLSX gravado com compressão 0) fazia a leitura parar calada
+depois de 1 KB sem saída (a recusa com a mensagem errada ou as linhas perdidas sem erro), e as strings compartilhadas,
+limitadas só pela quantidade, derrubavam o processo sem memória (agora com teto em bytes e guardadas fora do heap); o
+logotipo animado (APNG), que o pdf-lib abre sem limite (um arquivo de 342 bytes custava 8 s e uns 460 MB a cada PDF);
+e, nos avisos, com dois avisos à vista, o × de qualquer um fechava o diálogo ou a gaveta aberta, e o que a pessoa tinha
+escolhido ou digitado se perdia. Dos médios e menores, corrigidos: os escapes da máscara dos documentos (o número
+exportado como decimal, o CPF de 10 dígitos com máscara, o completado com zeros, os grupos na mesma célula) e o arquivo
+sem linha de cabeçalho, cuja primeira pessoa era lida sem trilha e ficava guardada depois do fim; as linhas de 8 MB
+presas aos exemplos do envio; a carga da CID-10, que caía com um zip honesto só de quebras de linha (agora conta as
+linhas antes de virar texto, com teto menor); no logotipo, também o PNG terminado num pedaço de texto sem o byte nulo
+e sem o IEND, que prendia o processo inteiro num laço sem fim, a paleta grande, o segundo IHDR e a prévia que girava a
+foto pelo EXIF; a regra da emissão com o ano de menos de 4 dígitos e a mensagem que chamava de emissão o início do
+atendimento; a vez do PDF e o aviso "fora da sua lista" sem teste que os exercitasse; e, nos avisos, a pilha que
+cobria o botão Marcar do diálogo, o foco que não voltava ao botão e o aviso do próprio 401, que entrava depois da
+limpeza e ficava na tela de entrada. A revisão do banco mostrou o impasse possível entre a `0043` e a unificação de uma
+pessoa cuja chave muda (o banco desfaz uma das duas, e as duas se refazem sozinhas ou com a repetição), e a equipe
+manteve a trava decidida; a dos relatórios, que a vez do PDF no processo fica presa enquanto o PDF espera a vaga da
+própria instituição, que ficou como risco a decidir ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+
+As frentes da suíte no navegador e da carga da SIGTAP, que vieram depois, também passaram por revisão e correção (os
+graves acima são das outras frentes). Na suíte, a revisão mostrou três médios: faltava conferir a pilha com três erros à
+vista nas telas de rodapé fixo; no Gerar atendimentos, o foco caía no corpo da página depois do erro (o botão
+desabilitado perdia o foco), e o teste aceitava isso; e, sem o PostgreSQL dos testes, a suíte ficava verde pulando quase
+tudo. Dos menores: a folga que cobria as últimas linhas mesmo quando a pilha cabia embaixo, o foco pelo Tab sob a pilha
+com três erros, o anúncio "uma vez" provado só em dois instantes, o estado com um erro e um sucesso à vista sem
+varredura e as incompletas do axe sem dizer onde. Os oito foram corrigidos (o botão passou a ficar ocupado sem
+desabilitar, e a suíte falha sem o banco), com cada teste novo provado com a tela sabotada. Na carga da SIGTAP, a
+revisão achou dois graves (a gravação em lotes de 5.000 derrubava o processo com um pacote dentro dos tetos, e as
+colunas largas ou sobrepostas no layout paravam o processo por 60 s e deixavam gravar um nome de 60 MiB), três médios
+(as entradas sobrepostas do zip, que parariam a carga da CID-10 por quase uma hora; o CID sem teto, que levava o pior
+caso a um 500 sem o ERRO no histórico; e a sincronização sem a reserva da carga nem teto do download) e as mensagens com
+bytes crus. Todos foram corrigidos: a gravação passou a INSERTs em lotes de 2.500, sem baixar os tetos de linhas (só o
+de bytes da tabela de procedimentos desceu para 24 MiB).
+
+**Verificação:** cada frente rodou os testes dela, os tipos e a formatação dos arquivos que mudou, com os bancos de
+teste apagados no fim. Na revisão final do conjunto, três revisores (o código, a segurança e os documentos) acharam 13
+problemas, todos corrigidos; os dois graves eram o zip de 16 KB da CID-10 e o CSV de 59 MB da importação do legado, que
+derrubavam o processo. Depois, uma verificação adversarial da correção, em quatro partes (os leitores de arquivo, o JPEG
+do logotipo, a máscara do CPF e do CNS e os documentos), achou o que ainda faltava, corrigido e conferido de novo; dos
+leitores, ficam para a correção seguinte a memória da prévia do CNEFE e a vez do processo nas prévias (acima).
+
+**Publicação (23/12/2026):** conferida antes de publicar, das 9h31 às 9h48 de Brasília: tipos sem erro; 3.190 testes em
+279 arquivos (bibliotecas 793, web 1.025, API 1.372), todos passando, e a suíte no navegador inteira (184 testes em 5
+arquivos, em 281 s); exportação estática gerada; o build da Cloudflare reproduzido num checkout limpo do commit
+(instalação, exportação e API). Ensaio da partida como na publicação, com o retrato do banco antes e depois: a API nova
+aplicando a `0042` e a `0043` sobre a demonstração na `0041` criou só as tabelas `encounter_events` e `institution_logo`
+(vazias, com os índices e as permissões) e a função da chave do nome, sem mudar nenhuma linha (a demonstração não tem
+nome cuja chave mude), e as duas partidas seguintes não mudaram nada. Conferência pela API: o logotipo fechado sem
+sessão (401) e aberto para a gestão (200), a busca de pessoas pelas chaves novas, o painel do atendimento com as trocas
+de preceptor e o catálogo com a IA indisponível sem a chave (`SEM_PROVEDOR`). Teste de fumaça com a API compilada e a
+exportação estática servida como no Worker: 113 verificações (as telas da fase em cada papel, também a 375 px; o
+logotipo recusado na tela, pelo tipo e pelo tamanho, e pela API, pelos pixels, depois enviado, no PDF do AG02 e
+removido; o aviso de sucesso que sai sozinho e o de erro que fica até o ×). A `0042` e a `0043` entraram em
+`migracoes-publicadas.json`.
+
+**O que falta para fechar a fase:**
+
+- Da equipe: a correção seguinte, que baixa a memória da prévia do CNEFE e põe as prévias na vez do processo; a
+  conferência dos avisos com leitor de tela de verdade (com os dois defeitos já conhecidos: o 409 do Marcar e do
+  Remarcar lido duas vezes e a pilha sob o diálogo modal), o × do aviso que fecha o menu suspenso, o celular (375 px) na
+  suíte no navegador, as incompletas do axe conferidas à mão e o foco depois da recusa na Validação (critério 2);
+  conferir os tetos da carga da SIGTAP com o primeiro pacote real; decidir onde o PDF toma a vez do processo; e os
+  riscos que a entrega 7 deixou ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+- Da instituição: criar a UNIRG em produção (seção "Entregas 0 e 1"); a gestão enviar o logotipo em Administração >
+  Instituição (critério 1); o encarregado de dados, antes de qualquer dado real, decidir o prazo de guarda do que fica
+  depois da importação e se os exemplos escondem também o nome e os dados de saúde, e o formato da exportação do
+  legado, para a importação real (critério 3); conferir os AG com quem usa nas primeiras semanas (critério 4); e, para
+  a IA dos relatórios, a chave, o aval e a avaliação com o modelo de verdade (critério 6). As decisões e os insumos de
+  cada entrega estão em [`PENDENCIAS.md`](PENDENCIAS.md).

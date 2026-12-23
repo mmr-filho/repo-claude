@@ -379,12 +379,12 @@ instituição, editáveis em *Notificação negativa > Prazos e parâmetros*.
     processada agora. Tente de novo em alguns minutos.";
   - a vez do processo está com a leitura ou a aplicação de outro município: 409 IMPORTACAO_SERVIDOR_OCUPADO "O
     servidor está recebendo ou processando outros envios agora. Tente de novo em instantes.", sem ocupar memória;
-  - outro envio do município ainda está chegando (um arquivo por município na memória, contando o pacote da SIGTAP):
-    409 IMPORTACAO_SERVIDOR_OCUPADO "Outro envio da sua instituição está sendo recebido agora. Tente de novo quando
-    ele terminar.";
-  - o processo já tem 2 arquivos na memória, de qualquer município (importação ou pacote da SIGTAP): 409
-    IMPORTACAO_SERVIDOR_OCUPADO "O servidor está recebendo ou processando outros envios agora. Tente de novo em
-    instantes.".
+  - outro envio do município ainda está chegando (um arquivo por município na memória, contando o pacote da SIGTAP,
+    enviado ou baixado pela sincronização): 409 IMPORTACAO_SERVIDOR_OCUPADO "Outro envio da sua instituição está sendo
+    recebido agora. Tente de novo quando ele terminar.";
+  - o processo já tem 2 arquivos na memória, de qualquer município (importação, ou pacote da SIGTAP enviado ou
+    baixado): 409 IMPORTACAO_SERVIDOR_OCUPADO "O servidor está recebendo ou processando outros envios agora. Tente de
+    novo em instantes.".
 
   Depois do corpo, a vez é conferida de novo ao ser tomada: se outro município a tomou enquanto o arquivo chegava, o
   409 IMPORTACAO_SERVIDOR_OCUPADO sai depois da leitura, e o arquivo sai da memória. O envio que para de chegar por

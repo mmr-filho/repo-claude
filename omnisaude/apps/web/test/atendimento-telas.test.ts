@@ -112,6 +112,7 @@ vi.mock('@/components/admin/units-admin', () => ({ UnitsAdmin: () => null }));
 vi.mock('@/components/admin/cnes-admin', () => ({ CnesAdmin: () => null }));
 vi.mock('@/components/admin/security-admin', () => ({ SecurityAdmin: () => null }));
 vi.mock('@/components/admin/integrations-admin', () => ({ IntegrationsAdmin: () => null }));
+vi.mock('@/components/admin/logotipo-admin', () => ({ LogotipoAdmin: () => null }));
 vi.mock('@/components/migracao/assistente', () => ({ MigracaoLegado: () => null }));
 
 const { default: AtendimentosPage } = await import('../src/app/(app)/atendimentos/page');
@@ -119,7 +120,7 @@ const { default: EncounterPage } = await import('../src/app/(app)/atendimento/pa
 const { default: ValidacaoPage } = await import('../src/app/(app)/atendimentos/validacao/page');
 const { default: AdminPage } = await import('../src/app/(app)/administracao/page');
 const { TabelaDeAtendimentos } = await import('../src/components/atendimento/lista');
-const { AssumirComoAcademicoDialog, CancelarAtendimentoDialog } = await import('../src/components/atendimento/dialogos');
+const { AssumirComoAcademicoDialog, CancelarAtendimentoDialog, TrocarPreceptorDialog } = await import('../src/components/atendimento/dialogos');
 const { DocumentosDialog } = await import('../src/components/atendimento/documentos');
 const { DataPassadaDialog } = await import('../src/components/atendimento/data-passada');
 const { desfechosDoEncerramento } = await import('../src/components/atendimento/regras');
@@ -240,6 +241,7 @@ function painel(extra: Partial<PainelAtendimento> = {}): PainelAtendimento {
     chegadaDesfeitaDe: null,
     dataPassada: null,
     cancelamento: null,
+    trocasDePreceptor: [],
     legado: null,
     registros: [],
     acoes: acoes(),
@@ -552,11 +554,16 @@ describe('o atendimento (/atendimento?id=)', () => {
     expect(simulado.pedidos).toEqual(expect.arrayContaining(['/atendimento/encounters/enc-1', '/clinical/encounters/enc-1', '/patients/pac-1/timeline']));
   });
 
-  it('na UBS, sem procedimentos (a produção vai pelo e-SUS APS); o preceptor vê o registro do acadêmico com o link para conferir', () => {
+  it('na UBS, sem procedimentos (a produção vai pelo e-SUS APS); o preceptor vê o registro do acadêmico com o link para conferir e as trocas de preceptor no cabeçalho', () => {
     entrar('MEDICO', MED.id, 'UBS');
     simulado.busca = 'id=enc-1';
     const enviado = registro({ id: 'nota-a', situacao: 'AGUARDANDO_PRECEPTOR', autor: ACAD, papel: 'ACADEMICO', academico: ACAD, enviadoEm: '2026-12-10T10:40:00.000Z' });
-    simulado.respostas.set('/atendimento/encounters/enc-1', painel({ academico: ACAD, registros: [enviado], acoes: acoes({ trocarPreceptor: true }) }));
+    const PAULO = { id: 'u-paulo', nome: 'Dr. Paulo Fictício' };
+    const trocasDePreceptor = [
+      { em: '2026-12-10T10:15:00.000Z', por: { id: 'u-gestora', nome: 'Gestora Inventada' }, de: MED, para: PAULO, motivo: 'Correção da escala do dia' },
+      { em: '2026-12-10T10:30:00.000Z', por: ACAD, de: PAULO, para: MED, motivo: 'O preceptor foi chamado para a sala de urgência' },
+    ];
+    simulado.respostas.set('/atendimento/encounters/enc-1', painel({ academico: ACAD, registros: [enviado], acoes: acoes({ trocarPreceptor: true }), trocasDePreceptor }));
     simulado.respostas.set(
       '/clinical/encounters/enc-1',
       conteudo({
@@ -571,6 +578,13 @@ describe('o atendimento (/atendimento?id=)', () => {
     expect(h).toContain('Cefaleia.');
     expect(h).toContain('href="/atendimentos/validacao?registro=nota-a"');
     expect(h).toContain('Conferir e validar');
+    // As duas trocas de preceptor no cabeçalho, na ordem, cada uma com quando, quem, de quem para quem e o motivo.
+    const marcas = h.slice(h.indexOf('aria-label="Marcas do atendimento"'));
+    expect(marcas.match(/>Preceptor trocado</g)).toHaveLength(2);
+    const primeira = marcas.indexOf('Em 10/12/2026, 07:15 por Gestora Inventada: de Dra. Clara Inventada para Dr. Paulo Fictício. Motivo: Correção da escala do dia');
+    const segunda = marcas.indexOf('Em 10/12/2026, 07:30 por Ana Estudante: de Dr. Paulo Fictício para Dra. Clara Inventada. Motivo: O preceptor foi chamado para a sala de urgência');
+    expect(primeira).toBeGreaterThan(-1);
+    expect(segunda).toBeGreaterThan(primeira);
     // Quem não pode registrar (o acadêmico conduz) não vê o formulário do SOAP.
     expect(h).not.toContain('id="soap-subjective"');
   });
@@ -661,19 +675,23 @@ describe('Validação (a fila do preceptor)', () => {
 });
 
 describe('Administração: Preceptoria e CID-10', () => {
-  it('as abas: Preceptoria com cadastros.profissionais; CID-10 com parametros.gerir', () => {
+  it('as abas: Preceptoria com cadastros.profissionais; CID-10 e Instituição (o logotipo dos relatórios) com parametros.gerir', () => {
     entrar('GESTOR', 'u-gestor');
     const h = html(createElement(AdminPage));
     expect(h).toContain('>Preceptoria</button>');
     expect(h).toContain('>CID-10</button>');
+    expect(h).toContain('>Instituição</button>');
+    expect(h).toContain('o logotipo dos relatórios');
     simulado.sessao = { ...simulado.sessao, permissoes: ['parametros.gerir'] };
     const so = html(createElement(AdminPage));
     expect(so).not.toContain('>Preceptoria</button>');
     expect(so).toContain('>CID-10</button>');
+    expect(so).toContain('>Instituição</button>');
     simulado.sessao = { ...simulado.sessao, permissoes: ['cadastros.profissionais'] };
     const prof = html(createElement(AdminPage));
     expect(prof).toContain('>Preceptoria</button>');
     expect(prof).not.toContain('>CID-10</button>');
+    expect(prof).not.toContain('>Instituição</button>');
   });
 
   it('Preceptoria: o filtro, "Preceptor habilitado" só no papel clínico, o preceptor padrão do acadêmico entre os elegíveis e quem não atende', () => {
@@ -808,6 +826,16 @@ describe('diálogos do atendimento', () => {
     expect(sem).toContain('Não há preceptor habilitado da sua profissão nesta unidade. A gestão habilita em Administração &gt; Preceptoria.');
     expect(abertura(sem, 'title="Assumir o atendimento (Ctrl+Enter)"')).toContain('disabled=""');
     expect(sem).not.toContain('Campos com');
+  });
+
+  it('trocar o preceptor: o motivo diz que fica no histórico do atendimento, com quem trocou e quando', () => {
+    entrar('ACADEMICO', ACAD.id);
+    const opcao: PreceptorOpcao = { id: 'u-med2', nome: 'Dr. Paulo Fictício', cbo: '225125', profissao: 'MEDICINA', conselho: 'CRM 0000-TO', daAgenda: false, padrao: false };
+    simulado.respostas.set('/atendimento/preceptores', { elegiveis: [opcao], sugerido: null } satisfies OpcoesDePreceptor);
+    const h = html(createElement(TrocarPreceptorDialog, { painel: painel({ academico: ACAD, acoes: acoes({ trocarPreceptor: true }) }), onFechar: () => {}, onFeito: () => {} }));
+    expect(h).toContain('aria-label="Trocar o preceptor"');
+    expect(h).toContain('Motivo da troca');
+    expect(h).toContain('Fica no histórico do atendimento, com quem trocou e quando.');
   });
 
   it('registrar atendimento de outro dia: de 7 dias atrás a ontem, a busca da pessoa, o tipo pela ocupação e o motivo', () => {

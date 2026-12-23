@@ -74,19 +74,111 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 - O formato é reconhecido pelo conteúdo: zip é XLSX; o resto é texto com separador. `.xls` antigo e PDF são recusados
   com o que fazer.
 - **CSV**: a codificação vem do BOM (UTF-8 ou UTF-16); sem BOM, UTF-8 válido ou Latin-1 (Windows-1252, com aviso). A
-  escolhida no envio vale. O separador (`;`, `,`, tabulação ou `|`) é o mais frequente fora de aspas no cabeçalho, que
-  é a primeira linha com duas células ou mais que não começa com `#` (linhas de comentário e de título são puladas).
-  Aspas, quebras de linha dentro das aspas e CRLF são aceitos.
-- **XLSX** (sem pacote novo: `fflate` e `fast-xml-parser`, que a API já tinha): a primeira folha que não é de
-  instruções; a célula de data vira AAAA-MM-DD (bases 1900 e 1904); o número sai como foi gravado (o CNS longo não
-  perde dígitos); a fórmula vale pelo resultado guardado. É data a célula com formato de data: o código do formato tem
-  dia ou ano fora do texto entre aspas, dos colchetes, do caractere escapado e do preenchimento. O "Geral" (General,
-  que o LibreOffice grava como formato personalizado em toda célula sem formatação) e o "@" não são data: o número
-  com eles sai como número (o "e" de "General" só contaria junto de mês, hora ou segundo).
+  escolhida no envio vale. O separador (`;`, `,`, tabulação ou `|`) é o mais frequente fora de aspas nos 64 KB do
+  começo do cabeçalho, que é a primeira linha com duas células ou mais que não começa com `#` (linhas de comentário e
+  de título são puladas; até a linha 200). Aspas, quebras de linha dentro das aspas e CRLF são aceitos. Cada registro
+  (a linha, com as quebras de dentro das aspas) vai até 8 Mi caracteres (uns 8 MB), como a linha do XLSX, conferido
+  pela posição no texto antes de montar os valores: acima disso, 422 `ARQUIVO_RECUSADO` com o número da linha (a aspa
+  que não fecha faz do resto do arquivo um valor só). Antes do cabeçalho, a linha de título com uma aspa que não fecha
+  é pulada, como as outras, mesmo com mais de 8 Mi caracteres de arquivo depois dela; a linha que sozinha passa do teto
+  é recusada. Antes, o arquivo de 59 MB só de separadores ou só de aspas, no cabeçalho ou numa linha de dados,
+  derrubava o processo da API, de todas as instituições; agora é recusado com menos de 1 s de CPU, com até 67 MB de
+  heap (medido num processo com o heap de 512 MB da produção). As 199 linhas de 300 mil separadores antes do cabeçalho
+  (57 MB), cujo separador era contado na linha inteira, letra a letra, prendiam o processo de 2 a 5 s; agora, menos
+  de 1 s. Acima de 200 colunas, só as 200 primeiras são guardadas, no cabeçalho e nas linhas, e o aviso dá o total.
+- **XLSX**: a primeira folha que não é de instruções; a célula de data vira AAAA-MM-DD (bases 1900 e 1904); o número
+  sai como foi gravado (o CNS longo não perde dígitos); a fórmula vale pelo resultado guardado. É data a célula com
+  formato de data: o código do formato tem dia ou ano fora do texto entre aspas, dos colchetes, do caractere escapado e
+  do preenchimento. O "Geral" (General, que o LibreOffice grava como formato personalizado em toda célula sem
+  formatação) e o "@" não são data: o número com eles sai como número (o "e" de "General" só contaria junto de mês,
+  hora ou segundo).
+- Como o XLSX é lido, sem pacote novo (`leitura/zip.ts` e `leitura/xlsx.ts`): o zip pelo diretório central (com zip64,
+  nome em UTF-8 pela flag 0x800 e descritor de dados), e nenhuma parte descompacta muito além do tamanho que o próprio
+  arquivo declara: a leitura para no primeiro pedaço que passa dele, no máximo 1.032 bytes depois (cerca de 1 MB logo
+  depois de um trecho do fluxo sem saída), sem descompactar o resto. As partes pequenas (pasta de trabalho, relações e
+  estilos, até 32 MB cada) saem inteiras, do zlib do Node com `maxOutputLength`; a folha e as strings compartilhadas
+  saem em pedaços, do `Inflate` do `fflate` (que a API já tinha; o zlib síncrono do Node não descompacta aos pedaços),
+  sem ficarem inteiras na memória. O deflate sem compressão (nível 0, em blocos guardados de até 64 KB, que só saem
+  inteiros) é lido como o comprimido, e o que vem depois do fim do fluxo fica de fora. A soma declarada das partes
+  lidas vai até 400 MB, conferida antes de descompactar. O XML é percorrido nos próprios bytes, sem montar a árvore e
+  sem expressão que volte atrás no texto (o tempo cresce com o tamanho, e não com o quadrado dele). Cada valor sai
+  numa string própria: a fatia da linha seguraria a linha inteira (até 8 MB) enquanto o valor vivesse, nos exemplos do
+  envio, nas chaves da prévia e nas listas de pendências.
+- Tetos contra a planilha montada para prender o processo (F1VMIG-09), com o tamanho declarado verdadeiro: toda linha
+  conta, a vazia também, e a folha com mais de 1.048.576 linhas (o máximo do Excel) ou com linha numerada acima disso é
+  recusada; também a linha ou o texto com mais de 8 MB, mais de 10.000 folhas e a parte que, passados 8 MB, descompacta
+  mais de 100 vezes o compactado (a folha de uma planilha de verdade, mesmo com linhas e células vazias formatadas,
+  compacta de 6 a 24 vezes; só a de linhas todas iguais e sem o número passa de 100). As células de uma linha são lidas
+  só até a coluna 200 (a célula sem conteúdo, `<c .../>`, só conta a coluna dela), e as strings compartilhadas, só até a
+  maior que uma célula usa, guardadas num só bloco de bytes fora do heap: no máximo 4.194.304 textos e 128 MB de texto.
+  A conta supõe 10 textos diferentes por linha nas 400 mil linhas: o Excel e o LibreOffice gravam uma vez só cada texto
+  repetido, mas o gerador que grava um texto por célula passa do teto com mais de 10 colunas de texto (a mensagem pede
+  salvar de novo como "Pasta de Trabalho do Excel (.xlsx)" ou separar em arquivos menores). Os nomes das folhas são
+  cortados em 31 caracteres (o máximo do Excel), e a estrutura lista só os 50 primeiros (o aviso dá o total de folhas):
+  10.000 nomes longos, num zip de 136 KB, faziam uns 30 MB guardados e devolvidos em cada detalhe. A recusa é 422
+  `ARQUIVO_RECUSADO`, também quando vem no meio do percurso das linhas. Como a folha é lida aos pedaços, o defeito no
+  fim dela (o fluxo cortado) só aparece quando a leitura chega lá: na prévia, e não no envio.
+- O que isso custa, medido (dezembro de 2026, cada medida num processo próprio com 512 MB de heap, de 1 a 5 vezes): os
+  três casos da crítica (zips de 150 a 600 KB que declaram de 100 a 300 MB de linhas ou de textos vazios) são
+  recusados em até 0,41 s, com até 26 MB a mais de memória (antes: aceitos ou recusados depois de 6 a 51 s, com até
+  790 MB a mais); a planilha de 400 mil linhas (77 MiB descompactada) dá o mesmo resultado de antes, no mesmo tempo (a
+  prévia, 2,2 s), com menos memória (de 30 a 42 MB a mais, antes 98); a gravada como o Excel grava (400 mil linhas,
+  800 mil textos diferentes, zip de 14 MB), 3,4 s com 60 MB a mais. As strings compartilhadas de 4.194.304 textos
+  diferentes de 40 ou 75 caracteres (zips de 25 MB) são recusadas pelos 128 MB em 2 a 3 s, com até 185 MB a mais
+  (guardadas como strings do JavaScript, derrubavam o processo sem memória em 8 a 10 s); a de 4 milhões de textos
+  curtos com o cabeçalho usando os últimos é aceita em 3,3 s, com 91 MB a mais (antes 210). Os exemplos do envio de
+  50 linhas de 8 MB prendiam 422 MB; agora, 30 MB. O que ainda custa: a folha de linhas largas (400 mil linhas de 200
+  células vazias, zip de 4 MB) leva 10 s por passada inteira, com 22 MB a mais (antes 25 s e 348 MB); a prévia e a
+  aplicação passam uma vez cada, e o envio lê só o começo.
 - Caracteres de controle saem dos valores. Tetos: 200 colunas, 400 mil linhas e 400 MB descompactados.
 - Responde **201** com a importação **RECEBIDA**: a estrutura (formato, codificação, separador, planilha, linha do
-  cabeçalho, colunas com até 3 exemplos), o mapeamento sugerido e de onde ele veio. O mesmo arquivo (SHA-256) já
-  aplicado gera um aviso, não um bloqueio: reaplicar não duplica.
+  cabeçalho, colunas com até 3 exemplos, com os documentos escondidos), o mapeamento sugerido e de onde ele veio. O
+  mesmo arquivo (SHA-256) já aplicado gera um aviso, não um bloqueio: reaplicar não duplica.
+- **Documentos escondidos nos exemplos e nos cabeçalhos** (F1VMIG-08, `esconderDocumentos` em `pessoas.ts`): o trecho de
+  números com a forma de um documento vira "•" com os 2 últimos dígitos. O trecho são os dígitos com separadores entre
+  eles: espaço, ponto, hífen, barra, vírgula (o milhar no formato inglês), ponto e vírgula, barra vertical, asterisco,
+  sublinhado, "+", barra invertida, os traços do Unicode (o traço médio que o editor de texto põe no lugar do hífen, o
+  sinal de menos) e os caracteres invisíveis do texto copiado (o hífen suave e os espaços de largura zero, U+200B a
+  U+200D e U+2060). O ":" e os parênteses não juntam o trecho: a data e a hora ficam separadas, e o celular com o DDD
+  entre parênteses fica, a não ser que os dígitos fechem um CPF válido (cerca de 2 em 100: os 11 inteiros ou os 9 depois
+  do DDD; o fixo, cerca de 1 em 100); o valor inteiro que o importador lê como documento (a máscara dele aceita também
+  os parênteses e o "+": "(123)456789-09") sai escondido inteiro. A forma (a regra (a) do desenho), com ou sem máscara:
+  11 ou 15 dígitos (o CPF e o CNS, válidos ou não); 9 ou 10 dígitos que fecham um CPF válido com os zeros à esquerda (o
+  CPF que a planilha guardou como número, também com a máscara, "12.345.678-90": o importador o lê como CPF), mostrado
+  com 11 posições; e mais de 11 dígitos que são um CPF válido completado com zeros à esquerda (a largura da coluna no
+  legado). É pela forma, sem saber a coluna: o celular com o DDD fora dos parênteses (11 dígitos), o código de 11 ou 15
+  dígitos, a data com hora ou o telefone cujos dígitos fecham um CPF por acaso (cerca de 1 em 100: "01/04/2024 08:30"
+  sai "•••••••••08:30"), o valor com a vírgula decimal nesse caso ("R$ 3.144.273,09") e a lista com vírgula sem espaço
+  de 11 ou 15 dígitos no total ("120/80,130/85,140/90": a vírgula sem espaço é também o milhar no formato inglês) também
+  saem escondidos; mudam o exemplo e o cabeçalho, nunca o valor importado. O CNPJ (14 dígitos que não são um CPF com
+  zeros), o telefone e a data com hora que não fecham um CPF ficam. O trecho que junta mais de um valor (a data e o CPF,
+  dois CPFs) é conferido por partes: o CNS em grupos (3-4-4-4), o CPF em grupos ("123.456.789-09", "123 456 789 09",
+  "12.345.678-90"), o CPF sem pontos ("123456789-09", "12345678-90") e, depois, cada pedaço entre espaços, barras e os
+  separadores de lista (ponto e vírgula, barra vertical, asterisco, barra invertida); no pedaço, cada parte entre
+  vírgulas, "+", "_" e os traços do Unicode ("123456789-09,10/05/1990" sai "•••••••••09,10/05/1990"; o CPF exportado com
+  os centavos, "1234567890,00", sai "•••••••••90,00"); na parte, cada uma entre os invisíveis; e, por fim, os 9 ou mais
+  dígitos seguidos (o número exportado como decimal, "12345678909.0", sai "•••••••••09.0"; o CPF sem o zero ligado por
+  hífen a outro número, "10/05/1990-1234567890", sai "10/05/1990-•••••••••90"; dois CPFs ligados por hífen).
+  O trecho com um separador de lista (o ponto e vírgula, a barra vertical, o asterisco, a barra invertida ou a vírgula
+  seguida de espaço) junta mais de um valor e não é conferido inteiro: "Rua das Flores, 123, 77400-000" e "120/80,
+  130/85, 140/90" ficam, com 11 e 15 dígitos no total. Esconder de novo não muda o que já saiu escondido; no valor que
+  junta vários números, a segunda vez ainda pode esconder um trecho que a primeira conferiu junto com o vizinho (em
+  menos de 1 de 100 valores sintéticos montados com documentos colados). O exemplo é escondido antes do corte em 60
+  caracteres (o corte não deixa meio documento à mostra), e o cabeçalho, antes do corte em 200 (o de verdade é curto; a
+  célula enorme na linha do cabeçalho seria escondida inteira a cada leitura: a de 8 milhões de dígitos estouraria a
+  pilha da regex, e a de 8 milhões de caracteres "1.1.1..." levaria 2 s, contra 0,1 ms com o corte); dos dois, só os
+  primeiros 1.000 caracteres da célula são lidos. Os exemplos vêm das 200 primeiras linhas, até 3 distintos e até 10.000
+  caracteres lidos por coluna (`exemplosDasColunas`): a coluna com o mesmo valor longo em todas as linhas para depois de
+  10; no pior caso (200 colunas assim), de 0,07 a cerca de 1 s de máscara no envio, conforme o valor (os mais caros
+  achados são "123456789a" e "123456789-1a" repetidos), contra 1,3 a 20 s sem o teto. No arquivo sem linha de cabeçalho,
+  a primeira linha de dados faz as vezes dele: o documento dela sai escondido na estrutura e no mapeamento guardado, e
+  os cabeçalhos (o nome e o nascimento dessa pessoa) só vêm no detalhe completo e na leitura do mapeamento guardado, as
+  duas na trilha; no acompanhamento, vêm como "Coluna N". O que foi gravado antes da máscara (os exemplos, os cabeçalhos
+  e o mapeamento guardado) é escondido na leitura com a mesma regra; no mapeamento guardado, normalizado, o `_` volta a
+  ser espaço antes (a célula que juntava a data e o CPF em grupos, `10_05_1990_123_456_789_09`, sai `10_05_1990_09`). Os
+  exemplos servem só ao mapeamento: são apagados com o arquivo (na aplicação, no descarte, na expiração e no
+  encerramento da aplicação parada), e os cabeçalhos ficam. O nome e os outros dados da coluna aparecem como estão (em
+  "Limites e pendências").
 - Erros: 413 acima do teto (antes de ler o corpo); 415 com corpo JSON, XML ou formulário; 400 `ARQUIVO_VAZIO`; 422
   `ARQUIVO_RECUSADO` (com o motivo), `ENTIDADE_INDISPONIVEL` (a entidade de outra entrega) e `DEPENDENCIA_PENDENTE`
   (a entidade anterior ainda não aplicada no mesmo sistema); 409
@@ -99,9 +191,13 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 - O sugerido junta o **mapeamento guardado** da instituição (por cabeçalho normalizado, em `legacy_import_mappings`,
   por entidade e sistema) com o **automático** (pelo nome do campo ou pelos sinônimos, sem acento, caixa ou
   pontuação). Origem: `SALVO`, `AUTOMATICO` ou `MISTO`. O "nenhuma coluna" guardado só vale se o cabeçalho já estava no
-  arquivo em que foi guardado: a coluna nova de outro arquivo é reconhecida.
+  arquivo em que foi guardado: a coluna nova de outro arquivo é reconhecida. Os cabeçalhos são guardados com os
+  documentos escondidos, como na estrutura: o documento da primeira linha do arquivo sem cabeçalho fica só com os 2
+  últimos dígitos e pode coincidir por acaso com outro arquivo assim (a sugestão é conferida na etapa de mapeamento).
 - `GET /api/migracao/entidades/:entidade/mapeamento?sistema=` devolve o guardado (`{mapeamento, cabecalhos,
-  atualizadoEm}`) ou null. Cada instituição tem o seu banco: o mapeamento é da instituição.
+  atualizadoEm}`, com os documentos escondidos também no guardado antes da máscara) ou null. A leitura do guardado vai
+  para a trilha (`migracao.ver_mapeamento`): no arquivo sem linha de cabeçalho, os cabeçalhos são a primeira pessoa. A
+  tela não chama esta rota (a sugestão vem no envio). Cada instituição tem o seu banco: o mapeamento é da instituição.
 - Na prévia, o mapeamento é conferido: obrigatório sem coluna, a mesma coluna em dois campos ou coluna fora do arquivo
   voltam 400 `VALIDACAO` com o caminho `mapeamento.<campo>`. Ele é guardado por padrão (`salvarMapeamento: false` não
   guarda).
@@ -312,12 +408,17 @@ a tela avisa antes do envio. Os testes estão em `apps/api/test/migracao-agenda.
   digitação do novo) e `data` com o horário anterior, o novo e a agenda (quantos, em `eventosRemarcado` de
   `migracao.agendamento.ligar_remarcacoes`).
 - Reimportar: a mesma linha não muda nada (hash); a situação que mudou no legado atualiza o agendamento (evento
-  `IMPORTADO` com `data.mudou`); o resto que mudou fica como estava, com o aviso `MUDOU_SEM_EFEITO`; nada se apaga. O
-  que o OmniSaúde gravou depois da última importação vale: o agendamento com evento de outro canal depois do último da
-  importação (confirmação, cancelamento, falta, chegada, remarcação, óbito) ou com o atendimento ligado não muda (aviso
-  `MUDOU_NO_OMNISAUDE`); e a situação que faria o agendamento voltar a ocupar um horário de hoje em diante sem vaga
-  (ocupado, fora da grade, fechado ou acima da cota) não se aplica (aviso `VOLTA_SEM_VAGA`). Os dois vão para as
-  pendências; a recepção confere na agenda.
+  `IMPORTADO` com `data.mudou`) e, em `legacy_data`, a situação de lá e, fora do cancelado (que tem as colunas), a
+  data e o motivo do cancelamento da linha. A linha que mudou sem mudar a situação (a falta remarcada no legado entre
+  duas importações, ou a mudança que não entrou pelos avisos abaixo) também leva a data e o motivo para
+  `legacy_data`, se o agendamento não está cancelado. O `||` troca só as chaves que a linha traz, e o cálculo do hash
+  não mudou: o arquivo já importado continua igual. Assim a origem ligada nesta aplicação ganha o `REMARCADO` com a
+  data e o motivo de lá (a ligada numa importação anterior não: em "Limites e pendências"). O resto que mudou fica
+  como estava, com o aviso `MUDOU_SEM_EFEITO`; nada se apaga. O que o OmniSaúde gravou depois da última importação vale:
+  o agendamento com evento de outro canal depois do último da importação (confirmação, cancelamento, falta, chegada,
+  remarcação, óbito) ou com o atendimento ligado não muda (aviso `MUDOU_NO_OMNISAUDE`); e a situação que faria o
+  agendamento voltar a ocupar um horário de hoje em diante sem vaga (ocupado, fora da grade, fechado ou acima da cota)
+  não se aplica (aviso `VOLTA_SEM_VAGA`). Os dois vão para as pendências; a recepção confere na agenda.
 
 ### Prévia, aplicação e conferência
 
@@ -465,10 +566,15 @@ tiver lugar no registro fica em `legacy_data`.
 Na trilha encadeada da instituição, sem o conteúdo das linhas:
 
 - da importação: `migracao.receber` (arquivo, SHA-256, tamanho, formato), `migracao.previa` (contagens),
-  `migracao.ver_previa` (cada leitura da prévia nominal), `migracao.aplicar` ou `migracao.retomar`,
+  `migracao.ver_previa` (cada leitura do detalhe com a prévia nominal, com as contagens) ou `migracao.ver_importacao`
+  (cada leitura do detalhe completo sem a prévia, com a situação: os exemplos, os cabeçalhos do arquivo sem linha de
+  cabeçalho e as listas da aplicação também citam pessoas), `migracao.aplicar` ou `migracao.retomar`,
   `migracao.aplicada` (resultado e totais da conferência), `migracao.descartar`, `migracao.encerrar` (a aplicação
   parada encerrada: quanto foi processado e gravado e o erro que a parou), `migracao.conferencia`,
   `migracao.exportar_conferencia` e `migracao.exportar_pendencias`;
+- do mapeamento guardado: `migracao.ver_mapeamento` (cada leitura de `GET /entidades/:entidade/mapeamento` que acha o
+  guardado, com a entidade, o sistema e quantos cabeçalhos; o mapeamento não tem id próprio, e a entrada leva
+  `ENTIDADE:SISTEMA`, como `PESSOAS:ASSESSOR_PUBLICO`);
 - por pessoa, na mesma transação do lote: `migracao.pessoa.criar`, `migracao.pessoa.atualizar` e
   `migracao.pessoa.vincular` (importação, código, campos e o hash do conteúdo);
 - da agenda, também na transação do lote: `migracao.agenda.criar` e `migracao.agenda.atualizar`,
@@ -490,15 +596,60 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
 - Sinal de vida a cada 10 s. Sinal parado há mais de 2 min, fora do processo, é trabalho interrompido: a prévia volta a
   RECEBIDA com o erro `PREVIA_INTERROMPIDA`; a aplicação fica APLICANDO, sem a marca, com o erro
   `APLICACAO_INTERROMPIDA`, para ser retomada.
-- RECEBIDA e PREVIA paradas há **7 dias** (da prévia, ou do envio sem prévia) expiram: viram DESCARTADA, com o arquivo e a
-  prévia apagados. A conferência do sinal e do prazo roda ao abrir o histórico ou a importação e nas ações.
-- `GET /importacoes` devolve as 100 mais recentes; `GET /importacoes/:id` traz a prévia nominal em PREVIA, APLICANDO e
-  APLICADA (cada leitura vai para a trilha); com `?acompanhar=1`, vem sem a prévia e sem trilha.
+- RECEBIDA e PREVIA paradas há **7 dias** (da prévia, ou do envio sem prévia) expiram: viram DESCARTADA (sem quem
+  descartou: "expirada" na tela), com o arquivo, a prévia e os exemplos apagados. A conferência do sinal e do prazo
+  roda ao abrir o histórico ou a importação, nas ações e na **tarefa periódica `migracao`** (`migracao.jobs.ts`), sem
+  depender de alguém abrir a tela. A tarefa segue a da agenda no `JobsService`: de hora em hora, no mesmo tick
+  (`POST /api/jobs/tick?tasks=migracao`; na Cloudflare, o cron de hora em hora roda `agenda,migracao`), por
+  instituição, e o erro de uma não para as outras; devolve, por instituição, quantas prévias e aplicações
+  interrompidas achou, quantas importações expirou e de quantas terminadas apagou os exemplos que ficaram
+  (`exemplosAntigos`: as aplicadas ou descartadas antes de os exemplos irem com o arquivo; a leitura da importação
+  também os apaga antes de mostrar).
+- `GET /importacoes` devolve as 100 mais recentes, sem as listas da aplicação (`recusadosNaAplicacao` vazia, sem
+  `avisosNaAplicacao`) e sem trilha. `GET /importacoes/:id` é o detalhe completo: os exemplos, as listas da aplicação e
+  a prévia nominal em PREVIA, APLICANDO e APLICADA; cada leitura vai para a trilha (`migracao.ver_previa` com a prévia,
+  `migracao.ver_importacao` sem ela). Com `?acompanhar=1` (a tela acompanhando o trabalho em segundo plano, a cada 2 s),
+  vem sem a prévia, sem os exemplos, com "Coluna N" no lugar dos cabeçalhos (no arquivo sem linha de cabeçalho, eles são
+  a primeira pessoa), sem os nomes das folhas e os avisos da leitura, sem as listas da aplicação e sem trilha; no fim, a
+  tela lê o detalhe completo. As respostas das ações (envio, prévia, aplicação, descarte) trazem o detalhe sem uma
+  leitura a mais na trilha: a ação já está nela.
 
 ## Limites e pendências
 
-- A prévia nominal fica guardada depois de aplicada (cada leitura vai para a trilha); o prazo de guarda é decisão do
-  encarregado de dados.
+- **Prazo de guarda** do que fica depois da importação: decisão do encarregado de dados, e até lá nada disso é
+  apagado. Ficam a prévia nominal e as listas da aplicação (`recusadosNaAplicacao` e `avisosNaAplicacao`, que citam a
+  pessoa da base) da aplicada, com cada leitura na trilha; o arquivo da aplicação parada (APLICANDO sem trabalho), até
+  ser retomada ou encerrada; e os cabeçalhos da estrutura de cada importação (`legacy_imports.structure`) e do
+  mapeamento guardado (`legacy_import_mappings`), com os documentos escondidos: no arquivo sem linha de cabeçalho, eles
+  são a primeira pessoa do arquivo (o nome, o nascimento), com a leitura na trilha. O prazo, quando decidido, entra na
+  tarefa periódica `migracao`.
+- Os exemplos e os cabeçalhos escondem o CPF e o CNS pela forma, mas não o nome da pessoa, o da mãe nem os outros dados
+  que a coluna traga (endereço, telefone com máscara, um campo de texto livre), nem o documento fora das formas acima
+  (com letras no meio, com ":" entre os grupos, com parênteses no meio de um texto, em grupos fora do 3-3-3-2 junto de
+  outro número, "10/05/1990 4817 3620 571", em grupos separados por um separador de lista com espaço, "123, 456, 789,
+  09", que tem a forma de uma lista de números e fica como ela, com as marcas de direção do texto, U+200E e U+200F, ou
+  com os dígitos de largura total; em nenhum desses casos o importador lê o valor como documento). Do outro lado,
+  esconde o que só tem a forma ou o que o importador leria como CPF: a lista com vírgula sem espaço, o valor com a
+  vírgula decimal (acima), o número de 3 dígitos seguido do CEP sem vírgula entre eles, no endereço ("Rua das Flores 123
+  77400-000" sai "Rua das Flores •••••••••00": são 11 dígitos), e o telefone com o DDD entre parênteses cujos dígitos
+  fecham um CPF. Em 100 mil telefones sintéticos, o celular "(DD) 9XXXX-XXXX" sai escondido em 2,1% (antes da revisão do
+  conjunto, em 1%, pelos 9 dígitos depois do DDD; agora também pelos 11 inteiros, que o importador lê como CPF) e o fixo
+  "(DD) XXXX-XXXX", em 1% (antes, em nenhum; os 10 dígitos são, para o importador, o CPF que perdeu o zero). É o preço
+  de esconder todo valor que o importador lê como CPF sem saber a coluna: muda só o exemplo e o cabeçalho, nunca o valor
+  importado, e a coluna se reconhece pelos outros exemplos. Os exemplos servem para reconhecer a coluna no mapeamento e
+  ficam só até o fim da importação; os cabeçalhos ficam (no arquivo sem linha de cabeçalho, com a primeira pessoa:
+  acima, "Prazo de guarda"). Só a gestão os vê, com a leitura na trilha; o acompanhamento mostra "Coluna N".
+- A importação RECEBIDA ou PREVIA enviada antes desta entrega guarda os exemplos como eram: sem a máscara e cortados
+  em 60 caracteres. A leitura os esconde, mas o documento cortado no meio perde a forma, e o começo dele aparece até a
+  importação terminar ou expirar (no máximo 7 dias). A aplicada ou descartada antes desta entrega perde os exemplos na
+  tarefa periódica e ao ser aberta.
+- Remarcação na reimportação (PENDENCIAS-94): o `REMARCADO` da origem só é gravado para o par ligado na própria
+  aplicação (`finalizarAgendamentos` em `agendamentos.ts`, que liga só o agendamento sem `rescheduled_from_id`). O
+  evento gravado antes com o padrão ("Remarcado no sistema anterior" e a digitação do novo, porque a data e o motivo
+  ainda não estavam em `legacy_data`) não é refeito quando a reimportação os traz; e a origem ligada numa importação
+  anterior que só depois fica remarcada ou faltosa no legado não ganha o evento. Nos dois casos, o AG08 fica com o
+  padrão ou sem a linha. A decidir: refazer o evento gravado pela importação (canal `IMPORTACAO`) e dar o evento à
+  origem já ligada.
 - CPF ou CNS inválido ou repetido no legado: hoje a linha é recusada, com o motivo e a linha. A outra opção (importar
   sem o documento e listar como pendência) está em aberto no inventário.
 - Valores do legado das **pessoas**: faltam as tabelas de-para ajustáveis na tela (sexo 1/2, situações próprias do

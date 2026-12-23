@@ -89,7 +89,7 @@ export default function LoginPage() {
             )}
           </Button>
         </form>
-        <p className="mt-6 text-center text-xs text-slate-400">Acesso restrito a profissionais da rede. Todas as ações são registradas.</p>
+        <p className="mt-6 text-center text-xs text-slate-600">Acesso restrito a profissionais da rede. Todas as ações são registradas.</p>
         <p className="mt-2 text-center text-sm">
           <Link href="/cidadao" className="text-brand-700 underline" id="link-cidadao">
             Sou cidadão: acessar minha saúde

@@ -16,6 +16,7 @@ import {
   type UsoDoTurnoDto,
   type VagaDto,
   type VagaLivre,
+  type VagaOfertada,
   type VagasDoDia,
 } from '@omnisaude/shared';
 import { createElement, type ReactNode } from 'react';
@@ -758,7 +759,7 @@ describe('a lista de espera, o absenteísmo e a semana', () => {
     expect(r.textoDaCelula(celulas[4]!)).toBe('Fechado');
     expect(r.textoDaCelula(celulas[1]!)).toBe('Sem vagas');
     expect(r.nomeDaCelula(REF, celulas[0]!)).toBe('12 livres de 40, 2 encaixes, 1 no filtro: Segunda-feira, 21/12/2026, agenda 12 · Clínica médica - Ana Exemplo. Abrir o dia');
-    expect(r.nomeDaCelula(REF, celulas[4]!)).toMatch(/^Fechado, 0 no filtro \(Feriado: Natal\): Sexta-feira, 25\/12\/2026/);
+    expect(r.nomeDaCelula(REF, celulas[4]!)).toMatch(/^Fechado, 0 no filtro, Feriado: Natal: Sexta-feira, 25\/12\/2026/);
     expect(r.feriadosDaSemana([celulas]).get('2026-12-25')).toEqual(['Natal']);
   });
 });
@@ -914,6 +915,7 @@ describe('os diálogos e as abas renderizados', () => {
     motivo: null,
     situacao: 'AGUARDANDO',
     ofertadoAgendamentoId: null,
+    vagaOfertada: null,
     criadoEm: '2026-12-01T12:00:00.000Z',
     ...extra,
   });
@@ -947,6 +949,31 @@ describe('os diálogos e as abas renderizados', () => {
     expect(h).toContain('aria-busy="false"');
     expect(html(createElement(ItensDaEspera, { ...props, marca: false }))).not.toContain('Tirar da lista');
     expect(html(createElement(ItensDaEspera, { ...props, itens: [], marca: true }))).toContain('Ninguém na lista com esta situação.');
+  });
+
+  it('a vaga oferecida (PENDENCIAS-92): o dia, a hora e a agenda; na ordem de chegada só o turno; o encaixe dito', () => {
+    const hora: VagaOfertada = { agenda: REF, data: HOJE, inicio: '2026-12-09T10:20:00.000Z', ficha: null, encaixe: false };
+    expect(r.descricaoDaVagaOfertada(hora, FUSO)).toBe('Quarta-feira, 09/12/2026, 07:20 · 12 · Clínica médica - Ana Exemplo');
+    // A ficha 5 do turno das 13:00 (13:04): a marcação dá a menor ficha livre do turno, então só o turno, sem o número.
+    const ficha: VagaOfertada = { ...hora, inicio: '2026-12-09T16:04:00.000Z', ficha: 5 };
+    expect(r.descricaoDaVagaOfertada(ficha, FUSO)).toBe('Quarta-feira, 09/12/2026, turno das 13:00 (ordem de chegada) · 12 · Clínica médica - Ana Exemplo');
+    expect(r.descricaoDaVagaOfertada(ficha, FUSO)).not.toMatch(/ficha|13:04/i);
+    expect(r.descricaoDaVagaOfertada({ ...ficha, inicio: '2026-12-09T16:00:00.000Z', ficha: 1 }, FUSO)).toContain('turno das 13:00 (ordem de chegada)');
+    // O encaixe cancelado volta como encaixe (a cota do dia), não como vaga da grade.
+    expect(r.descricaoDaVagaOfertada({ ...hora, inicio: '2026-12-09T11:10:00.000Z', encaixe: true }, FUSO)).toBe('Quarta-feira, 09/12/2026, 08:10 (encaixe) · 12 · Clínica médica - Ana Exemplo');
+
+    // Na lista: a linha só no item com a vaga oferecida (não no que aguarda, no já agendado nem na oferta sem a vaga).
+    const itens = [
+      espera({ id: 'le3', situacao: 'OFERTADO', ofertadoAgendamentoId: 'agt1', vagaOfertada: ficha }),
+      espera({ id: 'le4', situacao: 'OFERTADO', ofertadoAgendamentoId: 'agt2', vagaOfertada: null }),
+      espera({ id: 'le5', situacao: 'AGENDADO', ofertadoAgendamentoId: 'agt3', vagaOfertada: hora }),
+      espera({ id: 'le1' }),
+    ];
+    const h = html(createElement(ItensDaEspera, { itens, agendas: [agenda()], onAgendar: () => {}, onDesistir: () => {}, marca: true }));
+    expect(h.match(/Vaga oferecida: /g)).toHaveLength(1);
+    expect(h).toContain('<p class="text-xs text-slate-800">Vaga oferecida: Quarta-feira, 09/12/2026, turno das 13:00 (ordem de chegada) · 12 · Clínica médica - Ana Exemplo</p>');
+    // O Agendar continua para quem tem a vaga oferecida e para quem aguarda (abre a marcação sem a vaga, como antes).
+    expect(h.match(/>Agendar<\/button>|<\/svg> Agendar<\/button>/g)).toHaveLength(3);
   });
 
   it('o absenteísmo no celular, com o total e o aviso dos sem baixa', () => {

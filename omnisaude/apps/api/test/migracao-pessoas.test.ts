@@ -1,4 +1,5 @@
-import { cnsFromBase, completeCpf, type ConferenciaMigracao, type DetalheMigracao, type ResumoMigracao } from '@omnisaude/shared';
+import { payloadMatches } from '@omnisaude/database';
+import { cnsFromBase, completeCpf, formatCpf, normalizarCabecalho, type ConferenciaMigracao, type DetalheMigracao, type EstruturaArquivo, type ResumoMigracao } from '@omnisaude/shared';
 import { strToU8, zipSync } from 'fflate';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -19,6 +20,9 @@ const enabled = await pgAvailable();
 
 const cpf = (n: number) => completeCpf(String(830_000_000 + n));
 const cns = (n: number) => cnsFromBase(String(28_300_000_000 + n));
+/** O documento como os exemplos o mostram: "•" no lugar dos dígitos e só os 2 últimos. */
+const oculto = (doc: string) => `${'•'.repeat(doc.replace(/\D/g, '').length - 2)}${doc.slice(-2)}`;
+const JOBS_SECRET = 'segredo-dos-jobs-da-migracao-no-teste';
 const CPF_MARIA = completeCpf('200000001');
 const CPF_JOSE = completeCpf('200000002');
 const CABECALHO = 'codigo_legado;nome;data_nascimento;sexo;cpf;cns;nome_mae;telefone_celular;telefone_fixo;bairro;municipio;uf';
@@ -52,7 +56,7 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
   const lotePadrao = MigracaoService.loteAplicacao;
 
   beforeAll(async () => {
-    t = await startTestApp('migracao');
+    t = await startTestApp('migracao', { JOBS_SECRET });
     gestora = await t.login('gestora', 'UBS Centro', 'GESTOR');
     recepcao = await t.login('recepcao', 'UBS Centro', 'RECEPCAO');
     const url = new URL(TEST_PG);
@@ -103,6 +107,12 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     }
     throw new Error('O trabalho em segundo plano não terminou');
   };
+
+  /** Quantas vezes a ação foi para a trilha, nesta importação. */
+  const trilha = (acao: string, id: string) => contar('SELECT count(*) AS n FROM audit_entries WHERE action = $1 AND entity_id = $2', [acao, id]);
+  /** A estrutura como está no banco. */
+  const estruturaGravada = async (id: string) => (await db.query('SELECT structure FROM legacy_imports WHERE id = $1', [id])).rows[0].structure as EstruturaArquivo;
+  const semExemplos = (e: EstruturaArquivo) => e.colunas.every((c) => c.exemplos.length === 0);
 
   let principal: string;
   let elisaId: string;
@@ -160,10 +170,33 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     expect(d.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(d.estrutura).toMatchObject({ formato: 'CSV', codificacao: 'UTF8', separador: ';', linhaCabecalho: 1 });
     expect(d.estrutura!.colunas[1]).toEqual({ indice: 1, cabecalho: 'nome', exemplos: ['Ana Teste Migracao', 'Bruno Teste Migracao', 'Caio Teste Migracao'] });
+    // O CPF e o CNS dos exemplos saem escondidos pela forma (o CPF inválido também), e o banco não os guarda inteiros;
+    // o telefone com máscara fica como veio.
+    expect(d.estrutura!.colunas[4]).toEqual({ indice: 4, cabecalho: 'cpf', exemplos: [oculto(cpf(1)), oculto('123.456.789-00'), oculto(CPF_MARIA)] });
+    expect(d.estrutura!.colunas[5]!.exemplos).toEqual([oculto(cns(2))]);
+    expect(d.estrutura!.colunas[7]!.exemplos).toEqual(['(63) 99999-0001', '9999-0000']);
+    const gravada = JSON.stringify(await estruturaGravada(principal));
+    for (const doc of [cpf(1), '123.456.789-00', CPF_MARIA, cns(2)]) expect(gravada).not.toContain(doc);
+    expect(gravada).toContain(oculto(CPF_MARIA));
     expect(d.mapeamento).toMatchObject({ codigo_legado: 0, nome: 1, data_nascimento: 2, sexo: 3, cpf: 4, cns: 5, nome_mae: 6, telefone_celular: 7, telefone_fixo: 8, bairro: 9, municipio: 10, uf: 11, nis: null });
     expect(await pacientes()).toBe(antes);
     expect(await contar('SELECT count(*) AS n FROM legacy_links')).toBe(0);
     expect(await contar("SELECT count(*) AS n FROM audit_entries WHERE action = 'migracao.receber' AND entity_id = $1", [principal])).toBe(1);
+  });
+
+  it('a leitura do detalhe completo vai para a trilha (ver_importacao, com a situação); o acompanhamento vem sem dado nominal e sem trilha', async () => {
+    expect(await trilha('migracao.ver_importacao', principal)).toBe(0);
+    const d = await detalhe(principal);
+    expect(d.estrutura!.colunas[4]!.exemplos).toHaveLength(3);
+    const [entrada] = (await db.query("SELECT payload_hash FROM audit_entries WHERE action = 'migracao.ver_importacao' AND entity_id = $1", [principal])).rows;
+    expect(payloadMatches({ status: 'RECEBIDA' }, entrada.payload_hash)).toBe(true);
+    expect(await trilha('migracao.ver_previa', principal)).toBe(0);
+    // A tela acompanhando a prévia ou a aplicação (a cada 2 s): sem os exemplos e com "Coluna N" no lugar dos
+    // cabeçalhos (no arquivo sem linha de cabeçalho, a primeira pessoa), sem trilha. O número de colunas fica.
+    const acompanhado = (await t.http().get(`/api/migracao/importacoes/${principal}?acompanhar=1`).set(auth(gestora)).expect(200)).body as DetalheMigracao;
+    expect(acompanhado.estrutura!.colunas.map((c) => c.cabecalho)).toEqual(CABECALHO.split(';').map((_, i) => `Coluna ${i + 1}`));
+    expect(semExemplos(acompanhado.estrutura!)).toBe(true);
+    expect(await trilha('migracao.ver_importacao', principal)).toBe(1);
   });
 
   it('mapeamento conferido: obrigatório sem coluna e a mesma coluna em dois campos dão 400 no campo', async () => {
@@ -268,8 +301,25 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
       'migracao.pessoa.criar': 4,
       'migracao.pessoa.vincular': 2,
     });
-    // O arquivo não fica guardado depois de aplicado.
+    // O arquivo não fica guardado depois de aplicado, nem os exemplos (na resposta e no banco); os cabeçalhos ficam.
     expect(await contar('SELECT count(*) AS n FROM legacy_imports WHERE id = $1 AND file IS NULL', [principal])).toBe(1);
+    expect(semExemplos(a.estrutura!)).toBe(true);
+    const gravada = await estruturaGravada(principal);
+    expect(semExemplos(gravada)).toBe(true);
+    expect(gravada.colunas.map((c) => c.cabecalho)).toEqual(CABECALHO.split(';'));
+
+    // A lista e o acompanhamento vêm sem as recusas da aplicação (citam a pessoa da base) e sem trilha; o detalhe as
+    // traz e vai para a trilha (ver_previa: tem a prévia).
+    const leituras = () => contar("SELECT count(*) AS n FROM audit_entries WHERE action LIKE 'migracao.ver_%'");
+    const leiturasAntes = await leituras();
+    const naLista = ((await t.http().get('/api/migracao/importacoes').set(auth(gestora)).expect(200)).body as ResumoMigracao[]).find((x) => x.id === principal)!;
+    expect(naLista.resultado).toMatchObject({ novos: 4, recusadosNaAplicacao: [] });
+    const acompanhado = (await t.http().get(`/api/migracao/importacoes/${principal}?acompanhar=1`).set(auth(gestora)).expect(200)).body as DetalheMigracao;
+    expect(acompanhado).toMatchObject({ status: 'APLICADA', previa: null, resultado: { novos: 4, recusadosNaAplicacao: [] } });
+    expect(await leituras()).toBe(leiturasAntes);
+    const completo = await detalhe(principal);
+    expect(completo.resultado!.recusadosNaAplicacao.map((r) => [r.linha, r.motivo])).toEqual([[11, 'CPF_DE_OUTRA_PESSOA']]);
+    expect(await trilha('migracao.ver_previa', principal)).toBe(1);
   });
 
   it('conferência origem × destino: totais e quebras com a diferença explicada pelos recusados e duplicados; CSV', async () => {
@@ -358,8 +408,16 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     const p = await importar(csv(linhas), 'so-ana.csv', { aplicar: false });
     expect(p.contagens).toMatchObject({ alterados: 1 });
     expect(p.previa!.alterados[0]).toMatchObject({ linha: 2, codigo: 'AP-0001', campos: [{ campo: 'telefone_celular', rotulo: 'Celular', antes: '(63) 99999-0101', depois: '(63) 99999-0202' }] });
+    // Com a prévia, a leitura vai para a trilha como ver_previa.
+    expect((await detalhe(p.id)).estrutura!.colunas[4]!.exemplos).toEqual([oculto(cpf(1))]);
+    expect([await trilha('migracao.ver_previa', p.id), await trilha('migracao.ver_importacao', p.id)]).toEqual([1, 0]);
     const d = await t.http().post(`/api/migracao/importacoes/${p.id}/descartar`).set(auth(gestora)).expect(200);
     expect(d.body).toMatchObject({ status: 'DESCARTADA', descartadoPor: 'Íris Campos Gestora', previa: null });
+    // Descartada: os exemplos vão com o arquivo e a prévia; a leitura dela vai para a trilha como ver_importacao.
+    expect(semExemplos((d.body as DetalheMigracao).estrutura!)).toBe(true);
+    expect(semExemplos(await estruturaGravada(p.id))).toBe(true);
+    expect((await detalhe(p.id)).status).toBe('DESCARTADA');
+    expect([await trilha('migracao.ver_previa', p.id), await trilha('migracao.ver_importacao', p.id)]).toEqual([1, 1]);
     await previa(p.id, p.mapeamento!).expect(409);
     await aplicar(p.id).expect(409);
   });
@@ -450,11 +508,50 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     const pronta = await acompanhar(r.body.id, (d) => d.status === 'PREVIA');
     expect(pronta.contagens).toMatchObject({ novos: 2 });
     expect(pronta.previa).toBeNull();
+    expect(pronta.estrutura!.colunas[1]!.cabecalho).toBe('Coluna 2');
+    expect(semExemplos(pronta.estrutura!)).toBe(true);
+    expect(semExemplos(await estruturaGravada(r.body.id))).toBe(false);
     const a = await aplicar(r.body.id).expect(202);
     expect(a.body).toMatchObject({ status: 'APLICANDO', emSegundoPlano: true });
     const fim = await acompanhar(r.body.id, (d) => d.status === 'APLICADA');
-    expect(fim.resultado).toMatchObject({ novos: 2 });
+    expect(fim.resultado).toMatchObject({ novos: 2, recusadosNaAplicacao: [] });
     expect(fim.conferencia!.totais.confere).toBe(true);
+    expect(await contar("SELECT count(*) AS n FROM audit_entries WHERE action LIKE 'migracao.ver_%' AND entity_id = $1", [r.body.id])).toBe(0);
+  });
+
+  it('a tarefa periódica expira a importação recebida ou com a prévia parada há mais de 7 dias, sem ninguém abrir a tela', async () => {
+    const recebida = (await enviar(csv([`EX-1;Expira Recebida Teste;01/01/1991;F;${cpf(301)};;;;;;;`]), 'expira-recebida.csv').expect(201)).body as DetalheMigracao;
+    const comPrevia = await importar(csv([`EX-2;Expira Previa Teste;02/02/1992;M;${cpf(302)};;;;;;;`]), 'expira-previa.csv', { aplicar: false });
+    const nova = (await enviar(csv([`EX-3;Fica Recebida Teste;03/03/1993;F;${cpf(303)};;;;;;;`]), 'fica-recebida.csv').expect(201)).body as DetalheMigracao;
+    // Paradas há 8 dias (desde o envio, sem prévia, e desde a última prévia); depois disso ninguém abre a tela.
+    await db.query("UPDATE legacy_imports SET created_at = created_at - interval '8 days' WHERE id = $1", [recebida.id]);
+    await db.query("UPDATE legacy_imports SET created_at = created_at - interval '9 days', previewed_at = previewed_at - interval '8 days' WHERE id = $1", [comPrevia.id]);
+    // A importação aplicada antes de os exemplos irem com o arquivo (antes da entrega 7) ainda os tem no banco.
+    const exemplosAntigos = (id: string) => db.query(`UPDATE legacy_imports SET structure = jsonb_set(structure, '{colunas,1,exemplos}', '["Pessoa Antiga Teste", "Outra Antiga Teste"]'::jsonb) WHERE id = $1`, [id]);
+    await exemplosAntigos(principal);
+    const r = await t.http().post('/api/jobs/tick?tasks=migracao').set('x-omni-jobs', JOBS_SECRET).expect(200);
+    expect(r.body.migracao[t.slug]).toMatchObject({ expiradas: 2, exemplosAntigos: 1 });
+    // A tarefa apaga esses exemplos (o fim da finalidade já passou); os cabeçalhos ficam.
+    const aplicadaAntes = await estruturaGravada(principal);
+    expect(semExemplos(aplicadaAntes)).toBe(true);
+    expect(aplicadaAntes.colunas.map((c) => c.cabecalho)).toEqual(CABECALHO.split(';'));
+    const estado = async (id: string) =>
+      (await db.query('SELECT status::text AS status, file IS NULL AS sem_arquivo, preview IS NULL AS sem_previa, discarded_at IS NOT NULL AS descartada, discarded_by FROM legacy_imports WHERE id = $1', [id])).rows[0];
+    for (const id of [recebida.id, comPrevia.id]) {
+      expect(await estado(id)).toEqual({ status: 'DESCARTADA', sem_arquivo: true, sem_previa: true, descartada: true, discarded_by: null });
+      const e = await estruturaGravada(id);
+      expect(semExemplos(e)).toBe(true);
+      expect(e.colunas[1]!.cabecalho).toBe('nome');
+    }
+    expect(await estado(nova.id)).toEqual({ status: 'RECEBIDA', sem_arquivo: false, sem_previa: true, descartada: false, discarded_by: null });
+    expect((await estruturaGravada(nova.id)).colunas[4]!.exemplos).toEqual([oculto(cpf(303))]);
+    // A tela mostra a expirada como expirada (sem quem descartou).
+    expect(await detalhe(recebida.id)).toMatchObject({ status: 'DESCARTADA', expirada: true, descartadoPor: null });
+    // A leitura do detalhe também apaga, antes de mostrar, os exemplos que ficaram na importação terminada.
+    await exemplosAntigos(recebida.id);
+    expect(semExemplos((await detalhe(recebida.id)).estrutura!)).toBe(true);
+    expect(semExemplos(await estruturaGravada(recebida.id))).toBe(true);
+    await t.http().post(`/api/migracao/importacoes/${nova.id}/descartar`).set(auth(gestora)).expect(200);
   });
 
   it('arquivo que não dá para ler é recusado com o motivo, sem criar importação', async () => {
@@ -464,5 +561,57 @@ describe.runIf(enabled)('migração do legado: pessoas', () => {
     await enviar(Buffer.alloc(0), 'vazio.csv').expect(400);
     await t.http().post('/api/migracao/importacoes?entidade=PESSOAS&nome=x.csv').set(auth(gestora)).send({ a: 1 }).expect(415);
     expect(await contar('SELECT count(*) AS n FROM legacy_imports')).toBe(n);
+  });
+
+  // Por último: a prévia deste arquivo troca o mapeamento guardado das pessoas.
+  it('arquivo sem linha de cabeçalho: o CPF e o CNS da primeira linha saem escondidos no cabeçalho e no mapeamento guardado; o gravado antes, na leitura', async () => {
+    // A primeira linha faz as vezes do cabeçalho; o CPF e o CNS dela vêm como o número exportado em decimal (".0").
+    const linhas = [`HL-1;Lara Sem Cabecalho Teste;04/04/1994;F;${cpf(401)}.0;${cns(401)}.0`, `HL-2;Mauro Sem Cabecalho Teste;05/05/1995;M;${cpf(402)};`];
+    const r = await enviar(Buffer.from(`${linhas.join('\r\n')}\r\n`, 'utf8'), 'sem-cabecalho.csv').expect(201);
+    const d = r.body as DetalheMigracao;
+    const cabecalhos = ['HL-1', 'Lara Sem Cabecalho Teste', '04/04/1994', 'F', `${oculto(cpf(401))}.0`, `${oculto(cns(401))}.0`];
+    expect(d.estrutura!.colunas.map((c) => c.cabecalho)).toEqual(cabecalhos);
+    expect(d.estrutura!.colunas[4]!.exemplos).toEqual([oculto(cpf(402))]);
+    // O acompanhamento não traz a primeira pessoa (os cabeçalhos viram "Coluna N") e não vai para a trilha.
+    const leituras = () => contar("SELECT count(*) AS n FROM audit_entries WHERE action LIKE 'migracao.ver_%' AND entity_id = $1", [d.id]);
+    const acompanhado = (await t.http().get(`/api/migracao/importacoes/${d.id}?acompanhar=1`).set(auth(gestora)).expect(200)).body as DetalheMigracao;
+    expect(acompanhado.estrutura!.colunas.map((c) => c.cabecalho)).toEqual(cabecalhos.map((_, i) => `Coluna ${i + 1}`));
+    expect(JSON.stringify(acompanhado)).not.toContain('Lara Sem Cabecalho Teste');
+    expect(await leituras()).toBe(0);
+    const mapeamento = { ...Object.fromEntries(Object.keys(d.mapeamento!).map((k) => [k, null])), codigo_legado: 0, nome: 1, data_nascimento: 2, sexo: 3, cpf: 4, cns: 5 };
+    expect((await previa(d.id, mapeamento).expect(200)).body.contagens).toMatchObject({ linhas: 1, novos: 1 });
+    // O mapeamento guardado pela instituição (para os próximos arquivos) fica com o cabeçalho escondido.
+    const salvo = (await db.query("SELECT headers, mapping FROM legacy_import_mappings WHERE entity = 'PESSOAS' AND source = 'ASSESSOR_PUBLICO'")).rows[0];
+    expect(salvo.headers).toEqual(cabecalhos);
+    expect(salvo.mapping).toMatchObject({ codigo_legado: 'hl_1', nome: 'lara_sem_cabecalho_teste', cpf: `${cpf(401).slice(-2)}_0`, cns: `${cns(401).slice(-2)}_0` });
+    for (const doc of [cpf(401), cns(401)]) expect(JSON.stringify(salvo)).not.toContain(doc);
+
+    // Gravados antes da máscara (o banco ainda os tem): a leitura do detalhe e a do mapeamento guardado os escondem,
+    // também a célula que juntava a data e o CPF com a máscara (normalizada: "10_05_1990_840_000_006_40").
+    const antigo = formatCpf(cpf(403));
+    const misto = normalizarCabecalho(`10/05/1990 ${formatCpf(cpf(405))}`);
+    await db.query(
+      `UPDATE legacy_import_mappings SET headers = jsonb_set(headers, '{4}', to_jsonb($1::text)), mapping = jsonb_set(jsonb_set(mapping, '{cpf}', to_jsonb($2::text)), '{cns}', to_jsonb($3::text))
+        WHERE entity = 'PESSOAS' AND source = 'ASSESSOR_PUBLICO'`,
+      [antigo, normalizarCabecalho(antigo), misto],
+    );
+    await db.query(`UPDATE legacy_imports SET structure = jsonb_set(jsonb_set(structure, '{colunas,4,cabecalho}', to_jsonb($1::text)), '{colunas,4,exemplos}', jsonb_build_array($2::text)) WHERE id = $3`, [
+      antigo,
+      cpf(404),
+      d.id,
+    ]);
+    const lido = await detalhe(d.id);
+    expect(lido.estrutura!.colunas[4]).toMatchObject({ cabecalho: oculto(cpf(403)), exemplos: [oculto(cpf(404))] });
+    const leiturasDoMapeamento = () => contar("SELECT count(*) AS n FROM audit_entries WHERE action = 'migracao.ver_mapeamento' AND entity_id = 'PESSOAS:ASSESSOR_PUBLICO'");
+    const antes = await leiturasDoMapeamento();
+    const m = (await t.http().get('/api/migracao/entidades/PESSOAS/mapeamento').set(auth(gestora)).expect(200)).body;
+    expect(m.cabecalhos).toEqual([...cabecalhos.slice(0, 4), oculto(cpf(403)), cabecalhos[5]]);
+    expect(m.mapeamento).toMatchObject({ nome: 'lara_sem_cabecalho_teste', cpf: cpf(403).slice(-2), cns: `10_05_1990_${cpf(405).slice(-2)}` });
+    for (const x of [antigo, normalizarCabecalho(antigo), misto, normalizarCabecalho(formatCpf(cpf(405))), cpf(403), cpf(404), cpf(405)]) expect(JSON.stringify([lido, m])).not.toContain(x);
+    // A leitura do mapeamento guardado vai para a trilha (no arquivo sem cabeçalho, ele traz a primeira pessoa).
+    expect(await leiturasDoMapeamento()).toBe(antes + 1);
+    const [entrada] = (await db.query("SELECT payload_hash FROM audit_entries WHERE action = 'migracao.ver_mapeamento' ORDER BY seq DESC LIMIT 1")).rows;
+    expect(payloadMatches({ entidade: 'PESSOAS', sistema: 'ASSESSOR_PUBLICO', cabecalhos: 6 }, entrada.payload_hash)).toBe(true);
+    await t.http().post(`/api/migracao/importacoes/${d.id}/descartar`).set(auth(gestora)).expect(200);
   });
 });

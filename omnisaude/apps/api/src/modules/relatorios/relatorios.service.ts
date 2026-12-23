@@ -21,6 +21,7 @@ import {
   situacaoDoFixo,
   TAMANHO_PAGINA_HISTORICO,
   TAMANHO_PAGINA_RELATORIO,
+  TEMPO_LIMITE_RELATORIO_MS,
   TETO_LINHAS_RELATORIO,
   totalizadoresDoResultado,
   validarFormulario,
@@ -58,6 +59,7 @@ import {
 import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { DomainError } from '../../core/errors';
+import { lerLogotipo } from '../admin/logotipo';
 import { uuidv7 } from '../migracao/pessoas-banco';
 import { catalogoDoUsuario, chavesDoCatalogo, dataHoraLocal, exigirRota, hojeDe, nomeDoUsuario, nomesDasReferencias, permissoesDe, unidadeDaSessao, ValidacaoRelatorios, type QuemPede } from './acesso';
 import { EscritorCsv } from './exportacao/csv';
@@ -67,6 +69,7 @@ import { EscritorXlsx } from './exportacao/xlsx';
 import { RegistroRelatoriosFixos } from './fixos';
 import { conferirPedidoIa } from './ia/pedido-ia';
 import { ProvedorIaRelatorios } from './ia/provedor';
+import { ExecucaoRelatorios } from './execucao';
 import { ModelosRelatorios } from './modelos.service';
 import { erroRelatorio, MotorRelatorios, type EntradaMotor, type ResumoRelatorio } from './motor';
 
@@ -147,6 +150,7 @@ export class RelatoriosService {
     private readonly fixos: RegistroRelatoriosFixos,
     private readonly audit: AuditService,
     private readonly provedorIa: ProvedorIaRelatorios,
+    private readonly execucao: ExecucaoRelatorios,
   ) {}
 
   // ─── Catálogo e opções ──────────────────────────────────────────────────────
@@ -388,17 +392,24 @@ export class RelatoriosService {
     };
   }
 
-  /** O arquivo inteiro (até o teto do formato), com as linhas em lotes do cursor. */
+  /**
+   * O arquivo inteiro (até o teto do formato), com as linhas em lotes do cursor. O PDF tem a vez do processo inteiro
+   * (`vezDoArquivo`): pega antes da consulta e solta com o arquivo pronto; a espera conta no tempo da exportação, contado
+   * desde a chegada.
+   */
   private async baixar(ctx: RequestContext, p: Preparada, formato: FormatoExportacao): Promise<ArquivoRelatorio> {
     const inicio = Date.now();
+    const prazo = inicio + TEMPO_LIMITE_RELATORIO_MS.exportacao;
     const execucaoId = uuidv7();
     const base = { execucaoId, acao: 'EXPORTAR' as const, formato, pagina: null };
     let resumo: ResumoRelatorio;
     let conteudo: Buffer;
     try {
-      const escritor = novoEscritor(formato, await this.dadosDoArquivo(ctx, p, new Date(inicio)));
-      resumo = await this.motor.exportar(this.entrada(ctx, p), formato, escritor);
-      conteudo = await escritor.arquivo();
+      const escritor = novoEscritor(formato, await this.dadosDoArquivo(ctx, p, new Date(inicio), formato));
+      [resumo, conteudo] = await this.execucao.vezDoArquivo(formato, prazo, async () => {
+        const r = await this.motor.exportar(this.entrada(ctx, p), formato, escritor, prazo);
+        return [r, await escritor.arquivo()] as const;
+      });
     } catch (e) {
       throw await this.falhou(ctx, p, base, inicio, e);
     }
@@ -407,7 +418,9 @@ export class RelatoriosService {
     return { conteudo, nome: nomeArquivoRelatorio(p.titulo, formato, p.hoje), tipo: FORMATOS_EXPORTACAO[formato].tipoConteudo, linhas: resumo.totalLinhas, execucaoId };
   }
 
-  private async dadosDoArquivo(ctx: RequestContext, p: Preparada, geradoEm: Date): Promise<DadosExportacao> {
+  /** O cabeçalho do arquivo; no PDF, também o logotipo da instituição (docs/RELATORIOS.md, decisão 104). */
+  private async dadosDoArquivo(ctx: RequestContext, p: Preparada, geradoEm: Date, formato: FormatoExportacao): Promise<DadosExportacao> {
+    const logotipo = formato === 'pdf' ? await lerLogotipo(ctx.db) : null;
     return {
       instituicao: ctx.tenant.name,
       titulo: p.titulo,
@@ -420,6 +433,7 @@ export class RelatoriosService {
       geradoEm: dataHoraLocal(geradoEm, ctx.tenant.timeZone),
       usuario: await nomeDoUsuario(ctx),
       fixo: p.fixo,
+      logotipo: logotipo && { ...logotipo, aoFalhar: (e) => this.logger.warn(`O PDF do relatório saiu sem o logotipo da instituição (o pdf-lib não o abriu): ${e instanceof Error ? e.message : String(e)}`) },
     };
   }
 

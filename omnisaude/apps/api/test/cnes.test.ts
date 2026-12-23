@@ -144,6 +144,15 @@ describe.runIf(enabled)('importação do CNES', () => {
     expect((await t.http().get('/api/admin/cnes/pre-cadastro?q=Descartado').set(auth(gestora)).expect(200)).body).toHaveLength(0);
     const modelo = await t.http().get('/api/admin/cnes/modelos/profissionais').set(auth(gestora)).expect(200);
     expect(modelo.body.content.split('\n')[0]).toBe('cpf;cns;nome;cbo;cnes;ine;papel;conselho;email;telefone');
+    // A aspa que não fecha leva o resto da planilha para um valor só: acima de 65.536 caracteres, 422 com a linha.
+    const semAspa = `nome;cbo;cnes\nFulano Descartado Teste;515105;9000011\n"Beltrano Sem Aspa;515105;9000011\n${'Ciclano Teste;515105;9000011\n'.repeat(2400)}`;
+    for (const rota of ['profissionais', 'equipes']) {
+      const recusa = await t.http().post(`/api/admin/cnes/${rota}/previa`).set(auth(gestora)).send({ csv: semAspa }).expect(422);
+      expect(recusa.body).toMatchObject({
+        code: 'PLANILHA_INVALIDA',
+        message: 'O registro da linha 3 passa de 65.536 caracteres: confira se falta a aspa que fecha um valor (sem ela, o resto da planilha vira um valor só).',
+      });
+    }
   });
 
   describe('a unidade sem CNES (criada pela plataforma sem o número)', () => {

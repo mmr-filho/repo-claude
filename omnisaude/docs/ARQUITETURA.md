@@ -30,7 +30,7 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   (configuração + referência ao segredo) e o **catálogo de roteamento** (`tenant_databases`: host do
   primário, host da réplica, nome do banco, conjunto de credenciais). Senhas de banco não ficam no
   catálogo: `credentialsRef` aponta para variáveis do cofre/ambiente.
-- **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 145 tabelas): todos os dados assistenciais,
+- **`tenant_db_<slug>`** (`prisma/tenant/schema.prisma`, 153 tabelas): todos os dados assistenciais,
   operacionais e de faturamento do contratante. Cada banco tem backup, restauração e expurgo próprios.
 - **Réplica de leitura** (`tenant_db_<slug>_readonly` no catálogo): a mesma base replicada por streaming. Os
   relatórios só usam a réplica, com o papel `omni_bi_reader` (grupo `omni_bi`), que enxerga apenas as views do schema
@@ -83,6 +83,12 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   ou na prévia sem unidade pendente. A unidade completada fica no resumo da importação (`unidadeCompletada`,
   `aplicado.completadas`) e na trilha (`cnes.estabelecimentos`, com `completada`). Sem `completarPendente`, a aplicação
   é a de antes.
+- **Planilhas do CNES** (a prévia dos profissionais e a das equipes, lidas por `modules/admin/csv.ts`): cada registro
+  vai até 65.536 caracteres (a linha, ou as linhas de um valor entre aspas com quebra) e a planilha até 50.000 linhas
+  com valor (o cabeçalho conta), conferidos antes de montar os valores; acima disso, 422 `PLANILHA_INVALIDA`, com a
+  linha em que o registro começa. Sem os tetos, um valor entre aspas de 7,4 milhões de caracteres (um JSON de 14 MB,
+  dentro dos 15 MB da rota) derrubava o processo da API, de todas as instituições; o pior caso aceito fica em uns
+  250 MB acima da base (medido pela rota, com o heap de 512 MB da produção).
 - **Recuperação do acesso do gestor** (`POST /platform/tenants/:slug/gestores/senha`, com o token da plataforma e
   `{cpf}`): o usuário ativo com papel GESTOR (lotação ativa) e esse CPF recebe uma nova senha provisória (o mesmo
   gerador da criação, troca obrigatória), o bloqueio por senhas erradas é zerado e as sessões abertas dele são
@@ -111,7 +117,13 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   advisory lock e confere o checksum (migração aplicada não pode mudar). `cli.js migrate` percorre todos os
   tenants; `tenant:create` provisiona um banco novo, com a unidade inicial e o primeiro gestor (`--unit-name`,
   `--unit-type`, `--manager-name` e `--manager-cpf` obrigatórios; `--unit-cnes`, `--manager-email` e `--modules`
-  opcionais).
+  opcionais). Cada migração vai numa transação, e o executor para na primeira que falha: as anteriores ficam, a que
+  falhou volta na próxima partida, e o mestre só avança a versão do banco (`schemaVersion`) quando todas as pendentes
+  entram (na partida, o log diz que o tenant segue na versão anterior). As publicadas ficam travadas pelo sha256 em
+  `prisma/migracoes-publicadas.json` (o teste `migracoes-publicadas.test.ts` recusa a mudança). Por isso a entrega 7
+  da Fase 1 tem duas migrações: a `0042_pendencias_da_equipe`, só com tabelas novas, que a API já usa, e a
+  `0043_chave_do_nome`, que trava `patients` (até 30 s de espera) para recalcular as chaves do nome; se a `0043`
+  falhar, a `0042` fica e a API funciona (a plataforma mostra a versão anterior até a `0043` entrar).
 
 ## Segurança, acesso e auditoria
 
@@ -218,10 +230,10 @@ mesma instância na hora, nas outras em até 60 s (cache do catálogo).
 | Claude (Anthropic) | `packages/ai-engine/src/llm` | Saídas estruturadas (zod), fallback em recusas, modelo configurável |
 | Cloudflare R2 | `apps/api/src/core/storage.service.ts` | API S3; SHA-256 conferido na leitura |
 | VLibras / WebRTC | `packages/accessibility`, `modules/accessibility` | Widget oficial; central de intérpretes e sinalização WebRTC por Socket.IO |
-| Pessoas: cadastro, busca, óbito e situação (Fase 1) | `packages/shared/src/pessoa.ts`, `modules/patients`, `app/(app)/pessoas`, `components/patients`, `components/shell/busca-global.tsx` | Migração 0032 (SQL à mão, só colunas novas em `patients`): situação com motivo, óbito com fonte e autor, responsável legal, código do sistema anterior único por origem, telefones fixo e de recado, ponto de referência e as chaves de busca do nome social e da mãe calculadas por gatilho (`omni_chave_nome`, o mesmo resultado em UTF8 e SQL_ASCII). Regras e mensagens em código compartilhado (as mesmas na API, 400 com o campo, e na tela); busca rápida de até 20 e lista paginada; o registro do óbito cancela agendamentos, mensagens agendadas e lista de espera na mesma transação, e a agenda recusa a pessoa falecida (`PACIENTE_FALECIDO`) (`docs/PESSOA.md`) |
-| Migração do legado (Fase 1) | `packages/shared/src/migracao.ts`, `modules/migracao`, `components/migracao` | Migração 0033 (SQL à mão): `legacy_imports` (arquivo com gzip em fatias até a aplicação, estrutura, mapeamento, contagens, prévia, progresso, resultado e conferência, com CHECKs de coerência e uma APLICANDO por entidade e sistema por índice único parcial), `legacy_links` (vínculo origem → destino com o hash e os valores da última importação) e `legacy_import_mappings`. Leitura de CSV e XLSX pela interface `TabelaLida`; prévia e aplicação em segundo plano depois de 15 s, com sinal de vida; lotes de 250 linhas numa transação cada, com cursor (retomável) e INSERT por parâmetro JSON; conferência origem × destino; permissão `migracao.importar` (`docs/MIGRACAO.md`) |
+| Pessoas: cadastro, busca, óbito e situação (Fase 1) | `packages/shared/src/pessoa.ts`, `modules/patients`, `app/(app)/pessoas`, `components/patients`, `components/shell/busca-global.tsx` | Migração 0032 (SQL à mão, só colunas novas em `patients`): situação com motivo, óbito com fonte e autor, responsável legal, código do sistema anterior único por origem, telefones fixo e de recado, ponto de referência e as chaves de busca do nome social e da mãe calculadas por gatilho (`omni_chave_nome`; desde a `0043_chave_do_nome`, com a regra de `personNameKey`, a decomposição Unicode, que exige o banco em UTF8). Regras e mensagens em código compartilhado (as mesmas na API, 400 com o campo, e na tela); busca rápida de até 20 e lista paginada; o registro do óbito cancela agendamentos, mensagens agendadas e lista de espera na mesma transação, e a agenda recusa a pessoa falecida (`PACIENTE_FALECIDO`) (`docs/PESSOA.md`) |
+| Migração do legado (Fase 1) | `packages/shared/src/migracao.ts`, `modules/migracao`, `components/migracao` | Migração 0033 (SQL à mão): `legacy_imports` (arquivo com gzip em fatias até a aplicação, estrutura, mapeamento, contagens, prévia, progresso, resultado e conferência, com CHECKs de coerência e uma APLICANDO por entidade e sistema por índice único parcial), `legacy_links` (vínculo origem → destino com o hash e os valores da última importação) e `legacy_import_mappings`. Leitura de CSV e XLSX pela interface `TabelaLida`; prévia e aplicação em segundo plano depois de 15 s, com sinal de vida; lotes de 250 linhas numa transação cada, com cursor (retomável) e INSERT por parâmetro JSON; conferência origem × destino; permissão `migracao.importar`. Desde a entrega 7: o XLSX passa por um leitor de zip próprio (`leitura/zip.ts`: cada parte descompacta só até o tamanho que declara, e a soma declarada vai até 400 MB) e por uma leitura com tetos (linhas, colunas, tamanho da linha e do texto, e as strings compartilhadas guardadas fora do heap; 422 `ARQUIVO_RECUSADO`); os exemplos e os cabeçalhos escondem o CPF e o CNS (`esconderDocumentos`) e os exemplos são apagados no fim da importação; cada leitura do detalhe vai para a trilha; e a tarefa periódica `migracao` expira de hora em hora a importação parada há mais de 7 dias (`docs/MIGRACAO.md`) |
 | Agenda: Gerar Agenda, Manutenção e Agendamentos (Fase 1) | `packages/shared/src/agenda.ts`, `packages/shared/src/agenda-api.ts`, `modules/agenda`, `modules/reception`, `app/(app)/agenda`, `components/agenda` | Migração 0036 (SQL à mão): 10 tabelas novas (`slot_types`, `schedule_versions`, `schedule_rule_quotas`, `schedule_rule_requesters`, `schedule_days`, `schedule_day_requesters`, `holidays`, `schedule_block_events`, `appointment_events`, `patient_records`) e colunas novas em `units` (unidade externa, CNES provisório), `schedules`, `schedule_rules`, `schedule_blocks`, `appointments` e `encounters` (um atendimento por agendamento), com a conversão do que existia sem perda. Grade versionada com vigência, turnos de hora marcada ou fichas, cotas por tipo e reservas por solicitante; linha do dia materializada (`schedule_days`), que é o retrato do AG04 e a trava da marcação (`FOR UPDATE`, na ordem agenda, pessoa, agendamentos, dias, lista de espera, com a agenda e a grade relidas depois da trava; índice único parcial da posição como última defesa); feriados nacionais calculados e cadastrados, bloqueios e ausências com histórico; afetados calculados na hora, com remanejamento e cancelamento em lote; histórico do agendamento (`appointment_events`, base do AG08) com usuário, papel, unidade, canal e motivo (CHECK). 50 rotas no catálogo `ROTAS_AGENDA` (48 em `/api/agenda`, em quatro controladores, e 2 em `/api/regulacao/solicitacoes/:id`), conferidas contra os controladores nos testes; permissões `agenda.ler`, `agenda.marcar`, `agenda.gerir` e `agenda.encaixar`; toda rota age na unidade da sessão. Regulação, assistente do WhatsApp e aplicativo passam pelo `AgendamentosService`, e o óbito e a importação, pela trava e pelo registro de eventos do módulo (`VagasService`, `agenda/eventos.ts`); o acolhimento da recepção (`POST /api/reception/check-in`) é a chegada do agendamento de hoje (409 `AGENDADOS_HOJE` quando a recepção precisa escolher). Tarefa `agenda` de hora em hora (BullMQ, temporizador local e Cron Trigger do Cloudflare pelo `tick`); comprovante impresso ou em PDF (`pdf-lib`); importação do legado (agendas, cotas do dia, agendamentos) pelo motor da migração (`docs/AGENDA.md`) |
-| Atendimento e Encaminhamentos (Fase 1) | `packages/shared/src/atendimento.ts`, `packages/shared/src/atendimento-api.ts`, `modules/atendimento`, `modules/gerar-atendimentos`, `modules/encaminhamentos`, `modules/clinical`, `app/(app)/atendimento`, `app/(app)/atendimentos`, `app/(app)/encaminhamentos`, `components/atendimento`, `components/gerar-atendimentos`, `components/encaminhamentos` | Migração 0038 (SQL à mão; a 0035 fica sem uso): 5 tabelas novas (`cid10`, `day_closings`, `referral_destinations`, `referrals`, `referral_events`) e colunas novas em `user_assignments` (preceptor habilitado e preceptor padrão), `encounters` (código de exibição, registro, realizado, quem encerrou, cancelamento, chegada desfeita, acadêmico, motivo da data passada e código do legado), `clinical_notes` (acadêmico, envio, devolução e validação), `production_records` (chave estrangeira do atendimento, registro de origem e origem do lançamento) e `sigtap_procedures` (chave de busca gerada, `omni_chave_busca`), com o evento `CHEGADA_ANULADA` e o canal `ENCAMINHADO` nos CHECKs da agenda e o catálogo de destinos já com as 13 especialidades que têm protocolo, como destinos externos. O realizado (`realized_at`: encerrado com registro assinado e nada com o preceptor) é mantido por gatilhos do banco em todo caminho (`omni_realizado_em`); o código do atendimento (`encounters.code`) é o "Código do Atendimento" do AG09. Papel `ACADEMICO`: só o atendimento que conduz (LGPD, art. 6º, III), sem busca de pessoas, linha do tempo nem prontuário fora dele; o registro vai ao preceptor habilitado na lotação, que confere, devolve ou valida e assina (passa a ser o autor), e o atendimento só conta como realizado depois disso. Gerar atendimentos: chegada em lote dos agendados do dia (cada uma na sua transação, pela chegada da agenda) e fechamento do dia (as faltas; idempotente, em `day_closings`). Encaminhamento interno marca na agenda de outra especialidade da instituição (canal `ENCAMINHADO`); o externo sai com a guia de referência para a regulação municipal (PDF compacto, `encaminhamentos/guia.ts`) e fica para o acompanhamento; a regulação própria (REG-1 a REG-4) continua, e a chave `regulacaoEnabled` a tira do menu e do atendimento. Documentos em PDF sem certificado (receita, pedido de exames, atestado e comprovante de comparecimento, `atendimento/documentos.service.ts`; a recepção vê e imprime só o comprovante; o registro com data passada leva "Registrado depois" no rodapé); CID-10 carregada do arquivo oficial do DATASUS; CID principal do encerramento só do médico e da equipe multiprofissional. 39 rotas no catálogo `ROTAS_ATENDIMENTO` (28 em `/api/atendimento`, em três controladores, e 11 em `/api/encaminhamentos`, em dois) e 16 rotas existentes que mudam (`ROTAS_ALTERADAS`), conferidas contra os controladores nos testes; 9 permissões novas (`atendimento.gerar`, `atendimento.cancelar`, `atendimento.data_passada`, `prontuario.encerrar_proprio`, `prontuario.validar`, `encaminhamento.ler`, `encaminhamento.registrar`, `encaminhamento.acompanhar` e `encaminhamento.destinos`); toda rota age na unidade da sessão. Importação do histórico (atendimentos e encaminhamentos) pelo motor da migração (`docs/MIGRACAO.md`); desenho, regras, telas e impacto nos relatórios em `docs/ATENDIMENTO.md` |
+| Atendimento e Encaminhamentos (Fase 1) | `packages/shared/src/atendimento.ts`, `packages/shared/src/atendimento-api.ts`, `modules/atendimento`, `modules/gerar-atendimentos`, `modules/encaminhamentos`, `modules/clinical`, `app/(app)/atendimento`, `app/(app)/atendimentos`, `app/(app)/encaminhamentos`, `components/atendimento`, `components/gerar-atendimentos`, `components/encaminhamentos` | Migração 0038 (SQL à mão; a 0035 fica sem uso): 5 tabelas novas (`cid10`, `day_closings`, `referral_destinations`, `referrals`, `referral_events`) e colunas novas em `user_assignments` (preceptor habilitado e preceptor padrão), `encounters` (código de exibição, registro, realizado, quem encerrou, cancelamento, chegada desfeita, acadêmico, motivo da data passada e código do legado), `clinical_notes` (acadêmico, envio, devolução e validação), `production_records` (chave estrangeira do atendimento, registro de origem e origem do lançamento) e `sigtap_procedures` (chave de busca gerada, `omni_chave_busca`), com o evento `CHEGADA_ANULADA` e o canal `ENCAMINHADO` nos CHECKs da agenda e o catálogo de destinos já com as 13 especialidades que têm protocolo, como destinos externos. O realizado (`realized_at`: encerrado com registro assinado e nada com o preceptor) é mantido por gatilhos do banco em todo caminho (`omni_realizado_em`); o código do atendimento (`encounters.code`) é o "Código do Atendimento" do AG09. Papel `ACADEMICO`: só o atendimento que conduz (LGPD, art. 6º, III), sem busca de pessoas, linha do tempo nem prontuário fora dele; o registro vai ao preceptor habilitado na lotação, que confere, devolve ou valida e assina (passa a ser o autor), e o atendimento só conta como realizado depois disso. Gerar atendimentos: chegada em lote dos agendados do dia (cada uma na sua transação, pela chegada da agenda) e fechamento do dia (as faltas; idempotente, em `day_closings`). Encaminhamento interno marca na agenda de outra especialidade da instituição (canal `ENCAMINHADO`); o externo sai com a guia de referência para a regulação municipal (PDF compacto, `encaminhamentos/guia.ts`) e fica para o acompanhamento; a regulação própria (REG-1 a REG-4) continua, e a chave `regulacaoEnabled` a tira do menu e do atendimento. Documentos em PDF sem certificado (receita, pedido de exames, atestado e comprovante de comparecimento, `atendimento/documentos.service.ts`; a recepção vê e imprime só o comprovante; o registro com data passada leva "Registrado depois" no rodapé); CID-10 carregada do arquivo oficial do DATASUS; CID principal do encerramento só do médico e da equipe multiprofissional. 39 rotas no catálogo `ROTAS_ATENDIMENTO` (28 em `/api/atendimento`, em três controladores, e 11 em `/api/encaminhamentos`, em dois) e 16 rotas existentes que mudam (`ROTAS_ALTERADAS`), conferidas contra os controladores nos testes; 9 permissões novas (`atendimento.gerar`, `atendimento.cancelar`, `atendimento.data_passada`, `prontuario.encerrar_proprio`, `prontuario.validar`, `encaminhamento.ler`, `encaminhamento.registrar`, `encaminhamento.acompanhar` e `encaminhamento.destinos`); toda rota age na unidade da sessão. Importação do histórico (atendimentos e encaminhamentos) pelo motor da migração (`docs/MIGRACAO.md`); desenho, regras, telas e impacto nos relatórios em `docs/ATENDIMENTO.md`. Desde a entrega 7: a migração `0042` cria o histórico do atendimento (`encounter_events`, por ora só a troca de preceptor, com o motivo, na mesma transação da troca); a guia de referência liga a opção `assinaturaComORodape` do `renderDocument` (a assinatura não se separa do rodapé); o acompanhamento do encaminhamento externo recusa as datas antes do dia da emissão; e a carga da CID-10 lê o zip com teto (16 MB na soma declarada, até 100.000 linhas por planilha) |
 
 - **Corpo cru dos envios** (`apps/api/src/core/raw-body.ts`): o zip da SIGTAP enviado cru (até 60 MB) e as
   exportações oficiais da vigilância (até 95 MB) são lidos fora dos parsers JSON e texto do `main.ts`. Com
@@ -233,15 +245,26 @@ mesma instância na hora, nas outras em até 60 s (cache do catálogo).
   `Connection: close`, o resto do corpo não é lido e a conexão é derrubada em até 5 s. O webhook do WhatsApp continua
   com o `rawBody` do Nest, para conferir a assinatura (HMAC). O ingress do k8s aceita corpos de até 100 MB.
 - **Cargas do processo** (`CargasDoProcesso`, no mesmo arquivo): um contador só, dividido entre a importação da
-  vigilância e o upload da SIGTAP, com no máximo 2 arquivos na memória do processo, de qualquer tenant, e 1 por tenant,
-  contando os dois envios. Quem lê reserva a carga antes de ler o corpo; no teto, 409 IMPORTACAO_SERVIDOR_OCUPADO sem
-  ler o corpo (o Node descarta o resto), com "O servidor está recebendo ou processando outros envios agora. Tente de
-  novo em instantes." (processo) ou "Outro envio da sua instituição está sendo recebido agora. Tente de novo quando ele
-  terminar." (tenant). No `POST /api/billing/sigtap/import`, a ordem é o 413 pelo Content-Length acima de 60 MB e
-  depois a reserva (também no envio em JSON, `{ fileBase64 }`), que fica presa até a carga das tabelas acabar e sai em
-  qualquer resposta; a tela do faturamento mostra a mensagem da API. Na importação, a carga fica presa enquanto o
-  arquivo está na memória (o corpo e a leitura em segundo plano). Assim, o upload da SIGTAP e a importação da
-  vigilância do mesmo tenant não correm ao mesmo tempo.
+  vigilância, a carga da SIGTAP (o upload e a sincronização, também a da tarefa mensal), a carga da CID-10 e a
+  importação do legado (o envio, a prévia e a aplicação), com no máximo 2 cargas na memória do processo, de qualquer
+  tenant, e 1 por tenant, contando todas. Quem lê reserva a carga antes de ler o corpo (a sincronização da SIGTAP, antes
+  de baixar); no teto, 409 IMPORTACAO_SERVIDOR_OCUPADO sem ler o corpo (o Node descarta o resto), com "O servidor está
+  recebendo ou processando outros envios agora. Tente de novo em instantes." (processo) ou "Outro envio da sua
+  instituição está sendo recebido agora. Tente de novo quando ele terminar." (tenant, também quando a outra carga é uma
+  sincronização). No `POST /api/billing/sigtap/import`, a ordem é o 413 pelo Content-Length acima de 60 MB e depois a
+  reserva (também no envio em JSON, `{ fileBase64 }`), que fica presa até a carga das tabelas acabar e sai em qualquer
+  resposta; a tela do faturamento mostra a mensagem da API. Na sincronização, a reserva fica no serviço (vale também
+  para a tarefa mensal) e sai no fim, com a carga feita ou não; recusada, fica o ERRO "Não iniciada: …" no histórico (a
+  tarefa mensal só sincroniza no primeiro dia útil; se ela não concluir, a carga do mês fica para a tela). O download
+  tem o mesmo teto de 60 MB (`SIGTAP_ZIP_MAX_BYTES`), pelo Content-Length ou pedaço a pedaço, em até 120 s. A leitura do
+  pacote tem tetos (`billing/sigtap-parser.ts`): só as partes que a leitura usa são descompactadas, com o tamanho
+  declarado de cada uma e da soma conferido antes e sem entradas que dividem bytes; as linhas de cada tabela são
+  contadas antes de virar texto, cada linha e a soma das larguras do layout vão até 4.096 caracteres, e as linhas ×
+  colunas do layout também têm teto. Fora deles, 422 SIGTAP_INVALIDA, antes do banco, tanto no upload quanto na
+  sincronização. A gravação lê os pares em lotes de 2.500; no pior caso aceito, a carga inteira fica em uns 146 MB de
+  heap acima da base. Na importação da vigilância, a carga fica presa enquanto o arquivo está na memória (o corpo e a
+  leitura em segundo plano). Assim, duas cargas do mesmo tenant (a carga da SIGTAP e a importação da vigilância, por
+  exemplo) não correm ao mesmo tempo.
 - **Filtro global de erros** (`apps/api/src/core/errors.ts`): o `DomainError` responde com o status, o código e a
   mensagem dele, e a `HttpException` com o status e a mensagem; o P2002 do Prisma, 409 DUPLICADO "Registro duplicado";
   o P2025, 404 NAO_ENCONTRADO. O impasse (40P01) e a falha de serialização (40001) do Postgres respondem 409
@@ -284,6 +307,22 @@ contra PostgreSQL real (`apps/api/test/harness.ts`). O `fileParallelism: false` 
 3 arquivos ao mesmo tempo (o padrão do Vitest, CPUs − 1, numa máquina de 4 CPUs), cada um com os seus bancos
 (`omni_test_master_<arquivo>` e `tenant_db_t_<arquivo>`).
 
+A suíte no navegador (`npm run test:navegador`, desde a entrega 7 da Fase 1) confere as telas no Chromium: a
+acessibilidade com o axe-core (as regras dele até a WCAG 2.2, níveis A e AA, numa matriz de estados e tamanhos), o foco
+depois de cada ação e os avisos. Fica fora do `npm test`, porque precisa das telas geradas (o `build:web` da Cloudflare,
+que o comando roda antes), do Chromium e de uns 6 minutos: tem configuração própria (`vitest.navegador.config.ts`, que
+só inclui `apps/web/test-navegador/**/*.navegador.ts`), e os projetos do `vitest.config.ts` não a incluem (o da web só
+lê `test/**/*.test.ts`). Cada arquivo sobe o seu ambiente (`apps/web/test-navegador/navegador.ts`): os bancos
+`omni_test_master_nav<arquivo>` e `tenant_db_t_nav<arquivo>`, com a carga de demonstração; a API no próprio processo,
+pelo harness dos testes da API (`startTestApp`); um servidor das telas em 127.0.0.1 (`servidor.ts`), que serve
+`apps/cloudflare/public` em `/omnisaude` e repassa `/omnisaude/api` e `/omnisaude/socket.io` (também o WebSocket) para a
+API, como o Worker na publicação; e o Chromium do playwright-core, com o axe-core posto na página. O relógio da agenda
+(`AgendasService.agora`) e o do navegador ficam em hoje às 13:00 no fuso da instituição, e o feriado nacional para a
+suíte com uma mensagem. Aqui o `fileParallelism: false` fica na raiz da configuração e vale: um arquivo por vez. Não há
+nova tentativa automática, e, sem o PostgreSQL dos testes, cada arquivo falha na subida, e o comando sai com erro. As
+exceções do axe ficam em `excecoes.ts` (hoje, nenhuma); as decisões, em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)
+(entrega 7), e o passo da publicação, em [`PUBLICACAO.md`](PUBLICACAO.md).
+
 ## IA de relatórios: especificação, nunca SQL
 
 Nenhuma rota recebe SQL, nem do navegador nem da IA: o BI conversacional, que aceitava SQL, saiu na entrega 6.
@@ -325,11 +364,19 @@ catálogo, o compilador, a exportação e as decisões estão em [`RELATORIOS.md
   `REPEATABLE READ READ ONLY` (a contagem, os grupos, os totais, a página e o cursor da exportação veem o mesmo retrato
   do banco), com `statement_timeout` de 15 s na tela e 60 s na exportação e no máximo 2 relatórios por instituição ao
   mesmo tempo. Todo SQL gerado passa de novo pelo `validateBiQuery`, com a lista das views dos relatórios, os
-  parâmetros (`allowParams`) e tetos próprios de tamanho (200.000 caracteres) e de nós (20.000).
+  parâmetros (`allowParams`) e tetos próprios de tamanho (200.000 caracteres) e de nós (20.000). Desde a entrega 7, o
+  PDF também espera a vez no processo inteiro (um por vez, de todas as instituições: `PDFS_SIMULTANEOS`), tomada antes
+  da exportação e solta depois de o arquivo ficar pronto, com o prazo de 60 s contando a espera; a exportação cede o
+  laço de eventos a cada 100 linhas, grupos ou folhas.
 - **Saídas**: a tela lê páginas de 200 linhas (até 50 páginas, o teto de 10.000 linhas), com os totais de todas as
   linhas; a exportação lê em lotes de 1.000 (cursor) e escreve PDF (pdf-lib), XLSX (fflate) ou CSV, até 30.000,
   100.000 e 200.000 linhas, e recusa acima do teto (422 `LINHAS_DEMAIS`), sem cortar o arquivo. No PDF, cada coluna tem
   pelo menos a largura do valor de formato fixo (data e hora, hora, número, máscaras) e do título em até duas linhas.
+  Desde a entrega 7, o PDF, que fica na memória até o fim, tem também o teto do peso (`TETO_PESO_PDF`, 200.000: cada
+  linha com os textos dela mais um e cada grupo com 18 ou 3, para caber em 150 MB; acima, o mesmo 422 com o motivo
+  `peso` ou `paginas`), e cada folha pronta vira os bytes já comprimidos, com as chaves fixas das fontes. Com o
+  logotipo da instituição (`institution_logo`, da `0042`, enviado em Administração > Instituição), toda folha o leva
+  no canto de cima à esquerda, em até 110 × 32 pt.
 - **Registro**: cada execução (inclusive a troca de página) e cada exportação, com sucesso ou não, grava uma linha em
   `report_runs` e uma entrada na trilha encadeada (`relatorio.executar`, `relatorio.exportar`), no primário e na mesma
   transação; se o registro falha, o resultado não sai. A trilha não leva os valores dos filtros pessoais e clínicos; a
@@ -357,7 +404,9 @@ catálogo, o compilador, a exportação e as decisões estão em [`RELATORIOS.md
   O painel de TV usa um token próprio, somente leitura, válido por 30 dias.
 - Socket.IO `/libras`: sinalização WebRTC do teleatendimento em Libras.
 - Jobs (BullMQ): disparo de WhatsApp (30 s), outbox RNDS (60 s), SIGTAP (diário nos primeiros dias do mês;
-  só sincroniza no primeiro dia útil), `agenda` (de hora em hora: as linhas do dia de hoje até o horizonte). O banco é a fonte da verdade, então repetir um job não duplica envio.
+  só sincroniza no primeiro dia útil), `agenda` (de hora em hora: as linhas do dia de hoje até o horizonte) e
+  `migracao` (na mesma hora, desde a entrega 7 da Fase 1: expira a importação do legado recebida ou com a prévia parada
+  há mais de 7 dias). O banco é a fonte da verdade, então repetir um job não duplica envio.
   Sem Redis, um temporizador local faz o mesmo (desenvolvimento). Na Cloudflare, os Cron Triggers do Worker
   chamam `POST /api/jobs/tick` (protegido por `JOBS_SECRET` e fechado ao público pelo Worker).
 

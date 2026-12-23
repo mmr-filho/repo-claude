@@ -178,7 +178,8 @@ describe('a fonte nova e a da regulação', () => {
   });
 
   it('o histórico da fonte desligada fica na lista com o motivo, sem "Repetir"; a fonte nova repete no construtor', () => {
-    const execucao = (parcial: Partial<ExecucaoRelatorio>) => ({ origem: 'AVULSO' as const, relatorioId: null, modeloId: null, periodo: null, fonte: 'encaminhamentos' as const, ...parcial });
+    const especificacao = normalizar({ v: 1, fonte: 'encaminhamentos', modo: 'analitico', colunas: [{ campo: 'protocolo' }], periodo: ESTE_MES('solicitado_em') });
+    const execucao = (parcial: Partial<ExecucaoRelatorio>) => ({ origem: 'AVULSO' as const, relatorioId: null, modeloId: null, periodo: null, fonte: 'encaminhamentos' as const, especificacao, ...parcial });
     expect(comoRepetir(execucao({}), PODE_GESTOR, desligadas)).toEqual({ tipo: 'nenhuma', motivo: MOTIVO });
     expect(comoRepetir(execucao({ origem: 'MODELO', modeloId: 'm1' }), PODE_GESTOR, desligadas)).toEqual({ tipo: 'nenhuma', motivo: MOTIVO });
     expect(comoRepetir(execucao({ fonte: 'referencias' }), PODE_GESTOR, desligadas)).toEqual({ tipo: 'construtor' });

@@ -128,6 +128,17 @@ export interface RegistroResumo {
   procedimentos: ProcedimentoDoRegistro[];
 }
 
+/** Uma troca de preceptor no painel (a marca "Preceptor trocado"): quando, quem trocou, de quem para quem e o motivo. */
+export interface TrocaDePreceptor {
+  em: string;
+  /** Quem trocou (o acadêmico que conduz ou a gestão). */
+  por: UsuarioRef | null;
+  /** O preceptor de antes; null quando não havia. */
+  de: UsuarioRef | null;
+  para: UsuarioRef | null;
+  motivo: string;
+}
+
 /**
  * GET /atendimento/encounters/:id: o que a entrega 3 acrescenta ao atendimento (o texto dos registros, a triagem, a
  * prescrição e os exames continuam em GET /clinical/encounters/:id). Audita prontuario.visualizar como hoje.
@@ -151,6 +162,11 @@ export interface PainelAtendimento extends AtendimentoRef {
   /** Registro com data passada: o motivo e quem registrou (a marca "registrado depois"). */
   dataPassada: { motivo: string; registradoPor: UsuarioRef | null } | null;
   cancelamento: { em: string; por: UsuarioRef | null; motivo: string } | null;
+  /**
+   * As trocas de preceptor (encounter_events PRECEPTOR_TROCADO, desde a migração 0042), da mais antiga para a mais nova;
+   * sem troca, []. As de antes da 0042 não aparecem: o motivo não era gravado (a trilha guarda quem trocou e quando).
+   */
+  trocasDePreceptor: TrocaDePreceptor[];
   /** Atendimento importado do sistema anterior. */
   legado: { sistema: string; codigo: string } | null;
   registros: RegistroResumo[];

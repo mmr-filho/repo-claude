@@ -9,12 +9,16 @@ import {
   fonteDoCatalogo,
   FORMATOS_EXPORTACAO,
   formatarNumero,
+  LISTA_FORMATOS_EXPORTACAO,
+  MENSAGEM_PDF_GRANDE,
+  MENSAGEM_PDF_PAGINAS,
   mensagemDosErros,
   nomeArquivoRelatorio,
   PERIODOS_RAPIDOS,
   relatorioFixo,
   resolverPeriodo,
   ROTULOS_MODO_RELATORIO,
+  TETO_LINHAS_RELATORIO,
   type CadastroDasListas,
   type CampoFormulario,
   type DefinicaoRelatorioFixo,
@@ -336,6 +340,19 @@ const ehErroEspecificacao = (x: unknown): x is ErroEspecificacao => !!x && typeo
 const rotuloDoFormato = (f: unknown) => (typeof f === 'string' && f in FORMATOS_EXPORTACAO ? FORMATOS_EXPORTACAO[f as FormatoExportacao].rotulo : 'arquivo');
 
 /**
+ * O LINHAS_DEMAIS com os números: as linhas e até onde o formato vai (no PDF pesado, "com estas colunas e grupos") e os
+ * outros formatos em que o relatório cabe (o XLSX e o CSV; só o CSV acima do teto do XLSX); nas páginas demais (os
+ * grupos, cada um na sua folha, pesam quase tudo), o texto próprio.
+ */
+function mensagemDasLinhasDemais(d: { linhas: number; teto: number; formato?: unknown; motivo?: unknown }): string {
+  if (d.motivo === 'paginas') return MENSAGEM_PDF_PAGINAS;
+  const outros = LISTA_FORMATOS_EXPORTACAO.filter((f) => f !== d.formato && TETO_LINHAS_RELATORIO[f] >= d.linhas && TETO_LINHAS_RELATORIO[f] > (TETO_LINHAS_RELATORIO[d.formato as FormatoExportacao] ?? 0));
+  const peso = d.motivo === 'peso' ? ', com estas colunas e grupos,' : '';
+  const saida = outros.length ? `Baixe em ${outros.map((f) => FORMATOS_EXPORTACAO[f].rotulo).join(' ou ')}, ou use um período ou filtro menor.` : 'Use um período ou filtro menor.';
+  return `O relatório tem ${formatarNumero(d.linhas)} linhas e${peso} o ${rotuloDoFormato(d.formato)} vai até ${formatarNumero(d.teto)}. ${saida}`;
+}
+
+/**
  * Mensagem clara para cada recusa da API: sem permissão, módulo desligado, linhas demais para o formato (com os
  * números), consulta demorada; os erros da especificação e do formulário vêm junto, para a tela mostrar no campo.
  */
@@ -346,9 +363,8 @@ export function erroDoRelatorio(err: unknown): ErroRelatorio {
   const detalhes = err.details;
   switch (codigo) {
     case 'LINHAS_DEMAIS': {
-      const d = (detalhes ?? {}) as { linhas?: unknown; teto?: unknown; formato?: unknown };
-      if (typeof d.linhas === 'number' && typeof d.teto === 'number')
-        return { ...base, mensagem: `O relatório tem ${formatarNumero(d.linhas)} linhas e o ${rotuloDoFormato(d.formato)} vai até ${formatarNumero(d.teto)}. Use um período ou filtro menor.` };
+      const d = (detalhes ?? {}) as { linhas?: unknown; teto?: unknown; formato?: unknown; motivo?: unknown };
+      if (typeof d.linhas === 'number' && typeof d.teto === 'number') return { ...base, mensagem: mensagemDasLinhasDemais({ ...d, linhas: d.linhas, teto: d.teto }) };
       return { ...base, mensagem: ERROS_RELATORIO.LINHAS_DEMAIS.mensagem };
     }
     case 'ESPECIFICACAO_INVALIDA':
@@ -409,24 +425,31 @@ export function acaoDaExecucao(e: Pick<ExecucaoRelatorio, 'acao' | 'formato'>): 
   return 'Gerado na tela';
 }
 
-/** Situação da execução: as linhas, ou o motivo da recusa (pelo código do erro). */
-export function situacaoDaExecucao(e: Pick<ExecucaoRelatorio, 'ok' | 'erro' | 'linhas' | 'truncado'>): string {
+/**
+ * Situação da execução: as linhas, ou o motivo da recusa (pelo código do erro). O PDF recusado com as linhas dentro do
+ * teto dele foi recusado pelo peso (colunas, grupos ou páginas), não pelas linhas: a mensagem diz isso.
+ */
+export function situacaoDaExecucao(e: Pick<ExecucaoRelatorio, 'ok' | 'erro' | 'linhas' | 'truncado'> & Partial<Pick<ExecucaoRelatorio, 'formato'>>): string {
   if (!e.ok) {
-    const conhecido = e.erro && e.erro in ERROS_RELATORIO ? ERROS_RELATORIO[e.erro as keyof typeof ERROS_RELATORIO].mensagem : null;
+    const peloPeso = e.erro === 'LINHAS_DEMAIS' && e.formato === 'pdf' && e.linhas != null && e.linhas <= TETO_LINHAS_RELATORIO.pdf;
+    const conhecido = peloPeso ? MENSAGEM_PDF_GRANDE : e.erro && e.erro in ERROS_RELATORIO ? ERROS_RELATORIO[e.erro as keyof typeof ERROS_RELATORIO].mensagem : null;
     return `Não gerado. ${conhecido ?? (e.erro ? `Erro ${e.erro}.` : 'Erro.')}`;
   }
   if (e.linhas == null) return 'Gerado';
   return `${linhasPorExtenso(e.linhas).replace(/^./, (c) => c.toUpperCase())}${e.truncado ? ' (a tela mostrou só parte)' : ''}`;
 }
 
-/** Como repetir a execução: abrir o relatório pronto, o modelo ou a especificação no construtor. */
-export type Repeticao = { tipo: 'fixo'; id: string; periodo: { de: string; ate: string } | null } | { tipo: 'modelo'; id: string } | { tipo: 'construtor' } | { tipo: 'nenhuma'; motivo: string };
+/**
+ * Como repetir a execução: abrir o relatório pronto (com a especificação usada, de onde o formulário volta com todos os
+ * filtros: `formularioDaExecucao`), o modelo ou a especificação no construtor.
+ */
+export type Repeticao = { tipo: 'fixo'; id: string; especificacao: EspecificacaoNormalizada } | { tipo: 'modelo'; id: string } | { tipo: 'construtor' } | { tipo: 'nenhuma'; motivo: string };
 
 /** `desligadas`: as fontes que a instituição desligou (a execução de uma delas não se repete: a mensagem diz por quê). */
-export function comoRepetir(e: Pick<ExecucaoRelatorio, 'origem' | 'relatorioId' | 'modeloId' | 'periodo'> & { fonte?: string }, pode: PodeRelatorios, desligadas: readonly FonteDesligada[] = []): Repeticao {
+export function comoRepetir(e: Pick<ExecucaoRelatorio, 'origem' | 'relatorioId' | 'modeloId' | 'especificacao'> & { fonte?: string }, pode: PodeRelatorios, desligadas: readonly FonteDesligada[] = []): Repeticao {
   const desligada = e.fonte ? desligadas.find((f) => f.chave === e.fonte) : undefined;
   if (desligada) return { tipo: 'nenhuma', motivo: desligada.motivo };
-  if (e.origem === 'FIXO' && e.relatorioId) return { tipo: 'fixo', id: e.relatorioId, periodo: e.periodo };
+  if (e.origem === 'FIXO' && e.relatorioId) return { tipo: 'fixo', id: e.relatorioId, especificacao: e.especificacao };
   if (e.origem === 'MODELO' && e.modeloId) return { tipo: 'modelo', id: e.modeloId };
   if (pode.personalizar) return { tipo: 'construtor' };
   return { tipo: 'nenhuma', motivo: 'Abrir no construtor pede a permissão de personalizar relatórios.' };

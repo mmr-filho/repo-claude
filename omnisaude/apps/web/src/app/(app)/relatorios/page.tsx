@@ -1,6 +1,6 @@
 'use client';
 
-import { relatorioFixo, type ExecucaoRelatorio, type ModeloRelatorio, type RespostaCatalogo } from '@omnisaude/shared/relatorios';
+import type { EspecificacaoNormalizada, ExecucaoRelatorio, ModeloRelatorio, RespostaCatalogo } from '@omnisaude/shared/relatorios';
 import { History } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useConsulta } from '@/components/consolidacao/consulta';
@@ -24,7 +24,8 @@ type Aba = 'relatorios' | 'personalizados';
 
 /** O que a aba "Relatórios Personalizados" mostra: a lista, um modelo aberto para rodar ou o construtor. */
 type VistaModelos = { tipo: 'lista' } | { tipo: 'modelo'; id: string; chave: number; doHistorico?: ExecucaoRelatorio } | { tipo: 'construtor'; abertura: AberturaConstrutor; chave: number };
-type VistaFixos = { id: string; periodo: { de: string; ate: string } | null; chave: number } | null;
+/** O relatório pronto aberto; `execucao`: a especificação de uma execução do histórico (repetir), de onde o formulário volta. */
+type VistaFixos = { id: string; execucao: EspecificacaoNormalizada | null; chave: number } | null;
 
 let aberturas = 0;
 const proxima = () => ++aberturas;
@@ -101,10 +102,9 @@ export default function RelatoriosPage() {
     setHistorico(false);
     if (r.tipo === 'fixo') {
       setAba('relatorios');
-      setFixo({ id: r.id, periodo: r.periodo, chave: proxima() });
-      // Só o período volta da execução (o histórico guarda a especificação, não o formulário): os outros filtros abrem no
-      // padrão, e a pessoa confere antes de gerar.
-      if (relatorioFixo(r.id)?.formulario.some((f) => f.tipo !== 'periodo')) toast.info('O relatório abriu com o período da execução; os outros filtros estão no padrão: confira antes de gerar.');
+      // O formulário volta com todos os filtros da execução (`formularioDaExecucao`); o que não volta, o formulário avisa.
+      setFixo({ id: r.id, execucao: r.especificacao, chave: proxima() });
+      toast.info('O relatório abriu com os filtros da execução. Gere de novo para ver os dados de agora.');
     } else if (r.tipo === 'modelo') {
       setAba('personalizados');
       setModelos({ tipo: 'modelo', id: r.id, chave: proxima(), doHistorico: e });
@@ -149,14 +149,14 @@ export default function RelatoriosPage() {
                 formatos={cat?.formatos ?? []}
                 podeExportar={pode.exportar}
                 hoje={hoje}
-                periodoInicial={fixo.periodo}
+                repetida={fixo.execucao}
                 onVoltar={() => {
                   setVoltouDoFixo(fixo.id);
                   setFixo(null);
                 }}
               />
             ) : (
-              <ListaDeFixos podePersonalizar={pode.personalizar} focar={voltouDoFixo} onAbrir={(id) => setFixo({ id, periodo: null, chave: proxima() })} />
+              <ListaDeFixos podePersonalizar={pode.personalizar} focar={voltouDoFixo} onAbrir={(id) => setFixo({ id, execucao: null, chave: proxima() })} />
             )}
           </TabPanel>
         )}

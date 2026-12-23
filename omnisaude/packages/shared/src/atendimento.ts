@@ -11,6 +11,7 @@
  * atendimento-api.ts.
  */
 import { DIAS_PARA_DESFAZER_FALTA, SITUACOES_ATIVAS, dataValida, diasEntre, minutosDoHorario, type ErroDeCampo, type SituacaoAgendamento } from './agenda';
+import { localDateString } from './dates';
 import { ESPECIALIDADE_POR_CODIGO, PRIORIDADES, type PrioridadeRegulacao } from './regulacao';
 import type { Permission, Role } from './roles';
 
@@ -1156,13 +1157,65 @@ export interface EntradaAcompanhamento {
   texto?: string | null;
 }
 
-export function validarAcompanhamento(e: EntradaAcompanhamento, situacao: SituacaoEncaminhamento, agora: Date): ErroDeCampo[] {
+/**
+ * A emissão do encaminhamento, como o acompanhamento a compara (PENDENCIAS-204): o registro (created_at) e o início do
+ * atendimento de origem, e vale o mais antigo dos dois. O atendimento com data passada é registrado depois do dia em
+ * que aconteceu, e o encaminhamento feito nele também; o aberto de um dia anterior ("Aberto desde") também começou
+ * antes do registro do encaminhamento, e aí a distância não tem limite de dias. Sem atendimento (o importado do
+ * legado), só o registro.
+ */
+export interface EmissaoDoEncaminhamento {
+  criadoEm: Date | string;
+  inicioDoAtendimento: Date | string | null;
+  /** O fuso da instituição: a comparação é pelo dia. */
+  fuso: string;
+}
+
+/** O dia da emissão (AAAA-MM-DD, no fuso da instituição): o mais antigo entre o registro e o início do atendimento. */
+export function diaDaEmissao(e: EmissaoDoEncaminhamento): string | null {
+  const dias = [e.criadoEm, e.inicioDoAtendimento]
+    .map((v) => (v === null ? null : new Date(v)))
+    .filter((d): d is Date => d !== null && !Number.isNaN(d.getTime()))
+    .map((d) => localDateString(d, e.fuso))
+    .sort();
+  return dias[0] ?? null;
+}
+
+/**
+ * O dia (AAAA-MM-DD, no fuso) da data informada no acompanhamento, ou null se ela não vale: inválida, ou com o dia fora
+ * dos anos que a tela aceita (dataValida: 1900 a 2200). A regra da emissão compara o texto do dia, que pede o ano com 4
+ * dígitos: o do ano 26 sairia "26-12-05", depois de "2026-12-08". O ano antes de Cristo sai do Intl com o número da era
+ * (positivo: -2026 vira "2027"), por isso o ano do instante é conferido antes.
+ */
+function diaInformado(em: Date, fuso: string): string | null {
+  if (Number.isNaN(em.getTime()) || em.getUTCFullYear() < 1) return null;
+  const dia = localDateString(em, fuso);
+  return dataValida(dia) ? dia : null;
+}
+
+/**
+ * O registro do acompanhamento válido: a ação vale na situação; a data marcada é obrigatória; a data informada existe,
+ * com o dia nos anos que a tela aceita (diaInformado); a realização não é no futuro; e a realização (também a informada
+ * com a contrarreferência) e a data marcada não são de antes do dia da emissão (diaDaEmissao, pelo dia: no mesmo dia,
+ * uma hora anterior à da emissão passa). Quando esse dia vem do início do atendimento de origem, a mensagem diz isso: o
+ * detalhe e a guia mostram o registro como "Emitido em". Confere só a data enviada, nunca a gravada antes: o
+ * encaminhamento antigo com a realização antes da emissão continua aceitando a observação e a contrarreferência sem
+ * data.
+ */
+export function validarAcompanhamento(e: EntradaAcompanhamento, situacao: SituacaoEncaminhamento, agora: Date, emissao: EmissaoDoEncaminhamento): ErroDeCampo[] {
   const erros: ErroDeCampo[] = [];
   if (situacaoDepoisDoAcompanhamento(situacao, e.acao) === null) erros.push({ campo: 'acao', mensagem: `Não vale com o encaminhamento ${SITUACOES_ENCAMINHAMENTO[situacao].toLowerCase()}` });
   const em = e.em ? new Date(e.em) : null;
-  if (e.em && Number.isNaN(em!.getTime())) erros.push({ campo: 'em', mensagem: 'Data e hora inválidas' });
+  const dia = em ? diaInformado(em, emissao.fuso) : null;
+  if (e.em && !dia) erros.push({ campo: 'em', mensagem: 'Data e hora inválidas' });
   if (e.acao === 'MARCADO_FORA' && !e.em) erros.push({ campo: 'em', mensagem: 'Informe a data e a hora marcadas' });
-  if ((e.acao === 'REALIZADO' || e.acao === 'CONTRARREFERENCIA') && em && em.getTime() > agora.getTime()) erros.push({ campo: 'em', mensagem: 'A realização não pode ser no futuro' });
+  if ((e.acao === 'REALIZADO' || e.acao === 'CONTRARREFERENCIA') && em && dia && em.getTime() > agora.getTime()) erros.push({ campo: 'em', mensagem: 'A realização não pode ser no futuro' });
+  const emitido = diaDaEmissao(emissao);
+  if ((e.acao === 'MARCADO_FORA' || e.acao === 'REALIZADO' || e.acao === 'CONTRARREFERENCIA') && dia && emitido && dia < emitido) {
+    const oQue = e.acao === 'MARCADO_FORA' ? 'A data marcada' : 'A realização';
+    const antesDe = emitido === diaDaEmissao({ ...emissao, inicioDoAtendimento: null }) ? 'da emissão do encaminhamento' : 'do início do atendimento de origem';
+    erros.push({ campo: 'em', mensagem: `${oQue} não pode ser antes ${antesDe} (${emitido.split('-').reverse().join('/')})` });
+  }
   if (e.acao === 'CONTRARREFERENCIA' || e.acao === 'OBSERVACAO' || e.acao === 'DESMARCADO_FORA') texto(e.texto, 'texto', LIMITES_TEXTO.motivoMin, LIMITES_TEXTO.comentarioMax, 'Escreva o texto', erros);
   if (e.codigoExterno && e.codigoExterno.trim().length > 40) erros.push({ campo: 'codigoExterno', mensagem: 'Até 40 caracteres' });
   return erros;

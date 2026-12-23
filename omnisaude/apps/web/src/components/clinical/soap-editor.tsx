@@ -48,6 +48,15 @@ const VITAL_LABEL: Record<string, string> = { systolic: 'PAS', diastolic: 'PAD',
 const TOM_DO_REGISTRO = { RASCUNHO: 'amber', AGUARDANDO_PRECEPTOR: 'violet', DEVOLVIDO: 'red', ASSINADO: 'green', VALIDADO: 'green' } as const;
 const EVOLUCAO = (n: ClinicalNote) => n.kind === 'SOAP' || n.kind === 'EVOLUCAO';
 
+/**
+ * O aviso da falha ao salvar, enviar ou assinar: o erro geral, o do primeiro campo ou a mensagem do pedido. O erro geral
+ * também vai para o Alert do editor (role="alert"), que já o anuncia: o aviso aparece, mas o leitor de tela não fala de
+ * novo. O erro de campo continua falado (o campo não anuncia sozinho).
+ */
+export function avisoDaFalha(e: { campos: Record<string, string>; geral: string | null }, reserva: string): { texto: string; anunciar: boolean } {
+  return { texto: e.geral ?? Object.values(e.campos)[0] ?? reserva, anunciar: !e.geral };
+}
+
 /** O texto do registro (S, O, A e P) para ler. */
 function TextoDoRegistro({ n }: { n: Pick<ClinicalNote, 'subjective' | 'objective' | 'assessment' | 'plan'> }) {
   return (
@@ -282,7 +291,8 @@ export function SoapEditor({
   function falhou(err: unknown) {
     const e = errosDoPedido(err, { PROCEDIMENTO_BLOQUEADO: 'procedimentos' });
     setErrosServidor(e);
-    toast.error(e.geral ?? Object.values(e.campos)[0] ?? errorMessage(err));
+    const aviso = avisoDaFalha(e, errorMessage(err));
+    toast.error(aviso.texto, { anunciar: aviso.anunciar });
   }
 
   async function onSave() {

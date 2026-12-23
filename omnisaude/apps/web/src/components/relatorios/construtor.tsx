@@ -21,6 +21,7 @@ import {
 } from '@omnisaude/shared/relatorios';
 import { AlertTriangle, ArrowLeft, Play, Plus, Save, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFolgaDoRodape } from '@/components/agenda/hooks';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -88,6 +89,8 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
  */
 export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }: { catalogo: RespostaCatalogo; hoje: string; abertura: AberturaConstrutor; onFechar: () => void; onModeloSalvo: () => void }) {
   const toast = useToast();
+  // Os avisos sobem acima da barra do Gerar prévia, do Salvar e do Exportar (ui/toast.tsx).
+  const rodape = useFolgaDoRodape();
   const [estado, setEstado] = useState<EstadoConstrutor | null>(abertura.estado ?? null);
   const [modelo, setModelo] = useState<ModeloRelatorio | null>(abertura.modelo ?? null);
   const [tocados, setTocados] = useState<ReadonlySet<string>>(() => new Set());
@@ -900,7 +903,7 @@ export function Construtor({ catalogo, hoje, abertura, onFechar, onModeloSalvo }
       )}
 
       {estado && fonte && (
-        <div className="sticky bottom-0 z-10 -mx-3 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div ref={rodape} className="sticky bottom-0 z-10 -mx-3 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:-mx-6 sm:px-6">
           <div className="flex flex-wrap items-center gap-2">
             <BotaoOcupavel onClick={gerar} ocupado={execucao.carregando}>
               {!execucao.carregando && <Play className="h-4 w-4" aria-hidden />} Gerar prévia

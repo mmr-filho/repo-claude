@@ -5,6 +5,7 @@ import { CalendarPlus, ClipboardList, Printer, X, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { Dialog as D } from 'radix-ui';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useFolgaDoRodape } from '@/components/agenda/hooks';
 import { linkDoAtendimento } from '@/components/atendimento/lista';
 import { useImpressao } from '@/components/atendimento/documentos';
 import { useDataHora } from '@/components/consolidacao/fuso';
@@ -12,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { focoDeVolta } from '@/components/ui/dialog';
 import { Alert, Spinner } from '@/components/ui/misc';
+import { useCamadaDosAvisos } from '@/components/ui/toast';
 import { formatCns } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useSession } from '@/lib/session';
@@ -267,6 +269,11 @@ export function DetalheDoEncaminhamento({
   useLayoutEffect(() => {
     if (typeof document !== 'undefined') abriu.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, []);
+  // O clique no aviso não fecha o painel; o Esc fecha antes o aviso que apareceu com ele aberto (o erro da impressão).
+  const camada = useCamadaDosAvisos();
+  // Os avisos sobem acima do rodapé das ações (Agendar, Imprimir, Acompanhar, Cancelar); o rodapé da gaveta não rola
+  // com a página, e a rolagem dela não muda.
+  const rodape = useFolgaDoRodape({ camada: true });
 
   const mudou = (novo?: DetalheEncaminhamento) => {
     if (novo) r.setData(novo);
@@ -285,6 +292,7 @@ export function DetalheDoEncaminhamento({
         <D.Overlay className="fixed inset-0 z-40 bg-slate-900/30" />
         <D.Content
           className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col bg-white shadow-2xl"
+          {...camada}
           onCloseAutoFocus={(ev) => {
             const alvo = focoDeVolta([abriu.current, voltarFoco?.()], document.body);
             if (alvo) {
@@ -304,7 +312,8 @@ export function DetalheDoEncaminhamento({
               <X className="h-5 w-5" aria-hidden />
             </D.Close>
           </div>
-          <div className="flex-1 overflow-y-auto px-4 py-4">
+          {/* Os avisos que sobem pelo rodapé cobrem o fim do corpo: ele ganha o espaço, e o foco rola para cima deles. */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 [scroll-padding-bottom:var(--avisos-sobre-a-camada,0px)]">
             {r.error && !e ? (
               <Alert tone="error">
                 {r.error}{' '}
@@ -317,9 +326,10 @@ export function DetalheDoEncaminhamento({
             ) : (
               <ConteudoDoDetalhe e={e} data={data} dataHora={dataHora} abreAtendimento={session.can('prontuario.ler', 'prontuario.evoluir')} unidadeId={session.me?.context.unitId} />
             )}
+            <div aria-hidden style={{ height: 'var(--avisos-sobre-a-camada, 0px)' }} />
           </div>
           {e && (
-            <div className="border-t border-slate-100 px-4 py-3">
+            <div ref={rodape} className="border-t border-slate-100 px-4 py-3">
               <AcoesDoDetalhe
                 e={e}
                 imprimindo={imprimindo === `guia-${e.id}`}

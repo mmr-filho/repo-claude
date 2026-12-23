@@ -227,7 +227,7 @@ function ResumoDeErros({ form }: { form: PatientForm }) {
         <ul className="mt-1 list-inside list-disc">
           {campos.map((c) => (
             <li key={c}>
-              <button type="button" className="text-left underline underline-offset-2" onClick={() => form.focar(c)}>
+              <button type="button" className="min-h-6 text-left underline underline-offset-2" onClick={() => form.focar(c)}>
                 {ROTULO[c] ?? c}: {form.erros[c]}
               </button>
             </li>

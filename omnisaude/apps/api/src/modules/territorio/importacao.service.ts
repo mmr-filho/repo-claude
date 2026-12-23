@@ -20,6 +20,7 @@ import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { DomainError, notFound } from '../../core/errors';
 import { StorageService } from '../../core/storage.service';
+import { uuidv7 } from '../migracao/pessoas-banco';
 import { ArquivoInvalido, lerCnefe, lerMalha, type EnderecoCnefe } from './leitor-malha';
 import { LocalizadorService } from './localizador.service';
 import { derivados, TerritorioService, TRAVA_QUARTEIROES } from './territorio.service';
@@ -219,7 +220,27 @@ export class ImportacaoTerritorioService {
       async (tx) => {
         // A base do município é trocada inteira (versão nova do IBGE substitui a anterior).
         await tx.addressPoint.deleteMany({ where: { source: 'CNEFE2022', ibgeCode: { in: municipios } } });
-        for (let i = 0; i < enderecos.length; i += 2000) await tx.addressPoint.createMany({ data: enderecos.slice(i, i + 2000).map((e) => ({ ...e, source: 'CNEFE2022' })), skipDuplicates: true });
+        // Um INSERT com um vetor por coluna por lote, como a carga da CID-10, em lotes de até 2.000 endereços e uns
+        // 128 mil caracteres: o Prisma 7 guarda os argumentos das últimas 100 chamadas, mesmo sem DEBUG. Com o
+        // createMany em lotes de 2.000, 50 mil endereços prendiam uns 460 MB de heap depois da aplicação, perto do
+        // limite do heap de 512 MB da produção, e 100 mil passavam dele. O repetido (mesmo código do IBGE) fica de
+        // fora, como antes.
+        const caracteres = (e: EnderecoCnefe) => Object.values(e).reduce<number>((n, v) => n + (typeof v === 'string' ? v.length : 0), 64);
+        for (let i = 0; i < enderecos.length; ) {
+          let fim = i;
+          for (let texto = 0; fim < enderecos.length && fim - i < 2000 && texto < 128 * 1024; fim++) texto += caracteres(enderecos[fim]!);
+          const lote = enderecos.slice(i, fim);
+          i = fim;
+          const col = <K extends keyof EnderecoCnefe>(k: K) => lote.map((e) => e[k] ?? null);
+          await tx.$executeRaw`
+            INSERT INTO address_points (id, source, external_id, ibge_code, sector, quadra, face, cep, locality, street, street_key, number, complement, quadra_key, lote_key, latitude, longitude, level, species)
+            SELECT u.id, 'CNEFE2022', u.external_id, u.ibge_code, u.sector, u.quadra, u.face, u.cep, u.locality, u.street, u.street_key, u.number, u.complement, u.quadra_key, u.lote_key, u.latitude, u.longitude, u.level, u.species
+            FROM unnest(${lote.map(() => uuidv7())}::uuid[], ${col('externalId')}::text[], ${col('ibgeCode')}::text[], ${col('sector')}::text[], ${col('quadra')}::text[], ${col('face')}::text[],
+              ${col('cep')}::text[], ${col('locality')}::text[], ${col('street')}::text[], ${col('streetKey')}::text[], ${col('number')}::text[], ${col('complement')}::text[],
+              ${col('quadraKey')}::text[], ${col('loteKey')}::text[], ${col('latitude')}::float8[], ${col('longitude')}::float8[], ${col('level')}::int[], ${col('species')}::int[])
+              AS u(id, external_id, ibge_code, sector, quadra, face, cep, locality, street, street_key, number, complement, quadra_key, lote_key, latitude, longitude, level, species)
+            ON CONFLICT DO NOTHING`;
+        }
       },
       { timeout: 120_000 },
     );

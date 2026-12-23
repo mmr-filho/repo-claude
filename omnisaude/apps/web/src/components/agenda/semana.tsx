@@ -78,12 +78,14 @@ function ConteudoDaCelula({ c }: { c: CelulaDaSemana }) {
   return (
     <>
       <span className="block font-medium tabular-nums">{textoDaCelula(c)}</span>
+      {/* O espaço no começo de cada linha separa as palavras no texto à vista que o axe compara com o nome (2.5.3). */}
       {extrasDaCelula(c).map((x) => (
         <span key={x} className="block text-xs text-slate-700">
+          {' '}
           {x}
         </span>
       ))}
-      {c.fechado && <span className="block text-xs">{c.fechado}</span>}
+      {c.fechado && <span className="block text-xs">{` ${c.fechado}`}</span>}
     </>
   );
 }

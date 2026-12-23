@@ -3,10 +3,12 @@
 import {
   campoDaFonte,
   fonteDoCatalogo,
+  formularioDaExecucao,
   relatorioFixo,
   validarFormulario,
   type CampoFormulario,
   type DetalheRelatorioFixo,
+  type EspecificacaoNormalizada,
   type FormatoExportacao,
   type ListaRelatoriosFixos,
   type ResultadoRelatorio,
@@ -20,7 +22,7 @@ import { Card, CardBody, EmptyState } from '@/components/ui/card';
 import { Field, Input, RequiredLegend, Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
 import { api } from '@/lib/api';
-import { AtalhosDePeriodo, AtalhosDeValores, IntervaloDeDatas, SeletorOpcoes, useAtrasado, useOpcoesDaLista } from './controles';
+import { AtalhosDePeriodo, AtalhosDeValores, IntervaloDeDatas, SeletorOpcoes, useAtrasado, useNomesDosEscolhidos, useOpcoesDaLista } from './controles';
 import {
   atalhoDasDatas,
   atalhosDaLista,
@@ -153,15 +155,31 @@ const dicaDasDatas = (f: CampoFormulario): string =>
   [f.ajuda, f.tipo === 'datas' ? (f.obrigatorio ? 'Preencha uma das datas ou as duas.' : 'Em branco, qualquer data; pode preencher só uma das datas.') : null].filter(Boolean).join(' ');
 const listaDe = (v: ValorFormulario | undefined): string[] => (Array.isArray(v) ? [...(v as string[])] : typeof v === 'string' && v ? [v] : []);
 
-/** Valores iniciais da definição, com o período trazido do histórico (repetir) quando há. */
-export function valoresIniciais(d: Pick<DetalheRelatorioFixo, 'formulario' | 'valoresIniciais'>, periodo?: { de: string; ate: string } | null): Record<string, ValorFormulario> {
-  const valores: Record<string, ValorFormulario> = { ...d.valoresIniciais };
-  const campo = d.formulario.find((f) => f.tipo === 'periodo');
-  if (campo && periodo) valores[campo.chave] = { de: periodo.de, ate: periodo.ate };
-  return valores;
+/**
+ * Valores iniciais do formulário: os da definição ou, na execução repetida do histórico, os dela, campo a campo
+ * (`formularioDaExecucao`: o campo que estava vazio volta vazio).
+ */
+export function valoresIniciais(d: Pick<DetalheRelatorioFixo, 'especificacao' | 'formulario' | 'valoresIniciais'>, execucao?: EspecificacaoNormalizada | null): Record<string, ValorFormulario> {
+  return execucao ? { ...d.valoresIniciais, ...formularioDaExecucao(d, execucao).valores } : { ...d.valoresIniciais };
 }
 
-/** Lista da referência no formulário (unidades, profissionais...), pela rota de opções. */
+/**
+ * O aviso acima do formulário aberto de uma execução do histórico que a definição de hoje não refaz inteira (`mudou`:
+ * `formularioDaExecucao(...).completo` false). Vale enquanto o formulário tem os valores dela (`daExecucao`):
+ * "Voltar aos padrões" põe os da definição, e o aviso sai (null: sem aviso).
+ */
+export function avisoDaExecucao(mudou: boolean, daExecucao: boolean): string | null {
+  return mudou && daExecucao ? 'Este relatório mudou desde essa execução: confira os filtros antes de gerar.' : null;
+}
+
+/** O aviso no campo da referência com algum escolhido fora da lista de quem abre (de outra unidade, por exemplo). */
+export const AVISO_FORA_DA_LISTA = 'Algum item escolhido nessa execução está fora da sua lista (de outra unidade, por exemplo): confira os filtros antes de gerar.';
+
+/**
+ * Lista da referência no formulário (unidades, profissionais...), pela rota de opções. O escolhido fora da lista do
+ * usuário (a execução repetida do histórico pode trazer de outra unidade) ganha o aviso no próprio campo, calculado na
+ * mesma passada que o nome dos escolhidos.
+ */
 function ListaDaReferencia({
   campo,
   lista,
@@ -181,25 +199,30 @@ function ListaDaReferencia({
 }) {
   const [busca, setBusca] = useState('');
   const opcoes = useOpcoesDaLista(lista, busca);
+  // Escolhidos sem nome conhecido (a execução repetida do histórico): a lista do usuário dá o nome.
+  const { nomeDe, fora } = useNomesDosEscolhidos(lista, valor, nomes, onNome);
   return (
-    <SeletorOpcoes
-      id={`fixo-${campo.chave}`}
-      rotulo={campo.rotulo}
-      obrigatorio={campo.obrigatorio}
-      opcoes={(opcoes.data?.itens ?? []).map((o) => ({ valor: o.valor, rotulo: o.rotulo, detalhe: o.detalhe }))}
-      selecionados={valor}
-      maximo={campo.multiplo ? 50 : 1}
-      onChange={(v, o) => {
-        if (o) onNome(o.valor, o.rotulo);
-        onChange(v);
-      }}
-      nomeDe={(v) => nomes[v] ?? 'Item escolhido'}
-      busca={busca}
-      onBusca={setBusca}
-      remota
-      carregando={opcoes.loading}
-      erro={erro}
-    />
+    <div className="flex min-w-0 flex-col gap-2">
+      <SeletorOpcoes
+        id={`fixo-${campo.chave}`}
+        rotulo={campo.rotulo}
+        obrigatorio={campo.obrigatorio}
+        opcoes={(opcoes.data?.itens ?? []).map((o) => ({ valor: o.valor, rotulo: o.rotulo, detalhe: o.detalhe }))}
+        selecionados={valor}
+        maximo={campo.multiplo ? 50 : 1}
+        onChange={(v, o) => {
+          if (o) onNome(o.valor, o.rotulo);
+          onChange(v);
+        }}
+        nomeDe={nomeDe}
+        busca={busca}
+        onBusca={setBusca}
+        remota
+        carregando={opcoes.loading}
+        erro={erro}
+      />
+      {fora.length > 0 && <Alert tone="warn">{AVISO_FORA_DA_LISTA}</Alert>}
+    </div>
   );
 }
 
@@ -213,14 +236,15 @@ export function FormularioFixo({
   formatos,
   podeExportar,
   hoje,
-  periodoInicial,
+  repetida,
   onVoltar,
 }: {
   id: string;
   formatos: readonly FormatoExportacao[];
   podeExportar: boolean;
   hoje: string;
-  periodoInicial?: { de: string; ate: string } | null;
+  /** A especificação de uma execução do histórico (repetir): o formulário abre com os filtros dela. */
+  repetida?: EspecificacaoNormalizada | null;
   onVoltar: () => void;
 }) {
   const detalhe = useConsulta<DetalheRelatorioFixo>(`/relatorios/fixos/${encodeURIComponent(id)}`);
@@ -230,6 +254,8 @@ export function FormularioFixo({
   const [errosDaApi, setErrosDaApi] = useState<Record<string, string>>({});
   const [executados, setExecutados] = useState<Record<string, ValorFormulario> | null>(null);
   const [nomes, setNomes] = useState<Record<string, string>>({});
+  // O formulário ainda tem os valores da execução repetida (até "Voltar aos padrões").
+  const [daExecucao, setDaExecucao] = useState(true);
   const execucao = useExecucao();
   const exportacao = useExportacao(hoje);
   const botaoGerar = useRef<HTMLButtonElement>(null);
@@ -240,7 +266,8 @@ export function FormularioFixo({
   useEffect(() => {
     if (aberto) titulo.current?.focus();
   }, [aberto]);
-  const iniciais = useMemo(() => (d ? valoresIniciais(d, periodoInicial) : {}), [d, periodoInicial]);
+  const iniciais = useMemo(() => (d ? valoresIniciais(d, repetida) : {}), [d, repetida]);
+  const mudou = useMemo(() => !!d && !!repetida && !formularioDaExecucao(d, repetida).completo, [d, repetida]);
   const valores = editados ?? iniciais;
   const erros = d ? { ...validarFormulario(d, valores), ...errosDaApi } : {};
   const fonte = d ? fonteDoCatalogo(d.fonte) : undefined;
@@ -280,7 +307,9 @@ export function FormularioFixo({
     return true;
   };
   const voltarAosPadroes = () => {
-    setEditados(null);
+    // Os padrões da definição (e não os da execução repetida, que abriram o formulário): o aviso dela sai.
+    setEditados(repetida ? { ...d.valoresIniciais } : null);
+    setDaExecucao(false);
     setTocados(new Set());
     setErrosDaApi({});
     setMostrarTodos(false);
@@ -313,7 +342,8 @@ export function FormularioFixo({
     if (pronto()) exportar(formato, valores);
   };
   const desatualizado = !!executados && JSON.stringify(executados) !== JSON.stringify(valores);
-  const noPadrao = JSON.stringify(valores) === JSON.stringify(iniciais);
+  const noPadrao = JSON.stringify(valores) === JSON.stringify(d.valoresIniciais);
+  const aviso = avisoDaExecucao(mudou, daExecucao);
   // Do resultado: com os filtros dele, para o arquivo trazer os mesmos números da tela (mesmo depois de mexer nos filtros).
   const acoesDoResultado =
     podeExportar && executados && !execucao.erro ? <BotoesExportar formatos={formatos} baixando={exportacao.baixando} onBaixar={(f) => exportar(f, executados)} rotulo="Baixar este resultado" /> : undefined;
@@ -447,6 +477,11 @@ export function FormularioFixo({
       ) : (
         <Card>
           <CardBody>
+            {aviso && (
+              <Alert tone="warn" className="mb-4">
+                {aviso}
+              </Alert>
+            )}
             <form className="flex flex-col gap-4" onSubmit={gerar} noValidate aria-label={`Filtros de ${d.titulo}`}>
               {d.formulario.some((f) => f.obrigatorio) && <RequiredLegend />}
               {d.formulario.length === 0 ? <p className="text-sm text-slate-700">Este relatório não tem filtros.</p> : <div className="grid gap-4 sm:grid-cols-2">{d.formulario.map(campoDoFormulario)}</div>}

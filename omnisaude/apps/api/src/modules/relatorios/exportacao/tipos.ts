@@ -1,4 +1,4 @@
-import type { ColunaResultado, EspecificacaoNormalizada, FormatoExportacao, LayoutRelatorio } from '@omnisaude/shared/relatorios';
+import type { ColunaResultado, EspecificacaoNormalizada, FormatoExportacao, LayoutRelatorio, TipoLogotipo } from '@omnisaude/shared/relatorios';
 import type { EscritorRelatorio } from '../motor';
 
 /** O que todo arquivo leva além das linhas: o cabeçalho do relatório, já em português. */
@@ -23,6 +23,16 @@ export interface DadosExportacao {
    * colunas da primeira página; no construtor, antes deles).
    */
   fixo?: boolean;
+  /** O logotipo da instituição no cabeçalho (só no PDF; `lerLogotipo`). Sem ele, o cabeçalho sai só com o nome. */
+  logotipo?: LogotipoDoArquivo | null;
+}
+
+/** O arquivo do logotipo como foi conferido no envio (Administração > Instituição; docs/RELATORIOS.md, decisão 104). */
+export interface LogotipoDoArquivo {
+  tipo: TipoLogotipo;
+  conteudo: Uint8Array;
+  /** O pdf-lib não abriu a imagem: o PDF sai sem ela, e quem montou os dados registra o aviso no log. */
+  aoFalhar?: (erro: unknown) => void;
 }
 
 /** Escritor de um formato: recebe o resumo e as linhas (EscritorRelatorio) e devolve o arquivo no fim. */

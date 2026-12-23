@@ -50,7 +50,7 @@ export class MigracaoController {
     return new StreamableFile(m.conteudo);
   }
 
-  /** O mapeamento de colunas guardado pela instituição para a entidade (null: nenhum ainda). */
+  /** O mapeamento de colunas guardado da instituição para a entidade (null: nenhum ainda), com a leitura na trilha. */
   @Get('entidades/:entidade/mapeamento')
   @RequirePermission('migracao.importar')
   mapeamento(@Ctx() ctx: RequestContext, @Param('entidade') entidade: string, @Query(zv(sistemaSchema)) q: z.infer<typeof sistemaSchema>) {
@@ -77,7 +77,10 @@ export class MigracaoController {
     return this.migracao.listar(ctx);
   }
 
-  /** Detalhe; `?acompanhar=1` (a tela acompanhando o segundo plano): sem a prévia nominal e sem ir para a trilha. */
+  /**
+   * Detalhe (a leitura vai para a trilha); `?acompanhar=1` (a tela acompanhando o segundo plano): sem dado nominal (a
+   * prévia, os exemplos, os cabeçalhos e as listas da aplicação) e sem ir para a trilha.
+   */
   @Get('importacoes/:id')
   @RequirePermission('migracao.importar')
   detalhe(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Query(zv(detalheSchema)) q: z.infer<typeof detalheSchema>) {

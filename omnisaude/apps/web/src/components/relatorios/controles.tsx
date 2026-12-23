@@ -161,6 +161,34 @@ export function useOpcoesDaLista(lista: ListaOpcoes | undefined, busca: string, 
 }
 
 /**
+ * Os escolhidos sem nome que a lista do usuário não tem (fora do escopo dele: de outra unidade, por exemplo). Só se
+ * sabe quando a lista chega: carregando, ou sem a lista (a leitura falhou), nenhum.
+ */
+export function escolhidosForaDaLista(semNome: readonly string[], itens: readonly { valor: string }[] | null | undefined, carregando: boolean): string[] {
+  if (carregando || !itens) return [];
+  return semNome.filter((v) => !itens.some((o) => o.valor === v));
+}
+
+/**
+ * Os nomes dos escolhidos de uma lista da API que chegaram sem nome (o modelo aberto, a execução repetida do histórico):
+ * a lista do usuário (até 200) dá o nome (`onNome`); o escolhido que não vem nela está fora da lista dele (de outra
+ * unidade, por exemplo). `nomeDe`: o nome (já na passada em que a lista chega), "Carregando…" ou "Item fora da sua
+ * lista"; `fora`: os escolhidos fora dela (`escolhidosForaDaLista`), calculados na própria passada, sem efeito.
+ */
+export function useNomesDosEscolhidos(lista: ListaOpcoes | undefined, valores: readonly string[], nomes: Readonly<Record<string, string>>, onNome: (id: string, nome: string) => void) {
+  const semNome = valores.filter((v) => !nomes[v]);
+  const todas = useApi<RespostaOpcoes>(semNome.length && lista ? `/relatorios/opcoes/${lista}?limite=200` : null);
+  useEffect(() => {
+    for (const o of todas.data?.itens ?? []) if (semNome.includes(o.valor)) onNome(o.valor, o.rotulo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todas.data]);
+  const itens = todas.data?.itens;
+  const fora = escolhidosForaDaLista(semNome, itens, todas.loading);
+  const nomeDe = (v: string) => nomes[v] ?? itens?.find((o) => o.valor === v)?.rotulo ?? (todas.loading ? 'Carregando…' : 'Item fora da sua lista');
+  return { nomeDe, fora };
+}
+
+/**
  * Escolha de valores numa lista, por caixas de marcar (teclado e toque, sem arrastar), com busca quando a lista é
  * grande e os escolhidos em destaque, cada um com o botão de tirar. `maximo` 1: escolher outro troca o escolhido.
  * `outro`: aceita valor fora da lista (enumeração aberta, como o CBO).

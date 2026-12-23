@@ -170,6 +170,123 @@ Da correção da entrega 6 (13/12/2026):
   sugerir o mesmo desfecho para o sumário de alta (hoje a alta só libera o leito e encerra a internação, sem mexer no
   atendimento, e o sumário vai com o desfecho escolhido nela).
 
+## Pendências da equipe (o que ficou da entrega 7, 22/12/2026, [`PENDENCIAS.md`](PENDENCIAS.md))
+
+O que as frentes da entrega 7 deixaram para depois. O que é risco a acompanhar ou decisão da instituição está em
+[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 7) e não se repete aqui.
+
+Banco e busca de pessoas ([`PESSOA.md`](PESSOA.md)):
+
+- **Transliterar as letras sem decomposição** (ł para L, đ para D, ø para O, æ para AE, œ para OE, ð para D, þ para
+  TH) em `personNameKey` e em `omni_chave_nome` ao mesmo tempo, numa migração que recalcule `name_key`,
+  `social_name_key` e `mother_name_key`. Hoje o nome com essas letras só é achado pela grafia exata, como desde a
+  entrega 1.
+- **Registrar no mestre o progresso parcial das migrações** de uma instituição: quando uma migração falha depois de
+  outras entrarem na mesma partida, `schemaVersion` fica na versão de antes (`migrateAllTenants`, em
+  `packages/database/src/provision.ts`) e a mensagem da partida ("segue na versão anterior", em
+  `packages/database/src/cli.ts`) fica inexata.
+
+Importação do legado e leitura de zip ([`MIGRACAO.md`](MIGRACAO.md)):
+
+- **Leitor da malha territorial** (`apps/api/src/modules/territorio/leitor-malha.ts`): ainda usa o `unzipSync` do
+  fflate com um filtro que soma o tamanho declarado; a entrada que declara pouco é descompactada inteira e cortada em
+  silêncio no declarado, e o zip64 é lido como 4 GiB. Passar a usar o `readZip` de `billing/zip.ts`, com o teto da
+  soma (150 MB), ou o leitor da migração.
+- **Um leitor de zip só na API**: hoje são três, o da migração (`migracao/leitura/zip.ts`: zip64, nome em UTF-8 e
+  leitura aos pedaços), o comum (`billing/zip.ts`) e o `unzipSync` da malha territorial.
+- **Baixar o teto da quantidade de textos da planilha** (`MAX_COMPARTILHADAS`, em `migracao/leitura/xlsx.ts`), se
+  virar problema: a planilha com 4.194.304 textos curtos distintos e o cabeçalho usando os últimos é aceita em 3,3 s,
+  com 91 MB a mais.
+- **Recusar já no envio o defeito no fim da folha** (o fluxo cortado depois dos 200 exemplos), que hoje aparece na
+  prévia (422 `ARQUIVO_RECUSADO`): pede uma passada completa no envio, uns 2,3 s numa folha de 400 mil linhas.
+- **Testar com duas instituições o isolamento do erro da tarefa `migracao`** (hoje coberto só pelo `runForAllTenants`
+  comum a todas as tarefas).
+
+Relatórios ([`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
+
+- **Exportação em segundo plano**, ou uma fila com aviso, para os PDFs grandes (decisão 21): o maior PDF aceito leva de
+  12 a 14 s, e os PDFs esperam um ao outro no processo. Entra se a espera aparecer com o uso (o risco está em
+  [`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+- **No máximo 1 PDF por instituição na fila do processo** (a fila de `execucao.ts` não tem limite de tamanho), junto
+  com a decisão de onde o PDF toma a vez do processo, se a equipe não a fizer ainda na Fase 1
+  ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+- **Cortar também o `arquivo()` do PDF pelo prazo de 60 s**: o desenho depois da última consulta e o save não são
+  cortados (já era assim).
+- **Os outros PDFs da API** (`apps/api/src/modules/signatures/pdf.ts`: as guias e os documentos) usam o `drawText` do
+  pdf-lib, que cria uma chave de fonte a cada texto e guarda os operadores até o save; hoje são pequenos. Se crescerem,
+  usar as chaves fixas e a folha compactada de `relatorios/exportacao/pdf.ts`.
+- **Buscar os nomes dos escolhidos pelo id**: a rota de opções aceita a busca e o limite de até 200, e, numa lista
+  maior, o escolhido além deles aparece como "Item fora da sua lista" (no formulário repetido do histórico, com o aviso
+  à toa; no construtor, já era assim).
+- **Declarar o esbuild** no `package.json` de quem o usa: os testes de memória (o do PDF dos relatórios e os dois da
+  vigilância) o importam, e ele chega só pelo vitest.
+- **O logotipo nos documentos clínicos** (a guia, a receita e o atestado, `signatures/pdf.ts`), com a mesma tabela
+  `institution_logo` e a mesma leitura (decisão 104).
+- **Rotas da plataforma para o logotipo** (`PUT` e `DELETE /platform/tenants/:id/logo`, com a mesma conferência), se a
+  equipe precisar enviá-lo por uma instituição; foi a opção menor da crítica, descartada como caminho único na decisão
+  104.
+- **Reduzir no navegador a imagem maior que 600 pixels** antes de enviar o logotipo, em vez de recusar com a mensagem.
+- **O JPEG com a orientação EXIF diferente de 1**: recusar com mensagem própria (salvar de novo sem girar) ou girá-lo no
+  PDF, se o uso pedir; hoje o PDF põe a imagem como veio, e a prévia mostra o mesmo. A orientação teria de ser lida no
+  envio: desde a revisão do conjunto da entrega 7, o JPEG é gravado sem o EXIF (`jpegLimpo`).
+- **Rever as regras da conferência do PNG** (`pedacosPng`, em `apps/api/src/modules/admin/logotipo.ts`) ao atualizar o
+  pdf-lib: o teste do laço sem fim falha se a versão nova deixar de travar.
+- **O endereço `/bi`** baixa de início o pedaço do zod (143 KB com gzip), porque importa `ENDERECO_IA_RELATORIOS` de
+  `apps/web/src/components/relatorios/ia-regras.ts`, que importa `@omnisaude/shared/relatorios` (da entrega 6); mover a
+  constante para um arquivo sem o zod resolve.
+
+Atendimento e encaminhamentos ([`ATENDIMENTO.md`](ATENDIMENTO.md)):
+
+- **A assinatura com o rodapé nos outros documentos** (a receita, o pedido de exames, o atestado, o comprovante e os
+  documentos dos módulos fora da Fase 1): ligar `assinaturaComORodape` neles pede medir também o campo da assinatura
+  digital (o espaço do certificado ICP), que hoje fica fora da medida.
+- **Um teste do caminho de recusa da guarda do roteiro da demonstração**
+  (`packages/database/src/seed/encaminhamentos.ts`): pede poder injetar um roteiro com a data antes da emissão.
+- **Uma lista "Histórico do atendimento"** com os eventos de `encounter_events`, quando houver mais tipos além da troca
+  de preceptor (cada tipo novo pede migração para o CHECK `encounter_events_tipo`).
+
+Telas: os avisos e a lista de espera ([`AGENDA.md`](AGENDA.md)):
+
+- **Agendar a partir da vaga oferecida**: o Agendar da lista de espera abrir o Marcar com a vaga oferecida já escolhida
+  (hoje a recepção escolhe o horário de novo).
+- **A tela de entrada dizer "Sua sessão terminou: entre de novo" quando vem do 401**: desde a entrega 7, o 401 limpa os
+  avisos e nenhum aviso entra na tela de entrada.
+- **Levar a folga do rodapé** (`useFolgaDoRodape` e a variável `--folga-do-rodape`) **para `lib/`**: hoje fica em
+  `components/agenda/hooks.ts`, e o diálogo, o aviso e as barras fixas dos outros módulos a importam de lá.
+
+Suíte no navegador ([`ARQUITETURA.md`](ARQUITETURA.md), [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md), entrega 7):
+
+- **Rodar a suíte numa verificação automática antes da publicação**: hoje ela é um passo manual
+  (`npm run test:navegador`, na máquina de quem publica, [`PUBLICACAO.md`](PUBLICACAO.md)), e o repositório não tem
+  verificação automática que a rode.
+- **O aviso que chega depois de abrir o Marcar, pelo caminho real do conflito** (`VAGA_OCUPADA`, `COTA_ESGOTADA`): na
+  suíte, os avisos do Marcar são de antes de abrir o diálogo; o aviso que chega com a camada aberta é conferido nas
+  outras camadas.
+- **O controle negativo da sessão dos avisos** (a saída e o 401) **por sabotagem**: provar que o teste falha quando a
+  sessão não termina pede mexer no código do `useToast`.
+
+Tipos dos testes:
+
+- **Conferir os tipos dos testes no `npm run typecheck`**: o da raiz confere só o código (`apps/web/tsconfig.json` e
+  `apps/api/tsconfig.json` incluem `src`), e o vitest tira os tipos sem conferir, então um erro de tipo num teste não
+  aparece. A revisão do conjunto da entrega 7 achou 23 erros da entrega nos testes da web, já corrigidos; ficam 22
+  antigos em 9 arquivos de `apps/web/test` e 40 em 21 arquivos de `apps/api/test` (fora os que vêm só de compilar os
+  testes como CommonJS), em 23/12/2026. Corrigidos os antigos, criar o `tsconfig` dos testes de cada app (o da web
+  estende `apps/web/tsconfig.json` e inclui `test` e `test-navegador`) e acrescentá-los ao `typecheck` da raiz.
+
+Carga da SIGTAP (faturamento, fora do escopo da fase; [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md), entrega 7):
+
+- **Ler o pacote sem parar o laço de eventos**: a descompactação e a contagem das linhas são síncronas; na frente, antes
+  da correção da revisão, a leitura parava o laço por até uns 4 s no pior caso aceito e de 0,35 a 1,4 s no pacote real,
+  e isso não foi medido de novo depois que os pares passaram a ser lidos em lotes, entre as gravações. Opção: ler num
+  worker thread ou ceder a vez entre as tabelas.
+- **Soltar cada parte descompactada depois de lida**: as partes lidas do zip (até 96 MiB na soma, fora do heap) ficam na
+  memória até o fim da carga, e o contêiner basic tem 1 GiB. Opção: descompactar cada tabela só na vez dela, o que muda
+  o contrato do `readZip`, que a carga da CID-10 também usa.
+- **A mensagem do 409 de cada instituição para todas as cargas do processo**: "Outro envio da sua instituição está sendo
+  recebido agora" aparece também quando a outra carga é a sincronização da SIGTAP, a carga da CID-10 ou a importação do
+  legado.
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e

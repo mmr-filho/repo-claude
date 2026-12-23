@@ -1,10 +1,13 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { appendAudit, hashPassword, tenantSettings, type MasterClient, type TenantClient, type TenantPrisma } from '@omnisaude/database';
 import { cboLabel, ERROS_AGENDA, isValidCns, isValidCpf, localDateString, onlyDigits, ROLE_LABELS, type Role, type UnitType } from '@omnisaude/shared';
+import type { LogotipoInstituicao, PedidoLogotipo, RespostaLogotipo, TipoLogotipo } from '@omnisaude/shared/relatorios';
 import type { RequestContext } from '../../core/context';
 import { MASTER_DB, TenantsService } from '../../core/database';
 import { DomainError, notFound } from '../../core/errors';
+import { carregarUsuarios } from '../agenda/apresentacao';
 import { encerrarUnidadeNotificante, MOTIVO_UNIDADE_DESATIVADA } from '../vigilancia/negativa.service';
+import { conferirLogotipo } from './logotipo';
 import { generateProvisionalPassword } from './passwords';
 import { linkStaged } from './staged';
 
@@ -46,10 +49,19 @@ type PersonFields = { cpf?: string; cns?: string | null; name?: string; socialNa
 
 const clean = (value: string | null | undefined) => value?.trim() || null;
 
+/** Resumo do logotipo para a trilha (que guarda só o hash; a tela mostra tipo, pixels e tamanho), nunca o conteúdo. */
+const payloadDoLogotipo = (l: { mimeType: string; width: number; height: number; content: Uint8Array; sha256: string }) => ({
+  tipo: l.mimeType as TipoLogotipo,
+  largura: l.width,
+  altura: l.height,
+  bytes: l.content.length,
+  sha256: l.sha256,
+});
+
 /**
- * Cadastros administrativos do tenant (unidades, profissionais e suas lotações, segurança). Toda alteração
- * vai para a trilha de auditoria. Um profissional novo recebe uma senha provisória, mostrada uma única vez,
- * e só usa o sistema depois de trocá-la.
+ * Cadastros administrativos do tenant (unidades, profissionais e suas lotações, segurança, o logotipo dos relatórios).
+ * Toda alteração vai para a trilha de auditoria. Um profissional novo recebe uma senha provisória, mostrada uma única
+ * vez, e só usa o sistema depois de trocá-la.
  */
 @Injectable()
 export class AdminService {
@@ -374,6 +386,52 @@ export class AdminService {
     this.tenants.connections.invalidate(ctx.tenant.id);
     await ctx.db.$transaction((tx) => this.audit(tx, ctx, 'seguranca.atualizar', 'Tenant', ctx.tenant.id, input));
     return { mfaRequiredRoles: settings.mfaRequiredRoles };
+  }
+
+  // ── Logotipo da instituição (cabeçalho do PDF dos relatórios) ──
+
+  async logotipo(ctx: RequestContext): Promise<RespostaLogotipo> {
+    const l = await ctx.db.institutionLogo.findUnique({ where: { id: 1 } });
+    return { logotipo: l ? await this.vistaDoLogotipo(ctx, l) : null };
+  }
+
+  /**
+   * Grava o logotipo (a linha única, id 1) depois de conferir o arquivo (`conferirLogotipo`, fora da transação; o JPEG
+   * é gravado limpo, sem os metadados) e registra a trilha na mesma transação, com o tipo, os pixels, o tamanho e o
+   * sha256 do arquivo gravado, nunca o conteúdo.
+   */
+  async salvarLogotipo(ctx: RequestContext, pedido: PedidoLogotipo): Promise<RespostaLogotipo> {
+    // O arquivo gravado é o que a conferência devolve (o JPEG sem os metadados); a trilha fica sem o conteúdo.
+    const { conteudo, ...c } = await conferirLogotipo(pedido.tipo, Buffer.from(pedido.conteudoBase64, 'base64'));
+    const linha = await ctx.db.$transaction(async (tx) => {
+      const dados = { mimeType: c.tipo, content: conteudo, width: c.largura, height: c.altura, sha256: c.sha256, updatedBy: ctx.session.userId };
+      const l = await tx.institutionLogo.upsert({ where: { id: 1 }, create: { id: 1, ...dados }, update: dados });
+      await this.audit(tx, ctx, 'instituicao.logotipo.salvar', 'InstitutionLogo', ctx.tenant.id, c);
+      return l;
+    });
+    return { logotipo: await this.vistaDoLogotipo(ctx, linha) };
+  }
+
+  /** Tira o logotipo; sem logotipo, nada muda e nada vai para a trilha (repetir não falha). */
+  async removerLogotipo(ctx: RequestContext): Promise<RespostaLogotipo> {
+    await ctx.db.$transaction(async (tx) => {
+      const l = await tx.institutionLogo.findUnique({ where: { id: 1 }, select: { mimeType: true, width: true, height: true, sha256: true, content: true } });
+      if (!l) return;
+      // A remoção simultânea: só a que apagou registra a trilha.
+      const { count } = await tx.institutionLogo.deleteMany({ where: { id: 1 } });
+      if (count) await this.audit(tx, ctx, 'instituicao.logotipo.remover', 'InstitutionLogo', ctx.tenant.id, payloadDoLogotipo(l));
+    });
+    return { logotipo: null };
+  }
+
+  private async vistaDoLogotipo(ctx: RequestContext, l: { mimeType: string; width: number; height: number; content: Uint8Array; sha256: string; updatedAt: Date; updatedBy: string | null }): Promise<LogotipoInstituicao> {
+    const usuarios = await carregarUsuarios(ctx.db, [l.updatedBy]);
+    return {
+      ...payloadDoLogotipo(l),
+      atualizadoEm: l.updatedAt.toISOString(),
+      atualizadoPor: l.updatedBy ? (usuarios.get(l.updatedBy) ?? { id: l.updatedBy, nome: '' }) : null,
+      conteudoBase64: Buffer.from(l.content).toString('base64'),
+    };
   }
 
   private audit(tx: Parameters<typeof appendAudit>[0], ctx: RequestContext, action: string, entityType: string, entityId: string, payload: unknown) {

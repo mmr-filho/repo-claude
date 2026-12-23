@@ -2,8 +2,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MODULOS_FASE_1, ROLE_PERMISSIONS } from '@omnisaude/shared';
 import {
+  aplicarFormulario,
   ERROS_RELATORIO,
   LIMITES_RELATORIO,
+  MENSAGEM_PDF_GRANDE,
+  MENSAGEM_PDF_PAGINAS,
+  normalizarEspecificacao,
   validarFormulario,
   valoresIniciaisFormulario,
   type CampoFormulario,
@@ -44,7 +48,8 @@ import { erroDaDescricaoDoModelo, erroDoNomeDoModelo } from '../src/components/r
 const dados: Record<string, unknown> = {};
 vi.mock('@/components/consolidacao/consulta', () => ({ useConsulta: (path: string | null) => ({ data: path ? (dados[path] ?? null) : null, erro: null, loading: false, reload: async () => undefined }) }));
 vi.mock('@/lib/session', () => ({ useSession: () => ({ me: { tenant: { timeZone: 'America/Araguaina' } }, can: () => true }) }));
-const { ListaDeFixos, valoresIniciais } = await import('../src/components/relatorios/fixos');
+const { AVISO_FORA_DA_LISTA, avisoDaExecucao, ListaDeFixos, valoresIniciais } = await import('../src/components/relatorios/fixos');
+const { escolhidosForaDaLista } = await import('../src/components/relatorios/controles');
 const { ListaDeModelos } = await import('../src/components/relatorios/modelos');
 const { telasDaBusca } = await import('../src/components/shell/busca-global');
 
@@ -196,10 +201,29 @@ describe('mensagens das recusas da API', () => {
     vi.unstubAllGlobals();
   });
 
-  it('linhas demais para o formato, com os números', () => {
-    const e = erroDoRelatorio(new ApiError(422, ERROS_RELATORIO.LINHAS_DEMAIS.mensagem, 'LINHAS_DEMAIS', { linhas: 45210, teto: 30000, formato: 'pdf' }));
-    expect(e.mensagem).toBe('O relatório tem 45.210 linhas e o PDF vai até 30.000. Use um período ou filtro menor.');
+  it('linhas demais para o formato, com os números e o caminho: os formatos que vão além (o XLSX e o CSV; acima do XLSX, só o CSV)', () => {
+    const linhasDemais = (detalhes: Record<string, unknown>) => erroDoRelatorio(new ApiError(422, ERROS_RELATORIO.LINHAS_DEMAIS.mensagem, 'LINHAS_DEMAIS', detalhes)).mensagem;
+    expect(linhasDemais({ linhas: 45210, teto: 30000, formato: 'pdf', motivo: 'linhas' })).toBe(
+      'O relatório tem 45.210 linhas e o PDF vai até 30.000. Baixe em Excel (XLSX) ou CSV (Excel em português), ou use um período ou filtro menor.',
+    );
+    // Sem o motivo (a API de antes da entrega 7), a mesma mensagem.
+    expect(linhasDemais({ linhas: 45210, teto: 30000, formato: 'pdf' })).toBe(linhasDemais({ linhas: 45210, teto: 30000, formato: 'pdf', motivo: 'linhas' }));
+    expect(linhasDemais({ linhas: 150000, teto: 30000, formato: 'pdf', motivo: 'linhas' })).toBe(
+      'O relatório tem 150.000 linhas e o PDF vai até 30.000. Baixe em CSV (Excel em português), ou use um período ou filtro menor.',
+    );
+    expect(linhasDemais({ linhas: 150000, teto: 100000, formato: 'xlsx', motivo: 'linhas' })).toBe(
+      'O relatório tem 150.000 linhas e o Excel (XLSX) vai até 100.000. Baixe em CSV (Excel em português), ou use um período ou filtro menor.',
+    );
     expect(erroDoRelatorio(new ApiError(422, ERROS_RELATORIO.LINHAS_DEMAIS.mensagem, 'LINHAS_DEMAIS')).mensagem).toBe(ERROS_RELATORIO.LINHAS_DEMAIS.mensagem);
+  });
+
+  it('o PDF recusado pelo peso (colunas e grupos) ou pelas páginas, dentro do teto das linhas: a mensagem diz o porquê', () => {
+    const linhasDemais = (detalhes: Record<string, unknown>, mensagem: string) => erroDoRelatorio(new ApiError(422, mensagem, 'LINHAS_DEMAIS', detalhes)).mensagem;
+    expect(linhasDemais({ linhas: 12000, teto: 4878, formato: 'pdf', motivo: 'peso' }, MENSAGEM_PDF_GRANDE)).toBe(
+      'O relatório tem 12.000 linhas e, com estas colunas e grupos, o PDF vai até 4.878. Baixe em Excel (XLSX) ou CSV (Excel em português), ou use um período ou filtro menor.',
+    );
+    expect(linhasDemais({ linhas: 0, teto: 0, formato: 'pdf', motivo: 'paginas' }, MENSAGEM_PDF_PAGINAS)).toBe(MENSAGEM_PDF_PAGINAS);
+    expect(MENSAGEM_PDF_PAGINAS).toBe('O PDF teria páginas demais (um grupo por página). Baixe em Excel (XLSX) ou CSV, ou use um período menor.');
   });
 
   it('o download repassa os detalhes do erro (a mensagem com as linhas e o teto chega à tela)', async () => {
@@ -285,20 +309,17 @@ describe('salvar como modelo', () => {
 });
 
 describe('histórico', () => {
-  const execucao = (parcial: Partial<ExecucaoRelatorio>): Pick<ExecucaoRelatorio, 'origem' | 'relatorioId' | 'modeloId' | 'periodo'> => ({
+  const ESPECIFICACAO = normalizarEspecificacao({ v: 1, fonte: 'agendamentos', colunas: [{ campo: 'paciente' }], periodo: { tipo: 'absoluto', de: '2026-11-01', ate: '2026-11-30' } });
+  const execucao = (parcial: Partial<ExecucaoRelatorio>): Pick<ExecucaoRelatorio, 'origem' | 'relatorioId' | 'modeloId' | 'especificacao'> => ({
     origem: 'AVULSO',
     relatorioId: null,
     modeloId: null,
-    periodo: null,
+    especificacao: ESPECIFICACAO,
     ...parcial,
   });
 
-  it('repetir abre o relatório pronto com o período usado, o modelo ou o construtor (só para quem personaliza)', () => {
-    expect(comoRepetir(execucao({ origem: 'FIXO', relatorioId: 'AG02', periodo: { de: '2026-11-01', ate: '2026-11-30' } }), RECEPCAO)).toEqual({
-      tipo: 'fixo',
-      id: 'AG02',
-      periodo: { de: '2026-11-01', ate: '2026-11-30' },
-    });
+  it('repetir abre o relatório pronto com a especificação usada (de onde voltam todos os filtros), o modelo ou o construtor (só para quem personaliza)', () => {
+    expect(comoRepetir(execucao({ origem: 'FIXO', relatorioId: 'AG02' }), RECEPCAO)).toEqual({ tipo: 'fixo', id: 'AG02', especificacao: ESPECIFICACAO });
     expect(comoRepetir(execucao({ origem: 'MODELO', modeloId: 'm1' }), RECEPCAO)).toEqual({ tipo: 'modelo', id: 'm1' });
     expect(comoRepetir(execucao({ origem: 'AVULSO' }), GESTOR)).toEqual({ tipo: 'construtor' });
     expect(comoRepetir(execucao({ origem: 'IA' }), GESTOR)).toEqual({ tipo: 'construtor' });
@@ -311,6 +332,11 @@ describe('histórico', () => {
     expect(situacaoDaExecucao({ ok: true, erro: null, linhas: 12345, truncado: true })).toBe('12.345 linhas (a tela mostrou só parte)');
     expect(situacaoDaExecucao({ ok: true, erro: null, linhas: 0, truncado: false })).toBe('Nenhuma linha');
     expect(situacaoDaExecucao({ ok: false, erro: 'LINHAS_DEMAIS', linhas: null, truncado: false })).toBe(`Não gerado. ${ERROS_RELATORIO.LINHAS_DEMAIS.mensagem}`);
+    // O PDF recusado com as linhas dentro do teto dele foi recusado pelo peso: o histórico não fala em linhas.
+    expect(situacaoDaExecucao({ ok: false, erro: 'LINHAS_DEMAIS', linhas: 12000, truncado: false, formato: 'pdf' })).toBe(`Não gerado. ${MENSAGEM_PDF_GRANDE}`);
+    expect(situacaoDaExecucao({ ok: false, erro: 'LINHAS_DEMAIS', linhas: 0, truncado: false, formato: 'pdf' })).toBe(`Não gerado. ${MENSAGEM_PDF_GRANDE}`);
+    expect(situacaoDaExecucao({ ok: false, erro: 'LINHAS_DEMAIS', linhas: 45210, truncado: false, formato: 'pdf' })).toBe(`Não gerado. ${ERROS_RELATORIO.LINHAS_DEMAIS.mensagem}`);
+    expect(situacaoDaExecucao({ ok: false, erro: 'LINHAS_DEMAIS', linhas: 150000, truncado: false, formato: 'xlsx' })).toBe(`Não gerado. ${ERROS_RELATORIO.LINHAS_DEMAIS.mensagem}`);
     expect(situacaoDaExecucao({ ok: false, erro: 'X_DESCONHECIDO', linhas: null, truncado: false })).toBe('Não gerado. Erro X_DESCONHECIDO.');
     expect(nomeDoArquivo('agendamentos_2026-12-08.pdf', 'Faltas', 'pdf', '2026-12-08')).toBe('agendamentos_2026-12-08.pdf');
     expect(nomeDoArquivo(null, 'Faltas por unidade', 'xlsx', '2026-12-08')).toBe('faltas-por-unidade_2026-12-08.xlsx');
@@ -329,12 +355,38 @@ describe('formulário do relatório pronto', () => {
   ];
   const def: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'> = { especificacao: { v: 1, fonte: 'agendamentos', colunas: [{ campo: 'data_agendada' }] }, formulario };
 
-  it('começa com os valores da definição e, ao repetir do histórico, com o período usado', () => {
+  it('começa com os valores da definição e, ao repetir do histórico, com todos os filtros da execução', () => {
     const iniciais = valoresIniciaisFormulario(def, '2026-12-08');
     expect(iniciais).toEqual({ periodo: { de: '2026-11-01', ate: '2026-11-30' }, digitacao: { de: null, ate: null }, situacao: [], unidade: [], paciente: null, faltou: null });
-    expect(valoresIniciais({ formulario, valoresIniciais: iniciais }).periodo).toEqual({ de: '2026-11-01', ate: '2026-11-30' });
-    expect(valoresIniciais({ formulario, valoresIniciais: iniciais }, { de: '2026-10-01', ate: '2026-10-15' }).periodo).toEqual({ de: '2026-10-01', ate: '2026-10-15' });
+    const detalhe = { ...def, formulario, valoresIniciais: iniciais };
+    expect(valoresIniciais(detalhe)).toEqual(iniciais);
+    // A execução como a API grava (a especificação normalizada): cada filtro volta ao seu campo; o vazio, vazio.
+    const usados = { periodo: { de: '2026-10-01', ate: '2026-10-15' }, digitacao: { de: null, ate: '2026-09-30' }, situacao: ['FALTOU'], unidade: [], paciente: 'Fulana', faltou: true };
+    const gravada = normalizarEspecificacao(aplicarFormulario(def, { ...usados, paciente: '  Fulana ' }));
+    expect(valoresIniciais(detalhe, gravada)).toEqual(usados);
     expect(validarFormulario(def, iniciais)).toEqual({});
+  });
+
+  it('o aviso do formulário repetido que não voltou inteiro: a definição mudou (até "Voltar aos padrões"), ou algum escolhido está fora da lista de quem repete', () => {
+    expect(avisoDaExecucao(false, true)).toBeNull();
+    expect(avisoDaExecucao(true, true)).toBe('Este relatório mudou desde essa execução: confira os filtros antes de gerar.');
+    // "Voltar aos padrões" põe os padrões da definição: nada mais veio da execução, e o aviso sai.
+    expect(avisoDaExecucao(true, false)).toBeNull();
+    expect(AVISO_FORA_DA_LISTA).toBe('Algum item escolhido nessa execução está fora da sua lista (de outra unidade, por exemplo): confira os filtros antes de gerar.');
+    // Fora da lista: o escolhido sem nome que a lista de quem abre não tem; enquanto ela carrega, ou sem ela (a leitura
+    // falhou), não se sabe, e nenhum está fora.
+    expect(escolhidosForaDaLista(['u1', 'u2'], [{ valor: 'u2' }, { valor: 'u3' }], false)).toEqual(['u1']);
+    expect(escolhidosForaDaLista(['u2'], [{ valor: 'u2' }], false)).toEqual([]);
+    expect(escolhidosForaDaLista(['u1'], [{ valor: 'u2' }], true)).toEqual([]);
+    expect(escolhidosForaDaLista(['u1'], undefined, false)).toEqual([]);
+    expect(escolhidosForaDaLista(['u1'], null, false)).toEqual([]);
+    // Os dois formulários com listas da API (o do relatório pronto e o filtro do construtor) leem os nomes dos escolhidos
+    // pelo mesmo gancho; o que não está na lista de quem abre aparece como fora dela (não "Item escolhido").
+    for (const caminho of ['components/relatorios/fixos.tsx', 'components/relatorios/filtro.tsx']) {
+      expect(fonte(caminho)).toContain('useNomesDosEscolhidos(');
+      expect(fonte(caminho)).not.toContain("'Item escolhido'");
+    }
+    expect(fonte('components/relatorios/controles.tsx')).toContain("'Item fora da sua lista'");
   });
 
   it('valida em tempo real cada campo, com a mensagem no próprio campo', () => {

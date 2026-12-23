@@ -49,8 +49,9 @@ e a montagem de relatórios a partir de um pedido em português).
   ([`docs/ENDEMIAS.md`](docs/ENDEMIAS.md)).
 - **Leitos/NIR**, **POPs** (hard e soft gates), **faturamento** (SIGTAP, crítica pré-glosa, BPA-I/BPA-C),
   **relatórios** (os prontos, o construtor e a IA que monta a especificação do construtor a partir de um pedido em
-  português, sem SQL vindo de fora; [`docs/RELATORIOS.md`](docs/RELATORIOS.md)), **gestão** (produtividade, SLAs,
-  pautas) e **busca ativa**. O BI conversacional, que aceitava SQL, saiu na entrega 6 da Fase 1.
+  português, sem SQL vindo de fora, com o logotipo da instituição no PDF; [`docs/RELATORIOS.md`](docs/RELATORIOS.md)),
+  **gestão** (produtividade, SLAs, pautas) e **busca ativa**. O BI conversacional, que aceitava SQL, saiu na entrega 6
+  da Fase 1.
 - **Acessibilidade**: VLibras e chamada de intérprete de Libras por vídeo (WebRTC).
 
 O que está parcial ou pendente está listado em [`docs/STATUS.md`](docs/STATUS.md); o que depende da instituição
@@ -150,9 +151,18 @@ cd omnisaude
 npx vitest run --project packages   # bibliotecas
 npx vitest run --project api        # API contra Postgres real (OMNI_TEST_PG, padrão 127.0.0.1:54329)
 npx vitest run --project web        # lógica da web (app de campo sem internet, com IndexedDB simulado)
+npm run test:navegador              # telas no Chromium: acessibilidade (axe), foco e avisos (~6 min)
 ```
 
 Os testes da API criam bancos próprios por arquivo e exigem os papéis de `docker/postgres/01-roles.sql`.
+
+A suíte no navegador fica fora do `npm test` e roda antes de cada publicação
+([`docs/PUBLICACAO.md`](docs/PUBLICACAO.md)). Ela gera as telas (o `build:web` da Cloudflare), sobe a API no próprio
+processo, com bancos próprios por arquivo no mesmo PostgreSQL dos testes da API (`OMNI_TEST_PG`, com os mesmos papéis),
+e abre o Chromium de `CHROMIUM_PATH` (sem a variável, o de `/opt/pw-browsers/chromium`; sem ele, o do playwright-core:
+`npx playwright-core install chromium`). Sem o PostgreSQL dos testes, ela falha em vez de pular; em feriado nacional,
+para com uma mensagem (a agenda fecha o dia). Em 22/12/2026, levou 366 s. Um arquivo só, sem gerar as telas de novo:
+`npx vitest run --config vitest.navegador.config.ts apps/web/test-navegador/<arquivo>`.
 
 ## Configuração principal
 

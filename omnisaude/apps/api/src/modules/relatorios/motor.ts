@@ -1,5 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { ERROS_RELATORIO, TAMANHO_PAGINA_RELATORIO, TETO_LINHAS_RELATORIO, type EspecificacaoNormalizada, type FormatoExportacao, type GrupoResultado, type ValorCelula } from '@omnisaude/shared/relatorios';
+import {
+  ERROS_RELATORIO,
+  MENSAGEM_PDF_GRANDE,
+  MENSAGEM_PDF_PAGINAS,
+  TAMANHO_PAGINA_RELATORIO,
+  TETO_LINHAS_RELATORIO,
+  type DetalhesLinhasDemais,
+  type EspecificacaoNormalizada,
+  type FormatoExportacao,
+  type GrupoResultado,
+  type ValorCelula,
+} from '@omnisaude/shared/relatorios';
 import { DomainError } from '../../core/errors';
 import { CompiladorRelatorio, type ConsultaPagina, type ContextoCompilacao } from './compilador';
 import { ExecucaoRelatorios, type SessaoLeitura } from './execucao';
@@ -36,8 +47,12 @@ export interface PaginaRelatorio {
   totalGeral: Record<string, ValorCelula> | null;
 }
 
-/** Quem escreve o arquivo: recebe o resumo (antes das linhas) e as linhas em lotes, na ordem do relatório. */
+/**
+ * Quem escreve o arquivo: recebe o resumo (antes das linhas) e as linhas em lotes, na ordem do relatório (o motor aguarda
+ * cada lote). `recusa`: o arquivo que não cabe por outra conta além das linhas (o peso do PDF), conferido antes do início.
+ */
 export interface EscritorRelatorio {
+  recusa?(resumo: ResumoRelatorio): Pick<DetalhesLinhasDemais, 'teto' | 'motivo'> | null;
   inicio(resumo: ResumoRelatorio): void | Promise<void>;
   linhas(lote: LinhaResultado[]): void | Promise<void>;
 }
@@ -75,22 +90,37 @@ export class MotorRelatorios {
   }
 
   /**
-   * A exportação: a contagem, o teto do formato (acima, 422 LINHAS_DEMAIS com { linhas, teto, formato }: o arquivo
-   * nunca é cortado) e todas as linhas em lotes (cursor), passadas ao escritor na ordem do relatório.
+   * A exportação: a contagem, o teto do formato (acima, 422 LINHAS_DEMAIS com { linhas, teto, formato, motivo: 'linhas'
+   * }: o arquivo nunca é cortado), a recusa do escritor (o peso do PDF: motivo 'peso' ou 'paginas', com a mensagem
+   * própria) e todas as linhas em lotes (cursor), passadas ao escritor na ordem do relatório, um lote de cada vez (o
+   * escritor pode ceder a vez ao laço de eventos no meio). `prazo`: o fim do tempo da exportação, quando ele começou a
+   * contar antes (a espera pela vez do PDF no processo).
    */
-  exportar(e: EntradaMotor, formato: FormatoExportacao, escritor: EscritorRelatorio): Promise<ResumoRelatorio> {
+  exportar(e: EntradaMotor, formato: FormatoExportacao, escritor: EscritorRelatorio, prazo?: number): Promise<ResumoRelatorio> {
     const teto = TETO_LINHAS_RELATORIO[formato];
-    return this.execucao.executar(e.tenantId, 'exportacao', teto, async (sessao) => {
-      const compilador = new CompiladorRelatorio(e.spec, e.contexto);
-      const resumo = await this.resumir(sessao, compilador, e);
-      if (resumo.totalLinhas > teto) throw erroRelatorio('LINHAS_DEMAIS', { linhas: resumo.totalLinhas, teto, formato });
-      await escritor.inicio(resumo);
-      if (resumo.totalLinhas > 0) {
-        const consulta = this.consultaDasLinhas(compilador, null);
-        await sessao.percorrer(consulta, (lote) => escritor.linhas(this.converter(e.spec, consulta, lote)));
-      }
-      return resumo;
-    });
+    return this.execucao.executar(
+      e.tenantId,
+      'exportacao',
+      teto,
+      async (sessao) => {
+        const compilador = new CompiladorRelatorio(e.spec, e.contexto);
+        const resumo = await this.resumir(sessao, compilador, e);
+        const linhas = resumo.totalLinhas;
+        if (linhas > teto) throw erroRelatorio('LINHAS_DEMAIS', { linhas, teto, formato, motivo: 'linhas' } satisfies DetalhesLinhasDemais);
+        const recusa = escritor.recusa?.(resumo);
+        if (recusa) {
+          const mensagem = recusa.motivo === 'paginas' ? MENSAGEM_PDF_PAGINAS : MENSAGEM_PDF_GRANDE;
+          throw new DomainError('LINHAS_DEMAIS', mensagem, ERROS_RELATORIO.LINHAS_DEMAIS.status, { linhas, teto: recusa.teto, formato, motivo: recusa.motivo } satisfies DetalhesLinhasDemais);
+        }
+        await escritor.inicio(resumo);
+        if (linhas > 0) {
+          const consulta = this.consultaDasLinhas(compilador, null);
+          await sessao.percorrer(consulta, (lote) => escritor.linhas(this.converter(e.spec, consulta, lote)));
+        }
+        return resumo;
+      },
+      prazo,
+    );
   }
 
   /** Contagem, grupos e totais de todas as linhas (no sintético, a contagem é das linhas: os grupos do último nível). */

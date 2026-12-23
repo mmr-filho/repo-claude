@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { zipSync } from 'fflate';
 import proj4 from 'proj4';
 import { cnsFromBase, completeCpf, distanciaM, metrosPorGrau, type Posicao } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
+import { lerCnefe } from '../src/modules/territorio/leitor-malha';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 
 const enabled = await pgAvailable();
@@ -432,6 +435,18 @@ describe.runIf(enabled)('Território georreferenciado (PLT-3)', () => {
         .expect(400)
     ).body;
     expect(corrompido.message).toMatch(/zip/);
+    // Linha do CNEFE acima do teto (4.096 bytes, conferido antes de virar texto): 400 com o número da linha.
+    const longa = `COD_UNICO_ENDERECO;NOM_SEGLOGR;LATITUDE;LONGITUDE;NV_GEO_COORD\n1;${'RUA SINTETICA '.repeat(300)};-11.7;-49.0;1\n`;
+    expect(
+      (
+        await t
+          .http()
+          .post('/api/territorio/importacoes/previa')
+          .set(auth(vig))
+          .send({ tipo: 'ENDERECOS', nomeArquivo: 'cnefe.csv', arquivoBase64: b64(longa) })
+          .expect(400)
+      ).body,
+    ).toMatchObject({ code: 'ARQUIVO_INVALIDO', message: 'A linha 2 do CSV passa de 4.096 bytes: confira se o arquivo é o CSV do CNEFE do município (uma linha por endereço).' });
     // Aplicação interrompida (processo caiu): depois de 20 min em APLICANDO, pode aplicar de novo; antes, não.
     const presa = (
       await t
@@ -983,4 +998,85 @@ describe.runIf(enabled)('Território georreferenciado (PLT-3)', () => {
     expect(volta.body.code ?? volta.body.error).toBeDefined();
     expect(JSON.stringify(volta.body)).toContain('repetido');
   });
+
+  it('aplicação do CNEFE: o que a leitura dá chega ao banco campo a campo, o código já gravado em outro município fica de fora e o heap não fica preso (30 mil endereços, ou 4 mil de linhas perto de 4 KB)', async () => {
+    const cab =
+      'COD_UNICO_ENDERECO;COD_MUNICIPIO;COD_SETOR;NUM_QUADRA;NUM_FACE;CEP;DSC_LOCALIDADE;NOM_TIPO_SEGLOGR;NOM_TITULO_SEGLOGR;NOM_SEGLOGR;NUM_ENDERECO;DSC_MODIFICADOR;NOM_COMP_ELEM1;VAL_COMP_ELEM1;NOM_COMP_ELEM2;VAL_COMP_ELEM2;LATITUDE;LONGITUDE;NV_GEO_COORD;COD_ESPECIE';
+    // Endereços inventados, com quadra e lote, sem número (SN), com título na rua e todos os níveis e espécies.
+    const linha = (i: number, mun: string, nome = `SINTETICA ${i % 700}`) =>
+      [
+        `9${String(i).padStart(14, '0')}`,
+        mun,
+        `${mun}0500000${i % 10}P`,
+        String(i % 900).padStart(3, '0'),
+        String(i % 9).padStart(3, '0'),
+        '77000-000',
+        'PLANO DIRETOR SUL',
+        'RUA',
+        i % 2 ? 'DOUTOR' : '',
+        nome,
+        i % 5 ? String(i % 3000) : '0',
+        i % 5 ? '' : 'SN',
+        'QUADRA',
+        String(i % 90),
+        'LOTE',
+        String(i % 40),
+        (-10.2 - (i % 1000) / 1e5).toFixed(6),
+        (-48.3 - (i % 997) / 1e5).toFixed(6),
+        String(1 + (i % 6)),
+        String(1 + (i % 8)),
+      ].join(';');
+    const importar = async (csv: string | Uint8Array, nome: string) => {
+      const previa = (
+        await t
+          .http()
+          .post('/api/territorio/importacoes/previa')
+          .set(auth(gestora))
+          .send({ tipo: 'ENDERECOS', nomeArquivo: nome, arquivoBase64: b64(csv) })
+          .expect(200)
+      ).body;
+      return async () => (await t.http().post(`/api/territorio/importacoes/${previa.id}/aplicar`).set(auth(gestora)).send({}).expect(200)).body;
+    };
+    const campos = ['externalId', 'ibgeCode', 'sector', 'quadra', 'face', 'cep', 'locality', 'street', 'streetKey', 'number', 'complement', 'quadraKey', 'loteKey', 'latitude', 'longitude', 'level', 'species'] as const;
+    const so = (e: Record<(typeof campos)[number], unknown>) => Object.fromEntries(campos.map((k) => [k, e[k]]));
+
+    const csv = [cab, ...Array.from({ length: 30_000 }, (_, i) => linha(i, '1721000'))].join('\r\n');
+    const lidos = lerCnefe('1721000_PALMAS.csv', Buffer.from(csv)).enderecos;
+    expect(lidos).toHaveLength(30_000);
+    const aplicar = await importar(csv, '1721000_PALMAS.csv');
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const retidoMB = async (aplicacao: () => Promise<unknown>, esperado: unknown) => {
+      gc();
+      gc();
+      const antes = process.memoryUsage().heapUsed;
+      expect(await aplicacao()).toEqual(esperado);
+      gc();
+      gc();
+      return (process.memoryUsage().heapUsed - antes) / 1048576;
+    };
+    // Com o createMany, os argumentos das chamadas ficavam presos depois da aplicação (uns 320 MB com 30 mil).
+    expect(await retidoMB(aplicar, { enderecos: 30_000, municipios: ['1721000'] })).toBeLessThan(100);
+    const gravados = await db.addressPoint.findMany({ where: { ibgeCode: '1721000' }, orderBy: { externalId: 'asc' } });
+    expect(gravados.map(so)).toEqual(lidos.sort((a, b) => (a.externalId < b.externalId ? -1 : 1)).map(so));
+    expect(gravados.every((g) => g.source === 'CNEFE2022' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab]/.test(g.id))).toBe(true);
+    expect(new Set(gravados.map((g) => g.level))).toEqual(new Set([1, 2, 3, 4, 5, 6]));
+
+    // Linhas perto do teto de 4.096 bytes (a rua com 3.700 caracteres, um deles de 3 bytes): o lote para também nos 128
+    // mil caracteres. Com lotes só de 2.000 endereços, esses 4 mil endereços ficavam presos depois da aplicação.
+    const longas = [cab, ...Array.from({ length: 4000 }, (_, i) => linha(100_000 + i, '1718204', `€ ${'SINTETICA '.repeat(370)}${i}`))].join('\r\n');
+    const aplicarLongas = await importar(zipSync({ '1718204_PORTO_NACIONAL.csv': Buffer.from(longas) }), '1718204_PORTO_NACIONAL.zip');
+    expect(await retidoMB(aplicarLongas, { enderecos: 4000, municipios: ['1718204'] })).toBeLessThan(50);
+    const longa = await db.addressPoint.findFirstOrThrow({ where: { ibgeCode: '1718204', externalId: `9${String(103_999).padStart(14, '0')}` } });
+    expect(longa.street).toBe(`RUA DOUTOR € ${'SINTETICA '.repeat(370)}3999`);
+    expect(await db.addressPoint.count({ where: { ibgeCode: '1718204' } })).toBe(4000);
+
+    // Outro município com um código que já está no banco: esse endereço fica de fora (como no createMany com
+    // skipDuplicates), e o outro entra.
+    const outro = await importar([cab, linha(0, '1702109'), linha(30_000, '1702109')].join('\r\n'), '1702109_ARAGUAINA.csv');
+    expect(await outro()).toEqual({ enderecos: 2, municipios: ['1702109'] });
+    expect(await db.addressPoint.count({ where: { ibgeCode: '1721000' } })).toBe(30_000);
+    expect((await db.addressPoint.findMany({ where: { ibgeCode: '1702109' } })).map((g) => g.externalId)).toEqual([`9${String(30_000).padStart(14, '0')}`]);
+    await db.addressPoint.deleteMany({ where: { ibgeCode: { in: ['1721000', '1702109', '1718204'] } } });
+  }, 120_000);
 });

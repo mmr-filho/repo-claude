@@ -6,21 +6,53 @@ import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { TenantsService } from '../../core/database';
 import { cnesPendente, DomainError, notFound } from '../../core/errors';
+import { CargasDoProcesso } from '../../core/raw-body';
 import { BPA_C_LINE, BPA_I_LINE, controlField, renderHeader, renderLine, sheetPosition, validateBpaFile, type BpaValidation } from './bpa-layout';
 import { competenciaRange } from './calendar';
 import { evaluateRecord, type ProcedureRules } from './pre-glosa';
-import { readSigtapTables } from './sigtap-parser';
-import { readZip } from './zip';
+import { openSigtapZip, SIGTAP_ZIP_MAX_BYTES, writeSigtap, type SigtapPackage } from './sigtap-parser';
+import { tamanhoLegivel } from './zip';
 
 type Instrument = 'BPA_I' | 'BPA_C' | 'APAC' | 'AIH';
 type ProductionStatus = 'PENDENTE' | 'VALIDADO' | 'GLOSA_PREVISTA' | 'EXPORTADO';
 
-const CHUNK = 5000;
+/**
+ * O motivo de uma falha da carga, para a tela e o histórico: sem o começo "Arquivo ZIP inválido: " (a resposta já diz
+ * "Pacote SIGTAP inválido"), sem caracteres de controle (o NUL não entra num texto do Postgres) e com até 500
+ * caracteres.
+ */
+function motivo(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg
+    .replace(/^Arquivo ZIP inválido: /, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .slice(0, 500);
+}
 
-function chunks<T>(rows: T[], size = CHUNK): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
-  return out;
+/**
+ * O pacote baixado, até SIGTAP_ZIP_MAX_BYTES (o mesmo teto do envio): acima disso, recusa pelo Content-Length, antes de
+ * ler o corpo, ou no primeiro pedaço que passa do teto, sem ler o resto.
+ */
+async function baixarPacote(url: string): Promise<Buffer> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const grande = () => new Error(`o pacote passa de ${tamanhoLegivel(SIGTAP_ZIP_MAX_BYTES)}`);
+  if (Number(res.headers.get('content-length') ?? '') > SIGTAP_ZIP_MAX_BYTES) {
+    await res.body?.cancel();
+    throw grande();
+  }
+  const partes: Uint8Array[] = [];
+  let total = 0;
+  const reader = res.body?.getReader();
+  for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
+    total += r.value.byteLength;
+    if (total > SIGTAP_ZIP_MAX_BYTES) {
+      await reader!.cancel();
+      throw grande();
+    }
+    partes.push(r.value);
+  }
+  return Buffer.concat(partes, total);
 }
 
 @Injectable()
@@ -35,49 +67,34 @@ export class BillingService {
 
   // ───────────────────────────── SIGTAP ─────────────────────────────
 
-  /** Carrega um pacote da Tabela Unificada, substituindo procedimentos e compatibilidades. */
+  /**
+   * Carrega um pacote da Tabela Unificada, substituindo procedimentos e compatibilidades. O pacote fora dos tetos da
+   * leitura (sigtap-parser.ts: as partes lidas, os tamanhos, as linhas e as colunas) é recusado como inválido, antes do
+   * banco. A gravação (writeSigtap) lê os pares em lotes, sem a lista inteira na memória; se ela falha, a transação é
+   * desfeita e o histórico fica com o ERRO.
+   */
   async loadSigtap(db: TenantClient, zip: Buffer, source: string) {
     const startedAt = new Date();
-    let tables;
+    let pkg: SigtapPackage;
     try {
-      tables = readSigtapTables(readZip(zip));
+      pkg = openSigtapZip(zip);
     } catch (err) {
-      await db.sigtapSync.create({ data: { competencia: '000000', source, status: 'ERRO', error: (err as Error).message, finishedAt: new Date() } });
-      throw new DomainError('SIGTAP_INVALIDA', `Pacote SIGTAP inválido: ${(err as Error).message}`);
+      await db.sigtapSync.create({ data: { competencia: '000000', source, status: 'ERRO', error: motivo(err), finishedAt: new Date() } });
+      throw new DomainError('SIGTAP_INVALIDA', `Pacote SIGTAP inválido: ${motivo(err)}`);
     }
-    const competencia = tables.competencia || competenciaOf(startedAt);
-    await db.$transaction(
-      async (tx) => {
-        await tx.sigtapProcedureCbo.deleteMany();
-        await tx.sigtapProcedureCid.deleteMany();
-        await tx.sigtapProcedure.deleteMany();
-        for (const part of chunks(tables.procedures)) {
-          await tx.sigtapProcedure.createMany({
-            data: part.map((p) => ({
-              code: p.code,
-              name: p.name,
-              complexity: p.complexity,
-              sex: p.sex,
-              minAgeMonths: p.minAgeMonths,
-              maxAgeMonths: p.maxAgeMonths,
-              maxQuantity: p.maxQuantity,
-              valueSh: p.valueSh,
-              valueSa: p.valueSa,
-              valueSp: p.valueSp,
-              instruments: [...(tables.instruments.get(p.code) ?? [])].sort(),
-              competencia: p.competencia || competencia,
-            })),
-          });
-        }
-        for (const part of chunks(tables.cbo)) await tx.sigtapProcedureCbo.createMany({ data: part });
-        for (const part of chunks(tables.cid)) await tx.sigtapProcedureCid.createMany({ data: part });
-      },
-      { timeout: 300_000, maxWait: 10_000 },
-    );
+    const competencia = pkg.competencia || competenciaOf(startedAt);
+    let counts;
+    try {
+      counts = await writeSigtap(db, pkg, competencia);
+    } catch (err) {
+      // A gravação do ERRO não esconde a falha da carga (o banco pode ser o que falhou).
+      await db.sigtapSync.create({ data: { competencia, source, status: 'ERRO', error: `Gravação falhou: ${motivo(err)}`, startedAt, finishedAt: new Date() } }).catch(() => undefined);
+      throw err;
+    }
     const sync = await db.sigtapSync.create({
-      data: { competencia, source, status: 'CONCLUIDA', procedures: tables.procedures.length, startedAt, finishedAt: new Date() },
+      data: { competencia, source, status: 'CONCLUIDA', procedures: counts.procedures, startedAt, finishedAt: new Date() },
     });
-    return { syncId: sync.id, competencia, procedures: tables.procedures.length, cboLinks: tables.cbo.length, cidLinks: tables.cid.length };
+    return { syncId: sync.id, competencia, ...counts };
   }
 
   async importSigtap(ctx: RequestContext, zip: Buffer) {
@@ -89,6 +106,9 @@ export class BillingService {
   /**
    * Baixa e carrega a tabela da competência (SIGTAP_ZIP_URL com {competencia}). É o mesmo método
    * chamado pelo job mensal do primeiro dia útil; sem URL configurada, a carga é pelo upload.
+   * Como o envio do pacote, é uma carga do processo: reserva antes de baixar (com o processo ou a instituição no teto,
+   * 409 IMPORTACAO_SERVIDOR_OCUPADO e o ERRO no histórico, para a tarefa mensal não falhar calada) e solta no fim. O
+   * download tem o teto do envio (SIGTAP_ZIP_MAX_BYTES).
    */
   async syncCompetencia(tenantId: string, competencia: string) {
     const template = this.config.SIGTAP_ZIP_URL;
@@ -96,18 +116,27 @@ export class BillingService {
       throw new DomainError('SIGTAP_SEM_ORIGEM', 'SIGTAP_ZIP_URL não configurada: use a importação manual do pacote (contingência)', HttpStatus.SERVICE_UNAVAILABLE);
     }
     const db = await this.tenants.client(tenantId);
-    const url = template.replaceAll('{competencia}', competencia);
-    let zip: Buffer;
+    let soltar: () => void;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      zip = Buffer.from(await res.arrayBuffer());
+      soltar = CargasDoProcesso.atual.reservar(tenantId);
     } catch (err) {
-      await db.sigtapSync.create({ data: { competencia, source: 'DATASUS', status: 'ERRO', error: `Download falhou: ${(err as Error).message}`, finishedAt: new Date() } });
-      throw new DomainError('SIGTAP_DOWNLOAD', `Não foi possível baixar a SIGTAP de ${competencia}: ${(err as Error).message}`, HttpStatus.BAD_GATEWAY);
+      await db.sigtapSync.create({ data: { competencia, source: 'DATASUS', status: 'ERRO', error: `Não iniciada: ${motivo(err)}`, finishedAt: new Date() } });
+      throw err;
     }
-    this.logger.log(`SIGTAP ${competencia} baixada (${zip.length} bytes) para o tenant ${tenantId}`);
-    return this.loadSigtap(db, zip, 'DATASUS');
+    try {
+      const url = template.replaceAll('{competencia}', competencia);
+      let zip: Buffer;
+      try {
+        zip = await baixarPacote(url);
+      } catch (err) {
+        await db.sigtapSync.create({ data: { competencia, source: 'DATASUS', status: 'ERRO', error: `Download falhou: ${motivo(err)}`, finishedAt: new Date() } });
+        throw new DomainError('SIGTAP_DOWNLOAD', `Não foi possível baixar a SIGTAP de ${competencia}: ${motivo(err)}`, HttpStatus.BAD_GATEWAY);
+      }
+      this.logger.log(`SIGTAP ${competencia} baixada (${zip.length} bytes) para o tenant ${tenantId}`);
+      return await this.loadSigtap(db, zip, 'DATASUS');
+    } finally {
+      soltar();
+    }
   }
 
   async sync(ctx: RequestContext, competencia: string) {

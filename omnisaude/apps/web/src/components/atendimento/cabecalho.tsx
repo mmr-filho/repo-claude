@@ -19,8 +19,8 @@ export function SeloDoAtendimento({ exibida }: { exibida: PainelAtendimento['exi
 
 /**
  * O cabeçalho do atendimento (PainelAtendimento): a pessoa, o número, o tipo, a situação, o agendamento, o responsável
- * (com acadêmico, o acadêmico e o preceptor), as marcas (registrado depois, importado, chegada desfeita) com a dica
- * escrita ao lado e, no cancelado, a faixa com quando, quem e o motivo. O conteúdo clínico (alergias, condições, a
+ * (com acadêmico, o acadêmico e o preceptor), as marcas (registrado depois, importado, chegada desfeita, preceptor
+ * trocado) com a dica escrita ao lado e, no cancelado, a faixa com quando, quem e o motivo. O conteúdo clínico (alergias, condições, a
  * classificação) entra quando a tela o tem (o acadêmico que ainda não assumiu vê só isto).
  */
 export function CabecalhoDoAtendimento({
@@ -70,8 +70,9 @@ export function CabecalhoDoAtendimento({
       )}
       {marcas.length > 0 && (
         <ul className="mt-2 flex flex-col gap-1" aria-label="Marcas do atendimento">
-          {marcas.map((m) => (
-            <li key={m.rotulo} className="flex flex-wrap items-baseline gap-2 text-xs text-slate-700">
+          {marcas.map((m, i) => (
+            // O rótulo com a posição: o mesmo atendimento pode ter duas marcas "Preceptor trocado".
+            <li key={`${m.rotulo}-${i}`} className="flex flex-wrap items-baseline gap-2 text-xs text-slate-700">
               <Badge tone={m.tom}>{m.rotulo}</Badge>
               {m.dica && <span>{m.dica}</span>}
             </li>

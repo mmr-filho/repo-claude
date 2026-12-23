@@ -91,10 +91,13 @@ import type { Acumulador, CategoriasDaLinha, DuplicadaDoArquivo, LinhaClassifica
  *   prontuário em patient_records. A remarcação é ligada no fim da aplicação (finalizar), pelo código de origem no mesmo
  *   arquivo ou importado antes.
  * - Reimportar: a mesma linha não muda nada (hash); a situação que mudou no legado atualiza o agendamento (com o evento
- *   IMPORTADO e `data.mudou`); o resto que mudou fica como estava, com o aviso MUDOU_SEM_EFEITO; nada se apaga. O que o
- *   OmniSaúde gravou depois da última importação vale: o agendamento que mudou aqui (um evento de outro canal depois
- *   do último da importação, ou o atendimento ligado) fica como está, com o aviso MUDOU_NO_OMNISAUDE; e a situação que
- *   faria o agendamento voltar a ocupar um horário de hoje em diante sem vaga não se aplica (aviso VOLTA_SEM_VAGA).
+ *   IMPORTADO e `data.mudou`) e, em legacy_data, a situação de lá e, fora do cancelado, a data e o motivo do
+ *   cancelamento da linha (os do REMARCADO); a linha que mudou sem mudar a situação (a falta remarcada depois) também
+ *   leva a data e o motivo para legacy_data, se o agendamento não está cancelado; o resto que mudou fica como estava,
+ *   com o aviso MUDOU_SEM_EFEITO; nada se apaga. O que o OmniSaúde gravou depois da última importação vale: o
+ *   agendamento que mudou aqui (um evento de outro canal depois do último da importação, ou o atendimento ligado) fica
+ *   como está, com o aviso MUDOU_NO_OMNISAUDE; e a situação que faria o agendamento voltar a ocupar um horário de hoje
+ *   em diante sem vaga não se aplica (aviso VOLTA_SEM_VAGA).
  */
 
 type Db = TenantPrisma.TransactionClient;
@@ -533,6 +536,18 @@ interface Mudanca {
   posicao: number | null;
   canceladoEm: Date | null;
   motivoCancelamento: string | null;
+  /** Para legacy_data (o `||` troca só estas chaves): a situação de lá e, fora do cancelado, a data e o motivo. */
+  legado: { situacao: string } & CancelamentoNoLegado;
+}
+
+/**
+ * A data (ISO, em UTC) e o motivo do cancelamento da linha, guardados em legacy_data fora do cancelado (que tem as
+ * colunas): são os do REMARCADO da origem (finalizarAgendamentos), na criação e na reimportação. A chave que a linha
+ * não traz fica de fora (o `||` mantém o valor guardado).
+ */
+interface CancelamentoNoLegado {
+  canceladoEm?: string;
+  motivoCancelamento?: string;
 }
 
 interface Novo {
@@ -562,7 +577,16 @@ interface Prontuario {
 
 type DecisaoAgendamento =
   | { tipo: 'RECUSADA'; a: AgendamentoLido; recusa: RecusaMigracao }
-  | { tipo: 'IGUAL'; a: AgendamentoLido; agendamentoId: string; vinculoId: string | null; avisos: AvisoDaLinha[]; prontuario: Prontuario | null }
+  | {
+      tipo: 'IGUAL';
+      a: AgendamentoLido;
+      agendamentoId: string;
+      vinculoId: string | null;
+      avisos: AvisoDaLinha[];
+      prontuario: Prontuario | null;
+      /** No igual sem vínculo (a linha mudou sem mudar o agendamento): a data e o motivo da linha, para legacy_data. */
+      legado?: CancelamentoNoLegado;
+    }
   | {
       tipo: 'NOVO';
       a: AgendamentoLido;
@@ -798,6 +822,10 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
     return { pacienteId, unidadeId, numero: a.prontuario };
   };
   const instante = (x: { data: string; hora: string | null } | null) => (x ? instanteLocal(x.data, x.hora ?? '00:00', fuso) : null);
+  const cancelamentoNoLegado = (a: AgendamentoLido, padrao: Date): CancelamentoNoLegado => ({
+    ...(a.canceladoEm ? { canceladoEm: (instante(a.canceladoEm) ?? padrao).toISOString() } : {}),
+    ...(a.motivoCancelamento ? { motivoCancelamento: a.motivoCancelamento } : {}),
+  });
   const conflitoDoDia = (agenda: AgendaCarregada, data: string, ag: AgendamentoDoDia, alemDasFichas: boolean) =>
     ag.encaixe
       ? conflitoNoEncaixe(diaGerado(agenda, data), ocupacao.doDia(agenda.id, data), ag, agenda.encaixesPorDia, fuso)
@@ -882,13 +910,16 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
             posicao,
             canceladoEm: cancelado ? (instante(a.canceladoEm) ?? instante(a.digitacao) ?? ctx.agora) : null,
             motivoCancelamento: cancelado ? (a.motivoCancelamento ?? MOTIVO_CANCELAMENTO) : null,
+            legado: { situacao: a.situacaoOriginal, ...(cancelado ? {} : cancelamentoNoLegado(a, instante(a.digitacao) ?? ctx.agora)) },
           };
         }
       }
       remarcacoes?.aceitos.add(a.codigo);
       if (a.remarcadoDe) remarcacoes?.origens.push({ codigo: a.codigo, origem: a.remarcadoDe });
       const prontuario = prontuarioDaLinha(a, existente.patientId, agenda.unidadeId, avisos);
-      if (vinculo && !mudanca) out.push({ tipo: 'IGUAL', a, agendamentoId: existente.id, vinculoId: null, avisos, prontuario });
+      // O igual sem vínculo (a linha mudou: a data, o motivo ou o resto, ou a mudança não entrou) leva a data e o
+      // motivo da linha para legacy_data: a falta remarcada no legado entre duas importações sai com eles no REMARCADO.
+      if (vinculo && !mudanca) out.push({ tipo: 'IGUAL', a, agendamentoId: existente.id, vinculoId: null, avisos, prontuario, legado: cancelamentoNoLegado(a, instante(a.digitacao) ?? ctx.agora) });
       else out.push({ tipo: vinculo ? 'ALTERADO' : 'VINCULADO', a, agendamentoId: existente.id, codigo: existente.code, mudanca, futuro, avisos, prontuario });
       continue;
     }
@@ -976,8 +1007,7 @@ async function resolverAgendamentos(db: Db, sistema: string, lote: AgendamentoLi
           ...(a.remarcadoDe ? { remarcadoDe: a.remarcadoDe } : {}),
           ...(!a.digitacao ? { digitacaoDesconhecida: true } : {}),
           // Fora do cancelado (que tem as colunas), a data e o motivo da linha (o da remarcação, no AG08) ficam aqui.
-          ...(!cancelado && a.canceladoEm ? { canceladoEm: (instante(a.canceladoEm) ?? criadoEm).toISOString() } : {}),
-          ...(!cancelado && a.motivoCancelamento ? { motivoCancelamento: a.motivoCancelamento } : {}),
+          ...(cancelado ? {} : cancelamentoNoLegado(a, criadoEm)),
         },
       },
     });
@@ -1177,6 +1207,8 @@ async function gravarAgendamentos(tx: Db, args: { importacao: string; sistema: s
     }
     if (d.tipo === 'VINCULADO') Object.assign(dados, { legacySource: sistema, legacyCode: d.a.codigo });
     if (Object.keys(dados).length) await tx.appointment.update({ where: { id: d.agendamentoId }, data: dados });
+    // A situação de lá e, fora do cancelado, a data e o motivo da linha (o `||` troca só as chaves que vieram).
+    if (m) await tx.$executeRaw`UPDATE appointments SET legacy_data = COALESCE(legacy_data, '{}'::jsonb) || ${JSON.stringify(m.legado)}::jsonb WHERE id = ${d.agendamentoId}::uuid`;
   };
   const saem = mudados.filter((d) => !d.mudanca || !ocupa(d.mudanca.para));
   const entram = mudados.filter((d) => d.mudanca && ocupa(d.mudanca.para));
@@ -1220,6 +1252,13 @@ async function gravarAgendamentos(tx: Db, args: { importacao: string; sistema: s
       }),
     });
   for (const d of entram) await atualizar(d);
+  // O igual sem vínculo com a data ou o motivo na linha: os dois vão para legacy_data, fora do agendamento cancelado.
+  const legados = iguais.filter((d) => !d.vinculoId && d.legado && Object.keys(d.legado).length);
+  if (legados.length)
+    await tx.$executeRaw`
+      UPDATE appointments ap SET legacy_data = COALESCE(ap.legacy_data, '{}'::jsonb) || x.dados::jsonb
+        FROM unnest(${legados.map((d) => d.agendamentoId)}::uuid[], ${legados.map((d) => JSON.stringify(d.legado))}::text[]) AS x(id, dados)
+       WHERE ap.id = x.id AND ap.status <> 'CANCELADO'`;
 
   // O histórico (o evento IMPORTADO, com a linha) e a trilha.
   const eventos: NovoEvento[] = [

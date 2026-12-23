@@ -10,13 +10,14 @@ import {
   type CampoCatalogo,
   type EspecificacaoNormalizada,
   type FonteCatalogo,
+  type FormatoExportacao,
   type ValorFiltro,
 } from '@omnisaude/shared/relatorios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TenantsService } from '../src/core/database';
 import { CATALOGO_SQL, colunasDoCampo, RELACOES_RELATORIOS } from '../src/modules/relatorios/catalogo';
 import { CompiladorRelatorio, FUNCOES_RELATORIOS, type ConsultaSql, type ContextoCompilacao } from '../src/modules/relatorios/compilador';
-import { ExecucaoRelatorios, INICIO_TRANSACAO, LOTE_EXPORTACAO, NOS_MAXIMOS_SQL, RELATORIOS_SIMULTANEOS, SEM_JIT, TAMANHO_MAXIMO_SQL } from '../src/modules/relatorios/execucao';
+import { ExecucaoRelatorios, INICIO_TRANSACAO, LOTE_EXPORTACAO, NOS_MAXIMOS_SQL, PDFS_SIMULTANEOS, RELATORIOS_SIMULTANEOS, SEM_JIT, TAMANHO_MAXIMO_SQL } from '../src/modules/relatorios/execucao';
 
 /**
  * Segurança do motor sem banco: o compilador nunca põe texto da especificação no SQL (os valores vão como parâmetros,
@@ -432,6 +433,73 @@ describe('relatórios: execução só de leitura, com fila e tempo limite', () =
     expect(f.chamadas.filter((c) => c.texto === INICIO_TRANSACAO)).toHaveLength(2);
     liberar.forEach((r) => r());
     await Promise.all(ocupados);
+  });
+
+  it(`${PDFS_SIMULTANEOS} PDF por vez no processo inteiro: o de outra instituição espera o primeiro ficar pronto (com o arquivo); o XLSX e o CSV não esperam`, async () => {
+    const f = execucaoFalsa();
+    const eventos: string[] = [];
+    const liberar = new Map<string, () => void>();
+    const vez = () => new Promise((r) => setImmediate(r));
+    /** Como o baixar: a vez do arquivo, a consulta na vez da instituição e o arquivo depois dela (até `liberar`). */
+    const baixar = (instituicao: string, formato: FormatoExportacao) => {
+      const nome = `${formato} ${instituicao}`;
+      return f.execucao.vezDoArquivo(formato, Date.now() + TEMPO_LIMITE_RELATORIO_MS.exportacao, async () => {
+        eventos.push(`${nome}: consulta`);
+        await f.execucao.executar(instituicao, 'exportacao', 10, async () => undefined);
+        eventos.push(`${nome}: arquivo`);
+        await new Promise<void>((r) => liberar.set(nome, r));
+        eventos.push(`${nome}: pronto`);
+        return nome;
+      });
+    };
+    const a = baixar('A', 'pdf');
+    const b = baixar('B', 'pdf');
+    const xlsx = baixar('B', 'xlsx');
+    const csv = baixar('C', 'csv');
+    for (let i = 0; i < 10; i++) await vez();
+    // O PDF de A está no arquivo, já fora da vez da instituição; o de B nem consultou; os outros formatos seguiram.
+    expect(eventos).toEqual(expect.arrayContaining(['pdf A: arquivo', 'xlsx B: arquivo', 'csv C: arquivo']));
+    expect(eventos.filter((e) => e.startsWith('pdf B'))).toEqual([]);
+    liberar.get('pdf A')!();
+    expect(await a).toBe('pdf A');
+    for (let i = 0; i < 10; i++) await vez();
+    expect(eventos.indexOf('pdf B: consulta')).toBeGreaterThan(eventos.indexOf('pdf A: pronto'));
+    expect(eventos).toContain('pdf B: arquivo');
+    for (const r of liberar.values()) r();
+    expect(await Promise.all([b, xlsx, csv])).toEqual(['pdf B', 'xlsx B', 'csv C']);
+    expect(f.soltas()).toBe(4);
+  });
+
+  it('a espera pela vez do PDF conta no prazo da exportação: passou dele, CONSULTA_DEMORADA; o que sobra vai para o banco', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const f = execucaoFalsa();
+    const inicio = Date.now();
+    let soltar!: () => void;
+    const primeiro = f.execucao.vezDoArquivo('pdf', inicio + TEMPO_LIMITE_RELATORIO_MS.exportacao, () => new Promise<void>((r) => (soltar = r)));
+    await vi.advanceTimersByTimeAsync(0);
+    // O segundo espera a vez além do prazo dele: CONSULTA_DEMORADA, sem rodar.
+    let rodou = false;
+    const segundo = f.execucao
+      .vezDoArquivo('pdf', inicio + TEMPO_LIMITE_RELATORIO_MS.exportacao, async () => {
+        rodou = true;
+      })
+      .catch((e: unknown) => e);
+    // O terceiro chega 20 s depois (o prazo dele vai até 80 s) e pega a vez quando o primeiro solta, aos 70 s: o banco
+    // recebe só os 10 s que sobram.
+    await vi.advanceTimersByTimeAsync(20_000);
+    const prazoDoTerceiro = Date.now() + TEMPO_LIMITE_RELATORIO_MS.exportacao;
+    const terceiro = f.execucao.vezDoArquivo('pdf', prazoDoTerceiro, () => f.execucao.executar('B', 'exportacao', 10, (s) => s.consultar({ sql: SQL_OK, valores: [UNIDADE] }), prazoDoTerceiro));
+    await vi.advanceTimersByTimeAsync(TEMPO_LIMITE_RELATORIO_MS.exportacao - 20_000 + 1);
+    expect(await segundo).toMatchObject({ code: 'CONSULTA_DEMORADA', status: 422 });
+    expect(rodou).toBe(false);
+    expect(f.chamadas).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000 - 1);
+    soltar();
+    await primeiro;
+    await terceiro;
+    const ms = Number(/statement_timeout = (\d+)/.exec(f.chamadas.find((c) => c.texto.startsWith('SET LOCAL statement_timeout'))!.texto)![1]);
+    expect(ms).toBeLessThanOrEqual(10_000);
+    expect(ms).toBeGreaterThan(9_000);
   });
 
   it(`a exportação percorre o resultado com cursor, em lotes de ${LOTE_EXPORTACAO}, com o tempo restante antes de cada lote`, async () => {

@@ -252,26 +252,74 @@ export interface EnderecoCnefe {
   species: number | null;
 }
 
-/** Linha do CSV com aspas opcionais e separador ';' (o CNEFE vem em ASCII, separado por ';', fim de linha CRLF). */
-function campos(linha: string): string[] {
+/**
+ * Tetos do CSV do CNEFE. Nos bytes, antes de virar texto: o tamanho (40 MB, o CNEFE de um município de uns 200 mil
+ * endereços), cada linha (a do IBGE tem uns 300 caracteres; o CR do fim não conta) e a quantidade de linhas. No
+ * cabeçalho, as colunas (o CNEFE 2022 tem 34): as linhas de dados são lidas só até a última coluna dele. A prévia
+ * guarda uns 1,2 KB de heap por endereço, mais o texto e as cópias dos campos longos: com 250 mil endereços curtos e
+ * texto de 2 bytes por caractere, uns 400 MB acima da base (medido com o heap de 512 MB da produção; baixar essa
+ * memória fica para a correção seguinte). Sem os tetos, a linha de 100 MB (num zip de 98 KB) era montada letra a letra,
+ * o arquivo só de quebras de linha (150 MB num zip de uns 150 KB) virava um vetor de 150 milhões de linhas e, só com o
+ * teto de linha, 37 mil linhas de 4 KB (140 MB num zip de 529 KB) não cabiam na prévia: os três derrubavam o processo
+ * da API, de todas as instituições.
+ */
+export const MAX_BYTES_CSV_CNEFE = 40 * 1024 * 1024;
+export const MAX_BYTES_LINHA_CNEFE = 4096;
+export const MAX_LINHAS_CNEFE = 250_000;
+export const MAX_COLUNAS_CNEFE = 100;
+
+function conferirLinhas(dados: Uint8Array) {
+  const bytes = Buffer.from(dados.buffer, dados.byteOffset, dados.byteLength);
+  if (bytes.length > MAX_BYTES_CSV_CNEFE) throw new ArquivoInvalido(`O CSV passa de ${MAX_BYTES_CSV_CNEFE / 1048576} MB: a prévia lê o CNEFE de um município de até uns 200 mil endereços.`);
+  let quebras = 0;
+  for (let de = 0, i = bytes.indexOf(0x0a); ; de = i + 1, i = bytes.indexOf(0x0a, de)) {
+    const fim = i < 0 ? bytes.length : i;
+    if (fim - de - (fim > de && bytes[fim - 1] === 0x0d ? 1 : 0) > MAX_BYTES_LINHA_CNEFE) {
+      throw new ArquivoInvalido(
+        `A linha ${(quebras + 1).toLocaleString('pt-BR')} do CSV passa de ${MAX_BYTES_LINHA_CNEFE.toLocaleString('pt-BR')} bytes: confira se o arquivo é o CSV do CNEFE do município (uma linha por endereço).`,
+      );
+    }
+    if (i < 0) break;
+    if (++quebras > MAX_LINHAS_CNEFE) throw new ArquivoInvalido(`O CSV passa de ${MAX_LINHAS_CNEFE.toLocaleString('pt-BR')} linhas: a prévia lê o CNEFE de um município de até uns 200 mil endereços.`);
+  }
+}
+
+/**
+ * Os campos de uma linha do CSV (o CNEFE vem em ASCII, separado por ';', fim de linha CRLF; aspas opcionais, com as
+ * aspas dobradas dentro), até `limite` campos: cada campo é juntado uma vez só, dos pedaços da linha entre as aspas e
+ * os separadores.
+ */
+function campos(linha: string, limite?: number): string[] {
+  if (!linha.includes('"')) return linha.split(';', limite);
   const out: string[] = [];
-  let atual = '';
+  let pedacos: string[] = [];
+  let de = 0;
   let aspas = false;
   for (let i = 0; i < linha.length; i++) {
-    const ch = linha[i]!;
+    const c = linha.charCodeAt(i);
     if (aspas) {
-      if (ch === '"' && linha[i + 1] === '"') {
-        atual += '"';
-        i++;
-      } else if (ch === '"') aspas = false;
-      else atual += ch;
-    } else if (ch === '"') aspas = true;
-    else if (ch === ';') {
-      out.push(atual);
-      atual = '';
-    } else atual += ch;
+      if (c !== 0x22) continue;
+      pedacos.push(linha.slice(de, i));
+      // As aspas dobradas ficam como uma: o próximo pedaço começa na segunda.
+      if (linha.charCodeAt(i + 1) === 0x22) de = ++i;
+      else {
+        aspas = false;
+        de = i + 1;
+      }
+    } else if (c === 0x22) {
+      pedacos.push(linha.slice(de, i));
+      aspas = true;
+      de = i + 1;
+    } else if (c === 0x3b) {
+      pedacos.push(linha.slice(de, i));
+      out.push(pedacos.join(''));
+      if (out.length === limite) return out;
+      pedacos = [];
+      de = i + 1;
+    }
   }
-  out.push(atual);
+  pedacos.push(linha.slice(de));
+  out.push(pedacos.join(''));
   return out;
 }
 
@@ -285,11 +333,15 @@ export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: Ender
     const arquivos = descompactar(dados, /\.csv$/i);
     const csv = Object.keys(arquivos).find((n) => /\.csv$/i.test(n));
     if (!csv) throw new ArquivoInvalido('O zip não tem o CSV do CNEFE');
+    conferirLinhas(arquivos[csv]!);
     texto = new TextDecoder().decode(arquivos[csv]);
-  } else if (/\.csv$/i.test(nomeArquivo)) texto = dados.toString('utf8');
-  else throw new ArquivoInvalido('Envie o CSV do CNEFE do município (ou o zip baixado do IBGE)');
+  } else if (/\.csv$/i.test(nomeArquivo)) {
+    conferirLinhas(dados);
+    texto = dados.toString('utf8');
+  } else throw new ArquivoInvalido('Envie o CSV do CNEFE do município (ou o zip baixado do IBGE)');
   const linhas = texto.replace(/^﻿/, '').split(/\r?\n/);
   const cab = campos(linhas[0] ?? '').map((c) => c.trim().toUpperCase());
+  if (cab.length > MAX_COLUNAS_CNEFE) throw new ArquivoInvalido(`O cabeçalho do CSV tem ${cab.length.toLocaleString('pt-BR')} colunas: o do CNEFE 2022 tem 34.`);
   const col = (...nomes: string[]) => nomes.map((n) => cab.indexOf(n)).find((i) => i >= 0) ?? -1;
   const ix = {
     id: col('COD_UNICO_ENDERECO'),
@@ -319,7 +371,7 @@ export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: Ender
   const num = (s: string | undefined) => Number((s ?? '').trim().replace(',', '.'));
   for (const linha of linhas.slice(1)) {
     if (!linha.trim()) continue;
-    const c = campos(linha);
+    const c = campos(linha, cab.length);
     const v = (i: number) => (i >= 0 ? (c[i] ?? '').trim() : '');
     const id = v(ix.id);
     const lat = num(c[ix.lat]);

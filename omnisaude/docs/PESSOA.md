@@ -9,7 +9,7 @@ esperam o legado estão no fim. A importação das pessoas do legado está em [`
 | Parte | Onde |
 |---|---|
 | Regras, mensagens e leitura da busca (as mesmas na API e na tela) | `packages/shared/src/pessoa.ts` |
-| Banco | migração `0032_pessoa_cadastro` (só colunas novas em `patients`, o tipo `PatientStatus`, CHECKs, índices e o gatilho das chaves de busca) |
+| Banco | migração `0032_pessoa_cadastro` (só colunas novas em `patients`, o tipo `PatientStatus`, CHECKs, índices e o gatilho das chaves de busca); a `0043_chave_do_nome` (entrega 7) troca a função das chaves (`omni_chave_nome`) pela regra de `personNameKey` e recalcula as que mudam |
 | API | `apps/api/src/modules/patients` (cadastro, busca, lista, óbito e situação), `modules/agenda` (recusa da agenda), `modules/integrations/mensagens-falecido.ts` (mensagens suspensas) |
 | Telas | `/pessoas`, `/pessoas/nova`, a ficha `/paciente`, a busca global do cabeçalho (`components/shell/busca-global.tsx`) e a busca de pessoa das outras telas (`components/patients/patient-search.tsx`) |
 
@@ -73,6 +73,14 @@ lido por `interpretarBusca` (`@omnisaude/shared`):
 | Letras com números | código do sistema anterior, igual, sem diferença de maiúsculas (um nome não tem número; "M-11" não traz todo nome com M) |
 
 Um número também é procurado como código do sistema anterior (o código numérico do legado é achado pelos dígitos).
+
+O nome social e o nome da mãe são procurados pelas chaves que o banco calcula num gatilho (`social_name_key` e
+`mother_name_key`, com `omni_chave_nome`). Desde a migração `0043_chave_do_nome` (entrega 7), a função segue a regra de
+`personNameKey`, a mesma do nome civil e do termo digitado: a decomposição Unicode tira o acento de toda letra latina
+(ś, š, ć, ğ, além das do português e do espanhol), e ß e as ligaduras viram SS, FF, FI... Antes dela, só as letras do
+português e do espanhol perdiam o acento, e a mãe "Wiśniewska" não era achada nem com a grafia exata. As letras sem
+decomposição (ł, đ, ø, æ, œ) saem, como no nome civil: "Michał" acha "Michał", e "michal" não. A 0043 exige o banco em
+UTF8 (o `normalize()`); em outra codificação, ela para com a mensagem e a busca fica como estava.
 
 **Lista paginada** (`GET /api/patients/lista`): exige `paciente.cadastrar`, `paciente.unificar` ou `prontuario.ler`,
 o mesmo critério do item Pessoas do menu, para que não se percorra a população inteira só com `paciente.ler`.

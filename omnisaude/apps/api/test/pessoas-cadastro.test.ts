@@ -182,6 +182,20 @@ describe.runIf(enabled)('pessoa: cadastro, óbito, situação e busca', () => {
     await t.http().get('/api/patients/lista').set(auth(ace)).expect(403);
   });
 
+  it('busca a mãe e o nome social com letras fora do português e do espanhol (ś, š, ć: a chave da migração 0043)', async () => {
+    // Antes da 0043, a chave guardada era 'AGNIESZKA WI NIEWSKA' e 'DU AN ORI': nem a grafia exata achava, porque o
+    // termo digitado passa por personNameKey ('WISNIEWSKA', 'DUSAN'). O nome civil não tem as palavras procuradas.
+    const p = await criar({ name: 'Milena Letras Teste', socialName: 'Dušan Ćorić', birthDate: '1985-02-14', sex: 'F', motherName: 'Agnieszka Wiśniewska' }).expect(201);
+    const id = p.body.id as string;
+    expect((await lista('mae=wisniewska')).itens.map((x) => x.id)).toEqual([id]);
+    expect((await lista(`mae=${encodeURIComponent('Wiśniewska')}`)).itens.map((x) => x.id)).toEqual([id]);
+    expect((await lista(`mae=${encodeURIComponent('agnieszka WIŚNIEWSKA')}`)).itens.map((x) => x.id)).toEqual([id]);
+    expect((await busca('dusan')).map((x) => x.id)).toContain(id);
+    expect((await busca('Dušan Ćorić')).map((x) => x.id)).toContain(id);
+    expect((await busca('coric dusan')).map((x) => x.id)).toContain(id);
+    expect((await lista('busca=dusan')).itens.map((x) => x.id)).toEqual([id]);
+  });
+
   it('lista paginada com total, ordem e atalhos de situação', async () => {
     for (let i = 0; i < 7; i++) await criar({ name: `Paginada ${String.fromCharCode(65 + i)}lfa Teste`, birthDate: `1970-01-0${i + 1}`, sex: 'M' }).expect(201);
     const p1 = await lista('busca=paginada&porPagina=5');

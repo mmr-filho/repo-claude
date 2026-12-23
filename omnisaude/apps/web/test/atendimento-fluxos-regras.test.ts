@@ -82,6 +82,7 @@ import {
   corpoDoAgendar,
   corpoDoEncaminhamento,
   destinoVazio,
+  emissaoDoDetalhe,
   encaminhamentoVazio,
   entradaDoDestino,
   errosDoAcompanhamento,
@@ -688,14 +689,45 @@ describe('o acompanhamento do externo, o cancelamento e o histórico', () => {
   });
 
   it('a validação: a ação que vale na situação, a data marcada, a realização no futuro, o texto e a hora que falta', () => {
-    expect(errosDoAcompanhamento(acompanhamentoVazio(), 'EMITIDO', agora, FUSO)).toEqual({ acao: 'Escolha o que registrar' });
-    expect(errosDoAcompanhamento(acompanhamentoVazio('MARCADO_FORA'), 'EMITIDO', agora, FUSO)).toEqual({ em: 'Informe a data e a hora marcadas' });
-    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-15' }, 'EMITIDO', agora, FUSO).em).toBe('Informe a hora (como 08:30)');
-    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-15', hora: '08:30' }, 'EMITIDO', agora, FUSO)).toEqual({});
-    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('REALIZADO'), data: '2026-12-11', hora: '08:00' }, 'AGENDADO', agora, FUSO)).toEqual({ em: 'A realização não pode ser no futuro' });
-    expect(errosDoAcompanhamento(acompanhamentoVazio('DESMARCADO_FORA'), 'EMITIDO', agora, FUSO).acao).toBe('Não vale com o encaminhamento guia emitida');
-    expect(errosDoAcompanhamento(acompanhamentoVazio('CONTRARREFERENCIA'), 'REALIZADO', agora, FUSO)).toEqual({ texto: 'Escreva o texto' });
-    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-15', hora: '08:30', local: 'x'.repeat(201) }, 'EMITIDO', agora, FUSO).local).toBe('Até 200 caracteres');
+    const emissao = { criadoEm: '2026-12-08T13:00:00.000Z', inicioDoAtendimento: null };
+    expect(errosDoAcompanhamento(acompanhamentoVazio(), 'EMITIDO', agora, FUSO, emissao)).toEqual({ acao: 'Escolha o que registrar' });
+    expect(errosDoAcompanhamento(acompanhamentoVazio('MARCADO_FORA'), 'EMITIDO', agora, FUSO, emissao)).toEqual({ em: 'Informe a data e a hora marcadas' });
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-15' }, 'EMITIDO', agora, FUSO, emissao).em).toBe('Informe a hora (como 08:30)');
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-15', hora: '08:30' }, 'EMITIDO', agora, FUSO, emissao)).toEqual({});
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('REALIZADO'), data: '2026-12-11', hora: '08:00' }, 'AGENDADO', agora, FUSO, emissao)).toEqual({ em: 'A realização não pode ser no futuro' });
+    expect(errosDoAcompanhamento(acompanhamentoVazio('DESMARCADO_FORA'), 'EMITIDO', agora, FUSO, emissao).acao).toBe('Não vale com o encaminhamento guia emitida');
+    expect(errosDoAcompanhamento(acompanhamentoVazio('CONTRARREFERENCIA'), 'REALIZADO', agora, FUSO, emissao)).toEqual({ texto: 'Escreva o texto' });
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-15', hora: '08:30', local: 'x'.repeat(201) }, 'EMITIDO', agora, FUSO, emissao).local).toBe('Até 200 caracteres');
+  });
+
+  it('a realização e a data marcada não podem ser antes do dia da emissão: o registro ou o início do atendimento de origem (PENDENCIAS-204)', () => {
+    // Emitido em 08/12/2026 às 10:00 (São Paulo).
+    const emissao = { criadoEm: '2026-12-08T13:00:00.000Z', inicioDoAtendimento: null };
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('REALIZADO'), data: '2026-12-07', hora: '17:00' }, 'AGENDADO', agora, FUSO, emissao)).toEqual({
+      em: 'A realização não pode ser antes da emissão do encaminhamento (08/12/2026)',
+    });
+    // No mesmo dia, antes da hora da emissão: vale (a comparação é pelo dia).
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('REALIZADO'), data: '2026-12-08', hora: '08:00' }, 'AGENDADO', agora, FUSO, emissao)).toEqual({});
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-07', hora: '10:00' }, 'EMITIDO', agora, FUSO, emissao)).toEqual({
+      em: 'A data marcada não pode ser antes da emissão do encaminhamento (08/12/2026)',
+    });
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('CONTRARREFERENCIA'), data: '2026-12-07', hora: '10:00', texto: 'Avaliado e liberado.' }, 'REALIZADO', agora, FUSO, emissao)).toEqual({
+      em: 'A realização não pode ser antes da emissão do encaminhamento (08/12/2026)',
+    });
+
+    // A emissão que o diálogo passa: o registro e o início do atendimento de origem (o com data passada, 03/12).
+    const passada = item({ via: 'EXTERNO', criadoEm: '2026-12-08T13:00:00.000Z', atendimento: { ...item().atendimento!, inicio: '2026-12-03T12:00:00.000Z' } });
+    expect(emissaoDoDetalhe(passada)).toEqual({ criadoEm: '2026-12-08T13:00:00.000Z', inicioDoAtendimento: '2026-12-03T12:00:00.000Z' });
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('REALIZADO'), data: '2026-12-05', hora: '10:00' }, 'EMITIDO', agora, FUSO, emissaoDoDetalhe(passada))).toEqual({});
+    // A mensagem diz de onde vem o dia: o detalhe mostra "Emitido em 08/12/2026" e o atendimento de 03/12/2026.
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('REALIZADO'), data: '2026-12-02', hora: '10:00' }, 'EMITIDO', agora, FUSO, emissaoDoDetalhe(passada))).toEqual({
+      em: 'A realização não pode ser antes do início do atendimento de origem (03/12/2026)',
+    });
+    expect(errosDoAcompanhamento({ ...acompanhamentoVazio('MARCADO_FORA'), data: '2026-12-02', hora: '10:00' }, 'EMITIDO', agora, FUSO, emissaoDoDetalhe(passada))).toEqual({
+      em: 'A data marcada não pode ser antes do início do atendimento de origem (03/12/2026)',
+    });
+    // Sem atendimento de origem (o importado do legado): só o registro.
+    expect(emissaoDoDetalhe(item({ atendimento: null }))).toEqual({ criadoEm: '2026-12-10T13:00:00.000Z', inicioDoAtendimento: null });
   });
 
   it('cancelar: o motivo obrigatório e o que acontece com o agendamento ou a marcação fora', () => {

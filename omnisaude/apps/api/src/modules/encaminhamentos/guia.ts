@@ -7,8 +7,10 @@ import type { DocumentModel } from '../signatures/pdf';
  * do município. renderDocument com a unidade de quem encaminha; a pessoa (nome, CNS, nascimento, sexo, nome da mãe,
  * telefone e município: o que a regulação pede para marcar; o CPF só sem o CNS); o destino, a prioridade, o motivo, o
  * CID, os critérios e os exames do protocolo, as pendências da emissão, as orientações do destino, o profissional que
- * pediu e linhasDaAssinatura, com o texto compacto (cabe numa folha com o rodapé). Sem certificado: o rodapé de
- * renderDocument diz que não tem assinatura digital.
+ * pediu e linhasDaAssinatura, com o texto compacto (cabe numa folha com o rodapé nos casos comuns). Com mais texto, a
+ * assinatura, a faixa e o rodapé passam juntos para a folha seguinte (assinaturaComORodape, PENDENCIAS-153), em vez de
+ * o traço ficar numa folha e o nome e o carimbo na outra. Sem certificado: o rodapé de renderDocument diz que não tem
+ * assinatura digital.
  */
 
 type Db = TenantPrisma.TransactionClient;
@@ -101,7 +103,7 @@ export async function modeloDaGuia(
   ];
   // Os critérios em lista; os exames e as pendências, cada um num parágrafo corrido sob um título só. Com o texto
   // compacto, a guia com o protocolo cabe numa folha, com a assinatura e o rodapé (o número da guia e a orientação de
-  // apresentá-la na regulação).
+  // apresentá-la na regulação); com um motivo ou orientações longas, o fim inteiro vai para a folha seguinte.
   if (r.criteria.length) sections.push({ heading: 'Critérios do protocolo', paragraphs: r.criteria.map((c) => `• ${criterio(c)}`) });
   const exames = protocolo?.examesMinimos.length ? `Exames: ${protocolo.examesMinimos.map((e) => `${e.nome} (${e.obrigatorio ? 'obrigatório' : 'recomendado'})`).join('; ')}.` : null;
   const pendencias = r.protocolIssues.length ? `Pendências na emissão: ${r.protocolIssues.join('; ')}.` : null;
@@ -120,5 +122,7 @@ export async function modeloDaGuia(
     footer: [`Guia de referência ${r.protocol} · encaminhamento nº ${r.code} · apresente esta guia na regulação do município`],
     signer: o.quemImprime,
     compacto: true,
+    // A assinatura (a última seção) não se separa da faixa e do rodapé.
+    assinaturaComORodape: true,
   };
 }

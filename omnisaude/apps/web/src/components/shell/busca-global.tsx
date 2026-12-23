@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { PersonStatusBadges } from '@/components/patients/patient-search';
 import { moverAtivo, telaCorresponde } from '@/components/patients/combobox';
+import { useCamadaDosAvisos } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fmtDate, formatCns, formatCpf } from '@/lib/format';
@@ -77,6 +78,8 @@ export function BuscaGlobal() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // O clique no aviso não fecha a busca; o Esc fecha antes o aviso que apareceu com ela aberta.
+  const camada = useCamadaDosAvisos(open);
   const me = session.me;
   if (!me) return null;
   return (
@@ -86,10 +89,11 @@ export function BuscaGlobal() {
           type="button"
           className="flex h-10 min-w-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-700 shadow-sm hover:bg-slate-50 md:min-w-56 md:justify-start"
           aria-keyshortcuts="Control+K Meta+K"
-          aria-label="Buscar pessoas e telas (Ctrl+K)"
+          aria-label="Buscar pessoas e telas, Ctrl K"
         >
           <Search className="h-4 w-4 shrink-0" aria-hidden />
-          <span className="hidden md:inline">Buscar pessoas e telas</span>
+          {/* O espaço entre o texto e o atalho: o axe junta o texto à vista sem separar os elementos (2.5.3). */}
+          <span className="hidden md:inline">Buscar pessoas e telas</span>{' '}
           <kbd className="ml-auto hidden rounded border border-slate-300 bg-slate-50 px-1.5 font-sans text-xs text-slate-600 md:inline" aria-hidden>
             Ctrl K
           </kbd>
@@ -97,7 +101,11 @@ export function BuscaGlobal() {
       </D.Trigger>
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px]" />
-        <D.Content className="fixed left-1/2 top-[8vh] z-50 flex max-h-[80dvh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-white shadow-2xl" aria-describedby={undefined}>
+        <D.Content
+          className="fixed left-1/2 top-[8vh] z-50 flex max-h-[80dvh] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+          aria-describedby={undefined}
+          {...camada}
+        >
           <D.Title className="sr-only">Buscar pessoas e telas</D.Title>
           {open && <Painel me={me} podePessoas={session.can('paciente.ler')} onIr={() => setOpen(false)} />}
         </D.Content>

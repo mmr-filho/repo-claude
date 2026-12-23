@@ -20,6 +20,7 @@ import {
   consultaDoCid,
   decidirChegada,
   desfechoPermitido,
+  diaDaEmissao,
   DIAS_DATA_PASSADA,
   EVENTOS_ENCAMINHAMENTO,
   FILTROS_DO_DIA,
@@ -657,12 +658,89 @@ describe('encaminhamentos', () => {
 
   it('valida o acompanhamento do externo', () => {
     const agora = new Date('2026-12-10T15:00:00Z');
-    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: '2026-12-20T13:00:00Z', local: 'Hospital Regional', codigoExterno: '123456' }, 'EMITIDO', agora)).toEqual([]);
-    expect(validarAcompanhamento({ acao: 'MARCADO_FORA' }, 'EMITIDO', agora)).toEqual([{ campo: 'em', mensagem: 'Informe a data e a hora marcadas' }]);
-    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-11T13:00:00Z' }, 'AGENDADO', agora)).toEqual([{ campo: 'em', mensagem: 'A realização não pode ser no futuro' }]);
-    expect(validarAcompanhamento({ acao: 'CONTRARREFERENCIA', texto: '' }, 'REALIZADO', agora)).toEqual([{ campo: 'texto', mensagem: 'Escreva o texto' }]);
-    expect(validarAcompanhamento({ acao: 'DESMARCADO_FORA', texto: 'Desmarcado pela central' }, 'EMITIDO', agora)).toEqual([{ campo: 'acao', mensagem: 'Não vale com o encaminhamento guia emitida' }]);
-    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: 'ontem' }, 'EMITIDO', agora)).toEqual([{ campo: 'em', mensagem: 'Data e hora inválidas' }]);
+    const emissao = { criadoEm: '2026-12-08T13:00:00Z', inicioDoAtendimento: null, fuso: 'America/Sao_Paulo' };
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: '2026-12-20T13:00:00Z', local: 'Hospital Regional', codigoExterno: '123456' }, 'EMITIDO', agora, emissao)).toEqual([]);
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA' }, 'EMITIDO', agora, emissao)).toEqual([{ campo: 'em', mensagem: 'Informe a data e a hora marcadas' }]);
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-11T13:00:00Z' }, 'AGENDADO', agora, emissao)).toEqual([{ campo: 'em', mensagem: 'A realização não pode ser no futuro' }]);
+    expect(validarAcompanhamento({ acao: 'CONTRARREFERENCIA', texto: '' }, 'REALIZADO', agora, emissao)).toEqual([{ campo: 'texto', mensagem: 'Escreva o texto' }]);
+    expect(validarAcompanhamento({ acao: 'DESMARCADO_FORA', texto: 'Desmarcado pela central' }, 'EMITIDO', agora, emissao)).toEqual([{ campo: 'acao', mensagem: 'Não vale com o encaminhamento guia emitida' }]);
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: 'ontem' }, 'EMITIDO', agora, emissao)).toEqual([{ campo: 'em', mensagem: 'Data e hora inválidas' }]);
+  });
+
+  it('a realização e a data marcada não podem ser antes do dia da emissão (PENDENCIAS-204)', () => {
+    const agora = new Date('2026-12-10T15:00:00Z');
+    // Emitido em 08/12/2026 às 10:00 (São Paulo), sem atendimento de origem (o importado): vale o registro.
+    const emissao = { criadoEm: '2026-12-08T13:00:00Z', inicioDoAtendimento: null, fuso: 'America/Sao_Paulo' };
+    const realizacao = [{ campo: 'em', mensagem: 'A realização não pode ser antes da emissão do encaminhamento (08/12/2026)' }];
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-07T20:00:00Z' }, 'AGENDADO', agora, emissao)).toEqual(realizacao);
+    // Pelo dia: no mesmo dia, uma hora anterior à da emissão (08:00, antes das 10:00) passa.
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-08T11:00:00Z' }, 'AGENDADO', agora, emissao)).toEqual([]);
+    // A data da contrarreferência também (conferida sempre que vem).
+    expect(validarAcompanhamento({ acao: 'CONTRARREFERENCIA', em: '2026-12-07T20:00:00Z', texto: 'Avaliado e liberado.' }, 'REALIZADO', agora, emissao)).toEqual(realizacao);
+    expect(validarAcompanhamento({ acao: 'CONTRARREFERENCIA', texto: 'Avaliado e liberado.' }, 'REALIZADO', agora, emissao)).toEqual([]);
+    // A data marcada, com a mensagem dela.
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: '2026-12-07T13:00:00Z' }, 'EMITIDO', agora, emissao)).toEqual([
+      { campo: 'em', mensagem: 'A data marcada não pode ser antes da emissão do encaminhamento (08/12/2026)' },
+    ]);
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: '2026-12-08T11:00:00Z' }, 'EMITIDO', agora, emissao)).toEqual([]);
+    // A observação e a desmarcação não têm data.
+    expect(validarAcompanhamento({ acao: 'OBSERVACAO', texto: 'A central pediu o exame de novo.' }, 'REALIZADO', agora, emissao)).toEqual([]);
+
+    // O dia no fuso da instituição, não em UTC: 02:30Z do dia 8 é 23:30 do dia 7 em São Paulo.
+    const tarde = { ...emissao, criadoEm: '2026-12-08T02:30:00Z' };
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-07T12:00:00Z' }, 'AGENDADO', agora, tarde)).toEqual([]);
+    const madrugada = { ...emissao, criadoEm: '2026-12-08T03:30:00Z' };
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-08T02:00:00Z' }, 'AGENDADO', agora, madrugada)).toEqual(realizacao);
+  });
+
+  it('a data com o dia fora dos anos da tela (1900 a 2200) é inválida e não escapa da regra da emissão pelo texto do dia (PENDENCIAS-204)', () => {
+    const agora = new Date('2026-12-10T15:00:00Z');
+    const emissao = { criadoEm: '2026-12-08T13:00:00Z', inicioDoAtendimento: null, fuso: 'America/Sao_Paulo' };
+    const invalida = [{ campo: 'em', mensagem: 'Data e hora inválidas' }];
+    // O dia do ano 26 sairia "26-12-05", que no texto fica depois de "2026-12-08"; o do ano -2026 (2027 a.C.),
+    // "2027-06-01", com o número da era; o ano 10000 é 31/12/9999 em São Paulo.
+    for (const em of ['0026-12-05T12:00:00.000Z', '0999-12-31T12:00:00.000Z', '-002026-06-01T12:00:00.000Z', '1899-06-01T12:00:00.000Z', '2201-06-01T12:00:00.000Z', '+010000-01-01T00:00:00.000Z']) {
+      expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em, local: 'Hospital Regional' }, 'EMITIDO', agora, emissao), em).toEqual(invalida);
+      expect(validarAcompanhamento({ acao: 'REALIZADO', em }, 'AGENDADO', agora, emissao), em).toEqual(invalida);
+      expect(validarAcompanhamento({ acao: 'CONTRARREFERENCIA', em, texto: 'Avaliado e liberado.' }, 'REALIZADO', agora, emissao), em).toEqual(invalida);
+    }
+    // Os extremos: a data marcada no último dia de 2200 (no fuso) vale; a realização de 1900 é só antes da emissão.
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: '2201-01-01T02:00:00.000Z' }, 'EMITIDO', agora, emissao)).toEqual([]);
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '1900-06-01T12:00:00.000Z' }, 'AGENDADO', agora, emissao)).toEqual([
+      { campo: 'em', mensagem: 'A realização não pode ser antes da emissão do encaminhamento (08/12/2026)' },
+    ]);
+  });
+
+  it('a emissão é o dia mais antigo entre o registro e o início do atendimento de origem (o com data passada ou o aberto de um dia anterior)', () => {
+    const fuso = 'America/Sao_Paulo';
+    expect(diaDaEmissao({ criadoEm: '2026-12-08T13:00:00Z', inicioDoAtendimento: null, fuso })).toBe('2026-12-08');
+    expect(diaDaEmissao({ criadoEm: '2026-12-08T13:00:00Z', inicioDoAtendimento: '2026-12-08T12:40:00Z', fuso })).toBe('2026-12-08');
+    // O atendimento com data passada (03/12) registrado em 08/12, com o encaminhamento feito nele no registro.
+    const passada = { criadoEm: new Date('2026-12-08T13:00:00Z'), inicioDoAtendimento: new Date('2026-12-03T12:00:00Z'), fuso };
+    expect(diaDaEmissao(passada)).toBe('2026-12-03');
+    expect(diaDaEmissao({ ...passada, criadoEm: 'inválida' })).toBe('2026-12-03');
+    expect(diaDaEmissao({ criadoEm: 'inválida', inicioDoAtendimento: null, fuso })).toBeNull();
+    const agora = new Date('2026-12-10T15:00:00Z');
+    // Realizado em 05/12, entre o atendimento e o registro: vale.
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-05T13:00:00Z' }, 'EMITIDO', agora, passada)).toEqual([]);
+    // Antes dele, a mensagem diz de onde vem o dia: o detalhe e a guia mostram "Emitido em 08/12/2026".
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-02T13:00:00Z' }, 'EMITIDO', agora, passada)).toEqual([
+      { campo: 'em', mensagem: 'A realização não pode ser antes do início do atendimento de origem (03/12/2026)' },
+    ]);
+    expect(validarAcompanhamento({ acao: 'MARCADO_FORA', em: '2026-12-02T13:00:00Z' }, 'EMITIDO', agora, passada)).toEqual([
+      { campo: 'em', mensagem: 'A data marcada não pode ser antes do início do atendimento de origem (03/12/2026)' },
+    ]);
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-02T13:00:00Z' }, 'EMITIDO', agora, { ...passada, criadoEm: 'inválida' })).toEqual([
+      { campo: 'em', mensagem: 'A realização não pode ser antes do início do atendimento de origem (03/12/2026)' },
+    ]);
+    // O atendimento do mesmo dia do registro (começado antes da hora dele): a emissão, como no detalhe.
+    const mesmoDia = { criadoEm: '2026-12-08T13:00:00Z', inicioDoAtendimento: '2026-12-08T12:40:00Z', fuso };
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-07T13:00:00Z' }, 'EMITIDO', agora, mesmoDia)).toEqual([
+      { campo: 'em', mensagem: 'A realização não pode ser antes da emissão do encaminhamento (08/12/2026)' },
+    ]);
+    // O aberto desde 01/12 que recebe o encaminhamento em 20/12: vale o dia dele, sem limite de dias.
+    const abertoDesde = { criadoEm: '2026-12-20T13:00:00Z', inicioDoAtendimento: '2026-12-01T12:00:00Z', fuso };
+    expect(validarAcompanhamento({ acao: 'REALIZADO', em: '2026-12-02T13:00:00Z' }, 'EMITIDO', new Date('2026-12-21T15:00:00Z'), abertoDesde)).toEqual([]);
   });
 
   it('diz o que a equipe faz com cada encaminhamento', () => {

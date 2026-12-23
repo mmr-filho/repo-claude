@@ -13,6 +13,7 @@ import {
   ERROS_RELATORIO,
   montarCsv,
   normalizarEspecificacao,
+  totalizadoresDoResultado,
   type DefinicaoRelatorioFixo,
   type EspecificacaoNormalizada,
   type GrupoResultado,
@@ -23,6 +24,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lerXlsx } from '../src/modules/migracao/leitura/xlsx';
+import { EscritorXlsx } from '../src/modules/relatorios/exportacao/xlsx';
 import { gruposDaPagina, montarGrupos, type GrupoLido, type GrupoMontado } from '../src/modules/relatorios/resultado';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 import { binario, CODIGOS, criarDados, deBrasilia, FUSO, lerCsv, textoDoPdf, UNIDADE_A, UNIDADE_B, UNIDADE_EXTERNA, USUARIO_ANTIGO, type DadosRelatorios } from './helpers/relatorios';
@@ -300,6 +302,109 @@ describe('AG09 na tela: cada grupo aparece numa página, a do grupo de fora (gru
         grupo(3, id('UBS', 'Paula', '2031-03-18'), 60, tot(60, 0, 0)),
       ]),
     ).toEqual(['1 Policlínica: 1', '2 Marcos: 1', '3 2031-03-14: 1', '2 Zuleide: 1', '3 2031-03-16: 1', '1 UBS: 2 e 3', '2 Carlos: 2', '3 2031-03-15: 2', '2 Olga: 3', '3 2031-03-17: 3', '2 Paula: 3', '3 2031-03-18: 3']);
+  });
+});
+
+/** As linhas da aba Totais do AG09 com "Sem profissional" na coluna do profissional: o nível e o código. */
+function semProfissional(folha: string[][]): string[][] {
+  const colunas = colunasDoResultado(normalizarEspecificacao(AG09.especificacao));
+  const titulo = (chave: string) => folha[0]!.indexOf(colunas.find((c) => c.chave === chave)!.rotulo);
+  const nome = titulo('profissional');
+  const codigo = titulo('profissional_codigo');
+  return folha.slice(1).flatMap((l) => (l[nome] === 'Sem profissional' ? [[l[0] ?? '', l[codigo] ?? '']] : []));
+}
+
+/**
+ * A aba Totais do XLSX do AG09 (PENDENCIAS-181): o grupo sem valor sai com o texto do PDF (o `semValor` do layout, sem
+ * o "Profissional: " que a coluna já tem no título), pelo mesmo critério do PDF: nenhum campo do cabeçalho do grupo com
+ * valor. Antes, a célula ficava vazia. Grupos montados à mão (nomes inventados), sem banco.
+ */
+describe('AG09 na aba Totais do XLSX: o grupo sem profissional com o texto do PDF', () => {
+  const spec = normalizarEspecificacao(AG09.especificacao);
+  const colunas = colunasDoResultado(spec);
+  const rotulo = (chave: string) => colunas.find((c) => c.chave === chave)!.rotulo;
+  const unidade = { unidade: 'UBS Sintética', unidade_codigo: '101' };
+  const zero = { agendados: 0, nao_compareceram: 0, sem_agenda: 0 };
+  const grupo = (nivel: number, valores: Record<string, ValorCelula>, totais: Record<string, ValorCelula> = zero) => ({ nivel, valores, inicio: 0, linhas: 0, totais, caminho: '', pai: { inicio: 0, fim: 0 } });
+  const dia = (profissional: Record<string, ValorCelula>) => ({ ...unidade, ...profissional, 'data:dia': '2031-03-13' });
+
+  it('o grupo sem nome e sem código (e o dia dentro dele): "Sem profissional" na coluna do profissional, o código vazio; só com o código, como no PDF, sem o texto', async () => {
+    const carla = { profissional: 'Carla Sintética', profissional_codigo: '501' };
+    const ninguem = { profissional: null, profissional_codigo: null };
+    const soCodigo = { profissional: null, profissional_codigo: '777' };
+    const sem = { ...zero, sem_agenda: 1 };
+    const escritor = new EscritorXlsx({
+      instituicao: 'Instituição Sintética',
+      titulo: AG09.titulo,
+      spec,
+      colunas,
+      totalizadores: totalizadoresDoResultado(spec),
+      layout: AG09.layout,
+      filtrosDescritos: ['Período: 01/03/2031 a 31/03/2031'],
+      escopo: 'Rede',
+      geradoEm: '22/12/2026 10:00',
+      usuario: 'Pessoa Sintética Gestora',
+      fixo: true,
+    });
+    escritor.inicio({
+      totalLinhas: 0,
+      grupos: [
+        grupo(1, unidade, { ...zero, sem_agenda: 2 }),
+        grupo(2, { ...unidade, ...carla }),
+        grupo(3, dia(carla)),
+        grupo(2, { ...unidade, ...ninguem }, sem),
+        grupo(3, dia(ninguem), sem),
+        grupo(2, { ...unidade, ...soCodigo }, sem),
+        grupo(3, dia(soCodigo), sem),
+      ] as never,
+      totalGeral: null,
+    });
+    const totais = folhaXlsx(await escritor.arquivo(), 'sheet2.xml');
+    const [titulos, ...linhas] = totais;
+    const nome = titulos!.indexOf(rotulo('profissional'));
+    const codigo = titulos!.indexOf(rotulo('profissional_codigo'));
+    expect(nome).toBeGreaterThan(0);
+    expect(codigo).toBeGreaterThan(0);
+    expect(linhas.map((l) => [l[0], l[nome] ?? '', l[codigo] ?? ''])).toEqual([
+      ['1', '', ''],
+      ['2', 'Carla Sintética', '501'],
+      ['3', 'Carla Sintética', '501'],
+      ['2', 'Sem profissional', ''],
+      ['3', 'Sem profissional', ''],
+      // No PDF, "Profissional: 777": o cabeçalho tem valor, e o texto do grupo sem valor não sai.
+      ['2', '', '777'],
+      ['3', '', '777'],
+    ]);
+    expect(totais.flat().filter((c) => /Não informado|Profissional: /.test(c))).toEqual([]);
+  });
+
+  it('o critério é o do PDF, não o valor do campo do nível: o cabeçalho que repete a unidade tem valor, e o texto do grupo sem valor não sai', async () => {
+    // Um layout sintético em que o cabeçalho do profissional repete a unidade (um campo do nível de fora): sem o
+    // profissional, o PDF imprime "Profissional: UBS Sintética" e não o `semValor`; a aba Totais faz o mesmo.
+    const [unidadeDoLayout, profissionalDoLayout, ...resto] = AG09.layout.grupos;
+    const layout = { ...AG09.layout, grupos: [unidadeDoLayout!, { ...profissionalDoLayout!, cabecalho: [{ texto: 'Profissional: ' }, { campo: 'unidade', separador: ' - ' }, { campo: 'profissional' }] }, ...resto] };
+    const escritor = new EscritorXlsx({
+      instituicao: 'Instituição Sintética',
+      titulo: AG09.titulo,
+      spec,
+      colunas,
+      totalizadores: totalizadoresDoResultado(spec),
+      layout,
+      filtrosDescritos: [],
+      escopo: 'Rede',
+      geradoEm: '22/12/2026 10:00',
+      usuario: 'Pessoa Sintética Gestora',
+      fixo: true,
+    });
+    const ninguem = { profissional: null, profissional_codigo: null };
+    escritor.inicio({ totalLinhas: 0, grupos: [grupo(1, unidade), grupo(2, { ...unidade, ...ninguem }), grupo(3, dia(ninguem))] as never, totalGeral: null });
+    const [titulos, ...linhas] = folhaXlsx(await escritor.arquivo(), 'sheet2.xml');
+    const nome = titulos!.indexOf(rotulo('profissional'));
+    expect(linhas.map((l) => [l[0], l[nome] ?? ''])).toEqual([
+      ['1', ''],
+      ['2', ''],
+      ['3', ''],
+    ]);
   });
 });
 
@@ -1097,7 +1202,7 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       ['08:00', null, null],
       ['10:00', null, null],
     ]);
-    const { texto } = await conferirArquivos(gestora, AG09, { periodo: SEMANA });
+    const { texto, totais } = await conferirArquivos(gestora, AG09, { periodo: SEMANA });
     for (const trecho of [
       'Profissional: Sem profissional',
       `Código do Atendimento: ${aberto.code}   Situação: Não Atendido`,
@@ -1106,6 +1211,12 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
     ])
       expect(texto, trecho).toContain(trecho);
     expect(texto).not.toContain('Não informado');
+    // Na aba Totais do XLSX, o grupo sem profissional e o dia dele com o texto do PDF (sem o "Profissional: "), o código vazio.
+    expect(semProfissional(totais)).toEqual([
+      ['2', ''],
+      ['3', ''],
+    ]);
+    expect(totais.flat().filter((c) => /Não informado|Profissional: /.test(c))).toEqual([]);
     // A recepção da A: o "Sem profissional" fecha o relatório sem linha no detalhe e aparece na tela com o dia e o "Total
     // Sem Agenda", como no PDF e na aba Totais do XLSX.
     const rec = await conferirArquivos(recepcao, AG09, { periodo: SEMANA }, 'Ana Paula Recepção');
@@ -1119,6 +1230,10 @@ describe.runIf(enabled)('relatórios fixos AG02 a AG09 (entrega 4)', () => {
       [3, '2031-03-19', 0, 0, 0, 1],
     ]);
     expect(rec.texto).toContain('Profissional: Sem profissional');
+    expect(semProfissional(rec.totais)).toEqual([
+      ['2', ''],
+      ['3', ''],
+    ]);
     // O AG07 do mesmo dia: a chegada não é execução (o atendimento está aberto).
     expect((await resultado(gestora, AG07, { periodo: SEMANA })).totalGeral).toEqual({ agendamentos: 4, nao_executados: 0, executados: 0 });
   });

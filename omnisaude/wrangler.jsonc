@@ -45,9 +45,11 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OmniApi"] }],
   "triggers": {
-    // Horários em UTC. A cada 5 min: confirmações do WhatsApp e envio à RNDS. 09:00 UTC (06:00 em
-    // Brasília): conferência da SIGTAP, que só sincroniza no primeiro dia útil do mês. De hora em hora:
-    // a agenda garante e recalcula as vagas dos dias até o horizonte.
+    // Horários em UTC. A cada 5 min: confirmações do WhatsApp, envio à RNDS e vigilância (escala ao plantão,
+    // prazo vencido e falhas do gatilho). 09:00 UTC (06:00 em Brasília): conferência da SIGTAP, que só sincroniza
+    // no primeiro dia útil do mês. De hora em hora: a agenda garante e recalcula as vagas dos dias até o horizonte,
+    // e a migração expira a importação do legado parada há mais de 7 dias (os jobs de cada um: CRON_JOBS, em
+    // apps/cloudflare/src/routing.ts).
     "crons": ["*/5 * * * *", "0 9 * * *", "0 * * * *"]
   },
   "vars": {

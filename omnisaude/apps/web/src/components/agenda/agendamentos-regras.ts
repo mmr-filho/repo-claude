@@ -44,6 +44,7 @@ import {
   type UsoDoTurnoDto,
   type VagaDto,
   type VagaLivre,
+  type VagaOfertada,
   type VagasDoDia,
 } from '@omnisaude/shared';
 import type { PatientSummary } from '@/lib/types';
@@ -1063,6 +1064,20 @@ export function juntarListasDeEspera(listas: readonly (readonly ItemListaEspera[
   return listas.flat().filter((i) => !vistos.has(i.id) && !!vistos.add(i.id));
 }
 
+/**
+ * A vaga oferecida, para a linha "Vaga oferecida: …" do item: "Quarta-feira, 09/12/2026, 07:20 · 12 · Clínica médica -
+ * Ana Exemplo". Na ordem de chegada, só o turno ("…, turno das 07:00 (ordem de chegada) · …"): a marcação dá a menor
+ * ficha livre do turno, não a do agendamento cancelado. No encaixe, "…, 07:20 (encaixe) · …" (a cota de encaixes, que
+ * não aparece como vaga da grade).
+ */
+export function descricaoDaVagaOfertada(v: VagaOfertada, fuso: string): string {
+  const inicio = new Date(v.inicio);
+  const hora = (d: Date) => horarioParaPaciente({ inicio: d, ficha: null }, fuso);
+  // A ficha n fica n − 1 minutos depois do começo do turno (horarioParaPaciente).
+  const quando = v.ficha != null ? `turno das ${hora(new Date(inicio.getTime() - (v.ficha - 1) * 60_000))} (ordem de chegada)` : `${hora(inicio)}${v.encaixe ? ' (encaixe)' : ''}`;
+  return `${fmtDiaLongo(v.data)}, ${quando} · ${v.agenda.codigo} · ${v.agenda.nome}`;
+}
+
 /** As especialidades (CBO) das agendas ativas da unidade, para a lista de espera. */
 export function especialidadesDasAgendas(agendas: readonly Pick<ResumoAgenda, 'cbo' | 'ocupacao' | 'situacao'>[]): { cbo: string; nome: string }[] {
   const m = new Map<string, string>();
@@ -1154,12 +1169,13 @@ export function extrasDaCelula(c: CelulaDaSemana): string[] {
 }
 
 /**
- * O nome acessível da célula (o botão que abre o dia): começa pelo que se vê nela ("12 livres de 40, 2 encaixes"; quem
- * fala com o computador diz o que lê, WCAG 2.5.3), depois o fechamento, o dia e a agenda.
+ * O nome acessível da célula (o botão que abre o dia): começa pelo que se vê nela, na mesma ordem ("12 livres de 40, 2
+ * encaixes", "Fechado, Feriado: Natal"; quem fala com o computador diz o que lê, WCAG 2.5.3, e o axe tira do nome o que
+ * está entre parênteses), depois o dia e a agenda.
  */
 export function nomeDaCelula(agenda: Pick<AgendaRef, 'codigo' | 'nome'>, c: CelulaDaSemana): string {
-  const visivel = [textoDaCelula(c), ...extrasDaCelula(c)].join(', ');
-  return `${visivel}${c.fechado ? ` (${c.fechado})` : ''}: ${NOMES_DIAS_SEMANA[diaDaSemana(c.data)]}, ${fmtData(c.data)}, agenda ${agenda.codigo} · ${agenda.nome}. Abrir o dia`;
+  const visivel = [textoDaCelula(c), ...extrasDaCelula(c), ...(c.fechado ? [c.fechado] : [])].join(', ');
+  return `${visivel}: ${NOMES_DIAS_SEMANA[diaDaSemana(c.data)]}, ${fmtData(c.data)}, agenda ${agenda.codigo} · ${agenda.nome}. Abrir o dia`;
 }
 
 /** Os nomes dos feriados de cada dia da semana, juntando as agendas (o cabeçalho da coluna). */

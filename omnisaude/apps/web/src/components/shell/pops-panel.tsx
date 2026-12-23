@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/misc';
+import { useCamadaDosAvisos } from '@/components/ui/toast';
 import { PopReader } from '@/components/pops/pop-reader';
 import type { PopSummary } from '@/components/pops/types';
 import { useApi } from '@/lib/hooks';
@@ -15,13 +16,15 @@ export function PopsPanel({ open, onOpenChange }: { open: boolean; onOpenChange:
   const { data, loading, error } = useApi<PopSummary[]>(open ? '/pops' : null, [open]);
   const [selected, setSelected] = useState<string | null>(null);
   const [q, setQ] = useState('');
+  // O clique no aviso não fecha o painel; o Esc fecha antes o aviso que apareceu com ele aberto.
+  const camada = useCamadaDosAvisos(open);
   const list = (data ?? []).filter((p) => !q.trim() || `${p.code} ${p.title}`.toLowerCase().includes(q.trim().toLowerCase()));
 
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-slate-900/30" />
-        <D.Content className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-white shadow-2xl">
+        <D.Content className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-white shadow-2xl" {...camada}>
           <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
             {selected ? (
               <button onClick={() => setSelected(null)} className="rounded-md p-1 hover:bg-slate-100" aria-label="Voltar à lista">

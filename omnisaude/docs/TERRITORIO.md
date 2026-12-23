@@ -97,7 +97,14 @@ elas vão para os geo campos 1 e 2 da ficha de notificação.
   mas só se nenhuma feição teve erro. Uma importação por vez (trava no banco; quem salva no editor durante uma
   importação espera até 3 s e, passando disso, recebe aviso para tentar de novo), e a aplicação interrompida pela queda do servidor pode ser refeita
   depois de 20 minutos. Ao fim, **todos os imóveis com posição são religados ao quarteirão**.
-- **CNEFE**: o CSV do município (ou o .zip do IBGE) substitui a base de endereços daquele município.
+- **CNEFE**: o CSV do município (ou o .zip do IBGE) substitui a base de endereços daquele município. O CSV tem até
+  40 MB (o de um município de uns 200 mil endereços), cada linha até 4.096 bytes e o arquivo até 250.000 linhas,
+  conferidos antes de virar texto, e o cabeçalho até 100 colunas (o do IBGE tem 34): acima disso, 400
+  `ARQUIVO_INVALIDO` (na linha longa, com o número dela). Sem os tetos, o zip de 98 KB com uma linha de 100 MB, o só
+  com quebras de linha e o de 529 KB com 37 mil linhas de 4 KB derrubavam o processo da API, de todas as instituições.
+  A aplicação grava um INSERT por lote, com um vetor por coluna, em lotes de até 2.000 endereços e uns 128 mil
+  caracteres: com o `createMany`, o Prisma guardava os argumentos das 100 últimas chamadas, e a aplicação de 50 mil
+  endereços prendia uns 460 MB de heap (com 100 mil, passava do heap de 512 MB da produção).
 
 ### Editor de quarteirões
 
@@ -166,7 +173,15 @@ auditada.
   domicílio ao seu quarteirão**; **um raio de 150 m devolve os quarteirões atingidos** (e 50 m só o do ponto);
   shapefile em UTM 22S com .prj reprojetado; recusa sem .prj, SAD69 e metros sem sistema; editor (sobreposição,
   número repetido, contorno cruzado, versão); posição por mapa e GPS; geocodificação pelo CNEFE; mapa de casos
-  recusado para médica e ACS; quarteirões do caso; configuração e resumo.
+  recusado para médica e ACS; quarteirões do caso; configuração e resumo; aplicação do CNEFE (o que a leitura dá chega
+  ao banco campo a campo, o código já gravado em outro município fica de fora, e o heap preso depois da aplicação fica
+  abaixo de 100 MB com 30 mil endereços e de 50 MB com 4 mil linhas perto de 4 KB: com o `createMany`, eram uns 320 MB
+  com os 30 mil, e com lotes só de 2.000 endereços, uns 96 MB com as linhas longas).
+- Leitura do CNEFE (`apps/api/test/territorio-cnefe-leitura.test.ts`): o arquivo do IBGE lido como antes (aspas, aspas
+  dobradas, CRLF, marca do UTF-8, linha repetida, zip) e os tetos; num processo com o heap de 512 MB da produção, o zip
+  de 98 KB com uma linha de 100 MB e o só de quebras de linha são recusados com menos de 1 MB de heap e menos de 1 s de
+  CPU (antes, os dois derrubavam o processo), e o CSV no teto de 40 MB (linhas de 4 KB com um caractere que leva o texto
+  a 2 bytes por caractere) fica em uns 300 MB acima da base, com o JSON da prévia.
 - Localização em lote (`apps/api/test/territorio-quarteiroes-lote.test.ts`, `vigilancia-mapa-lote.test.ts` e
   `vigilancia-diagrama-quarteiroes.test.ts`): para cada ponto, o lote dá o mesmo quarteirão que a consulta de um ponto
   (dentro, na rua, na divisa, no empate, na malha importada duas vezes e com mais candidatos do que a consulta de um
@@ -187,4 +202,13 @@ auditada.
   primeiros pela área e pelo id: um quarteirão grande que contém o ponto pode ficar de fora. A religação de todos os
   imóveis não tem esse limite e pode divergir só nesse caso.
 - A base do CNEFE tem 2022 como referência: loteamentos novos não estão nela.
+- A prévia do CNEFE guarda uns 1,2 KB de heap por endereço (medido com endereços sintéticos, a leitura e o JSON), mais o
+  texto: no teto de 40 MB, o CNEFE de uns 230 mil endereços usa uns 270 MB acima da base, e o de 250 mil endereços
+  curtos com texto de 2 bytes por caractere, uns 400 MB, perto da folga da produção. O município com mais de uns 200 mil
+  endereços passa do teto (ler o CSV aos pedaços fica para depois). A aplicação lê de novo o JSON da prévia: medida com
+  o heap de 640 MB num processo de teste (uns 450 MB livres, menos que os uns 490 MB da produção), 230 mil endereços
+  sintéticos gravam em uns 11 s com uns 290 MB acima da base; pela rota, com a folga da produção, os 250 mil curtos
+  gravam em uns 13 s com uns 380 MB. A prévia e a aplicação não tomam a vez do processo, como as importações da
+  vigilância e da migração: duas no teto ao mesmo tempo não cabem no heap de 512 MB da produção. Baixar a memória da
+  prévia e fazer a prévia e a aplicação tomarem a vez do processo fica para a correção seguinte.
 - O mapa de casos traz até 5.000 notificações por consulta (aviso na tela para encurtar o período).

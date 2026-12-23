@@ -394,7 +394,15 @@ export function TrocarPreceptorDialog({
             semOpcao="Não há outro preceptor habilitado da profissão do acadêmico nesta unidade."
           />
         )}
-        <CampoMotivo id="troca-motivo" value={form.f.motivo} onChange={(motivo) => form.mudar({ motivo })} onBlur={() => form.tocar('motivo')} error={erros.motivo} label="Motivo da troca" />
+        <CampoMotivo
+          id="troca-motivo"
+          value={form.f.motivo}
+          onChange={(motivo) => form.mudar({ motivo })}
+          onBlur={() => form.tocar('motivo')}
+          error={erros.motivo}
+          label="Motivo da troca"
+          hint="Fica no histórico do atendimento, com quem trocou e quando."
+        />
       </div>
     </Dialog>
   );

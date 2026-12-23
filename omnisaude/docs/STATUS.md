@@ -12,9 +12,9 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Réplica de leitura para os relatórios | ✅ | streaming no Docker Compose; papel `omni_bi` só lê as views `bi.*` (os relatórios leem as `bi.rel_*`; o BI conversacional, que também a usava, saiu na entrega 6 da Fase 1) |
 | Prontuário transversal na rede do tenant | ✅ | linha do tempo única (`/patients/:id/timeline`) |
 | NestJS + DDD + Prisma com conexões dinâmicas | ✅ | um `PrismaClient` por banco, LRU |
-| Next.js 14+, Tailwind, componentes acessíveis | ✅ | Next 16, Tailwind 4, componentes próprios sobre Radix (padrão shadcn) |
+| Next.js 14+, Tailwind, componentes acessíveis | ✅ | Next 16, Tailwind 4, componentes próprios sobre Radix (padrão shadcn); desde a entrega 7 da Fase 1, o aviso (`toast`) é próprio: o erro fica até a pessoa fechar e é anunciado uma vez, com prioridade, sem fechar o diálogo de baixo; e a suíte no navegador (`npm run test:navegador`) confere no Chromium, antes de cada publicação, a acessibilidade (axe-core, as regras até a WCAG 2.2, níveis A e AA, no computador e nos tablets), o foco e os avisos |
 | App Android (Capacitor) com câmera, leitor Datamatrix, microfone | 🟡 | projeto Capacitor e ponte nativa prontos; o APK precisa do Android SDK para compilar |
-| Redis + BullMQ, WebSockets/SSE | ✅ | jobs de WhatsApp, RNDS e SIGTAP; Socket.IO para painel e censo; na Cloudflare, Cron Triggers |
+| Redis + BullMQ, WebSockets/SSE | ✅ | jobs de WhatsApp, RNDS e SIGTAP (e os da vigilância, das endemias, da agenda e, desde a entrega 7 da Fase 1, o `migracao`, que expira de hora em hora a importação do legado parada há mais de 7 dias); Socket.IO para painel e censo; na Cloudflare, Cron Triggers |
 | Cloudflare R2 | ✅ | API S3 com SHA-256 conferido na leitura |
 | Docker multi-stage Debian-slim, Compose e Kubernetes | ✅ | manifestos k8s de referência (bancos e Redis como serviços gerenciados) |
 | Publicação 100% Cloudflare (Workers, Containers, PlanetScale, R2) | 🟡 | `apps/cloudflare`; no ar em `mm.api.br/omnisaude`: cada push no branch de produção publica (as entregas da Fase 1 saíram assim, a partir de 08/12/2026); os itens de conta da seção *Publicação* de [`PENDENCIAS.md`](PENDENCIAS.md) que não foram conferidos seguem com a TI |
@@ -61,7 +61,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | SLAs e não conformidades | ✅ | |
 | Gerador de pautas de reunião | ✅ | determinístico (sem depender de IA) |
 | Relatórios pedidos em português: a IA monta a especificação do construtor, conferida pela mesma validação, sem SQL vindo de fora | 🟡 | Fase 1, entrega 6 (feita em 13/12/2026 e publicada em 14/12/2026; [`RELATORIOS.md`](RELATORIOS.md), "IA que monta a especificação"): testada com respostas roteirizadas; o uso de verdade depende da chave do provedor, do aval do encarregado de dados e da avaliação com o modelo de verdade. O BI conversacional (Text-to-SQL), que aceitava SQL vindo do navegador, saiu nessa entrega |
-| Exportação CSV / PDF / dashboards | 🟡 | CSV, XLSX e PDF dos relatórios gerados no servidor (Fase 1, entregas 4 e 5); gráficos no painel da Gestão; os gráficos sugeridos pela IA eram do BI conversacional e saíram com ele (entrega 6) |
+| Exportação CSV / PDF / dashboards | 🟡 | CSV, XLSX e PDF dos relatórios gerados no servidor (Fase 1, entregas 4 e 5); desde a entrega 7, o PDF leva o logotipo da instituição, sai com a folha compactada, um por vez no processo, e o grande demais para a memória é recusado com a indicação do XLSX e do CSV ([`RELATORIOS.md`](RELATORIOS.md)); gráficos no painel da Gestão; os gráficos sugeridos pela IA eram do BI conversacional e saíram com ele (entrega 6) |
 
 ## 6. Governança de acesso e auditoria
 
@@ -91,7 +91,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 
 | Item | Status | Observação |
 |---|---|---|
-| Sincronização mensal da SIGTAP e contingência por zip | ✅ | mapeamento de instrumentos é premissa documentada |
+| Sincronização mensal da SIGTAP e contingência por zip | ✅ | mapeamento de instrumentos é premissa documentada; desde a entrega 7 da Fase 1, a carga (o upload e a sincronização) tem tetos de tamanho, de linhas e de caracteres e reserva a carga do processo, e a carga inteira do pior caso aceito fica em uns 146 MB de heap acima da base |
 | Crítica pré-glosa (CBO, CID, sexo, idade, quantidade) | ✅ | |
 | BPA-I e BPA-C | 🟡 | layout conferido campo a campo com o documento oficial do DATASUS (Layout de Exportação do BPA, com CPF do indivíduo e situação de rua, vigente desde 12/2024); numéricos opcionais em branco, CNS ou CPF (nunca os dois), INE da equipe; conferência automática do arquivo gerado e de arquivos externos; falta importar uma competência real no BPA Magnético |
 | Laudo APAC e lote AIH | ⏳ | laudo e autorização de AIH prontos (REG-7); geração dos arquivos (SISAIH01/APAC) pendente |
@@ -108,11 +108,11 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Tela | Status | Observação |
 |---|---|---|
 | Login em etapas, troca de unidade/papel, menu por permissão | ✅ | |
-| Administração: unidades, profissionais e lotações, senha provisória, 2FA obrigatório por papel | ✅ | NUC-6 do roadmap; cadastro pela tela sem depender da carga de demonstração; desativar vale na hora |
+| Administração: unidades, profissionais e lotações, senha provisória, 2FA obrigatório por papel; aba Instituição com o logotipo dos PDFs dos relatórios | ✅ | NUC-6 do roadmap; cadastro pela tela sem depender da carga de demonstração; desativar vale na hora; o logotipo (PNG ou JPEG, até 300 KB e 600 pixels, conferido pelo conteúdo) é da Fase 1 da UNIRG, entrega 7 |
 | Criação da instituição já com a unidade inicial e o primeiro gestor (senha provisória), módulos por instituição, simulador só na demonstração e recuperação do acesso do gestor pela plataforma | ✅ | Fase 1 da UNIRG, entrega 0 ([`FASE-1.md`](FASE-1.md), [`PUBLICACAO.md`](PUBLICACAO.md)) |
-| Pessoas (`/pessoas`): lista com busca, atalhos e busca avançada, cadastro com o erro no próprio campo, situação, óbito com os efeitos, responsável legal, código do sistema anterior e busca global (Ctrl+K) | ✅ | Fase 1 da UNIRG, entrega 1 ([`PESSOA.md`](PESSOA.md)) |
-| Agenda (Fase 1): Gerar Agenda (`/agenda/gerar`: grade com vigência e versões, hora marcada ou fichas, tipos de vaga com cota, reservas por unidade solicitante, cópia, prévia, encerrar e reabrir), Manutenção (`/agenda/manutencao`: bloqueios e ausências com histórico e desfazer, feriados, afetados com remanejamento e cancelamento em lote, encaixe) e Agendamentos (`/agenda`: dia, semana e lista, marcar com trava contra a marcação dupla, confirmar, cancelar, falta e baixa de faltas, chegada, remarcar com motivo e canal, histórico, comprovante, lista de espera e absenteísmo); "Agendados hoje" na recepção | ✅ | Fase 1 da UNIRG, entrega 2 ([`AGENDA.md`](AGENDA.md)); migração `0036_agenda` |
-| Migração do legado (Administração > Migração do legado): pessoas, agendas, cotas do dia, agendamentos, atendimentos e encaminhamentos por CSV ou XLSX, mapeamento guardado, prévia, aplicação idempotente e retomável, conferência de totais (com as tabelas do AG04 e do AG07 na agenda) | ✅ | Fase 1 da UNIRG, entregas 1 a 3 ([`MIGRACAO.md`](MIGRACAO.md)); só arquivos sintéticos até definido o encarregado de dados |
+| Pessoas (`/pessoas`): lista com busca, atalhos e busca avançada, cadastro com o erro no próprio campo, situação, óbito com os efeitos, responsável legal, código do sistema anterior e busca global (Ctrl+K) | ✅ | Fase 1 da UNIRG, entrega 1 ([`PESSOA.md`](PESSOA.md)); na entrega 7, a busca pelo nome social e pelo da mãe passou a tirar os acentos como a do nome civil (migração `0043_chave_do_nome`) |
+| Agenda (Fase 1): Gerar Agenda (`/agenda/gerar`: grade com vigência e versões, hora marcada ou fichas, tipos de vaga com cota, reservas por unidade solicitante, cópia, prévia, encerrar e reabrir), Manutenção (`/agenda/manutencao`: bloqueios e ausências com histórico e desfazer, feriados, afetados com remanejamento e cancelamento em lote, encaixe) e Agendamentos (`/agenda`: dia, semana e lista, marcar com trava contra a marcação dupla, confirmar, cancelar, falta e baixa de faltas, chegada, remarcar com motivo e canal, histórico, comprovante, lista de espera e absenteísmo); "Agendados hoje" na recepção | ✅ | Fase 1 da UNIRG, entrega 2 ([`AGENDA.md`](AGENDA.md)); migração `0036_agenda`; na entrega 7, o item da lista de espera com a vaga oferecida diz qual (o dia, a hora e a agenda; na agenda por ordem de chegada, o turno) |
+| Migração do legado (Administração > Migração do legado): pessoas, agendas, cotas do dia, agendamentos, atendimentos e encaminhamentos por CSV ou XLSX, mapeamento guardado, prévia, aplicação idempotente e retomável, conferência de totais (com as tabelas do AG04 e do AG07 na agenda) | ✅ | Fase 1 da UNIRG, entregas 1 a 3 ([`MIGRACAO.md`](MIGRACAO.md)); na entrega 7, o CPF e o CNS escondidos nos exemplos, os exemplos apagados no fim da importação, cada leitura do detalhe na trilha, a expiração de 7 dias de hora em hora e o XLSX lido com tetos; só arquivos sintéticos até definido o encarregado de dados |
 | Importação do CNES: estabelecimentos (API do DATASUS, conciliação e aplicação seletiva), equipes INE e profissionais por planilha, pré-cadastro e acessos em lote | 🟡 | NUC-2/3; falta o arquivo "XML e-SUS AB" do CNES (profissionais e equipes oficiais): layout não publicado, precisa de um exemplo do município |
 | Assinatura digital ICP-Brasil (A1 no servidor): certificado em Minha conta, "Assinar com certificado" no registro do prontuário, na receita e no atestado, PDF/PAdES para baixar, página "Validar documento" para qualquer usuário conferir um PDF | 🟡 | ATD-4; testado com certificado de teste no formato e-CPF (CPF no campo 2.16.76.1.3.1) e com o OpenSSL (`cms -verify -cades`); falta um A1 real para conferir no validador do ITI; A3/nuvem depois |
 | Faturamento: conferência de arquivos BPA (gerados aqui ou de fora) contra o layout oficial, com erros por linha e campo | ✅ | FAT-1; a tela de Arquivos BPA mostra o laudo da conferência |
@@ -167,6 +167,11 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
   (defeito da APS-2, a corrigir à parte), e a carga da demonstração feita das 21h às 5h de Brasília grava algumas
   datas um dia adiantadas (registrado em PENDENCIAS.md).
 - Teste de fumaça com Playwright (`e2e/smoke.e2e.mjs`) percorrendo 23 telas com 13 papéis no build de produção.
+- Suíte no navegador (`npm run test:navegador`, desde a entrega 7 da Fase 1): 184 testes em 5 arquivos no Chromium, com
+  a API no próprio processo e as telas geradas: a acessibilidade com o axe-core (40 estados em 3 tamanhos, o menu do
+  tablet só no tablet em pé: 118 varreduras, sem violação e sem exceção), o foco nos relatórios, no Gerar atendimentos e
+  na Validação, e os avisos. Rodada de novo na publicação da entrega 7, em 23/12/2026, das 9h42 às 9h48 de Brasília, em
+  281 s, todos passando. Roda antes de cada publicação ([`PUBLICACAO.md`](PUBLICACAO.md)).
 - Endemias no navegador (semana 26), com a carga nova da demonstração (malha de 36 quarteirões, zona do ACE e
   larvicidas): a médica notifica dengue e chikungunya de dois vizinhos (163 m) e sai **uma ordem de bloqueio só**, com
   17 quarteirões; a vigilância vê a ordem na ficha da notificação; a supervisora abre a ordem com o mapa e o progresso

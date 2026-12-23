@@ -40,3 +40,27 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ className, v
   </button>
 ));
 Button.displayName = 'Button';
+
+/**
+ * Botão de uma ação demorada (gerar, baixar, registrar a chegada) que guarda o foco enquanto trabalha. O `loading` do
+ * Button desabilita o botão, e o navegador tira o foco dele (vai para o corpo da página): quem usa o teclado perdia o
+ * lugar (e, na recusa da API, não sabia onde estava). Ocupado, ele mostra o giro, avisa o leitor de tela (aria-busy e
+ * aria-disabled) e ignora o clique e o Enter (no botão de enviar, também o envio do formulário).
+ */
+export const BotaoOcupavel = forwardRef<HTMLButtonElement, Omit<ButtonProps, 'loading'> & { ocupado: boolean }>(({ ocupado, onClick, className, children, ...props }, ref) => (
+  <Button
+    ref={ref}
+    {...props}
+    aria-busy={ocupado || undefined}
+    aria-disabled={ocupado || undefined}
+    className={cn(ocupado && 'cursor-wait', className)}
+    onClick={(e) => {
+      if (ocupado) e.preventDefault();
+      else onClick?.(e);
+    }}
+  >
+    {ocupado && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+    {children}
+  </Button>
+));
+BotaoOcupavel.displayName = 'BotaoOcupavel';

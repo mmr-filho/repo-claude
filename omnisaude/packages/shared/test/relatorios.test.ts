@@ -38,6 +38,7 @@ import {
   FONTES_RELATORIO,
   fontesDesligadas,
   formatarData,
+  formularioDaExecucao,
   formatarValor,
   FUNCOES_POR_TIPO,
   largurasDasColunasPdf,
@@ -58,7 +59,9 @@ import {
   consultaHistoricoSchema,
   PAGINA_MAXIMA_RELATORIO,
   pendenciasDaDefinicao,
+  pesoDoPdf,
   podeUsarRota,
+  recusaDoPdf,
   RELATORIOS_AG,
   RELATORIOS_FIXOS,
   relatorioFixo,
@@ -71,6 +74,8 @@ import {
   semCamposOpcionais,
   situacaoDoFixo,
   textoCsv,
+  TETO_LINHAS_RELATORIO,
+  TETO_PESO_PDF,
   tipoDoTotalizador,
   TOTALIZADOR_QUANTIDADE,
   totalizadoresDoResultado,
@@ -1371,6 +1376,59 @@ describe('a divisão da página do PDF entre as colunas', () => {
   });
 });
 
+describe('o peso do PDF (TETO_PESO_PDF, PENDENCIAS-178)', () => {
+  const grupos = (n: number, nivel = 1) => Array.from({ length: n }, () => ({ nivel }));
+  /** O AG09 de uma unidade: `profissionais` grupos de profissional, cada um com `dias` grupos de dia, e as linhas. */
+  const ag09 = (profissionais: number, dias: number, totalLinhas = 0) => ({ totalLinhas, grupos: [...grupos(1, 1), ...Array.from({ length: profissionais }, () => [...grupos(1, 2), ...grupos(dias, 3)]).flat()] });
+  /** Um layout do construtor com `n` colunas no detalhe. */
+  const colunasNoDetalhe = (n: number) => ({
+    grupos: [],
+    detalhe: { modo: 'colunas' as const, colunas: Array.from({ length: n }, (_, i) => ({ titulo: `Coluna ${i + 1}`, partes: [{ campo: 'paciente' }], largura: 1 })) },
+  });
+
+  it('a conta: cada linha com os textos dela mais um, o grupo que começa folha com 18 e o outro com 3', () => {
+    // AG02: 9 colunas no detalhe (10 por linha), grupos sem folha própria. O ano da decisão 66 (6.864 linhas, 150 grupos).
+    expect(pesoDoPdf(AG02.layout, { totalLinhas: 6864, grupos: grupos(150) })).toBe(69_090);
+    expect(recusaDoPdf(AG02.layout, { totalLinhas: 6864, grupos: grupos(150) })).toBeNull();
+    // AG09: duas linhas de texto (3 por linha); o profissional e o dia começam folha (18), a unidade não (3).
+    expect(pesoDoPdf(AG09.layout, ag09(2, 5, 7))).toBe(7 * 3 + 3 + 2 * 18 + 10 * 18);
+    // Sintético (AG04): as linhas são os grupos do último nível, com as 6 colunas da linha dele; os grupos de cima, 3.
+    expect(AG04.layout.grupos.at(-1)?.linha).toHaveLength(6);
+    expect(pesoDoPdf(AG04.layout, { totalLinhas: 100, grupos: [...grupos(2, 1), ...grupos(10, 2)] })).toBe(100 * 7 + 12 * 3);
+    // O layout padrão do construtor no sintético: a linha com o grupo e o totalizador (3 por linha).
+    const sintetico = valida(base({ modo: 'sintetico', agrupamentos: [{ campo: 'unidade_realizadora' }, { campo: 'profissional' }], totalizadores: [{ id: 'q', funcao: 'contagem' }] }));
+    expect(pesoDoPdf(layoutPadrao(sintetico, 'Teste'), { totalLinhas: 40, grupos: grupos(4) })).toBe(40 * 3 + 4 * 3);
+  });
+
+  it('acima do teto, o PDF vai até menos linhas, na proporção (motivo "peso"): o mesmo relatório num período menor', () => {
+    // O AG02 no teto das linhas do PDF passa do peso: 300.450 > 200.000; na proporção, 19.970 linhas.
+    expect(recusaDoPdf(AG02.layout, { totalLinhas: TETO_LINHAS_RELATORIO.pdf, grupos: grupos(150) })).toEqual({ teto: 19_970, motivo: 'peso' });
+    // Com as linhas e os grupos na mesma proporção (o período menor), cabe.
+    expect(recusaDoPdf(AG02.layout, { totalLinhas: 19_970, grupos: grupos(99) })).toBeNull();
+    // Com os mesmos 150 grupos, vai até 19.955 linhas (199.550 + 450); o teto da mensagem é a proporção, aproximada.
+    expect(recusaDoPdf(AG02.layout, { totalLinhas: 19_955, grupos: grupos(150) })).toBeNull();
+    expect(recusaDoPdf(AG02.layout, { totalLinhas: 19_956, grupos: grupos(150) })).toEqual({ teto: 19_955, motivo: 'peso' });
+    // O construtor com 40 colunas vai até 4.878 linhas (41 por linha); com 5, o teto das linhas vem antes do peso.
+    expect(recusaDoPdf(colunasNoDetalhe(40), { totalLinhas: 4878, grupos: [] })).toBeNull();
+    expect(recusaDoPdf(colunasNoDetalhe(40), { totalLinhas: 4879, grupos: [] })).toEqual({ teto: 4878, motivo: 'peso' });
+    expect(recusaDoPdf(colunasNoDetalhe(5), { totalLinhas: TETO_LINHAS_RELATORIO.pdf, grupos: [] })).toBeNull();
+    // O teto nunca passa do teto das linhas do PDF.
+    expect(recusaDoPdf(colunasNoDetalhe(5), { totalLinhas: 60_000, grupos: [] })).toEqual({ teto: TETO_LINHAS_RELATORIO.pdf, motivo: 'peso' });
+  });
+
+  it('páginas demais (teto 0): os grupos sozinhos passam do teto, ou com eles a proporção não chega a uma linha', () => {
+    // O AG09 de um profissional sem agendados (o mais pesado que cabe é o da medida: 11.109 folhas de dia).
+    expect(pesoDoPdf(AG09.layout, ag09(1, 11_109))).toBe(199_983);
+    expect(recusaDoPdf(AG09.layout, ag09(1, 11_109))).toBeNull();
+    expect(recusaDoPdf(AG09.layout, ag09(1, 11_110))).toEqual({ teto: 0, motivo: 'paginas' });
+    // Os grupos dentro do teto (199.998) e uma linha que passa dele: na proporção, nenhuma linha caberia. Antes saía
+    // "1 linha e o PDF vai até 1", que não faz sentido.
+    const quaseSoGrupos = { totalLinhas: 1, grupos: [...grupos(6, 1), ...grupos(1, 2), ...grupos(11_109, 3)] };
+    expect(pesoDoPdf(AG09.layout, { ...quaseSoGrupos, totalLinhas: 0 })).toBe(199_998);
+    expect(recusaDoPdf(AG09.layout, quaseSoGrupos)).toEqual({ teto: 0, motivo: 'paginas' });
+  });
+});
+
 describe('formulário dos relatórios fixos', () => {
   const def = {
     especificacao: { v: 1, fonte: 'agendamentos', colunas: [{ campo: 'paciente' }], filtros: [{ campo: 'remarcacao', operador: 'igual', valores: [true] }] } satisfies EspecificacaoRelatorio,
@@ -1520,6 +1578,99 @@ describe('formulário dos relatórios fixos', () => {
     });
     // Sem a pendência, o código do atendimento fica para todos; o CPF de quem marcou continua saindo na recepção.
     expect(semCamposOpcionais(espec, agendamentos(RECEPCAO), opcionais).colunas).toEqual(colunas('paciente', 'atendimento_codigo', 'marcado_por'));
+  });
+});
+
+describe('repetir o relatório fixo pelo histórico (formularioDaExecucao, PENDENCIAS-179)', () => {
+  const def = {
+    especificacao: { v: 1, fonte: 'agendamentos', colunas: [{ campo: 'paciente' }], filtros: [{ campo: 'remarcacao', operador: 'igual', valores: [true] }] } satisfies EspecificacaoRelatorio,
+    formulario: [
+      periodo('data_agendada', 'Período', 'mes_passado'),
+      { chave: 'digitacao', rotulo: 'Data de digitação', tipo: 'datas', campo: 'marcado_em', obrigatorio: false },
+      { chave: 'unidade', rotulo: 'Unidade', tipo: 'lista', campo: 'unidade_realizadora', obrigatorio: false },
+      { chave: 'situacoes', rotulo: 'Situação', tipo: 'lista', campo: 'situacao', obrigatorio: true, multiplo: true },
+      { chave: 'nome', rotulo: 'Paciente', tipo: 'texto', campo: 'paciente', obrigatorio: false },
+      { chave: 'celular', rotulo: 'Celular', tipo: 'texto', campo: 'paciente_telefone', obrigatorio: false },
+      { chave: 'regulacao', rotulo: 'Veio da regulação', tipo: 'sim_nao', campo: 'veio_da_regulacao', obrigatorio: false },
+    ] satisfies CampoFormulario[],
+  };
+  /** A execução como a API grava (report_runs): o formulário aplicado, validado e normalizado. */
+  const execucao = (d: Pick<DefinicaoRelatorioFixo, 'especificacao' | 'formulario'>, valores: Parameters<typeof aplicarFormulario>[1]) => valida(aplicarFormulario(d, valores), CATALOGO_RELATORIOS);
+  const VALORES = {
+    periodo: { de: '2026-03-01', ate: '2026-03-31' },
+    digitacao: { de: '2026-02-01', ate: '2026-02-28' },
+    unidade: [UNIDADE_A],
+    situacoes: ['AGENDADO', 'CONFIRMADO'],
+    nome: 'Fulana',
+    celular: null,
+    regulacao: false,
+  };
+
+  it('volta com todos os filtros da execução, cada um no seu campo (o caminho de volta do aplicarFormulario)', () => {
+    expect(formularioDaExecucao(def, execucao(def, VALORES))).toEqual({ valores: VALORES, completo: true });
+    // As datas só com o início ou só com o fim; o texto volta como foi gravado (sem os espaços das pontas).
+    const r = formularioDaExecucao(def, execucao(def, { ...VALORES, digitacao: { de: '2026-02-01' }, nome: '  Fulana  ', regulacao: true }));
+    expect(r.valores).toMatchObject({ digitacao: { de: '2026-02-01', ate: null }, nome: 'Fulana', regulacao: true });
+    expect(formularioDaExecucao(def, execucao(def, { ...VALORES, digitacao: { ate: '2026-02-28' } })).valores.digitacao).toEqual({ de: null, ate: '2026-02-28' });
+  });
+
+  it('o texto sobre um campo com máscara volta só com os dígitos (a execução gravou o valor normalizado)', () => {
+    const gravada = execucao(def, { ...VALORES, celular: '(63) 99999-0001' });
+    expect(gravada.filtros).toContainEqual({ campo: 'paciente_telefone', operador: 'contem', valores: ['63999990001'] });
+    expect(formularioDaExecucao(def, gravada)).toEqual({ valores: { ...VALORES, celular: '63999990001' }, completo: true });
+  });
+
+  it('o campo vazio na execução volta vazio, não no padrão da definição', () => {
+    // O AG02 abre com a situação nas pendentes; a execução sem situação (todas) volta sem situação.
+    expect(valoresIniciaisFormulario(AG02, HOJE).situacao).toEqual(['AGENDADO', 'CONFIRMADO']);
+    const valores = { ...valoresIniciaisFormulario(AG02, HOJE), digitacao: { de: '2026-11-01', ate: null }, situacao: [] };
+    expect(formularioDaExecucao(AG02, execucao(AG02, valores))).toEqual({ valores, completo: true });
+    expect(formularioDaExecucao(def, execucao(def, { periodo: VALORES.periodo, situacoes: ['FALTOU'] })).valores).toEqual({
+      periodo: VALORES.periodo,
+      digitacao: { de: null, ate: null },
+      unidade: [],
+      situacoes: ['FALTOU'],
+      nome: null,
+      celular: null,
+      regulacao: null,
+    });
+  });
+
+  it('os filtros fixos da definição saem antes, mesmo no campo de um filtro do formulário ("diferente" e "é")', () => {
+    const fixos = [
+      { campo: 'situacao', operador: 'diferente', valores: ['CANCELADO'] },
+      { campo: 'situacao', operador: 'igual', valores: ['AGENDADO', 'CONFIRMADO', 'FALTOU'] },
+    ] satisfies EspecificacaoRelatorio['filtros'];
+    const comFixos = { ...def, especificacao: { ...def.especificacao, filtros: [...def.especificacao.filtros, ...fixos] } };
+    const gravada = execucao(comFixos, { ...VALORES, situacoes: ['FALTOU'] });
+    // O "é" fixo vem antes do da Situação na execução: sem tirar os fixos, a Situação voltaria com os três valores.
+    expect(gravada.filtros.filter((f) => f.campo === 'situacao').map((f) => f.valores)).toEqual([['CANCELADO'], ['AGENDADO', 'CONFIRMADO', 'FALTOU'], ['FALTOU']]);
+    expect(formularioDaExecucao(comFixos, gravada)).toEqual({ valores: { ...VALORES, situacoes: ['FALTOU'] }, completo: true });
+  });
+
+  it('a definição que mudou desde a execução: os valores que dá para ler voltam, e completo é false (a tela pede para conferir)', () => {
+    const gravada = execucao(def, VALORES);
+    // Ganhou um filtro fixo, que a execução não tem.
+    const comEncaixe = { ...def, especificacao: { ...def.especificacao, filtros: [...def.especificacao.filtros, { campo: 'encaixe', operador: 'igual', valores: [false] }] } };
+    expect(formularioDaExecucao(comEncaixe, gravada)).toEqual({ valores: VALORES, completo: false });
+    // Perdeu um campo do formulário: o filtro dele sobra.
+    const semNome = { ...def, formulario: def.formulario.filter((f) => f.chave !== 'nome') };
+    const { nome: _nome, ...semONome } = VALORES;
+    expect(formularioDaExecucao(semNome, gravada)).toEqual({ valores: semONome, completo: false });
+    // Outra fonte, e o período obrigatório que não está mais no campo da definição.
+    expect(formularioDaExecucao(def, { ...gravada, fonte: 'atendimentos' }).completo).toBe(false);
+    const outroPeriodo = { ...def, formulario: def.formulario.map((f) => (f.chave === 'periodo' ? { ...f, campo: 'marcado_em' } : f)) };
+    expect(formularioDaExecucao(outroPeriodo, gravada)).toEqual({ valores: { ...VALORES, periodo: { de: null, ate: null } }, completo: false });
+  });
+
+  it('todos os relatórios fixos: os valores iniciais vão e voltam iguais (com os filtros fixos de cada um)', () => {
+    for (const d of RELATORIOS_FIXOS) {
+      const valores = valoresIniciaisFormulario(d, HOJE);
+      expect(formularioDaExecucao(d, execucao(d, valores)), d.id).toEqual({ valores, completo: true });
+    }
+    // O AG08 com as três listas, uma delas com dois itens.
+    const ag08 = { periodo: { de: '2026-11-01', ate: '2026-11-30' }, unidade: [UNIDADE_A, UNIDADE_B], profissional: ['00000000-0000-4000-8000-0000000000c1'], especialidade: ['225125'] };
+    expect(formularioDaExecucao(AG08, execucao(AG08, ag08))).toEqual({ valores: ag08, completo: true });
   });
 });
 

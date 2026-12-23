@@ -467,15 +467,24 @@ export function corpoDoAcompanhamento(f: AcompanhamentoForm, fuso: string): Regi
   };
 }
 
-/** validarAcompanhamento (a mesma conta da API) e o que é da tela: a data e a hora juntas. */
-export function errosDoAcompanhamento(f: AcompanhamentoForm, situacao: SituacaoEncaminhamento, agora: Date, fuso: string): Record<string, string> {
+/**
+ * A emissão do encaminhamento como o detalhe a traz: o registro (criadoEm) e o início do atendimento de origem
+ * (atendimento.inicio; null no importado do legado). validarAcompanhamento usa o dia mais antigo dos dois.
+ */
+export const emissaoDoDetalhe = (e: Pick<ItemEncaminhamento, 'criadoEm' | 'atendimento'>) => ({ criadoEm: e.criadoEm, inicioDoAtendimento: e.atendimento?.inicio ?? null });
+
+/**
+ * validarAcompanhamento (a mesma conta da API, com a emissão de emissaoDoDetalhe) e o que é da tela: a data e a hora
+ * juntas.
+ */
+export function errosDoAcompanhamento(f: AcompanhamentoForm, situacao: SituacaoEncaminhamento, agora: Date, fuso: string, emissao: { criadoEm: string; inicioDoAtendimento: string | null }): Record<string, string> {
   if (!f.acao) return { acao: 'Escolha o que registrar' };
   const c = camposDoAcompanhamento(f.acao);
   const erros: Record<string, string> = {};
   if (c.em && (f.data || f.hora) && instanteDoForm(f, fuso) === undefined) erros.em = dataValida(f.data) ? 'Informe a hora (como 08:30)' : 'Informe a data';
   if (c.local && f.local.trim().length > LIMITES_DO_ACOMPANHAMENTO.local) erros.local = `Até ${LIMITES_DO_ACOMPANHAMENTO.local} caracteres`;
   const corpo = corpoDoAcompanhamento(f, fuso);
-  return { ...porCampo(validarAcompanhamento(corpo, situacao, agora)), ...erros };
+  return { ...porCampo(validarAcompanhamento(corpo, situacao, agora, { ...emissao, fuso })), ...erros };
 }
 
 export const rotuloDaAcaoDeAcompanhamento = (a: AcaoAcompanhamento) => ACOES_ACOMPANHAMENTO[a] ?? a;

@@ -1,4 +1,4 @@
-import { demoFixtures, type TenantClient, type TenantInfo } from '@omnisaude/database';
+import { demoFixtures, payloadMatches, type TenantClient, type TenantInfo } from '@omnisaude/database';
 import {
   cnsFromBase,
   completeCpf,
@@ -332,26 +332,79 @@ describe.runIf(enabled)('atendimento: acadêmico e preceptor (API-ATENDIMENTO)',
     expect(texto).toContain(`Registrado por ${academica.socialName ?? academica.name}; validado e assinado por ${medica.name}`);
   });
 
-  it('a troca de preceptor (o acadêmico ou a gestão, com motivo) e as lotações de Administração > Preceptoria', async () => {
+  it('a troca de preceptor (o acadêmico ou a gestão, com motivo, no histórico do atendimento) e as lotações de Administração > Preceptoria', async () => {
     const r = await assumir(enc.medico, id.medica);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((r.body as PainelAtendimento).trocasDePreceptor).toEqual([]);
     const n = await nota(enc.medico, { ...SOAP, assessment: 'Pneumonia' });
     expect((await enviar(n.body.id)).status).toBe(200);
-    const trocar = (preceptorId: string, token: string, motivo = 'A preceptora foi chamada para a sala de urgência') => post(`/api/atendimento/encounters/${enc.medico}/preceptor`, token, { preceptorId, motivo });
+    const MOTIVO = 'A preceptora foi chamada para a sala de urgência';
+    const VOLTA = 'A preceptora voltou da sala de urgência';
+    const trocar = (preceptorId: string, token: string, motivo = MOTIVO) => post(`/api/atendimento/encounters/${enc.medico}/preceptor`, token, { preceptorId, motivo });
+    // O histórico do atendimento (encounter_events) e o nome de cada um, como o painel mostra.
+    const eventos = () =>
+      db.encounterEvent.findMany({ where: { encounterId: enc.medico }, orderBy: [{ at: 'asc' }, { id: 'asc' }], select: { id: true, kind: true, userId: true, role: true, unitId: true, reason: true, data: true } });
+    const nomes = new Map(
+      (await db.user.findMany({ where: { id: { in: [id.academica, id.medica, id.cardiologista] } }, select: { id: true, name: true, socialName: true } })).map((u) => [u.id, { id: u.id, nome: u.socialName ?? u.name }]),
+    );
+    const gestora = await db.user.findUniqueOrThrow({ where: { cpf: demoFixtures.STAFF.find((s) => s.key === 'gestora')!.cpf }, select: { id: true, name: true, socialName: true } });
+    nomes.set(gestora.id, { id: gestora.id, nome: gestora.socialName ?? gestora.name });
+    // As recusas não gravam evento: sem a permissão, o preceptor inelegível e o motivo curto.
     expect(erro(await trocar(id.cardiologista, tk.enfermeiro))).toEqual([403, 'PROIBIDO']);
     expect(erro(await trocar(id.enfermeiro, tk.academica))).toEqual([422, 'PRECEPTOR_INELEGIVEL']);
     expect(caminhos(await trocar(id.cardiologista, tk.academica, 'x'))).toEqual(['motivo']);
+    expect(await eventos()).toEqual([]);
     const trocado = await trocar(id.cardiologista, tk.academica);
     expect(trocado.status, JSON.stringify(trocado.body)).toBe(200);
     expect(trocado.body).toMatchObject({ responsavel: { id: id.cardiologista }, academico: { id: id.academica } });
+    // O evento PRECEPTOR_TROCADO com quem trocou (usuário, papel e unidade da sessão), o motivo e os preceptores.
+    const [primeiro] = await eventos();
+    expect(await eventos()).toEqual([
+      {
+        id: primeiro!.id,
+        kind: 'PRECEPTOR_TROCADO',
+        userId: id.academica,
+        role: 'ACADEMICO',
+        unitId: id.ubs,
+        reason: MOTIVO,
+        data: { academicoId: id.academica, anteriorId: id.medica, preceptorId: id.cardiologista },
+      },
+    ]);
+    // O painel devolvido já traz a troca, com o motivo.
+    const p1 = trocado.body as PainelAtendimento;
+    expect(p1.trocasDePreceptor).toEqual([{ em: expect.any(String), por: nomes.get(id.academica), de: nomes.get(id.medica), para: nomes.get(id.cardiologista), motivo: MOTIVO }]);
+    expect(Math.abs(Date.parse(p1.trocasDePreceptor[0]!.em) - Date.now())).toBeLessThan(60_000);
+    // A trilha leva o eventoId e não o motivo (o hash do payload confere sem ele).
+    expect(await auditou('atendimento.preceptor', enc.medico)).toBe(1);
+    const trilha = await db.auditEntry.findFirstOrThrow({ where: { action: 'atendimento.preceptor', entityId: enc.medico }, select: { payloadHash: true } });
+    const payload = { academicoId: id.academica, anteriorId: id.medica, preceptorId: id.cardiologista, eventoId: primeiro!.id };
+    expect(payloadMatches(payload, trilha.payloadHash)).toBe(true);
+    expect(payloadMatches({ ...payload, motivo: MOTIVO }, trilha.payloadHash)).toBe(false);
+    // Repetir o mesmo preceptor não grava nada.
+    expect((await trocar(id.cardiologista, tk.academica)).status).toBe(200);
+    expect(await eventos()).toHaveLength(1);
     expect(await auditou('atendimento.preceptor', enc.medico)).toBe(1);
     expect((await fila(tk.cardiologista)).aguardando.map((i) => i.registro.id)).toEqual([n.body.id]);
     expect((await fila(tk.medica)).aguardando).toEqual([]);
     expect(erro(await validar(n.body.id))).toEqual([403, 'PROIBIDO']);
-    // A gestão troca de volta; validado, a troca não vale mais.
-    expect((await trocar(id.medica, tk.gestora)).body).toMatchObject({ responsavel: { id: id.medica } });
+    // A gestão troca de volta (o segundo evento, na ordem); validado, a troca não vale mais e não grava evento.
+    expect((await trocar(id.medica, tk.gestora, VOLTA)).body).toMatchObject({ responsavel: { id: id.medica } });
+    expect((await eventos()).map((e) => [e.userId, e.role, e.reason, e.data])).toEqual([
+      [id.academica, 'ACADEMICO', MOTIVO, { academicoId: id.academica, anteriorId: id.medica, preceptorId: id.cardiologista }],
+      [gestora.id, 'GESTOR', VOLTA, { academicoId: id.academica, anteriorId: id.cardiologista, preceptorId: id.medica }],
+    ]);
     expect((await validar(n.body.id)).status).toBe(200);
     expect(erro(await trocar(id.cardiologista, tk.academica))).toEqual([422, 'TROCA_DE_PRECEPTOR']);
+    expect(await eventos()).toHaveLength(2);
+    // O painel lido pelo acadêmico traz as duas trocas, da mais antiga para a mais nova.
+    const lido = await get(`/api/atendimento/encounters/${enc.medico}`, tk.academica);
+    expect(lido.status, JSON.stringify(lido.body)).toBe(200);
+    expect((lido.body as PainelAtendimento).trocasDePreceptor).toEqual([
+      { em: expect.any(String), por: nomes.get(id.academica), de: nomes.get(id.medica), para: nomes.get(id.cardiologista), motivo: MOTIVO },
+      { em: expect.any(String), por: nomes.get(gestora.id), de: nomes.get(id.cardiologista), para: nomes.get(id.medica), motivo: VOLTA },
+    ]);
+    // O atendimento sem troca: [].
+    expect(((await get(`/api/atendimento/encounters/${enc.avulso}`, tk.medica)).body as PainelAtendimento).trocasDePreceptor).toEqual([]);
 
     // As lotações: a gestão habilita o preceptor (só de papel clínico e nível superior) e o padrão do acadêmico (um elegível).
     const l = await get('/api/atendimento/preceptoria/lotacoes', tk.gestora);
