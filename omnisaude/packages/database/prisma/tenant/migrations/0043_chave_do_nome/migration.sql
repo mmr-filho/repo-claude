@@ -1,10 +1,10 @@
--- Fase 1, entrega 7 (PENDENCIAS-66): a chave de busca do nome social e do nome da mãe (omni_chave_nome, da 0032)
--- passa a seguir a regra de personNameKey (@omnisaude/shared), a mesma do nome civil, para toda letra latina. A da 0032
--- trocava por lista só as letras do português e do espanhol: com ś, š ou ć ('Wiśniewska' virava 'WI NIEWSKA'), nem a
--- grafia exata achava a mãe, porque o termo digitado passa por personNameKey ('WISNIEWSKA'). Nenhuma tabela, coluna,
--- índice, view ou gatilho muda: o gatilho da 0032 e as views do BI chamam a função pelo nome e passam a usar a regra
--- nova. Separada da 0042: se falhar (codificação, espera ou impasse, abaixo), a 0042 já entrou, nada no código depende
--- desta, e o executor a tenta de novo na próxima partida.
+-- Fase 1, entrega 7 (PENDENCIAS.md, entrega 1: a chave de busca do nome da mãe e do nome social): a função dessa
+-- chave (omni_chave_nome, da 0032) passa a seguir a regra de personNameKey (@omnisaude/shared), a mesma do nome civil,
+-- para toda letra latina. A da 0032 trocava por lista só as letras do português e do espanhol: com ś, š ou ć
+-- ('Wiśniewska' virava 'WI NIEWSKA'), nem a grafia exata achava a mãe, porque o termo digitado passa por
+-- personNameKey ('WISNIEWSKA'). Nenhuma tabela, coluna, índice, view ou gatilho muda: o gatilho da 0032 e as views do
+-- BI chamam a função pelo nome e passam a usar a regra nova. Separada da 0042: se falhar (codificação, espera ou
+-- impasse, abaixo), a 0042 já entrou, nada no código depende desta, e o executor a tenta de novo na próxima partida.
 
 -- normalize() só existe com o banco em UTF8 (produção e testes estão em UTF8). Em outra codificação, a migração para
 -- aqui, com a mensagem, sem mudar nada, em vez de deixar a busca quebrada.

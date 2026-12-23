@@ -6,6 +6,7 @@ import { DomainError } from '../../core/errors';
 import { CargasDoProcesso, conferirTamanhoDeclarado, rawBody } from '../../core/raw-body';
 import { zv } from '../../core/zod';
 import { BillingService } from './billing.service';
+import { SIGTAP_ZIP_MAX_BYTES } from './sigtap-parser';
 
 const competencia = z.string().regex(/^\d{4}(0[1-9]|1[0-2])$/, 'Competência no formato AAAAMM');
 const instrument = z.enum(['BPA_I', 'BPA_C', 'APAC', 'AIH']);
@@ -38,8 +39,8 @@ const exportSchema = z.object({
   destinationType: z.enum(['M', 'E']).optional(),
 });
 const syncSchema = z.object({ competencia });
-/** Teto do pacote da SIGTAP enviado (zip cru). */
-const LIMITE_SIGTAP_BYTES = 60 * 1024 * 1024;
+/** Teto do pacote da SIGTAP enviado (zip cru): o mesmo do download da sincronização. */
+const LIMITE_SIGTAP_BYTES = SIGTAP_ZIP_MAX_BYTES;
 
 @Controller('billing')
 export class BillingController {

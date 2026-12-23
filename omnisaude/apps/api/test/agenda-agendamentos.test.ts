@@ -30,7 +30,7 @@ import {
 } from '@omnisaude/shared';
 import { PDFDocument } from 'pdf-lib';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PERMISSION_KEY } from '../src/core/context';
 import { TenantsService } from '../src/core/database';
 import { AgendaJobs } from '../src/modules/agenda/agenda.jobs';
@@ -174,6 +174,11 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     id.upa = await unidade('UPA 24h Norte');
     id.poli = await unidade('Policlínica Municipal');
   }, 120_000);
+  // O dia de hoje de cada teste: a suíte inteira leva minutos e pode cruzar a meia-noite do fuso (a agenda criada com
+  // a vigência no dia de ontem seria recusada com DIA_PASSADO).
+  beforeEach(() => {
+    hoje = localDateString(new Date(), fuso);
+  });
   afterAll(async () => {
     await t?.close();
     await mocks?.close();
@@ -202,7 +207,7 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
         horizonteDias: a.horizonteDias ?? 120,
         ...(a.encaixesPorDia !== undefined ? { encaixesPorDia: a.encaixesPorDia } : {}),
         ...(a.orientacoes ? { orientacoes: a.orientacoes } : {}),
-        grade: { vigenciaDe: a.vigenciaDe ?? hoje, vigenciaAte: a.vigenciaAte ?? null, turnos: a.turnos },
+        grade: { vigenciaDe: a.vigenciaDe ?? localDateString(new Date(), fuso), vigenciaAte: a.vigenciaAte ?? null, turnos: a.turnos },
       });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     return r.body as DetalheAgenda;

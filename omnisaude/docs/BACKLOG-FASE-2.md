@@ -201,8 +201,6 @@ Importação do legado e leitura de zip ([`MIGRACAO.md`](MIGRACAO.md)):
   prévia (422 `ARQUIVO_RECUSADO`): pede uma passada completa no envio, uns 2,3 s numa folha de 400 mil linhas.
 - **Testar com duas instituições o isolamento do erro da tarefa `migracao`** (hoje coberto só pelo `runForAllTenants`
   comum a todas as tarefas).
-- **Atualizar o comentário do cron em `wrangler.jsonc`**, que cita só a agenda na hora em hora (o de
-  `apps/cloudflare/src/routing.ts` já cita a migração).
 
 Relatórios ([`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
 
@@ -228,8 +226,9 @@ Relatórios ([`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
   equipe precisar enviá-lo por uma instituição; foi a opção menor da crítica, descartada como caminho único na decisão
   104.
 - **Reduzir no navegador a imagem maior que 600 pixels** antes de enviar o logotipo, em vez de recusar com a mensagem.
-- **O JPEG com a orientação EXIF diferente de 1**: recusar com mensagem própria (salvar de novo sem girar) ou girá-lo
-  no PDF, se o uso pedir; hoje o PDF põe a imagem como veio, e a prévia mostra o mesmo.
+- **O JPEG com a orientação EXIF diferente de 1**: recusar com mensagem própria (salvar de novo sem girar) ou girá-lo no
+  PDF, se o uso pedir; hoje o PDF põe a imagem como veio, e a prévia mostra o mesmo. A orientação teria de ser lida no
+  envio: desde a revisão do conjunto da entrega 7, o JPEG é gravado sem o EXIF (`jpegLimpo`).
 - **Rever as regras da conferência do PNG** (`pedacosPng`, em `apps/api/src/modules/admin/logotipo.ts`) ao atualizar o
   pdf-lib: o teste do laço sem fim falha se a versão nova deixar de travar.
 - **O endereço `/bi`** baixa de início o pedaço do zod (143 KB com gzip), porque importa `ENDERECO_IA_RELATORIOS` de
@@ -250,17 +249,43 @@ Telas: os avisos e a lista de espera ([`AGENDA.md`](AGENDA.md)):
 
 - **Agendar a partir da vaga oferecida**: o Agendar da lista de espera abrir o Marcar com a vaga oferecida já escolhida
   (hoje a recepção escolhe o horário de novo).
-- **O 409 do Marcar ouvido duas vezes**: o erro aparece no campo do horário, que recebe o foco, e no aviso assertivo, e
-  o leitor de tela pode ler a mesma frase duas vezes; calar o aviso quando o campo já diz (a opção (b) do desenho).
-- **O helper das camadas nos menus suspensos** (`DropdownMenu`, em `acoes-agendamento.tsx` e
-  `atendimento/cabecalho.tsx`): hoje o clique no × de um aviso com o menu aberto fecha o menu junto.
-- **A pilha de avisos sob o diálogo modal**: a que já estava na tela quando o diálogo abriu fica com `aria-hidden`
-  enquanto ele está aberto (o Radix marca uma vez só); o anúncio sai, mas o cartão novo e o × não entram na navegação do
-  leitor de tela. Estudar se vale desmarcar a pilha ao incluir um aviso com um modal aberto.
 - **A tela de entrada dizer "Sua sessão terminou: entre de novo" quando vem do 401**: desde a entrega 7, o 401 limpa os
   avisos e nenhum aviso entra na tela de entrada.
 - **Levar a folga do rodapé** (`useFolgaDoRodape` e a variável `--folga-do-rodape`) **para `lib/`**: hoje fica em
   `components/agenda/hooks.ts`, e o diálogo, o aviso e as barras fixas dos outros módulos a importam de lá.
+
+Suíte no navegador ([`ARQUITETURA.md`](ARQUITETURA.md), [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md), entrega 7):
+
+- **Rodar a suíte numa verificação automática antes da publicação**: hoje ela é um passo manual
+  (`npm run test:navegador`, na máquina de quem publica, [`PUBLICACAO.md`](PUBLICACAO.md)), e o repositório não tem
+  verificação automática que a rode.
+- **O aviso que chega depois de abrir o Marcar, pelo caminho real do conflito** (`VAGA_OCUPADA`, `COTA_ESGOTADA`): na
+  suíte, os avisos do Marcar são de antes de abrir o diálogo; o aviso que chega com a camada aberta é conferido nas
+  outras camadas.
+- **O controle negativo da sessão dos avisos** (a saída e o 401) **por sabotagem**: provar que o teste falha quando a
+  sessão não termina pede mexer no código do `useToast`.
+
+Tipos dos testes:
+
+- **Conferir os tipos dos testes no `npm run typecheck`**: o da raiz confere só o código (`apps/web/tsconfig.json` e
+  `apps/api/tsconfig.json` incluem `src`), e o vitest tira os tipos sem conferir, então um erro de tipo num teste não
+  aparece. A revisão do conjunto da entrega 7 achou 23 erros da entrega nos testes da web, já corrigidos; ficam 22
+  antigos em 9 arquivos de `apps/web/test` e 40 em 21 arquivos de `apps/api/test` (fora os que vêm só de compilar os
+  testes como CommonJS), em 23/12/2026. Corrigidos os antigos, criar o `tsconfig` dos testes de cada app (o da web
+  estende `apps/web/tsconfig.json` e inclui `test` e `test-navegador`) e acrescentá-los ao `typecheck` da raiz.
+
+Carga da SIGTAP (faturamento, fora do escopo da fase; [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md), entrega 7):
+
+- **Ler o pacote sem parar o laço de eventos**: a descompactação e a contagem das linhas são síncronas; na frente, antes
+  da correção da revisão, a leitura parava o laço por até uns 4 s no pior caso aceito e de 0,35 a 1,4 s no pacote real,
+  e isso não foi medido de novo depois que os pares passaram a ser lidos em lotes, entre as gravações. Opção: ler num
+  worker thread ou ceder a vez entre as tabelas.
+- **Soltar cada parte descompactada depois de lida**: as partes lidas do zip (até 96 MiB na soma, fora do heap) ficam na
+  memória até o fim da carga, e o contêiner basic tem 1 GiB. Opção: descompactar cada tabela só na vez dela, o que muda
+  o contrato do `readZip`, que a carga da CID-10 também usa.
+- **A mensagem do 409 de cada instituição para todas as cargas do processo**: "Outro envio da sua instituição está sendo
+  recebido agora" aparece também quando a outra carga é a sincronização da SIGTAP, a carga da CID-10 ou a importação do
+  legado.
 
 ## Fora do escopo da Fase 1, apontado no inventário
 

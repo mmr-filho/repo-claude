@@ -49,6 +49,7 @@ import { MAX_AVISOS_APLICACAO } from './agendas';
 import { conferenciaCsv, linhaCsv } from './conferencia';
 import { implementacaoDaEntidade, MAX_RECUSAS_APLICACAO, type ContextoDaEntidade } from './entidades';
 import { ErroArquivo, lerTabela, type TabelaLida } from './leitura';
+import { MAX_NOMES_FOLHAS } from './leitura/xlsx';
 import { modeloCsv, modeloXlsx, TIPO_XLSX } from './modelo';
 import { cabecalhoDaColuna, esconderDocumentos, exemplosDasColunas, type QuemImporta } from './pessoas';
 import { Acumulador, contagensVazias, duplicadoDaLinha, somarContagens, somarNaoAceitos, type DuplicadaDoArquivo, type LinhaClassificada, type NaoAceitos } from './processamento';
@@ -191,7 +192,8 @@ const ESTRUTURA_SEM_EXEMPLOS = TenantPrisma.sql`CASE WHEN jsonb_typeof(structure
 
 /**
  * A estrutura que a API devolve: o CPF e o CNS dos exemplos e dos cabeçalhos escondidos (a estrutura gravada antes da
- * máscara ainda os tem no banco). No acompanhamento, sem os exemplos e com "Coluna N" no lugar dos cabeçalhos: no
+ * máscara ainda os tem no banco) e até MAX_NOMES_FOLHAS nomes de folha (a gravada antes do teto pode ter 10 mil). No
+ * acompanhamento, sem os exemplos, sem a lista das folhas e sem os avisos, e com "Coluna N" no lugar dos cabeçalhos: no
  * arquivo sem linha de cabeçalho, o cabeçalho é a primeira linha de dados (a primeira pessoa), e a tela não lê a
  * estrutura enquanto acompanha (só no mapeamento, com o detalhe completo).
  */
@@ -200,6 +202,8 @@ function estruturaMostrada(e: unknown, acompanhar: boolean): EstruturaArquivo | 
   if (!x?.colunas) return x ?? null;
   return {
     ...x,
+    planilhas: acompanhar ? [] : (x.planilhas ?? []).slice(0, MAX_NOMES_FOLHAS),
+    avisos: acompanhar ? [] : (x.avisos ?? []),
     colunas: x.colunas.map((c) => (acompanhar ? { ...c, cabecalho: `Coluna ${c.indice + 1}`, exemplos: [] } : { ...c, cabecalho: cabecalhoDaColuna(c.cabecalho), exemplos: (c.exemplos ?? []).map(esconderDocumentos) })),
   };
 }

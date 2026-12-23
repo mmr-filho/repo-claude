@@ -146,8 +146,9 @@ describe('as regras do aviso (toast-regras.ts)', () => {
   });
 
   it('sem aviso para o foco: quem o tinha antes, se continua na página e habilitado; senão o conteúdo', () => {
-    const conteudo = { isConnected: true, nome: 'conteudo' };
-    const botao = { isConnected: true, matches: (s: string) => s === ':disabled' && false, nome: 'Registrar' };
+    type Alvo = { isConnected: boolean; matches?: (seletor: string) => boolean; nome: string };
+    const conteudo: Alvo = { isConnected: true, nome: 'conteudo' };
+    const botao: Alvo = { isConnected: true, matches: (s: string) => s === ':disabled' && false, nome: 'Registrar' };
     expect(regras.voltaDoFoco(botao, conteudo)?.nome).toBe('Registrar');
     expect(regras.voltaDoFoco({ ...botao, isConnected: false }, conteudo)?.nome).toBe('conteudo');
     // O botão que ficou desabilitado (enviando) não recebe o foco.
@@ -369,7 +370,7 @@ describe('a marcação do provedor (renderizada no servidor)', () => {
     const p = criarPilhaDeAvisos();
     p.incluir('error', 'Chegada de José Inventado não registrada.');
     p.incluir('success', 'Rascunho salvo');
-    const h = html(createElement(ToastProvider, { pilha: p }, createElement('main', { id: 'conteudo' }, 'Tela')));
+    const h = html(createElement(ToastProvider, { pilha: p, children: createElement('main', { id: 'conteudo' }, 'Tela') }));
     // Os anunciadores falam o tipo e o texto; o erro no assertivo, o sucesso no educado.
     expect(h).toContain('aria-live="polite" data-anunciador="educado"><p>Concluído: Rascunho salvo</p></div>');
     expect(h).toContain('aria-live="assertive" data-anunciador="assertivo"><p>Erro: Chegada de José Inventado não registrada.</p></div>');
@@ -403,7 +404,7 @@ describe('a marcação do provedor (renderizada no servidor)', () => {
       toast = useToast();
       return null;
     };
-    html(createElement(ToastProvider, { pilha: p }, createElement(Captura)));
+    html(createElement(ToastProvider, { pilha: p, children: createElement(Captura) }));
     const m = { tom: 'error' as const, texto: 'Chegada recusada' };
     toast!.success('Salvo');
     toast![m.tom](m.texto);
@@ -420,7 +421,7 @@ describe('a marcação do provedor (renderizada no servidor)', () => {
       telas.push(useToast());
       return null;
     };
-    html(createElement(ToastProvider, { pilha: p }, createElement(Captura)));
+    html(createElement(ToastProvider, { pilha: p, children: createElement(Captura) }));
     const antiga = telas[0]!;
     antiga.error('Chegada de Maria Inventada não registrada.');
     p.encerrarSessao();
@@ -429,7 +430,7 @@ describe('a marcação do provedor (renderizada no servidor)', () => {
     antiga.success('Agendamento de Maria Inventada confirmado');
     expect(p.estado()).toEqual({ avisos: [], anuncios: [] });
     // A tela montada depois (a próxima pessoa, ou o app do cidadão) avisa normalmente.
-    html(createElement(ToastProvider, { pilha: p }, createElement(Captura)));
+    html(createElement(ToastProvider, { pilha: p, children: createElement(Captura) }));
     telas[1]!.info('Bem-vindo de volta.');
     expect(textos(p)).toEqual(['info:Bem-vindo de volta.']);
   });
@@ -441,8 +442,8 @@ describe('a marcação do provedor (renderizada no servidor)', () => {
       vistos.push(useAvisos());
       return null;
     };
-    html(createElement(ToastProvider, { pilha: p }, createElement(Captura)));
-    html(createElement(ToastProvider, { pilha: p }, createElement(Captura)));
+    html(createElement(ToastProvider, { pilha: p, children: createElement(Captura) }));
+    html(createElement(ToastProvider, { pilha: p, children: createElement(Captura) }));
     expect(Object.keys(vistos[0]!).sort()).toEqual(['encerrarSessao', 'fecharMaisRecente', 'incluir', 'limpar', 'marca', 'sessao']);
     expect([vistos[0]!.incluir === p.incluir, vistos[1]!.incluir === p.incluir, vistos[1]!.limpar === p.limpar, vistos[1]!.encerrarSessao === p.encerrarSessao]).toEqual([true, true, true, true]);
     // Sem provedor (testes que montam só um pedaço da tela): nada acontece e nada quebra.
@@ -610,7 +611,7 @@ describe('a sessão limpa os avisos: o erro fica até fechar, e o texto pode ter
       sessao = useSession();
       return null;
     };
-    html(createElement(ToastProvider, { pilha: p }, createElement(SessionProvider, null, createElement(Captura))));
+    html(createElement(ToastProvider, { pilha: p, children: createElement(SessionProvider, null, createElement(Captura)) }));
     return sessao! as Sessao;
   }
   const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });

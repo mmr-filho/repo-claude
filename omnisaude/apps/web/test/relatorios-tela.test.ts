@@ -358,7 +358,7 @@ describe('formulário do relatório pronto', () => {
   it('começa com os valores da definição e, ao repetir do histórico, com todos os filtros da execução', () => {
     const iniciais = valoresIniciaisFormulario(def, '2026-12-08');
     expect(iniciais).toEqual({ periodo: { de: '2026-11-01', ate: '2026-11-30' }, digitacao: { de: null, ate: null }, situacao: [], unidade: [], paciente: null, faltou: null });
-    const detalhe = { ...def, valoresIniciais: iniciais };
+    const detalhe = { ...def, formulario, valoresIniciais: iniciais };
     expect(valoresIniciais(detalhe)).toEqual(iniciais);
     // A execução como a API grava (a especificação normalizada): cada filtro volta ao seu campo; o vazio, vazio.
     const usados = { periodo: { de: '2026-10-01', ate: '2026-10-15' }, digitacao: { de: null, ate: '2026-09-30' }, situacao: ['FALTOU'], unidade: [], paciente: 'Fulana', faltou: true };

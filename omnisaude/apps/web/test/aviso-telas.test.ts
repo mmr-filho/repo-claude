@@ -236,7 +236,7 @@ describe('o cenário principal, fora de diálogo: a chegada no Gerar atendimento
     // O relógio falso só nos temporizadores: a resposta simulada da API continua passando pelas promessas.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const pilha = criarPilhaDeAvisos();
-    const tela = () => html(createElement(ToastProvider, { pilha }, createElement(GerarAtendimentosPage)));
+    const tela = () => html(createElement(ToastProvider, { pilha, children: createElement(GerarAtendimentosPage) }));
     expect(trechoDaPilha(tela())).toBe('');
     expect(simulado.acoes).not.toBeNull();
 
@@ -320,7 +320,7 @@ describe('o Marcar (diálogo): o Esc em duas etapas e o × do aviso sem fechar o
     // Um erro da tela de antes de o diálogo abrir (fica para depois que o diálogo fechar).
     pilha.incluir('error', 'Não foi possível atualizar a grade do dia.');
     const fechou = vi.fn();
-    html(createElement(ToastProvider, { pilha }, createElement(MarcarDialog, { open: true, onOpenChange: fechou, agendas: [AGENDA], inicio: { pessoa: PESSOA, agendaId: 'ag1', vaga: VAGA } })));
+    html(createElement(ToastProvider, { pilha, children: createElement(MarcarDialog, { open: true, onOpenChange: fechou, agendas: [AGENDA], inicio: { pessoa: PESSOA, agendaId: 'ag1', vaga: VAGA } }) }));
     const marcar = simulado.camadas.find((c) => c.classe.includes('top-1/2'));
     expect(marcar?.aberta).toBe(true);
     const camada = marcar!.props;
@@ -375,10 +375,10 @@ describe('as cinco camadas modais do Radix usam o mesmo helper', () => {
   it('o Dialog, a gaveta do encaminhamento, a gaveta do menu, a busca global e o painel de POPs', () => {
     simulado.abrirTodas = true;
     const pilha = criarPilhaDeAvisos();
-    html(createElement(ToastProvider, { pilha }, createElement(AppShell, null, createElement('p', null, 'Tela'))));
-    html(createElement(ToastProvider, { pilha }, createElement(DetalheDoEncaminhamento, { id: 'enc-1', onFechar: () => {} })));
-    html(createElement(ToastProvider, { pilha }, createElement(PopsPanel, { open: true, onOpenChange: () => {} })));
-    html(createElement(ToastProvider, { pilha }, createElement(Dialog, { open: true, onOpenChange: () => {}, title: 'Excluir o modelo', children: 'Confirma?' })));
+    html(createElement(ToastProvider, { pilha, children: createElement(AppShell, null, createElement('p', null, 'Tela')) }));
+    html(createElement(ToastProvider, { pilha, children: createElement(DetalheDoEncaminhamento, { id: 'enc-1', onFechar: () => {} }) }));
+    html(createElement(ToastProvider, { pilha, children: createElement(PopsPanel, { open: true, onOpenChange: () => {} }) }));
+    html(createElement(ToastProvider, { pilha, children: createElement(Dialog, { open: true, onOpenChange: () => {}, title: 'Excluir o modelo', children: 'Confirma?' }) }));
     const achar = (trecho: string) => simulado.camadas.filter((c) => c.classe.includes(trecho));
     const camadas = {
       gavetaDoMenu: achar('inset-y-0 left-0'),
@@ -410,7 +410,7 @@ describe('as cinco camadas modais do Radix usam o mesmo helper', () => {
   it('a camada que já nasce aberta não fecha pelo Esc o aviso de antes dela', () => {
     const pilha = criarPilhaDeAvisos();
     pilha.incluir('error', 'Erro da lista de encaminhamentos');
-    html(createElement(ToastProvider, { pilha }, createElement(DetalheDoEncaminhamento, { id: 'enc-1', onFechar: () => {} })));
+    html(createElement(ToastProvider, { pilha, children: createElement(DetalheDoEncaminhamento, { id: 'enc-1', onFechar: () => {} }) }));
     const gaveta = simulado.camadas.find((c) => c.classe.includes('max-w-xl flex-col bg-white shadow-2xl'))!.props;
     const esc = tecla();
     gaveta.onEscapeKeyDown!(esc);

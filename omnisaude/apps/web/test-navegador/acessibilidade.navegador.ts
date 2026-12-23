@@ -202,7 +202,12 @@ describe('acessibilidade: as telas da fase com o axe (WCAG 2.2 A e AA)', () => {
   let c: Contexto;
   const conferencia = new ConferenciaDasExcecoes();
   const tempos: { rota: string; viewport: NomeViewport; ms: number }[] = [];
-  const incompletas = new Map<string, number>();
+  /**
+   * As regras que o axe não decidiu sozinho (incomplete), com as varreduras (rota e tamanho) em que isso aconteceu: a
+   * lista da conferência à mão. Uma entrada por varredura, não por nó: com resultTypes só de violações, o axe devolve um
+   * nó por regra nas incompletas (navegador.ts, varrer).
+   */
+  const incompletas = new Map<string, string[]>();
   let inicio = 0;
   beforeAll(async () => {
     inicio = Date.now();
@@ -211,8 +216,9 @@ describe('acessibilidade: as telas da fase com o axe (WCAG 2.2 A e AA)', () => {
   });
   afterAll(async () => {
     const soma = tempos.reduce((s, x) => s + x.ms, 0);
+    const porRegra = [...incompletas].map(([regra, onde]) => `- ${regra}: ${onde.length} de ${tempos.length} varreduras\n    ${onde.join('\n    ')}`);
     console.log(
-      `[acessibilidade] ${tempos.length} varreduras em ${(soma / 1000).toFixed(1)} s (arquivo: ${((Date.now() - inicio) / 1000).toFixed(1)} s); incompletas do axe (só relatório): ${JSON.stringify(Object.fromEntries(incompletas))}`,
+      `[acessibilidade] ${tempos.length} varreduras em ${(soma / 1000).toFixed(1)} s (arquivo: ${((Date.now() - inicio) / 1000).toFixed(1)} s); incompletas do axe (só relatório, por regra; as varreduras em que o axe não decidiu):\n${porRegra.join('\n') || '(nenhuma)'}`,
     );
     await c?.amb.fechar();
   });
@@ -246,7 +252,7 @@ describe('acessibilidade: as telas da fase com o axe (WCAG 2.2 A e AA)', () => {
             await estado.ir(page, c);
             const usadas = candidatas(estado.rota, viewport);
             const v = await varrer(page, usadas);
-            for (const id of v.incompletas) incompletas.set(id, (incompletas.get(id) ?? 0) + 1);
+            for (const id of v.incompletas) incompletas.set(id, [...(incompletas.get(id) ?? []), `${estado.rota} [${viewport}]`]);
             const novas = conferencia.registrar(estado.rota, viewport, v, usadas);
             const lateral = await rolagemLateral(page);
             tempos.push({ rota: estado.rota, viewport, ms: Date.now() - t0 });

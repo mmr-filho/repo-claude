@@ -12,16 +12,20 @@ import { DomainError } from '../../core/errors';
  * ordem, e a primeira falha responde 400 LOGOTIPO_INVALIDO com a mensagem de `MENSAGENS_LOGOTIPO`:
  * 1. a assinatura (os primeiros bytes) é a do tipo enviado (PNG ou JPEG);
  * 2. o tamanho, até `LOGOTIPO_RELATORIOS.bytes`;
- * 3. no PNG, a estrutura dos pedaços, que o leitor de PNG do pdf-lib não confere e pela qual ele repete o trabalho a
+ * 3. no JPEG, o arquivo regravado só com o que a decodificação usa (`jpegLimpo`): daqui em diante, a conferência, a
+ *    gravação, o tamanho e o sha256 são os do arquivo limpo, que é o que vai cru para cada PDF;
+ * 4. no PNG, a estrutura dos pedaços, que o leitor de PNG do pdf-lib não confere e pela qual ele repete o trabalho a
  *    cada PDF (`pedacosPng`: o CRC dos críticos, um IHDR só, a paleta de até 256 cores, sem a animação e com o IEND
  *    no fim);
- * 4. a largura e a altura, lidas do cabeçalho sem abrir a imagem (PNG: o IHDR; JPEG: o primeiro SOF), até
+ * 5. a largura e a altura, lidas do cabeçalho sem abrir a imagem (PNG: o IHDR; JPEG: o primeiro SOF), até
  *    `LOGOTIPO_RELATORIOS.ladoMaximo` no lado maior;
- * 5. no PNG, os dados (IDAT) descomprimem no tamanho exato das linhas que o IHDR declara: o pdf-lib os descomprime
+ * 6. no PNG, os dados (IDAT) descomprimem no tamanho exato das linhas que o IHDR declara: o pdf-lib os descomprime
  *    até o fim num espaço do tamanho declarado, sem conferir o que passa, e um PNG de 300 KB com 600 × 600 pixels
  *    declarados e dados que dão 290 MB levava 1 s a cada PDF (medido); aqui a descompressão para no primeiro byte além
  *    do declarado;
- * 6. o pdf-lib abre a imagem num PDF novo, com a mesma largura e altura (o que garante que o PDF dos relatórios a lê).
+ * 7. o pdf-lib abre a imagem num PDF novo, com a mesma largura e altura (o que garante que o PDF dos relatórios a lê).
+ * Os dados da imagem do JPEG não são decodificados (o Node não tem leitor de JPEG): o JPEG com eles estragados passa e
+ * sai estragado no PDF, como a gestão o enviou.
  */
 
 export const logotipoInvalido = (mensagem: string) => new DomainError('LOGOTIPO_INVALIDO', mensagem, HttpStatus.BAD_REQUEST);
@@ -33,6 +37,11 @@ export interface LogotipoConferido {
   altura: number;
   bytes: number;
   sha256: string;
+}
+
+/** A conferência e o arquivo a gravar: o PNG como veio, o JPEG limpo (`jpegLimpo`). O conteúdo não vai à trilha. */
+export interface LogotipoAceito extends LogotipoConferido {
+  conteudo: Uint8Array<ArrayBuffer>;
 }
 
 interface CabecalhoPng {
@@ -171,12 +180,97 @@ function cabecalhoJpeg(b: Uint8Array): { largura: number; altura: number } | nul
   return null;
 }
 
-/** Confere o arquivo do logotipo (a ordem está no começo deste arquivo) e devolve o que a trilha e a tabela guardam. */
-export async function conferirLogotipo(tipo: TipoLogotipo, conteudo: Uint8Array): Promise<LogotipoConferido> {
-  const real = tipoDoLogotipo(conteudo);
+/** Os marcadores dos dados da imagem, sem tamanho: o byte 0xFF dos dados (FF00) e os de reinício (RST0 a RST7). */
+const ehDadoDaImagem = (m: number) => m === 0x00 || (m >= 0xd0 && m <= 0xd7);
+/** Os segmentos que a decodificação usa e ficam como vieram: DQT, DHT, DRI e DNL; e os SOF aceitos (`SOF_ACEITOS`). */
+const TABELAS_JPEG = new Set([0xdb, 0xc4, 0xdd, 0xdc]);
+
+/**
+ * O JPEG regravado só com o que a decodificação usa: o SOI; as tabelas (DQT, DHT, DRI) e o SOF; o APP0 JFIF, sem a
+ * miniatura; o APP14 Adobe (que diz como converter as cores do CMYK); cada SOS com os dados da imagem, e o DNL; e o
+ * EOI. Ficam de fora os outros APPn (o EXIF, com a localização e o aparelho de quem tirou a foto; o XMP, com o autor; o
+ * perfil de cor; os dados do Photoshop), os comentários (COM), os bytes de preenchimento e tudo depois do EOI: o JPEG
+ * vai cru para cada PDF (DCTDecode), e o pdf-lib não tira nada. null: malformado (um segmento sai do arquivo, o arquivo
+ * acaba antes do EOI, um marcador fora do JPEG sequencial ou progressivo, SOF repetido, imagem sem SOF ou sem SOS).
+ */
+export function jpegLimpo(b: Uint8Array): Uint8Array<ArrayBuffer> | null {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  const partes: Uint8Array[] = [Uint8Array.of(0xff, 0xd8)];
+  let jfif = false;
+  let adobe = false;
+  let sof = false;
+  let sos = false;
+  let i = 2;
+  for (;;) {
+    if (b[i] !== 0xff) return null;
+    while (b[i] === 0xff) i++;
+    if (i >= b.length) return null;
+    const m = b[i++]!;
+    if (m === 0xd9) {
+      if (!sos) return null;
+      partes.push(Uint8Array.of(0xff, 0xd9));
+      break;
+    }
+    if (i + 2 > b.length) return null;
+    const n = u16(b, i);
+    if (n < 2 || i + n > b.length) return null;
+    const segmento = b.subarray(i - 2, i + n);
+    const dados = b.subarray(i + 2, i + n);
+    i += n;
+    if (m === 0xda) {
+      if (!sof) return null;
+      sos = true;
+      partes.push(segmento);
+      // Os dados da imagem vão até o próximo marcador que não é dado (FF00) nem reinício (RSTn).
+      const inicio = i;
+      for (;;) {
+        const f = b.indexOf(0xff, i);
+        if (f < 0 || f + 1 >= b.length) return null;
+        i = f;
+        if (!ehDadoDaImagem(b[f + 1]!)) break;
+        i += 2;
+      }
+      partes.push(b.subarray(inicio, i));
+    } else if (SOF_ACEITOS.has(m)) {
+      if (sof || sos) return null;
+      sof = true;
+      partes.push(segmento);
+    } else if (TABELAS_JPEG.has(m)) partes.push(segmento);
+    else if (m === 0xe0) {
+      // Só o primeiro JFIF, com a versão, a unidade e a densidade, e a miniatura de 0 × 0.
+      if (!jfif && dados.length >= 14 && texto(dados, 0, 5) === 'JFIF\0') {
+        jfif = true;
+        partes.push(Uint8Array.of(0xff, 0xe0, 0, 16, ...dados.subarray(0, 12), 0, 0));
+      }
+    } else if (m === 0xee) {
+      // Só o primeiro Adobe, nos 12 bytes que ele define (a versão, os indicadores e a transformação das cores).
+      if (!adobe && dados.length >= 12 && texto(dados, 0, 5) === 'Adobe') {
+        adobe = true;
+        partes.push(Uint8Array.of(0xff, 0xee, 0, 14, ...dados.subarray(0, 12)));
+      }
+    } else if (!((m >= 0xe1 && m <= 0xef) || m === 0xfe)) return null;
+  }
+  const limpo = new Uint8Array(partes.reduce((s, p) => s + p.length, 0));
+  let k = 0;
+  for (const p of partes) {
+    limpo.set(p, k);
+    k += p.length;
+  }
+  return limpo;
+}
+
+/**
+ * Confere o arquivo do logotipo (a ordem está no começo deste arquivo) e devolve o arquivo a gravar e o que a trilha
+ * guarda.
+ */
+export async function conferirLogotipo(tipo: TipoLogotipo, recebido: Uint8Array): Promise<LogotipoAceito> {
+  const real = tipoDoLogotipo(recebido);
   if (!real) throw logotipoInvalido(MENSAGENS_LOGOTIPO.tipo);
   if (real !== tipo) throw logotipoInvalido(MENSAGENS_LOGOTIPO.tipoTrocado(real, tipo));
-  if (conteudo.length > LOGOTIPO_RELATORIOS.bytes) throw logotipoInvalido(MENSAGENS_LOGOTIPO.tamanho(conteudo.length));
+  if (recebido.length > LOGOTIPO_RELATORIOS.bytes) throw logotipoInvalido(MENSAGENS_LOGOTIPO.tamanho(recebido.length));
+  // Uma cópia num ArrayBuffer só dela (o leitor de JPEG do pdf-lib lê o `buffer` desde o começo, sem o deslocamento).
+  const conteudo = tipo === 'image/jpeg' ? jpegLimpo(recebido) : new Uint8Array(recebido);
+  if (!conteudo) throw logotipoInvalido(MENSAGENS_LOGOTIPO.ilegivel);
   const pedacos = tipo === 'image/png' ? pedacosPng(conteudo) : null;
   const png = pedacos ? cabecalhoPng(pedacos) : null;
   const dimensoes = tipo === 'image/png' ? png : cabecalhoJpeg(conteudo);
@@ -185,15 +279,13 @@ export async function conferirLogotipo(tipo: TipoLogotipo, conteudo: Uint8Array)
   if (pedacos && png && !dadosDoPngConferem(pedacos, png)) throw logotipoInvalido(MENSAGENS_LOGOTIPO.ilegivel);
   try {
     const doc = await PDFDocument.create();
-    // Cópia num ArrayBuffer só dela: o leitor de JPEG do pdf-lib lê o `buffer` desde o começo, sem o deslocamento.
-    const copia = new Uint8Array(conteudo);
-    const imagem = tipo === 'image/png' ? await doc.embedPng(copia) : await doc.embedJpg(copia);
+    const imagem = tipo === 'image/png' ? await doc.embedPng(conteudo) : await doc.embedJpg(conteudo);
     if (imagem.width !== dimensoes.largura || imagem.height !== dimensoes.altura) throw new Error('largura ou altura diferente do cabeçalho');
     await imagem.embed();
   } catch {
     throw logotipoInvalido(MENSAGENS_LOGOTIPO.ilegivel);
   }
-  return { tipo, largura: dimensoes.largura, altura: dimensoes.altura, bytes: conteudo.length, sha256: createHash('sha256').update(conteudo).digest('hex') };
+  return { tipo, largura: dimensoes.largura, altura: dimensoes.altura, bytes: conteudo.length, sha256: createHash('sha256').update(conteudo).digest('hex'), conteudo };
 }
 
 /** O logotipo para o cabeçalho do PDF dos relatórios (null: a instituição não enviou). */

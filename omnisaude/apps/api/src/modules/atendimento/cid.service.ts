@@ -39,28 +39,47 @@ const invalida = (detalhe: string) => erroAtendimento('CARGA_CID_INVALIDA', `O a
 const MAX_LINHAS_CID = 100_000;
 /** Teto da soma dos tamanhos declarados no zip (o CID10CSV.ZIP do DATASUS descompacta em poucos MB). */
 const MAX_ZIP_CID = 16 * 1024 * 1024;
+/**
+ * Teto de cada linha das planilhas, medido nos bytes junto com as quebras, antes de virar texto (a linha do DATASUS tem
+ * menos de 300 caracteres). Sem ele, o campo entre aspas de quase 16 MB (16 KB compactados) era montado letra a letra
+ * e derrubava o processo da API, de todas as instituições.
+ */
+const MAX_BYTES_LINHA_CID = 4096;
 
-/** Os campos de uma linha separada por ";" (com o campo entre aspas, se vier). */
+/**
+ * Os campos de uma linha separada por ";" (com o campo entre aspas, se vier, e as aspas dobradas dentro dele): cada
+ * campo é juntado uma vez só, dos pedaços da linha entre as aspas e os separadores.
+ */
 function campos(linha: string): string[] {
   if (!linha.includes('"')) return linha.split(';');
   const out: string[] = [];
-  let atual = '';
+  let pedacos: string[] = [];
+  let de = 0;
   let aspas = false;
   for (let i = 0; i < linha.length; i++) {
-    const c = linha[i]!;
+    const c = linha.charCodeAt(i);
     if (aspas) {
-      if (c === '"' && linha[i + 1] === '"') {
-        atual += '"';
-        i++;
-      } else if (c === '"') aspas = false;
-      else atual += c;
-    } else if (c === '"') aspas = true;
-    else if (c === ';') {
-      out.push(atual);
-      atual = '';
-    } else atual += c;
+      if (c !== 0x22) continue;
+      pedacos.push(linha.slice(de, i));
+      // As aspas dobradas ficam como uma: o próximo pedaço começa na segunda.
+      if (linha.charCodeAt(i + 1) === 0x22) de = ++i;
+      else {
+        aspas = false;
+        de = i + 1;
+      }
+    } else if (c === 0x22) {
+      pedacos.push(linha.slice(de, i));
+      aspas = true;
+      de = i + 1;
+    } else if (c === 0x3b) {
+      pedacos.push(linha.slice(de, i));
+      out.push(pedacos.join(''));
+      pedacos = [];
+      de = i + 1;
+    }
   }
-  out.push(atual);
+  pedacos.push(linha.slice(de));
+  out.push(pedacos.join(''));
   return out;
 }
 
@@ -79,7 +98,11 @@ function abreviada(texto: string, codigo: string): string | null {
 function lerPlanilha(dados: Buffer, qual: keyof typeof PLANILHAS): LinhaCid[] {
   const p = PLANILHAS[qual];
   let quebras = 0;
-  for (let i = dados.indexOf(0x0a); i >= 0; i = dados.indexOf(0x0a, i + 1)) {
+  for (let de = 0, i = dados.indexOf(0x0a); ; de = i + 1, i = dados.indexOf(0x0a, de)) {
+    if ((i < 0 ? dados.length : i) - de > MAX_BYTES_LINHA_CID) {
+      throw invalida(`a linha ${quebras + 1} de ${p.arquivo} passa de ${MAX_BYTES_LINHA_CID.toLocaleString('pt-BR')} caracteres`);
+    }
+    if (i < 0) break;
     if (++quebras > MAX_LINHAS_CID) throw invalida(`${p.arquivo} passa de ${MAX_LINHAS_CID.toLocaleString('pt-BR')} linhas`);
   }
   const linhas = dados.toString('latin1').replace(/^﻿/, '').split(/\r?\n/);

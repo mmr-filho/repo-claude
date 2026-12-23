@@ -588,7 +588,8 @@ Do orquestrador:
   publicação.
 - A view do BI `bi.agendamentos` não ganha coluna: o SQL vindo do navegador sai na entrega 6, e as colunas novas da
   agenda já estão em `bi.rel_agendamentos` ([`AGENDA.md`](AGENDA.md), 3.9).
-- O teste de navegador do foco continua pendente.
+- O teste de navegador do foco continua pendente. *Mudou na entrega 7 (abaixo): a suíte no navegador mede o foco dos
+  relatórios (e o do Gerar atendimentos e da Validação) no Chromium, em 1366×860 e 768×1024.*
 - A demonstração ganha destinos e encaminhamentos sintéticos em todas as situações (abaixo, a etapa da demonstração).
 - Outras ideias de fonte vão para o [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
 
@@ -887,14 +888,15 @@ Da segunda correção (reverificação da máscara; um grave e três menores):
 
 ### Entrega 7, Pendências da equipe (22/12/2026)
 
-As pendências que dependiam só da equipe (PENDENCIAS 66, 67, 68, 92, 94, 116, 152, 153, 178, 179, 181 e 204), o aviso
-de erro do critério 2 (U1) e a vaga oferecida na lista de espera (U3). Cada grupo teve um desenho e uma crítica; valeu
-o desenho com as correções da crítica, salvo onde a equipe decidiu outra coisa, e cada frente passou depois por uma
-revisão e uma correção. Todas são de impacto baixo (a equipe decide e registra aqui), e cada uma diz o que muda. O
-detalhe fica nos documentos dos módulos ([`PESSOA.md`](PESSOA.md), [`MIGRACAO.md`](MIGRACAO.md),
-[`AGENDA.md`](AGENDA.md), [`ATENDIMENTO.md`](ATENDIMENTO.md) e [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104),
-e o que ficou para depois, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 7) e no
-[`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
+As pendências que dependiam só da equipe (PENDENCIAS 66, 67, 68, 92, 94, 113, 116, 152, 153, 154, 178, 179, 181 e 204),
+o aviso de erro do critério 2 (U1), a suíte no navegador (U2) e a vaga oferecida na lista de espera (U3), e mais o teto
+da carga da SIGTAP, achado na revisão da leitura do XLSX. Cada grupo teve um desenho e uma crítica (a SIGTAP partiu do
+achado, sem eles); valeu o desenho com as correções da crítica, salvo onde a equipe decidiu outra coisa, e cada frente
+passou depois por uma revisão e uma correção. Todas são de impacto baixo (a equipe decide e registra aqui), salvo a de
+rodar a suíte no navegador antes de cada publicação, de impacto médio (decisão de processo da equipe), e cada uma diz o
+que muda. O detalhe fica nos documentos dos módulos ([`PESSOA.md`](PESSOA.md), [`MIGRACAO.md`](MIGRACAO.md),
+[`AGENDA.md`](AGENDA.md), [`ATENDIMENTO.md`](ATENDIMENTO.md) e [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104), e
+o que ficou para depois, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 7) e no [`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
 
 Banco (migrações):
 
@@ -941,13 +943,17 @@ Banco (migrações):
 Importação do legado (PENDENCIAS 67, 68 e 94; [`MIGRACAO.md`](MIGRACAO.md)):
 
 - Os documentos dos exemplos e dos cabeçalhos são escondidos pela forma, sem saber a coluna (`esconderDocumentos`, a
-  regra (a) do desenho, à letra): 11 ou 15 dígitos, com ou sem máscara, e de 9 a 14 dígitos que fecham um CPF válido
-  com os zeros à esquerda viram "•" com os 2 últimos dígitos, e o trecho que junta mais de um valor é conferido por
-  partes. Vale nos exemplos (antes do corte de 60 caracteres), nos cabeçalhos (antes do corte de 200), no mapeamento
+  regra (a) do desenho, à letra): 11 ou 15 dígitos, com ou sem máscara, e de 9 dígitos em diante que fecham um CPF
+  válido com os zeros à esquerda viram "•" com os 2 últimos dígitos, e o trecho que junta mais de um valor é conferido
+  por partes. Vale nos exemplos (antes do corte de 60 caracteres), nos cabeçalhos (antes do corte de 200), no mapeamento
   guardado e na leitura do que foi gravado antes. Erra para o lado seguro: o celular com o DDD fora dos parênteses, o
-  código de 11 ou 15 dígitos e a data com hora ou o telefone que fecham um CPF por acaso (cerca de 1 em 100) também
-  saem escondidos. Os exemplos vêm das 200 primeiras linhas, até 3 distintos e até 10.000 caracteres lidos por coluna,
-  o que limita o custo da máscara no envio. Impacto baixo: só o exemplo muda, e a coluna se reconhece pelos outros.
+  código de 11 ou 15 dígitos e a data com hora ou o telefone que fecham um CPF por acaso (cerca de 1 em 100) também saem
+  escondidos. Os exemplos vêm das 200 primeiras linhas, até 3 distintos e até 10.000 caracteres lidos por coluna, o que
+  limita o custo da máscara no envio. Na revisão do conjunto, o trecho passou a juntar também os separadores que o
+  importador aceita ou que um texto copiado traz (vírgula, ponto e vírgula, barra vertical, asterisco, sublinhado, "+",
+  barra invertida, os traços do Unicode e os caracteres invisíveis), e o valor que o importador lê como documento sai
+  escondido inteiro; o ":" e os parênteses ficam de fora, para a data com hora e o celular com o DDD entre parênteses
+  não virarem um trecho só. Impacto baixo: só o exemplo muda, e a coluna se reconhece pelos outros.
 - O nome, o nome da mãe e os dados de saúde dos exemplos (o CID, o motivo, a observação) não são escondidos: servem
   para reconhecer a coluna, só existem durante o mapeamento, só a gestão os vê e cada leitura vai para a trilha. Isso
   e o prazo de guarda da prévia e das listas da importação aplicada vão para a lista do encarregado de dados
@@ -974,19 +980,24 @@ Importação do legado (PENDENCIAS 67, 68 e 94; [`MIGRACAO.md`](MIGRACAO.md)):
   compartilhadas saem em pedaços do `Inflate` do `fflate`, e não do zlib, porque o zlib síncrono do Node não
   descompacta aos pedaços; o zlib com `maxOutputLength` ficou para as partes pequenas. Impacto baixo.
 - A leitura da planilha fecha a amplificação (o achado grave da crítica): toda linha conta, a vazia também, e a folha
-  com mais de 1.048.576 linhas (o máximo do Excel) é recusada, como a linha ou o texto com mais de 8 MB, mais de
-  10.000 folhas e a parte que, passados 8 MB, descompacta mais de 100 vezes o compactado; as células são lidas só até
-  a coluna 200; e as strings compartilhadas, só até a maior que uma célula usa, guardadas num bloco de bytes fora do
-  heap, até 4.194.304 textos e 128 MB (subir o teto só alongaria o tempo com o laço de eventos parado). A recusa é 422
+  com mais de 1.048.576 linhas (o máximo do Excel) é recusada, como a linha ou o texto com mais de 8 MB, mais de 10.000
+  folhas e a parte que, passados 8 MB, descompacta mais de 100 vezes o compactado; as células são lidas só até a coluna
+  200; e as strings compartilhadas, só até a maior que uma célula usa, guardadas num bloco de bytes fora do heap, até
+  4.194.304 textos e 128 MB (subir o teto só alongaria o tempo com o laço de eventos parado). A recusa é 422
   `ARQUIVO_RECUSADO`. Como a folha é lida aos pedaços, o defeito no fim dela aparece na prévia, e não no envio. O
-  critério de aceite, medido com o heap de 512 MB: os três casos da crítica são recusados em até 0,41 s, com até 26 MB
-  a mais, e a planilha legítima de 400 mil linhas dá o mesmo resultado de antes, no mesmo tempo (uns 2,2 s). Impacto
+  critério de aceite, medido com o heap de 512 MB: os três casos da crítica são recusados em até 0,41 s, com até 26 MB a
+  mais, e a planilha legítima de 400 mil linhas dá o mesmo resultado de antes, no mesmo tempo (uns 2,2 s). Impacto
   baixo: o gerador que grava um texto por célula, com mais de 10 colunas de texto, passa do teto, e a mensagem pede
-  salvar de novo como pasta de trabalho do Excel ou separar o arquivo.
-- O leitor de zip comum (`billing/zip.ts`, que a carga da CID-10 usa) descompacta cada entrada só até o tamanho que
-  ela declara (`maxOutputLength`) e aceita um teto opcional da soma declarada. A CID-10 usa 16 MB de soma, e não os
-  100 MB do exemplo da decisão, e conta as quebras de linha de cada planilha antes de virar texto, até 100.000 (o
-  DATASUS tem menos de 15 mil subcategorias). O leitor da malha do território fica para o backlog. Impacto baixo.
+  salvar de novo como pasta de trabalho do Excel ou separar o arquivo. Na revisão do conjunto: os nomes das folhas são
+  cortados em 31 caracteres, e a estrutura lista até 50 (10.000 nomes longos faziam uns 30 MB guardados e devolvidos em
+  cada detalhe); e o CSV, de antes da entrega, passou a ter o teto de 8 MB por registro e a guardar só as 200 primeiras
+  colunas (o arquivo de 59 MB só de separadores ou só de aspas derrubava o processo da API, de todas as instituições).
+- O leitor de zip comum (`billing/zip.ts`, que a carga da CID-10 usa) descompacta cada entrada só até o tamanho que ela
+  declara (`maxOutputLength`) e aceita um teto opcional da soma declarada. A CID-10 usa 16 MB de soma, e não os 100 MB
+  do exemplo da decisão, e conta as quebras de linha de cada planilha antes de virar texto, até 100.000 (o DATASUS tem
+  menos de 15 mil subcategorias). Na revisão do conjunto, a linha passou a ter o teto de 4.096 caracteres, e os campos
+  saem de fatias da linha: o campo entre aspas de 16 MB, num zip de 16 KB, era montado letra a letra e derrubava o
+  processo. O leitor da malha do território fica para o backlog. Impacto baixo.
 - A reimportação dos agendamentos junta (`||`) em `legacy_data` a data e o motivo do cancelamento da linha: quando a
   situação muda (com a situação de lá) e também na linha que muda sem mudar a situação (a falta remarcada no legado
   entre duas importações, num UPDATE por lote), fora do agendamento cancelado, que tem as colunas; a situação de lá só
@@ -995,6 +1006,66 @@ Importação do legado (PENDENCIAS 67, 68 e 94; [`MIGRACAO.md`](MIGRACAO.md)):
   (sem vínculo) que não muda de situação não recebe; e `updated_at` não muda. O cálculo do hash da linha não mudou. A
   origem ligada antes que só depois vira remarcada, e o `REMARCADO` gravado antes com o padrão, ficam como pendência
   nova (a opção (a) do desenho). Impacto baixo.
+
+Carga da SIGTAP (o achado 5 da revisão da leitura do XLSX, PENDENCIAS-68; [`PENDENCIAS.md`](PENDENCIAS.md), entrega 7):
+
+- Corrigir agora, embora o faturamento esteja fora do escopo da fase, porque é a segurança do processo que a UNIRG vai
+  usar: um zip honesto de uns 64 KB, com 64 MiB de quebras de linha na tabela de procedimentos, derrubava a API de todas
+  as instituições em uns 4 s (o texto inteiro era cortado em linhas na memória), pelo upload ou pela sincronização, e a
+  demonstração pública tem usuários com o papel Faturamento, que tem a permissão `sigtap.sincronizar`. A correção da
+  frente da importação recusou mudar a carga (fora da lista, anterior à entrega e com tetos a calibrar) e pediu a
+  pendência; o orquestrador abriu uma frente própria, com implementação, revisão e correção. Só o teto da carga, sem
+  mudar o que ela faz com um pacote legítimo: o resultado no banco é o mesmo de antes (conferido campo a campo no pacote
+  de proporções reais; em 6.000 pacotes pequenos aleatórios, a leitura dá o mesmo que a do código anterior, fora os
+  valores que o banco recusaria). Impacto baixo.
+- A carga (o upload e a sincronização, os dois por `loadSigtap`) lê do zip só as partes que usa: as quatro tabelas e os
+  layouts, a primeira de cada nome; as outras nem são descompactadas. O tamanho declarado de cada parte (até 24 MiB a
+  tabela de procedimentos, 64 MiB cada outra tabela e 64 KiB o layout) e a soma das lidas (até 96 MiB) são conferidos
+  antes de descompactar. As linhas de cada tabela são contadas nos bytes, antes de virar texto, e a linha em branco
+  também conta: até 50 mil procedimentos, 800 mil pares procedimento × ocupação, 1,5 milhão de pares procedimento × CID
+  e 200 mil instrumentos de registro. Cada linha tem até 4.096 caracteres, sem a quebra, e nenhum byte nulo. O layout
+  vai até 1.000 linhas, cada coluna dele fica dentro da linha (início e fim inteiros, de 1 a 4.096) e a soma das
+  larguras vai até 4.096 (a linha real mais larga, a de procedimentos, tem 336); as linhas × colunas do layout de cada
+  tabela vão até 8 milhões. Assim, o trabalho de cada linha e o maior valor que sai dela ficam em 4.096 caracteres. Fora
+  dos tetos, 422 `SIGTAP_INVALIDA` ("Pacote SIGTAP inválido: tb_procedimento.txt passa de 50.000 linhas"), antes do
+  banco, com o histórico em ERRO. Impacto baixo.
+- O que o banco não guardaria não chega a ele: o CID só entra com 3 ou 4 letras ou algarismos (em maiúsculas), a
+  competência do procedimento só com 6 algarismos (senão, vale a do pacote), o inteiro até o máximo do INTEGER e o valor
+  até 9.999.999.999,99 (fora disso, 0); o procedimento repetido recusa o pacote. Antes, cada um desses casos fazia o
+  banco recusar a carga inteira com 500, sem o ERRO no histórico. Impacto baixo.
+- Os tetos têm folga de 4 a 20 vezes sobre a estimativa do pacote real, feita sem rede, pelo layout: uns 5 mil
+  procedimentos, de 100 a 200 mil ocupações, de 150 a 300 mil CIDs e uns 10 mil registros, ou de 13 a 33 MB lidos. Ficam
+  a conferir com o primeiro pacote (pendência da entrega 7). Impacto baixo.
+- Além do que a frente pedia (só a leitura do pacote), a gravação mudou, porque a carga inteira do pior caso aceito não
+  cabia no heap de 512 MB: a leitura deixou de montar as listas de pares, e a gravação deixou o createMany em lotes de
+  5.000. Os procedimentos viram lista, e os instrumentos, um mapa por procedimento; os pares com ocupação e com CID são
+  lidos do pacote em lotes de 2.500, dentro da transação, e cada lote (também o dos procedimentos) vai num INSERT com um
+  vetor por coluna, como a carga da CID-10; os pares repetidos, o banco descarta (ON CONFLICT DO NOTHING). A causa: o
+  Prisma guarda os argumentos das 100 últimas chamadas, mesmo sem DEBUG. Medido num processo com o heap de 512 MB, banco
+  de verdade e 66 MB ocupados no lugar da API: o pior caso aceito (as tabelas no teto de linhas, os layouts no de
+  células e a de procedimentos no de bytes) chega a 146 MB de pico acima da base (255 MB de heap) e segura uns 35 MB
+  depois, em uns 24 s; antes, o pacote de proporções reais já chegava a 341 MB acima da base (413 dos 512), e o pior
+  caso derrubava o processo. A tabela de procedimentos tem o teto de 24 MiB, e não 64, porque é a única que vira lista
+  na memória, e os textos dela passam pelo Prisma na gravação (medido em lotes de 5.000: com 56,7 MiB de nomes largos,
+  229 MB de pico acima da base; com 24 MiB, 168 MB). A revisão sugeriu lotes de 500 e tetos de linhas menores; os
+  INSERTs em lotes de 2.500 cabem com folga sem baixar os tetos (com lotes de 500, a revisão mediu 467 MB de heap, em
+  140 s). A gravação que falha deixa o ERRO "Gravação falhou: …" no histórico. Impacto baixo.
+- A sincronização (o botão e a tarefa mensal) também é uma carga do processo: reserva antes de baixar, como o envio (no
+  serviço, e não no controlador, para valer também na tarefa mensal); com o processo ou a instituição no teto, 409
+  `IMPORTACAO_SERVIDOR_OCUPADO` e o ERRO "Não iniciada: …" no histórico. O download tem o teto do envio, 60 MB
+  (`SIGTAP_ZIP_MAX_BYTES`, a mesma constante do envio), conferido pelo Content-Length e, sem ele, pedaço a pedaço, em
+  até 120 s (502 `SIGTAP_DOWNLOAD` e o ERRO "Download falhou: …"). A SIGTAP não ganhou uma vez só dela no processo: duas
+  cargas da SIGTAP (66 + 2 × 146 MB) e a SIGTAP com a importação da vigilância (66 + 146 + 250 MB) cabem nos 512; o caso
+  que passa (as duas cargas e um PDF no teto ao mesmo tempo) vem de antes e ficou como risco. Impacto baixo.
+- O leitor de zip comum (`billing/zip.ts`) ganha a escolha das entradas pelo nome (`select`). Com teto, ele descompacta
+  num pedaço só, do tamanho declarado, sem a cópia que dobrava a memória. Antes de descompactar qualquer entrada,
+  confere que as entradas lidas não dividem bytes e que o fluxo de cada uma cabe no tamanho declarado (mais 1/8 e 1 KB):
+  um fluxo de blocos deflate vazios não gera saída e escapava dos tetos, e um zip de 10 MB com 65 mil entradas sobre o
+  mesmo fluxo pararia a carga da CID-10 por quase uma hora. A folga de 1/8 (e não de 1/1024, como a revisão sugeriu)
+  aceita os zips de quem esvazia o fluxo a cada pedaço pequeno; o trabalho do zlib fica limitado pelo tamanho do zip,
+  porque cada byte passa por ele uma vez só. As mensagens dão o tamanho em MB ou KB e o nome da parte sem a pasta e sem
+  caracteres de controle, e o motivo vai para a tela e o histórico sem os caracteres de controle e com até 500
+  caracteres. O pacote com uma parte não lida corrompida, antes recusado, agora é aceito. Impacto baixo.
 
 Relatórios (PENDENCIAS 178, 181, 179 e 116; [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
 
@@ -1034,14 +1105,16 @@ Relatórios (PENDENCIAS 178, 181, 179 e 116; [`RELATORIOS.md`](RELATORIOS.md), d
   O upsert e a trilha (só o resumo, com o sha256) vão na mesma transação, no modelo de `documents.controller.ts`. A aba
   é carregada sob demanda (`next/dynamic`), para o zod de `@omnisaude/shared/relatorios` não pesar no começo da
   Administração. Impacto baixo.
-- O arquivo do logotipo é conferido pelo conteúdo: PNG ou JPEG pela assinatura, até 300 KB, até 600 pixels no lado
-  maior (lidos do cabeçalho; a imagem maior é recusada com mensagem, e não reduzida), os dados do PNG no tamanho exato
-  que o cabeçalho declara (contra a bomba de descompressão, que o pdf-lib aceitava e que custava até 1,1 s a cada PDF)
-  e um embed de teste; a falha é 400 `LOGOTIPO_INVALIDO`. Na revisão, a conferência passou a recusar também o que um
-  logotipo não usa e que o leitor de PNG do pdf-lib abre sem limite: a animação (APNG), a paleta acima de 256 cores,
-  um segundo IHDR e o arquivo sem o IEND no fim (com um tEXt sem o byte nulo, o pdf-lib ficava num laço sem fim, que
-  travava o processo inteiro já no envio). A prévia da tela mostra a imagem como o PDF a desenha, sem girar pela
-  orientação do EXIF. Impacto baixo: os PNG de um programa de imagem continuam aceitos.
+- O arquivo do logotipo é conferido pelo conteúdo: PNG ou JPEG pela assinatura, até 300 KB, até 600 pixels no lado maior
+  (lidos do cabeçalho; a imagem maior é recusada com mensagem, e não reduzida), os dados do PNG no tamanho exato que o
+  cabeçalho declara (contra a bomba de descompressão, que o pdf-lib aceitava e que custava até 1,1 s a cada PDF) e um
+  embed de teste; a falha é 400 `LOGOTIPO_INVALIDO`. Na revisão, a conferência passou a recusar também o que um logotipo
+  não usa e que o leitor de PNG do pdf-lib abre sem limite: a animação (APNG), a paleta acima de 256 cores, um segundo
+  IHDR e o arquivo sem o IEND no fim (com um tEXt sem o byte nulo, o pdf-lib ficava num laço sem fim, que travava o
+  processo inteiro já no envio). A prévia da tela mostra a imagem como o PDF a desenha, sem girar pela orientação do
+  EXIF. Na revisão do conjunto, o JPEG passou a ser gravado limpo, só com o que a decodificação usa: ele vai cru para
+  cada PDF, e o EXIF de uma foto de celular (a localização, o aparelho), o XMP, os comentários e o que vem depois do fim
+  do arquivo iam junto em todo relatório. Impacto baixo: os PNG de um programa de imagem e os JPEG continuam aceitos.
 - No PDF, o logotipo fica no canto de cima à esquerda de toda página, no maior tamanho que cabe em 110 × 32 pt, sem
   deformar; só as linhas que começam ao lado dele ficam recuadas (a correção da crítica, que evita cortar os filtros).
   Os documentos clínicos (a guia, a receita e o atestado) ficam para depois, com a mesma tabela. Impacto baixo.
@@ -1088,10 +1161,66 @@ Telas: os avisos e a lista de espera (U1 e U3; [`AGENDA.md`](AGENDA.md), seção
   gaveta do encaminhamento) e do rodapé do diálogo ou da gaveta, quando passaria por cima dele. Ao fechar um aviso, o
   foco vai ao × do seguinte ou do anterior; sem outro, a quem tinha o foco, se continua habilitado, ou ao conteúdo.
   Impacto baixo.
+- A pilha de avisos sobe pela posição da barra fixa do rodapé, e não pela altura dela. A suíte no navegador achou, no
+  Gerar atendimentos com a lista curta, a barra no meio da janela (onde a página acaba) e a pilha sobre o Registrar
+  chegada. A folga passou a ser a mesma do rodapé das camadas: nada quando a pilha fica à direita da barra ou cabe
+  embaixo dos botões dela (pode ficar sobre o espaçamento de baixo da barra, onde não há botão); nos outros casos, do
+  topo da barra até o fim da janela. Com a pilha erguida por uma barra da página, a folga da rolagem leva também a pilha
+  e mais 24 px: o campo que recebe o foco pelo Tab rola para cima dela (WCAG 2.4.11). O fim da página ganha a altura da
+  pilha (`--avisos-sobre-a-pagina`, no fim de `#conteudo`), para as últimas linhas saírem de baixo dela. As barras são
+  medidas de novo na rolagem, quando a página, a barra ou a janela mudam de tamanho e quando a pilha muda. Impacto
+  baixo.
+- No Gerar atendimentos, o Registrar chegada do lote e o Chegada da linha ficam ocupados sem desabilitar enquanto a API
+  responde: `aria-busy` e `aria-disabled`, e o clique repetido não faz nada. Desabilitado, o Chromium tirava o foco do
+  botão, e depois da recusa quem usa o teclado ficava no corpo da página, porque o aviso não devolve o foco (a revisão
+  da suíte achou). É o mesmo `BotaoOcupavel` da tela de relatórios, que passou para `components/ui/button.tsx`. A
+  Validação ainda usa o botão desabilitado (pendência da entrega 7). Impacto baixo.
 - O item da lista de espera com a vaga oferecida diz o dia, a hora e a agenda; na agenda por ordem de chegada, só o
   turno, sem o número da ficha, que a marcação não garante (ela dá a menor ficha livre do turno), e o encaixe dito
   (`encaixe` na `VagaOfertada`). A linha aparece só no `OFERTADO`, e o Agendar com a vaga oferecida já escolhida ficou
   para depois (backlog). Impacto baixo.
+
+Suíte no navegador (U2; PENDENCIAS 113 e 154; [`ARQUITETURA.md`](ARQUITETURA.md) e [`PUBLICACAO.md`](PUBLICACAO.md)):
+
+- A suíte usa o playwright-core 1.63.0 e o axe-core 4.14.1 (versões exatas, só para desenvolvimento, no `package.json`
+  da raiz) dentro do Vitest, o mesmo executor das outras suítes, numa configuração própria fora do `npm test`
+  (`vitest.navegador.config.ts`, com os atalhos dos pacotes em `vitest.atalhos.ts`, os mesmos do `vitest.config.ts`); o
+  `npm run test:navegador` gera as telas (o `build:web` da Cloudflare) e roda a suíte. O @playwright/test não entrou: a
+  suíte usa o harness dos testes da API, no próprio processo, e o mesmo executor. Um arquivo por vez
+  (`fileParallelism: false` na raiz da configuração, onde o Vitest lê a opção), com 60 s por teste e 180 s para subir.
+  Sem o PostgreSQL dos testes, a suíte falha em vez de pular: cada arquivo para na subida com a mensagem de falha do
+  ambiente, e o `npm run test:navegador` sai com erro. Impacto baixo.
+- A matriz do axe (as regras do axe de WCAG 2.0 e 2.1, níveis A e AA, e a de WCAG 2.2, o tamanho do alvo, de nível AA:
+  `TAGS_WCAG`, em navegador.ts) varre 40 estados das telas da fase, com os papéis de recepção, médica, gestora e
+  acadêmica (também as abas, o editor da grade, as gavetas, o menu do tablet, o Remarcar, o Cancelar e a troca de
+  lotação), no computador (1366×860, o tamanho do teste de fumaça da publicação) e nos tablets em pé e deitado (768×1024
+  e 1024×768, com toque): 118 varreduras (o menu do tablet, só no tablet em pé). Falha na violação nova, na rolagem
+  lateral de mais de 1 px e na exceção que deixa de acontecer; as incompletas do axe só entram no relatório, com a rota
+  e o tamanho de cada varredura. Os testes de foco rodam em 1366×860 e 768×1024; os dos avisos, em 1366×860 (os três
+  erros à vista também em 768×1024, e o menu do tablet só nele), com o Marcar ainda em 1280×720, 1366×768 e 390×844. O
+  celular na matriz e nos testes de foco ficou para depois (pendência da entrega 7). Impacto baixo.
+- O relógio fica em hoje às 13:00 no fuso da instituição, na API (`AgendasService.agora`) e no navegador (o relógio do
+  Playwright: fixo, ou instalado nos testes que andam com o tempo), e cada arquivo sobe bancos próprios, com a carga de
+  demonstração (fictícia) e os dados que a suíte cria pela API, só sintéticos. O dia é o de verdade: em feriado
+  nacional, a agenda fecha o dia, e a suíte, sem as vagas de hoje, para antes, com a mensagem (pendência da entrega 7).
+  Sem nova tentativa automática; a espera é pela tela pronta (o marcador da tela à vista, sem `aria-busy` nem o giro, o
+  DOM parado por 300 ms e as animações terminadas), nunca por tempo fixo nem pela rede parada. O teste de foco nunca
+  aceita o foco no corpo da página. Impacto baixo.
+- As exceções do axe ficam em `apps/web/test-navegador/excecoes.ts`, cada uma casada pela regra, pelo estado da matriz,
+  pelo tamanho e por um seletor estável (nunca o alvo bruto do axe, que muda com os ids gerados), com o motivo e o item
+  da [`PENDENCIAS.md`](PENDENCIAS.md) que a resolve; a que deixa de acontecer num estado varrido faz a suíte falhar,
+  para sair da lista. A lista começou e ficou vazia: as seis violações achadas eram baratas e foram corrigidas (o
+  contraste do aviso de acesso restrito, na tela de entrada, o nome do botão da busca e o do Desfazer chegada, o nome da
+  célula da semana na ordem do texto visível, os espaços entre os textos da célula e o alvo dos links do resumo de erros
+  do cadastro). Impacto baixo.
+- Rodar a suíte antes de cada publicação: o `npm run test:navegador` passa a ser um passo da publicação
+  ([`PUBLICACAO.md`](PUBLICACAO.md), "Atualizações e operação"), na máquina de quem publica, e tem de passar inteiro
+  (uns 6 minutos). Publicar sem ele só numa correção urgente ou com o ambiente falhando (o Chromium ou o banco dos
+  testes fora do ar, ou o feriado nacional, em que a suíte para de propósito), com o motivo e o que foi conferido à mão
+  no registro da publicação, e a suíte rodada logo depois, com o resultado registrado. Não há verificação automática no
+  repositório que a rode em outro lugar (backlog). Impacto médio (decisão de processo da equipe): muda o processo de
+  publicação, acrescenta uns 6 minutos e depende do PostgreSQL dos testes e do Chromium da máquina de quem publica; a
+  regra da publicação sem a suíte existe para uma correção urgente não ficar presa à máquina de quem publica.
 
 Do orquestrador (testes):
 

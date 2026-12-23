@@ -87,6 +87,46 @@ describe('leitura do CSV', () => {
     expect(() => lerTabela(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0, 0]))).toThrow(/\.xls/);
     expect(() => lerTabela(strToU8('%PDF-1.7 ...'))).toThrow(/PDF/);
   });
+
+  it('mais de 200 colunas: o aviso conta todas, e só as 200 primeiras são guardadas, no cabeçalho e nas linhas', () => {
+    const nomes = Array.from({ length: 250 }, (_, i) => `coluna_${i + 1}`);
+    const valores = Array.from({ length: 250 }, (_, i) => `"valor ""${i + 1}"""`);
+    const t = lerTabela(strToU8(`${nomes.join(';')}\n${valores.join(';')}\n`));
+    expect(t.cabecalhos).toEqual(nomes.slice(0, 200));
+    expect(t.avisos).toContain('O arquivo tem 250 colunas: só as 200 primeiras são lidas.');
+    const [linha] = linhas(t);
+    expect(linha!.valores).toHaveLength(200);
+    expect(linha!.valores[199]).toBe('valor "200"');
+    // A linha com um milhão de separadores (1 MB, dentro do teto do registro) fica com as 200 primeiras colunas.
+    const larga = lerTabela(strToU8(`nome;cpf\nPessoa Sintetica;${';'.repeat(1_000_000)}x\n`));
+    expect(linhas(larga)).toEqual([{ linha: 2, valores: ['Pessoa Sintetica', ...Array<string>(199).fill('')] }]);
+  });
+
+  it('o registro de mais de 8 MB é recusado antes de montar os valores: separadores, aspas dobradas, a aspa que não fecha e o cabeçalho', () => {
+    const MB = 1024 * 1024;
+    const grande = 'O registro da linha 2 passa de 8 MB: confira se falta a aspa que fecha um valor (sem ela, o resto do arquivo vira um valor só).';
+    const csv = (...partes: string[]) => lerTabela(strToU8(partes.join('')));
+    // 8 MB do começo do registro ao fim do último valor passam; um caractere a mais, não.
+    const noTeto = csv('nome;obs\n', 'x;', 'y'.repeat(8 * MB - 2), '\nfim;ok\n');
+    expect(linhas(noTeto).map((l) => [l.linha, l.valores[1]!.length])).toEqual([
+      [2, 8 * MB - 2],
+      [3, 2],
+    ]);
+    expect(() => linhas(csv('nome;obs\n', 'x;', 'y'.repeat(8 * MB - 1), '\nfim;ok\n'))).toThrow(grande);
+    expect(() => linhas(csv('nome;obs\n', ';'.repeat(9 * MB), '\n'))).toThrow(grande);
+    // As aspas dobradas viram uma só depois de achada a que fecha: o registro de quase 8 MB delas é lido; o de 9 MB,
+    // recusado.
+    const aspas = linhas(csv('nome;obs\n', '"', '"'.repeat(8 * MB - 4), '";x\n'));
+    expect(aspas[0]!.valores).toHaveLength(2);
+    expect(aspas[0]!.valores[0]!.length).toBe(4 * MB - 2);
+    expect(aspas[0]!.valores[0]!.replaceAll('"', '')).toBe('');
+    expect(() => linhas(csv('nome;obs\n', '"', '"'.repeat(9 * MB), '";x\n'))).toThrow(grande);
+    // A aspa que não fecha junta o resto do arquivo num valor só: com mais de 8 MB depois dela, recusa.
+    expect(linhas(csv('nome;obs\n', '"aberta;', 'z'.repeat(100), '\nsegunda;linha\n'))).toEqual([{ linha: 2, valores: ['aberta;' + 'z'.repeat(100) + '\nsegunda;linha\n'] }]);
+    expect(() => linhas(csv('nome;obs\n', '"aberta;x\n', 'nome;obs\n'.repeat(MB)))).toThrow(grande);
+    // No cabeçalho, já na leitura do arquivo.
+    expect(() => csv('nome;cpf', ';'.repeat(9 * MB), '\nA;1\n')).toThrow('O registro da linha 1 passa de 8 MB');
+  });
 });
 
 describe('leitura da planilha XLSX', () => {
@@ -388,6 +428,41 @@ describe('documentos escondidos nos exemplos e nos cabeçalhos (F1VMIG-08)', () 
     expect(['00104202409', '02024010815', '00999990001'].map(isValidCpf)).toEqual([false, false, false]);
     const ficam = ['01/04/2024 09:30', '2024-01-08 15:30:00', '(63) 99999-0001', '9999-0000', '(63) 3215-0000', 'AP-0001', 'Ana Teste Migracao', 'Rua 10, nº 1.234, apto 56', '12.345.678/0001-90', '10/05/1990', ''];
     expect(ficam.map(esconderDocumentos)).toEqual(ficam);
+  });
+
+  it('os separadores que o importador aceita e o trecho não junta (parênteses e "+") e os de fora da máscara dele: vírgula, ponto e vírgula, barra vertical, asterisco, sublinhado, barra invertida, os traços do Unicode e os invisíveis', () => {
+    const c = cpf(20);
+    const [a, b, d, e] = [c.slice(0, 3), c.slice(3, 6), c.slice(6, 9), c.slice(9)];
+    // O valor inteiro que o importador lê como CPF (a máscara dele aceita os parênteses e o "+") sai escondido inteiro.
+    for (const v of [`(${a})${b}${d}-${e}`, `${a}+${b}+${d}+${e}`]) {
+      const lida = normalizarPessoa({ codigo_legado: 'S-1', nome: 'Silvia Separador Teste', data_nascimento: '01/01/1990', sexo: 'F', cpf: v }, { hoje: HOJE, planilha: false });
+      expect(lida.pessoa?.cpf).toBe(c);
+      expect(esconderDocumentos(v)).toBe(oculto(c));
+    }
+    // Os separadores de fora da máscara do importador, no valor inteiro e junto da data.
+    const separados = [
+      `${c.slice(0, 2)},${c.slice(2, 5)},${c.slice(5, 8)},${c.slice(8)}`, // o milhar no formato inglês
+      `${a},${b},${d}-${e}`,
+      ...['_', ';', '|', '*', '\\'].map((s) => [a, b, d, e].join(s)),
+      `${a}.${b}.${d}\u2013${e}`, // o traço médio
+      `${a}.${b}.${d}\u2212${e}`, // o sinal de menos
+      [...c].join('\u00ad'), // o hífen suave
+      [...c].join('\u200b'), // o espaço de largura zero
+    ];
+    for (const v of separados) {
+      expect(esconderDocumentos(v)).toBe(oculto(c));
+      expect(esconderDocumentos(`10/05/1990 ${v}`)).toBe(`10/05/1990 ${oculto(c)}`);
+    }
+    // O CNS com o traço médio e o CPF com 5 zeros à esquerda (16 dígitos): a regra dos zeros vale acima de 11.
+    const n = cns(20);
+    expect(esconderDocumentos([n.slice(0, 3), n.slice(3, 7), n.slice(7, 11), n.slice(11)].join('\u2013'))).toBe(oculto(n));
+    expect(esconderDocumentos(`00000${c}`)).toBe(oculto(`00000${c}`));
+    // Uma lista de CPFs: o separador da ponta do pedaço fica fora da máscara.
+    expect(esconderDocumentos(`${c}, ${cpf(21)}; ${cpf(22)}`)).toBe(`${oculto(c)}, ${oculto(cpf(21))}; ${oculto(cpf(22))}`);
+    // O que não tem a forma fica: as listas curtas, o valor com vírgula decimal e os telefones numa célula.
+    const ficam = ['Lotes 12, 345, 678 e 90', '1,5; 2,5; 3,5', 'R$ 1.234,56', '3215-0000, 3215-0001', '(63) 99999-0001; (63) 3215-0000'];
+    expect(ficam.map(esconderDocumentos)).toEqual(ficam);
+    for (const v of [...separados, `(${a})${b}${d}-${e}`, `00000${c}`]) expect(esconderDocumentos(esconderDocumentos(v))).toBe(esconderDocumentos(v));
   });
 
   it('aplicar de novo não muda nada', () => {

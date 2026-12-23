@@ -1,12 +1,14 @@
 -- Fase 1, entrega 7 (pendências da equipe): duas tabelas novas no banco da instituição, o histórico do atendimento
--- (PENDENCIAS-152) e o logotipo da instituição no cabeçalho do PDF dos relatórios (PENDENCIAS-116). Só tabelas novas,
+-- (PENDENCIAS.md, entrega 3: gravar o motivo da troca de preceptor) e o logotipo da instituição no cabeçalho do PDF
+-- dos relatórios (PENDENCIAS.md, entrega 4: pôr o logotipo da instituição no PDF dos relatórios). Só tabelas novas,
 -- com as chaves, as restrições e um índice: nada muda nas tabelas que já existem, e nenhuma linha é gravada. A única
 -- trava em tabela existente é a da chave estrangeira para encounters (SHARE ROW EXCLUSIVE: barra as gravações, não a
 -- leitura), curta depois de obtida. Sem lock_timeout de propósito, então a espera por ela não tem limite: se uma
 -- transação estiver gravando em encounters (um lote da importação de atendimentos do legado dura até 120 s), a 0042
 -- espera por ela, e as gravações novas em encounters esperam junto, atrás da 0042 (a fila da trava), em vez de a 0042
--- falhar e deixar a API nova sem estas tabelas. A chave do nome (PENDENCIAS-66) fica na 0043, separada: o executor
--- para na primeira falha, e uma falha dela não leva junto estas tabelas, que a API já usa.
+-- falhar e deixar a API nova sem estas tabelas. A chave do nome (PENDENCIAS.md, entrega 1: a chave de busca do nome
+-- da mãe e do nome social) fica na 0043, separada: o executor para na primeira falha, e uma falha dela não leva junto
+-- estas tabelas, que a API já usa.
 
 -- O histórico do atendimento (docs/ATENDIMENTO.md): por ora só a troca de preceptor (PRECEPTOR_TROCADO), com quem
 -- trocou (usuário, papel e unidade da sessão), o motivo (obrigatório) e os preceptores em data ({ academicoId,

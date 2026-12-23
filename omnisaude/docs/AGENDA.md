@@ -732,16 +732,26 @@ de tela o anuncia uma vez, com prioridade (região `assertive`, "Erro: …"); o 
 e o foco, e é anunciado sem interromper (região `polite`). Com o diálogo aberto (o Marcar, o Remarcar), o clique no
 × de um aviso não fecha o diálogo, também com dois ou mais avisos à vista (o cartão que o × tira continua contando como
 aviso, `[data-aviso]`), e o primeiro Esc fecha o aviso que apareceu com ele aberto; o segundo, o diálogo; o aviso de
-antes de abrir fica até a pessoa fechar. Quando o último aviso sai, o foco volta a quem o tinha antes, e o botão que
-ficou desabilitado enquanto enviava (o Registrar) volta a recebê-lo, em vez do conteúdo. Os avisos sobem acima das
-barras fixas do rodapé (`useFolgaDoRodape`, que publica a folga em `--folga-do-rodape`) e, quando passariam por cima
-dele, do rodapé do diálogo e da gaveta (`useFolgaDoRodape({ camada: true })`: a distância do topo do rodapé até o fim da
-janela, sem mexer na rolagem da página): o Marcar não fica coberto em 1280×720, 1366×768 e 1366×860; na janela alta
-ou larga, onde a pilha cabe embaixo do diálogo ou fica à direita dele, ela não sobe. O fim do corpo da gaveta e do
-diálogo em tela cheia no celular ganha o espaço da pilha (`--avisos-sobre-a-camada`), e o campo que recebe o foco rola
-para cima dela. Na saída e na sessão recusada (401), os avisos saem e o que uma tela dessa sessão ainda pedir (a
-resposta de um pedido em voo, o erro do próprio 401) não entra: a tela de entrada fica sem aviso. A tabela de turnos
-tem o cabeçalho de cada coluna e o rótulo de cada campo da linha ("Início do turno 2").
+antes de abrir fica até a pessoa fechar. Quando o último aviso sai, o foco volta a quem o tinha antes; o botão que fica
+desabilitado enquanto envia (na Validação, o Validar e assinar e o Devolver do diálogo) volta a recebê-lo, se estiver
+habilitado de novo, em vez do conteúdo. No Gerar atendimentos, o Registrar chegada do lote e o Chegada da linha ficam
+ocupados sem desabilitar enquanto a API responde (`BotaoOcupavel`, em `components/ui/button.tsx`), e o foco fica no
+botão durante o pedido e depois da recusa. Os avisos sobem acima da barra fixa do rodapé da tela, e do rodapé do diálogo
+e da gaveta, quando passariam por cima dos botões deles. `useFolgaDoRodape` publica em `--folga-do-rodape` a distância
+do topo da barra até o fim da janela (no diálogo e na gaveta, `useFolgaDoRodape({ camada: true })`, sem mexer na rolagem
+da página). Ela é medida de novo quando a página, a barra, a janela ou a pilha mudam, e também na rolagem, na barra da
+tela. Quando a pilha cabe embaixo dos botões da barra (no máximo sobre o espaçamento de baixo dela) ou fica à direita
+dela, não sobe: o Marcar não fica coberto em 1280×720, 1366×768 e 1366×860, e na janela alta ou larga a pilha fica onde
+está. Com a lista curta, a barra do Gerar atendimentos fica no meio da janela, e nem o Registrar chegada nem o Chegada
+das últimas linhas ficam cobertos. Com a pilha erguida por uma barra da tela, a folga da rolagem da página leva a altura
+da pilha e mais 24 px, e o fim de `#conteudo` ganha a altura da pilha (`--avisos-sobre-a-pagina`,
+`shell/app-shell.tsx`); o fim do corpo da gaveta e do diálogo em tela cheia no celular ganha o espaço dela
+(`--avisos-sobre-a-camada`). Assim, o campo que recebe o foco pelo Tab rola para cima da pilha. A suíte no navegador
+confere três erros à vista no Gerar atendimentos, na Validação, no editor da grade, no construtor e na gaveta do
+encaminhamento, em 1366×860 e 768×1024, e o Tab com três erros na lista curta e na lista longa do Gerar atendimentos e
+no editor da grade. Na saída e na sessão recusada (401), os avisos saem e o que uma tela dessa sessão ainda pedir (a
+resposta de um pedido em voo, o erro do próprio 401) não entra: a tela de entrada fica sem aviso. A tabela de turnos tem
+o cabeçalho de cada coluna e o rótulo de cada campo da linha ("Início do turno 2").
 
 ### 10.1 Gerar agenda (`/agenda/gerar`, etapa AGENDAS)
 

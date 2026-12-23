@@ -1,4 +1,5 @@
 import type { DetalheMigracao } from '@omnisaude/shared';
+import { strToU8, zipSync } from 'fflate';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MigracaoService } from '../src/modules/migracao/migracao.service';
@@ -9,7 +10,8 @@ const enabled = await pgAvailable();
 
 /*
  * Fase 1, entrega 1 (migração do legado), bordas achadas na verificação: a importação intermediária sem uma coluna
- * (outro relatório do legado) e o texto cortado no meio de um emoji. Dados sintéticos: nomes inventados.
+ * (outro relatório do legado) e o texto cortado no meio de um emoji; da revisão do conjunto da entrega 7, a planilha
+ * com 10 mil folhas de nome comprido. Dados sintéticos: nomes inventados.
  */
 
 const csv = (cabecalho: string, linhas: string[]) => Buffer.from(`﻿${[cabecalho, ...linhas].join('\r\n')}\r\n`, 'utf8');
@@ -22,7 +24,7 @@ describe('migração do legado: corte de texto', () => {
   });
 });
 
-describe.runIf(enabled)('migração do legado: coluna ausente e emoji', () => {
+describe.runIf(enabled)('migração do legado: coluna ausente, emoji e nomes de folha', () => {
   let t: TestApp;
   let gestora: string;
   let recepcao: string;
@@ -86,5 +88,29 @@ describe.runIf(enabled)('migração do legado: coluna ausente e emoji', () => {
     const p = await importar(csv(cabecalho, [`BE-2;Lara Bordas Corte;01/02/1983;F;${complemento};`]), 'emoji-corte.csv');
     expect(p.contagens!.novos).toBe(1);
     expect((await db.query("SELECT complement FROM patients WHERE legacy_code = 'BE-2'")).rows[0].complement).toBe('c'.repeat(99));
+  });
+
+  it('a planilha com 10 mil folhas de nome comprido: só 50 nomes curtos na estrutura, e o acompanhamento sem a lista e sem os avisos', async () => {
+    // Um zip de uns 136 KB com 30 MB de pasta de trabalho: antes, a resposta do envio e cada detalhe levavam uns 30 MB.
+    const nomes = ['Pessoas', ...Array.from({ length: 9_999 }, (_, k) => `F${k + 1}-${'N'.repeat(3_000)}`)];
+    const xlsx = zipSync({
+      'xl/workbook.xml': strToU8(`<workbook xmlns:r="r"><sheets>${nomes.map((n, k) => `<sheet name="${n}" sheetId="${k + 1}" r:id="rId${k + 1}"/>`).join('')}</sheets></workbook>`),
+      'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+      'xl/worksheets/sheet1.xml': strToU8(
+        '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>codigo_legado</t></is></c><c r="B1" t="inlineStr"><is><t>nome</t></is></c></row>' +
+          '<row r="2"><c r="A2" t="inlineStr"><is><t>BF-1</t></is></c><c r="B2" t="inlineStr"><is><t>Lia Bordas Folhas</t></is></c></row></sheetData></worksheet>',
+      ),
+    });
+    expect(xlsx.length).toBeLessThan(512 * 1024);
+    const r = await enviar(Buffer.from(xlsx), 'folhas.xlsx').expect(201);
+    const e = (r.body as DetalheMigracao).estrutura!;
+    expect(e.planilha).toBe('Pessoas');
+    expect(e.planilhas).toHaveLength(50);
+    expect(e.planilhas.slice(0, 2)).toEqual(['Pessoas', `F1-${'N'.repeat(28)}`]);
+    expect(e.avisos).toContain('A planilha tem 10000 folhas: foi lida a "Pessoas".');
+    expect(JSON.stringify(r.body).length).toBeLessThan(20_000);
+    const completo = (await t.http().get(`/api/migracao/importacoes/${r.body.id}`).set(auth(gestora)).expect(200)).body as DetalheMigracao;
+    expect(completo.estrutura!.planilhas).toEqual(e.planilhas);
+    expect((await detalhe(r.body.id)).estrutura).toMatchObject({ planilha: 'Pessoas', planilhas: [], avisos: [] });
   });
 });

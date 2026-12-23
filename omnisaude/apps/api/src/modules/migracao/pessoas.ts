@@ -639,32 +639,61 @@ export function exibirValor(campo: string, v: string | null): string | null {
 }
 
 /**
- * Trecho de dígitos com ponto, hífen, barra ou espaço entre eles (o documento digitado com máscara ou em grupos). Os 2
+ * Os separadores entre os dígitos de um documento, digitado com máscara, em grupos ou exportado: espaço (também o
+ * espaço que não quebra), ponto, hífen, barra, vírgula (o milhar no formato inglês, "48,173,620,571"), ponto e
+ * vírgula, barra vertical, asterisco, sublinhado (o do mapeamento guardado), "+", barra invertida, os traços do
+ * Unicode (o traço médio que o editor de texto põe no lugar do hífen, o sinal de menos) e os caracteres invisíveis (o
+ * hífen suave e os de largura zero, que vêm com o texto copiado). Ficam de fora o ":" (o da hora: a data e a hora
+ * virariam um trecho só) e os parênteses (o celular com o DDD entre parênteses, "(63) 99999-0001", faria 11 dígitos);
+ * o valor inteiro com eles que o importador lê como documento ("(481)736205-71") sai escondido por `lidoComoDocumento`.
+ */
+const SEPARADORES = String.raw`\s.\/\-,;|*_+\\\u00ad\u2010-\u2015\u2212\u200b-\u200d\u2060`;
+/**
+ * Trecho de dígitos com separadores entre eles (`SEPARADORES`: o documento digitado com máscara ou em grupos). Os 2
  * dígitos à mostra do documento já escondido (depois de 9 ou mais "•") não começam trecho: escondendo de novo, eles
  * não se juntam ao número que vem depois.
  */
-const TRECHO_DE_DIGITOS = /(?<!•{9}\d?)\d[\d.\/\s-]*\d/g;
+const TRECHO_DE_DIGITOS = new RegExp(String.raw`(?<!•{9}\d?)\d[\d${SEPARADORES}]*\d`, 'g');
 /** O CNS nos quatro grupos da carteirinha ("281 0000 0000 1234"), achado dentro do trecho que junta mais valores. */
-const CNS_EM_GRUPOS = /(?<!\d)\d{3}\s\d{4}\s\d{4}\s\d{4}(?!\d)/g;
+const CNS_EM_GRUPOS = new RegExp(String.raw`(?<!\d)\d{3}[${SEPARADORES}]\d{4}[${SEPARADORES}]\d{4}[${SEPARADORES}]\d{4}(?!\d)`, 'g');
 /**
  * O CPF em grupos ("123.456.789-09", "123 456 789 09" e o que perdeu o zero, "12.345.678-90"), achado dentro do trecho
  * que junta mais valores: a data e o CPF, ou o mapeamento guardado, com "_" no lugar dos separadores.
  */
-const CPF_EM_GRUPOS = /(?<!\d)\d{1,3}[.\s]\d{3}[.\s]\d{3}[\s-]\d{2}(?!\d)/g;
+const CPF_EM_GRUPOS = new RegExp(String.raw`(?<!\d)\d{1,3}[${SEPARADORES}]\d{3}[${SEPARADORES}]\d{3}[${SEPARADORES}]\d{2}(?!\d)`, 'g');
+/**
+ * Os pedaços do trecho que junta mais valores: entre espaços, barras e os separadores de lista (ponto e vírgula,
+ * barra vertical, asterisco, barra invertida). A vírgula não corta: ela fica dentro do número no formato inglês.
+ */
+const PEDACO = /[^\s/;|*\\]+/g;
+/** Do primeiro ao último dígito do pedaço: o separador que sobra na ponta ("12345678909,") fica fora da máscara. */
+const MIOLO_DO_PEDACO = /\d(?:.*\d)?/;
 /** Dígitos colados num pedaço: o número exportado como decimal ("12345678909.0"), dois CPFs ligados por hífen. */
 const DIGITOS_COLADOS = /\d{11,}/g;
 
 /**
  * O trecho tem a forma de um CPF ou CNS: 11 ou 15 dígitos; 9 a 10 dígitos que fecham um CPF com os zeros à esquerda
- * (o CPF que a planilha guardou como número e perdeu o zero, também com a máscara: o importador o lê como CPF); ou 12
- * a 14 dígitos que são um CPF completado com zeros à esquerda (a largura da coluna no legado). Com ou sem máscara: a
- * data com hora e o telefone cujos dígitos fecham um CPF por acaso também saem escondidos (só o exemplo muda).
+ * (o CPF que a planilha guardou como número e perdeu o zero, também com a máscara: o importador o lê como CPF); ou
+ * mais de 11 dígitos que são um CPF completado com zeros à esquerda (a largura da coluna no legado). Com ou sem
+ * máscara: a data com hora e o telefone cujos dígitos fecham um CPF por acaso também saem escondidos (só o exemplo
+ * muda).
  */
 function temFormaDeDocumento(trecho: string): boolean {
   const d = trecho.replace(/\D/g, '');
   if (d.length === 11 || d.length === 15) return true;
   if (d.length === 9 || d.length === 10) return isValidCpf(d.padStart(11, '0'));
-  return d.length > 11 && d.length < 15 && /^0+$/.test(d.slice(0, -11)) && isValidCpf(d.slice(-11));
+  return d.length > 11 && /^0+$/.test(d.slice(0, -11)) && isValidCpf(d.slice(-11));
+}
+
+/**
+ * O valor inteiro é um documento na leitura do importador (`digitosDe`, com a máscara dele, que aceita também os
+ * parênteses e o "+"): 9 a 11 dígitos que fecham um CPF válido com os zeros à esquerda, ou 15 de um CNS válido.
+ */
+function lidoComoDocumento(v: string): boolean {
+  const d = digitosDe(v);
+  if (d === null) return false;
+  if (d.length >= 9 && d.length <= 11) return isValidCpf(d.padStart(11, '0'));
+  return d.length === 15 && isValidCns(d);
 }
 
 /** O documento como na prévia (exibirValor): "•" no lugar dos dígitos e os 2 últimos; o CPF sem o zero, com 11. */
@@ -677,25 +706,22 @@ function documentoEscondido(trecho: string): string {
 const escondidoSeDocumento = (t: string) => (temFormaDeDocumento(t) ? documentoEscondido(t) : t);
 
 /**
- * O pedaço entre espaços e barras de um trecho que junta mais valores: o documento inteiro ou, dentro dele, a
- * sequência de 11 ou mais dígitos colados ("12345678909.0", "12345678909-98765432100").
+ * O pedaço (`PEDACO`) de um trecho que junta mais valores: o documento inteiro ou, dentro dele, a sequência de 11 ou
+ * mais dígitos colados ("12345678909.0", "12345678909-98765432100").
  */
-const pedacoEscondido = (p: string) => (temFormaDeDocumento(p) ? documentoEscondido(p) : p.replace(DIGITOS_COLADOS, escondidoSeDocumento));
+const pedacoEscondido = (p: string) => p.replace(MIOLO_DO_PEDACO, (miolo) => (temFormaDeDocumento(miolo) ? documentoEscondido(miolo) : miolo.replace(DIGITOS_COLADOS, escondidoSeDocumento)));
 
 /**
  * CPF e CNS escondidos num texto qualquer, pela forma e em qualquer coluna (o exemplo da estrutura, o cabeçalho que
- * veio da primeira linha de dados no arquivo sem cabeçalho): o resto do texto fica como está. O trecho que junta mais
- * de um valor (a data e o CPF, dois CPFs) é conferido por partes: o CNS e o CPF em grupos e, depois, cada pedaço entre
- * espaços e barras. Aplicar de novo não muda o que já saiu escondido.
+ * veio da primeira linha de dados no arquivo sem cabeçalho): o resto do texto fica como está. O valor inteiro que o
+ * importador lê como documento sai escondido inteiro (`lidoComoDocumento`). O trecho que junta mais de um valor (a data
+ * e o CPF, dois CPFs) é conferido por partes: o CNS e o CPF em grupos e, depois, cada pedaço (`PEDACO`). Aplicar de
+ * novo não muda o que já saiu escondido.
  */
 export function esconderDocumentos(v: string): string {
+  if (lidoComoDocumento(v)) return documentoEscondido(v);
   return v.replace(TRECHO_DE_DIGITOS, (trecho) =>
-    temFormaDeDocumento(trecho)
-      ? documentoEscondido(trecho)
-      : trecho
-          .replace(CNS_EM_GRUPOS, documentoEscondido)
-          .replace(CPF_EM_GRUPOS, escondidoSeDocumento)
-          .replace(/[^\s/]+/g, pedacoEscondido),
+    temFormaDeDocumento(trecho) ? documentoEscondido(trecho) : trecho.replace(CNS_EM_GRUPOS, documentoEscondido).replace(CPF_EM_GRUPOS, escondidoSeDocumento).replace(PEDACO, pedacoEscondido),
   );
 }
 

@@ -707,7 +707,8 @@ describe('relatórios: o logotipo da instituição no cabeçalho do PDF (PENDENC
     const { arquivo } = await pdfComLogotipo({ logotipo: { tipo: 'image/jpeg', conteudo: maior.subarray(16) } });
     const doc = await PDFDocument.load(arquivo);
     const ref = doc.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict).get(PDFName.of('Logotipo'))!;
-    const imagem = doc.context.lookup(ref, PDFRawStream);
+    const imagem = doc.context.lookup(ref);
+    if (!(imagem instanceof PDFRawStream)) throw new Error('o Logotipo da página não é uma imagem');
     expect(imagem.dict.get(PDFName.of('Filter'))?.toString()).toBe('/DCTDecode');
     expect(Buffer.from(imagem.getContents()).equals(jpeg)).toBe(true);
     // 1 × 1 px: o maior tamanho que cabe é 32 × 32 pt.

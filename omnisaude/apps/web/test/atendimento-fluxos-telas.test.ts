@@ -316,7 +316,9 @@ describe('Gerar atendimentos (/atendimentos/gerar)', () => {
 
   it('a chegada indo à API (da linha e do lote): o botão fica ocupado sem desabilitar, e o foco não vai ao corpo da página', () => {
     const acoes = { chegada: nada, tardia: nada, desfazer: nada };
-    const h = html(createElement(TabelaDoDia, { linhas: LINHAS, selecionados: new Set(), onAlternar: nada, fuso: FUSO, abreAtendimento: false, acoes, chegando: 'ag-1', legenda: 'Agendados de hoje', cabecalho: null }));
+    const h = html(
+      createElement(TabelaDoDia, { linhas: LINHAS, selecionados: new Set<string>(), onAlternar: nada, fuso: FUSO, abreAtendimento: false, acoes, chegando: 'ag-1', legenda: 'Agendados de hoje', cabecalho: null }),
+    );
     // Desabilitado, o navegador tirava o foco do botão; na recusa da API, o aviso não o devolvia (ficava no corpo).
     const ocupado = abertura(h, 'aria-label="Registrar a chegada de José Inventado"');
     expect(ocupado).toContain('aria-busy="true"');

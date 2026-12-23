@@ -30,11 +30,12 @@ export const MSG_ENVIO_DO_TENANT = 'Outro envio da sua instituição está sendo
 
 /**
  * Arquivos grandes de corpo cru na memória do processo (container de 1 GiB, todos os municípios): o da importação da
- * vigilância (o corpo sendo lido e, depois, a leitura em segundo plano) e o pacote da SIGTAP (o corpo e a carga das
- * tabelas). Com o Content-Length, o Buffer do corpo é alocado de uma vez: quem lê reserva a carga antes de ler, e no teto
- * o envio recebe 409 IMPORTACAO_SERVIDOR_OCUPADO sem que o corpo seja lido (o Node descarta o resto, sem juntar). O teto
- * é de `LIMITE` cargas no processo, de qualquer tenant, e `LIMITE_TENANT` por tenant (dois envios lentos do mesmo
- * município não seguram o processo inteiro). O contador é um só para os dois envios.
+ * vigilância (o corpo sendo lido e, depois, a leitura em segundo plano), o pacote da SIGTAP (o corpo e a carga das
+ * tabelas, no envio e na sincronização), a carga da CID-10 e o arquivo da importação do legado (o envio, a prévia e a
+ * aplicação). Com o Content-Length, o Buffer do corpo é alocado de uma vez: quem lê reserva a carga antes de ler, e no
+ * teto o envio recebe 409 IMPORTACAO_SERVIDOR_OCUPADO sem que o corpo seja lido (o Node descarta o resto, sem
+ * juntar). O teto é de `LIMITE` cargas no processo, de qualquer tenant, e `LIMITE_TENANT` por tenant (dois envios
+ * lentos do mesmo município não seguram o processo inteiro). O contador é um só para todas essas cargas.
  */
 export class CargasDoProcesso {
   static readonly LIMITE = 2;

@@ -40,6 +40,13 @@ const MAX_COMPARTILHADAS = 4_194_304;
 const MAX_BYTES_COMPARTILHADAS = 128 * 1024 * 1024;
 /** Folhas (o máximo do LibreOffice); formatos de número e estilos de célula lidos (o Excel vai até 64.000). */
 const MAX_FOLHAS = 10_000;
+/**
+ * O nome de folha mais longo que o Excel aceita (o maior, de outro programa ou montado à mão, é cortado) e quantos
+ * nomes ficam na estrutura (o aviso dá o total). Sem eles, as 10 mil folhas de nome comprido de um zip de 136 KB
+ * viravam uns 30 MB na estrutura gravada e devolvida em cada detalhe.
+ */
+const MAX_NOME_FOLHA = 31;
+export const MAX_NOMES_FOLHAS = 50;
 const MAX_FORMATOS = 65_536;
 const MAX_ESTILOS = 1_048_576;
 
@@ -391,7 +398,14 @@ function numeroComoTexto(v: string): string {
   return v;
 }
 
-/** A pasta de trabalho: a base das datas e as folhas (nome e relação), na ordem. */
+/** O nome da folha com até MAX_NOME_FOLHA caracteres, numa string própria, sem deixar meio par de substitutos no fim. */
+function nomeDaFolha(nome: string): string {
+  if (nome.length <= MAX_NOME_FOLHA) return nome;
+  const ultimo = nome.charCodeAt(MAX_NOME_FOLHA - 1);
+  return propria(nome.slice(0, ultimo >= 0xd800 && ultimo <= 0xdbff ? MAX_NOME_FOLHA - 1 : MAX_NOME_FOLHA));
+}
+
+/** A pasta de trabalho: a base das datas e as folhas (nome, cortado em MAX_NOME_FOLHA, e relação), na ordem. */
 function lerPastaDeTrabalho(b: Buffer): { base1904: boolean; folhas: { nome: string; rid: string }[] } {
   let base1904: boolean | null = null;
   let emFolhas = false;
@@ -403,7 +417,7 @@ function lerPastaDeTrabalho(b: Buffer): { base1904: boolean; folhas: { nome: str
     else if (!t.fecha && emFolhas) {
       if (folhas.length >= MAX_FOLHAS) throw new ErroArquivo(`A planilha tem mais de ${fmt(MAX_FOLHAS)} folhas: separe em arquivos menores.`);
       const [nome, rid] = atributosXml(b, t, ['name', 'id']);
-      folhas.push({ nome: nome ?? '', rid: rid ?? '' });
+      folhas.push({ nome: nomeDaFolha(nome ?? ''), rid: rid ?? '' });
     }
   }
   return { base1904: base1904 ?? false, folhas };
@@ -659,7 +673,7 @@ export function lerXlsx(bytes: Uint8Array): TabelaLida {
     codificacao: null,
     separador: null,
     planilha: escolhida.nome,
-    planilhas: folhas.map((f) => f.nome),
+    planilhas: folhas.slice(0, MAX_NOMES_FOLHAS).map((f) => f.nome),
     linhaCabecalho,
     cabecalhos,
     avisos,

@@ -396,12 +396,13 @@ export class AdminService {
   }
 
   /**
-   * Grava o logotipo (a linha única, id 1) depois de conferir o arquivo (`conferirLogotipo`, fora da transação) e
-   * registra a trilha na mesma transação, com o tipo, os pixels, o tamanho e o sha256, nunca o conteúdo.
+   * Grava o logotipo (a linha única, id 1) depois de conferir o arquivo (`conferirLogotipo`, fora da transação; o JPEG
+   * é gravado limpo, sem os metadados) e registra a trilha na mesma transação, com o tipo, os pixels, o tamanho e o
+   * sha256 do arquivo gravado, nunca o conteúdo.
    */
   async salvarLogotipo(ctx: RequestContext, pedido: PedidoLogotipo): Promise<RespostaLogotipo> {
-    const conteudo = Buffer.from(pedido.conteudoBase64, 'base64');
-    const c = await conferirLogotipo(pedido.tipo, conteudo);
+    // O arquivo gravado é o que a conferência devolve (o JPEG sem os metadados); a trilha fica sem o conteúdo.
+    const { conteudo, ...c } = await conferirLogotipo(pedido.tipo, Buffer.from(pedido.conteudoBase64, 'base64'));
     const linha = await ctx.db.$transaction(async (tx) => {
       const dados = { mimeType: c.tipo, content: conteudo, width: c.largura, height: c.altura, sha256: c.sha256, updatedBy: ctx.session.userId };
       const l = await tx.institutionLogo.upsert({ where: { id: 1 }, create: { id: 1, ...dados }, update: dados });

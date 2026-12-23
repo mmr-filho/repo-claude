@@ -12,7 +12,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 | Réplica de leitura para os relatórios | ✅ | streaming no Docker Compose; papel `omni_bi` só lê as views `bi.*` (os relatórios leem as `bi.rel_*`; o BI conversacional, que também a usava, saiu na entrega 6 da Fase 1) |
 | Prontuário transversal na rede do tenant | ✅ | linha do tempo única (`/patients/:id/timeline`) |
 | NestJS + DDD + Prisma com conexões dinâmicas | ✅ | um `PrismaClient` por banco, LRU |
-| Next.js 14+, Tailwind, componentes acessíveis | ✅ | Next 16, Tailwind 4, componentes próprios sobre Radix (padrão shadcn); desde a entrega 7 da Fase 1, o aviso (`toast`) é próprio: o erro fica até a pessoa fechar e é anunciado uma vez, com prioridade, sem fechar o diálogo de baixo |
+| Next.js 14+, Tailwind, componentes acessíveis | ✅ | Next 16, Tailwind 4, componentes próprios sobre Radix (padrão shadcn); desde a entrega 7 da Fase 1, o aviso (`toast`) é próprio: o erro fica até a pessoa fechar e é anunciado uma vez, com prioridade, sem fechar o diálogo de baixo; e a suíte no navegador (`npm run test:navegador`) confere no Chromium, antes de cada publicação, a acessibilidade (axe-core, as regras até a WCAG 2.2, níveis A e AA, no computador e nos tablets), o foco e os avisos |
 | App Android (Capacitor) com câmera, leitor Datamatrix, microfone | 🟡 | projeto Capacitor e ponte nativa prontos; o APK precisa do Android SDK para compilar |
 | Redis + BullMQ, WebSockets/SSE | ✅ | jobs de WhatsApp, RNDS e SIGTAP (e os da vigilância, das endemias, da agenda e, desde a entrega 7 da Fase 1, o `migracao`, que expira de hora em hora a importação do legado parada há mais de 7 dias); Socket.IO para painel e censo; na Cloudflare, Cron Triggers |
 | Cloudflare R2 | ✅ | API S3 com SHA-256 conferido na leitura |
@@ -91,7 +91,7 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
 
 | Item | Status | Observação |
 |---|---|---|
-| Sincronização mensal da SIGTAP e contingência por zip | ✅ | mapeamento de instrumentos é premissa documentada |
+| Sincronização mensal da SIGTAP e contingência por zip | ✅ | mapeamento de instrumentos é premissa documentada; desde a entrega 7 da Fase 1, a carga (o upload e a sincronização) tem tetos de tamanho, de linhas e de caracteres e reserva a carga do processo, e a carga inteira do pior caso aceito fica em uns 146 MB de heap acima da base |
 | Crítica pré-glosa (CBO, CID, sexo, idade, quantidade) | ✅ | |
 | BPA-I e BPA-C | 🟡 | layout conferido campo a campo com o documento oficial do DATASUS (Layout de Exportação do BPA, com CPF do indivíduo e situação de rua, vigente desde 12/2024); numéricos opcionais em branco, CNS ou CPF (nunca os dois), INE da equipe; conferência automática do arquivo gerado e de arquivos externos; falta importar uma competência real no BPA Magnético |
 | Laudo APAC e lote AIH | ⏳ | laudo e autorização de AIH prontos (REG-7); geração dos arquivos (SISAIH01/APAC) pendente |
@@ -167,6 +167,11 @@ Legenda: ✅ implementado e testado · 🟡 parcial (ver observação) · ⏳ pe
   (defeito da APS-2, a corrigir à parte), e a carga da demonstração feita das 21h às 5h de Brasília grava algumas
   datas um dia adiantadas (registrado em PENDENCIAS.md).
 - Teste de fumaça com Playwright (`e2e/smoke.e2e.mjs`) percorrendo 23 telas com 13 papéis no build de produção.
+- Suíte no navegador (`npm run test:navegador`, desde a entrega 7 da Fase 1): 184 testes em 5 arquivos no Chromium, com
+  a API no próprio processo e as telas geradas: a acessibilidade com o axe-core (40 estados em 3 tamanhos, o menu do
+  tablet só no tablet em pé: 118 varreduras, sem violação e sem exceção), o foco nos relatórios, no Gerar atendimentos e
+  na Validação, e os avisos. Rodada em 22/12/2026, das 22h33 às 22h39 de Brasília, em 366 s, todos passando. Roda antes
+  de cada publicação ([`PUBLICACAO.md`](PUBLICACAO.md)).
 - Endemias no navegador (semana 26), com a carga nova da demonstração (malha de 36 quarteirões, zona do ACE e
   larvicidas): a médica notifica dengue e chikungunya de dois vizinhos (163 m) e sai **uma ordem de bloqueio só**, com
   17 quarteirões; a vigilância vê a ordem na ficha da notificação; a supervisora abre a ordem com o mapa e o progresso

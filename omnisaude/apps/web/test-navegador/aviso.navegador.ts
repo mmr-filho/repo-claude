@@ -121,13 +121,15 @@ async function rodapeLivre(page: Page, rodape: Locator): Promise<string[]> {
 
 /**
  * Os controles da página à vista na janela (fora da pilha) que um cartão de aviso cobre em algum dos cinco pontos (o
- * meio e os cantos, 4 px para dentro), com quantos pontos e a caixa.
+ * meio e os cantos, 4 px para dentro), com quantos pontos e a caixa. Os contêineres focáveis (o painel da aba, a região
+ * que rola) não contam: o canto de um painel que vai até o rodapé não é um controle coberto.
  */
 async function controlesCobertos(page: Page): Promise<string[]> {
   return page.evaluate(() => {
+    const focaveis = 'button, a[href], input, select, textarea, [tabindex="0"]';
     const cobertos: string[] = [];
-    for (const el of document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]')) {
-      if (el.closest('[data-avisos]')) continue;
+    for (const el of document.querySelectorAll<HTMLElement>(focaveis)) {
+      if (el.closest('[data-avisos]') || el.querySelector(focaveis)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 8 || r.height < 8 || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
       const estilo = getComputedStyle(el);
@@ -246,6 +248,9 @@ describe('avisos no navegador', () => {
   let encaminhamento: { id: string; protocolo: string };
   /** O registro que espera a validação (a Validação aberta com três erros; ninguém valida). */
   let registro: string;
+  /** A lista longa do Gerar atendimentos (14 a chegar): a barra fica presa no fim da janela, e a página rola. */
+  let longa: { id: string; nome: string };
+  const longos: Agendado[] = [];
   beforeAll(async () => {
     amb = await subirAmbiente('aviso');
     const d = new Dados(amb, 4);
@@ -255,6 +260,9 @@ describe('avisos no navegador', () => {
     sucesso = await d.marcar(agenda.id, cecilia!, '09:00');
     encaminhamento = await d.encaminhar(await d.avulso(dario!), await d.destinoExterno());
     registro = await d.paraValidacao(await d.avulso(elisa!));
+    longa = await d.agenda('Clínica médica da lista longa');
+    const nomes = ['Fausto', 'Gabriela', 'Heloisa', 'Igor', 'Joana', 'Kleber', 'Luana', 'Mateus', 'Nadia', 'Otavio', 'Paula', 'Quirino', 'Renata', 'Silvio'];
+    for (const [i, p] of (await d.pessoas(nomes)).entries()) longos.push(await d.marcar(longa.id, p, `${String(7 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`));
   });
   afterAll(async () => {
     await amb?.fechar();
@@ -314,10 +322,10 @@ describe('avisos no navegador', () => {
           return null;
         });
         expect(regiao).toBeNull();
-        // O foco fica no botão que enviou, já livre (o aviso não o puxa, e a recusa não o perde).
-        await domParado(page);
+        // O foco fica no botão que enviou, já livre (o aviso não o puxa, e a recusa não o perde). Sem domParado com o
+        // relógio parado (ele conta o tempo pelo relógio da página): espera o botão sair do ocupado.
+        await expect.poll(() => botaoDoLote(page).getAttribute('aria-busy'), ESPERA).toBeNull();
         expect(await focoAtual(page)).toEqual(antes);
-        expect(await botaoDoLote(page).getAttribute('aria-busy')).toBeNull();
         expect(await page.evaluate(() => !!document.activeElement?.closest('[data-avisos]'))).toBe(false);
         await page.clock.runFor(60_000);
         expect(await quantosAvisos(page)).toBe(1);
@@ -636,7 +644,11 @@ describe('avisos no navegador', () => {
           await esperarTela(page, '#conteudo .sticky.bottom-0');
         },
         tresErros: (page) => errosPelaTroca(page, 3),
-        rodape: (page) => page.getByRole('button', { name: /Gerar prévia/ }).first().locator('xpath=../..'),
+        rodape: (page) =>
+          page
+            .getByRole('button', { name: /Gerar prévia/ })
+            .first()
+            .locator('xpath=../..'),
       },
       {
         nome: 'gaveta do encaminhamento',
@@ -683,21 +695,42 @@ describe('avisos no navegador', () => {
       }
     }
 
-    it('o foco pelo Tab não fica sob a pilha erguida pela barra (editor da grade, 1366×860)', async () => {
-      const ctx = await novoContexto(amb, 'desktop', { papel: 'gestora' });
-      try {
-        const page = await ctx.newPage();
-        await abrir(page, amb, '/agenda/gerar?editor=nova', '#conteudo h1');
-        await errosPelaTroca(page, 3);
-        expect(await quantosAvisos(page)).toBe(3);
-        const { passos, cobertos } = await andarComTab(page);
-        // O editor é longo: a barra fica presa no fim da janela e a pilha sobe acima dela, sobre a página.
-        expect(passos).toBeGreaterThan(20);
-        expect(cobertos).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
-    });
+    /**
+     * O Tab pela tela com três erros à vista (1366×860, onde a pilha sobe sobre a página): a folga da rolagem leva a
+     * pilha erguida, e o fim da página ganha a altura dela (agenda/hooks.ts, rolagemDaBarra e avisosSobreAPagina). Na
+     * lista longa e no editor, a barra fica presa no fim da janela; na curta, no meio dela, onde a página acaba.
+     */
+    const PELO_TAB: { nome: string; papel: 'recepcao' | 'gestora'; abrir(page: Page): Promise<void>; tresErros(page: Page): Promise<void>; passos: number }[] = [
+      { nome: 'Gerar atendimentos, lista curta', papel: 'recepcao', abrir: (page) => TELAS[0]!.abrir(page, 'desktop'), tresErros: (page) => TELAS[0]!.tresErros(page), passos: 15 },
+      {
+        nome: 'Gerar atendimentos, lista longa',
+        papel: 'recepcao',
+        abrir: async (page) => {
+          await abrirGerar(page, amb, longa.id, longos[0]!.pessoa.nome);
+          await escolher(page, longos[0]!);
+        },
+        tresErros: (page) => TELAS[0]!.tresErros(page),
+        passos: 40,
+      },
+      { nome: 'editor da grade', papel: 'gestora', abrir: (page) => TELAS[2]!.abrir(page, 'desktop'), tresErros: (page) => errosPelaTroca(page, 3), passos: 20 },
+    ];
+    for (const caso of PELO_TAB) {
+      it(`o foco pelo Tab não fica sob a pilha: ${caso.nome} (desktop)`, async () => {
+        const ctx = await novoContexto(amb, 'desktop', { papel: caso.papel });
+        try {
+          const page = await ctx.newPage();
+          await caso.abrir(page);
+          await caso.tresErros(page);
+          expect(await quantosAvisos(page)).toBe(3);
+          const { passos, cobertos } = await andarComTab(page);
+          // A volta inteira pela tela (sem ela, "nenhum coberto" não provaria nada).
+          expect(passos).toBeGreaterThan(caso.passos);
+          expect(cobertos).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      });
+    }
   });
 
   describe('a sessão: a saída e o 401 com um pedido em voo', () => {

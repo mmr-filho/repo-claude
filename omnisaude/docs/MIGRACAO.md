@@ -74,9 +74,15 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
 - O formato é reconhecido pelo conteúdo: zip é XLSX; o resto é texto com separador. `.xls` antigo e PDF são recusados
   com o que fazer.
 - **CSV**: a codificação vem do BOM (UTF-8 ou UTF-16); sem BOM, UTF-8 válido ou Latin-1 (Windows-1252, com aviso). A
-  escolhida no envio vale. O separador (`;`, `,`, tabulação ou `|`) é o mais frequente fora de aspas no cabeçalho, que
-  é a primeira linha com duas células ou mais que não começa com `#` (linhas de comentário e de título são puladas).
-  Aspas, quebras de linha dentro das aspas e CRLF são aceitos.
+  escolhida no envio vale. O separador (`;`, `,`, tabulação ou `|`) é o mais frequente fora de aspas no cabeçalho, que é
+  a primeira linha com duas células ou mais que não começa com `#` (linhas de comentário e de título são puladas).
+  Aspas, quebras de linha dentro das aspas e CRLF são aceitos. Cada registro (a linha, com as quebras de dentro das
+  aspas) vai até 8 MB, como a linha do XLSX, conferido pela posição no texto antes de montar os valores: acima disso,
+  422 `ARQUIVO_RECUSADO` com o número da linha (a aspa que não fecha faz do resto do arquivo um valor só). Antes, o
+  arquivo de 59 MB só de separadores ou só de aspas, no cabeçalho ou numa linha de dados, derrubava o processo da API,
+  de todas as instituições; agora é recusado em até 0,5 s de CPU, com até 67 MB de heap (medido num processo com o heap
+  de 512 MB da produção). Acima de 200 colunas, só as 200 primeiras são guardadas, no cabeçalho e nas linhas, e o aviso
+  dá o total.
 - **XLSX**: a primeira folha que não é de instruções; a célula de data vira AAAA-MM-DD (bases 1900 e 1904); o número
   sai como foi gravado (o CNS longo não perde dígitos); a fórmula vale pelo resultado guardado. É data a célula com
   formato de data: o código do formato tem dia ou ano fora do texto entre aspas, dos colchetes, do caractere escapado e
@@ -96,18 +102,19 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
   numa string própria: a fatia da linha seguraria a linha inteira (até 8 MB) enquanto o valor vivesse, nos exemplos do
   envio, nas chaves da prévia e nas listas de pendências.
 - Tetos contra a planilha montada para prender o processo (F1VMIG-09), com o tamanho declarado verdadeiro: toda linha
-  conta, a vazia também, e a folha com mais de 1.048.576 linhas (o máximo do Excel) ou com linha numerada acima disso
-  é recusada; também a linha ou o texto com mais de 8 MB, mais de 10.000 folhas e a parte que, passados 8 MB,
-  descompacta mais de 100 vezes o compactado (a folha de uma planilha de verdade, mesmo com linhas e células vazias
-  formatadas, compacta de 6 a 24 vezes; só a de linhas todas iguais e sem o número passa de 100). As células de uma
-  linha são lidas só até a coluna 200 (a célula sem conteúdo, `<c .../>`, só conta a coluna dela), e as strings
-  compartilhadas, só até a maior que uma célula usa, guardadas num só bloco de bytes fora do heap: no máximo 4.194.304
-  textos e 128 MB de texto. A conta supõe 10 textos diferentes por linha nas 400 mil linhas: o Excel e o LibreOffice
-  gravam uma vez só cada texto repetido, mas o gerador que grava um texto por célula passa do teto com mais de 10
-  colunas de texto (a mensagem pede salvar de novo como "Pasta de Trabalho do Excel (.xlsx)" ou separar em arquivos
-  menores). A recusa é 422 `ARQUIVO_RECUSADO`, também quando vem no meio do percurso das linhas. Como a folha é lida
-  aos pedaços, o defeito no fim dela (o fluxo cortado) só aparece quando a leitura chega lá: na prévia, e não no
-  envio.
+  conta, a vazia também, e a folha com mais de 1.048.576 linhas (o máximo do Excel) ou com linha numerada acima disso é
+  recusada; também a linha ou o texto com mais de 8 MB, mais de 10.000 folhas e a parte que, passados 8 MB, descompacta
+  mais de 100 vezes o compactado (a folha de uma planilha de verdade, mesmo com linhas e células vazias formatadas,
+  compacta de 6 a 24 vezes; só a de linhas todas iguais e sem o número passa de 100). As células de uma linha são lidas
+  só até a coluna 200 (a célula sem conteúdo, `<c .../>`, só conta a coluna dela), e as strings compartilhadas, só até a
+  maior que uma célula usa, guardadas num só bloco de bytes fora do heap: no máximo 4.194.304 textos e 128 MB de texto.
+  A conta supõe 10 textos diferentes por linha nas 400 mil linhas: o Excel e o LibreOffice gravam uma vez só cada texto
+  repetido, mas o gerador que grava um texto por célula passa do teto com mais de 10 colunas de texto (a mensagem pede
+  salvar de novo como "Pasta de Trabalho do Excel (.xlsx)" ou separar em arquivos menores). Os nomes das folhas são
+  cortados em 31 caracteres (o máximo do Excel), e a estrutura lista só os 50 primeiros (o aviso dá o total de folhas):
+  10.000 nomes longos, num zip de 136 KB, faziam uns 30 MB guardados e devolvidos em cada detalhe. A recusa é 422
+  `ARQUIVO_RECUSADO`, também quando vem no meio do percurso das linhas. Como a folha é lida aos pedaços, o defeito no
+  fim dela (o fluxo cortado) só aparece quando a leitura chega lá: na prévia, e não no envio.
 - O que isso custa, medido (dezembro de 2026, cada medida num processo próprio com 512 MB de heap, de 1 a 5 vezes): os
   três casos da crítica (zips de 150 a 600 KB que declaram de 100 a 300 MB de linhas ou de textos vazios) são
   recusados em até 0,41 s, com até 26 MB a mais de memória (antes: aceitos ou recusados depois de 6 a 51 s, com até
@@ -125,31 +132,37 @@ com o arquivo **cru** no corpo (`application/octet-stream`), até **60 MB**.
   cabeçalho, colunas com até 3 exemplos, com os documentos escondidos), o mapeamento sugerido e de onde ele veio. O
   mesmo arquivo (SHA-256) já aplicado gera um aviso, não um bloqueio: reaplicar não duplica.
 - **Documentos escondidos nos exemplos e nos cabeçalhos** (F1VMIG-08, `esconderDocumentos` em `pessoas.ts`): o trecho de
-  números com a forma de um documento vira "•" com os 2 últimos dígitos. A forma (a regra (a) do desenho), com ou sem
-  máscara: 11 ou 15 dígitos (o CPF e o CNS, válidos ou não); 9 ou 10 dígitos que fecham um CPF válido com os zeros à
-  esquerda (o CPF que a planilha guardou como número, também com a máscara, "12.345.678-90": o importador o lê como
-  CPF), mostrado com 11 posições; e 12 a 14 dígitos que são um CPF válido completado com zeros à esquerda (a largura da
-  coluna no legado). É pela forma, sem saber a coluna: o celular com o DDD fora dos parênteses (11 dígitos), o código
-  de 11 ou 15 dígitos e a data com hora ou o telefone cujos dígitos fecham um CPF por acaso (cerca de 1 em 100:
-  "01/04/2024 08:30" sai "•••••••••08:30") também saem escondidos; só o exemplo muda. O CNPJ (14 dígitos que não são
-  um CPF com zeros), o telefone e a data com hora que não fecham um CPF ficam. O trecho que junta mais de um valor (a
-  data e o CPF, dois CPFs) é conferido por partes: o CNS em grupos (3-4-4-4), o CPF em grupos ("123.456.789-09",
-  "123 456 789 09", "12.345.678-90") e, depois, cada pedaço entre espaços e barras e, dentro dele, os 11 ou mais
-  dígitos colados (o número exportado como decimal, "12345678909.0", sai "•••••••••09.0"; dois CPFs ligados por
+  números com a forma de um documento vira "•" com os 2 últimos dígitos. O trecho são os dígitos com separadores entre
+  eles: espaço, ponto, hífen, barra, vírgula (o milhar no formato inglês), ponto e vírgula, barra vertical, asterisco,
+  sublinhado, "+", barra invertida, os traços do Unicode (o traço médio que o editor de texto põe no lugar do hífen, o
+  sinal de menos) e os caracteres invisíveis do texto copiado (o hífen suave, os de largura zero). O ":" e os parênteses
+  não juntam o trecho: a data e a hora ficam separadas, e o celular com o DDD entre parênteses fica; o valor inteiro que
+  o importador lê como documento (a máscara dele aceita também os parênteses e o "+": "(123)456789-09") sai escondido
+  inteiro. A forma (a regra (a) do desenho), com ou sem máscara: 11 ou 15 dígitos (o CPF e o CNS, válidos ou não); 9 ou
+  10 dígitos que fecham um CPF válido com os zeros à esquerda (o CPF que a planilha guardou como número, também com a
+  máscara, "12.345.678-90": o importador o lê como CPF), mostrado com 11 posições; e mais de 11 dígitos que são um CPF
+  válido completado com zeros à esquerda (a largura da coluna no legado). É pela forma, sem saber a coluna: o celular
+  com o DDD fora dos parênteses (11 dígitos), o código de 11 ou 15 dígitos e a data com hora ou o telefone cujos dígitos
+  fecham um CPF por acaso (cerca de 1 em 100: "01/04/2024 08:30" sai "•••••••••08:30") também saem escondidos; só o
+  exemplo muda. O CNPJ (14 dígitos que não são um CPF com zeros), o telefone e a data com hora que não fecham um CPF
+  ficam. O trecho que junta mais de um valor (a data e o CPF, dois CPFs) é conferido por partes: o CNS em grupos
+  (3-4-4-4), o CPF em grupos ("123.456.789-09", "123 456 789 09", "12.345.678-90") e, depois, cada pedaço entre espaços,
+  barras e os separadores de lista (ponto e vírgula, barra vertical, asterisco, barra invertida) e, dentro dele, os 11
+  ou mais dígitos colados (o número exportado como decimal, "12345678909.0", sai "•••••••••09.0"; dois CPFs ligados por
   hífen). Esconder de novo não muda o que já saiu escondido. O exemplo é escondido antes do corte em 60 caracteres (o
   corte não deixa meio documento à mostra), e o cabeçalho, antes do corte em 200 (o de verdade é curto; a célula enorme
   na linha do cabeçalho seria escondida inteira a cada leitura: 0,7 s a de 8 MB só de números, contra 37 µs com o
   corte); dos dois, só os primeiros 1.000 caracteres da célula são lidos. Os exemplos vêm das 200 primeiras linhas, até
-  3 distintos e até 10.000 caracteres lidos por coluna (`exemplosDasColunas`): a coluna com o mesmo valor longo em
-  todas as linhas para depois de 10; no pior caso (200 colunas assim), de 0,1 a 0,25 s de máscara no envio, contra 2,6
-  a 4 s sem o teto. No arquivo sem linha de cabeçalho, a primeira linha de dados faz as vezes dele: o documento dela
-  sai escondido na estrutura e no mapeamento guardado, e os cabeçalhos (o nome e o nascimento dessa pessoa) só vêm no
-  detalhe completo e na leitura do mapeamento guardado, as duas na trilha; no acompanhamento, vêm como "Coluna N". O
-  que foi gravado antes da máscara (os exemplos, os cabeçalhos e o mapeamento guardado) é escondido na leitura com a
-  mesma regra; no mapeamento guardado, normalizado, o `_` volta a ser espaço antes (a célula que juntava a data e o
-  CPF em grupos, `10_05_1990_123_456_789_09`, sai `10_05_1990_09`). Os exemplos servem só ao mapeamento: são apagados
-  com o arquivo (na aplicação, no descarte, na expiração e no encerramento da aplicação parada), e os cabeçalhos
-  ficam. O nome e os outros dados da coluna aparecem como estão (em "Limites e pendências").
+  3 distintos e até 10.000 caracteres lidos por coluna (`exemplosDasColunas`): a coluna com o mesmo valor longo em todas
+  as linhas para depois de 10; no pior caso (200 colunas assim), de 0,1 a 0,25 s de máscara no envio, contra 2,6 a 4 s
+  sem o teto. No arquivo sem linha de cabeçalho, a primeira linha de dados faz as vezes dele: o documento dela sai
+  escondido na estrutura e no mapeamento guardado, e os cabeçalhos (o nome e o nascimento dessa pessoa) só vêm no
+  detalhe completo e na leitura do mapeamento guardado, as duas na trilha; no acompanhamento, vêm como "Coluna N". O que
+  foi gravado antes da máscara (os exemplos, os cabeçalhos e o mapeamento guardado) é escondido na leitura com a mesma
+  regra; no mapeamento guardado, normalizado, o `_` volta a ser espaço antes (a célula que juntava a data e o CPF em
+  grupos, `10_05_1990_123_456_789_09`, sai `10_05_1990_09`). Os exemplos servem só ao mapeamento: são apagados com o
+  arquivo (na aplicação, no descarte, na expiração e no encerramento da aplicação parada), e os cabeçalhos ficam. O nome
+  e os outros dados da coluna aparecem como estão (em "Limites e pendências").
 - Erros: 413 acima do teto (antes de ler o corpo); 415 com corpo JSON, XML ou formulário; 400 `ARQUIVO_VAZIO`; 422
   `ARQUIVO_RECUSADO` (com o motivo), `ENTIDADE_INDISPONIVEL` (a entidade de outra entrega) e `DEPENDENCIA_PENDENTE`
   (a entidade anterior ainda não aplicada no mesmo sistema); 409
@@ -577,13 +590,13 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   (`exemplosAntigos`: as aplicadas ou descartadas antes de os exemplos irem com o arquivo; a leitura da importação
   também os apaga antes de mostrar).
 - `GET /importacoes` devolve as 100 mais recentes, sem as listas da aplicação (`recusadosNaAplicacao` vazia, sem
-  `avisosNaAplicacao`) e sem trilha. `GET /importacoes/:id` é o detalhe completo: os exemplos, as listas da aplicação
-  e a prévia nominal em PREVIA, APLICANDO e APLICADA; cada leitura vai para a trilha (`migracao.ver_previa` com a
-  prévia, `migracao.ver_importacao` sem ela). Com `?acompanhar=1` (a tela acompanhando o trabalho em segundo plano, a
-  cada 2 s), vem sem a prévia, sem os exemplos, com "Coluna N" no lugar dos cabeçalhos (no arquivo sem linha de
-  cabeçalho, eles são a primeira pessoa), sem as listas da aplicação e sem trilha; no fim, a tela lê o detalhe
-  completo. As respostas das ações (envio, prévia, aplicação, descarte) trazem o detalhe sem uma leitura a mais na
-  trilha: a ação já está nela.
+  `avisosNaAplicacao`) e sem trilha. `GET /importacoes/:id` é o detalhe completo: os exemplos, as listas da aplicação e
+  a prévia nominal em PREVIA, APLICANDO e APLICADA; cada leitura vai para a trilha (`migracao.ver_previa` com a prévia,
+  `migracao.ver_importacao` sem ela). Com `?acompanhar=1` (a tela acompanhando o trabalho em segundo plano, a cada 2 s),
+  vem sem a prévia, sem os exemplos, com "Coluna N" no lugar dos cabeçalhos (no arquivo sem linha de cabeçalho, eles são
+  a primeira pessoa), sem os nomes das folhas e os avisos da leitura, sem as listas da aplicação e sem trilha; no fim, a
+  tela lê o detalhe completo. As respostas das ações (envio, prévia, aplicação, descarte) trazem o detalhe sem uma
+  leitura a mais na trilha: a ação já está nela.
 
 ## Limites e pendências
 
@@ -594,12 +607,12 @@ Na trilha encadeada da instituição, sem o conteúdo das linhas:
   mapeamento guardado (`legacy_import_mappings`), com os documentos escondidos: no arquivo sem linha de cabeçalho, eles
   são a primeira pessoa do arquivo (o nome, o nascimento), com a leitura na trilha. O prazo, quando decidido, entra na
   tarefa periódica `migracao`.
-- Os exemplos e os cabeçalhos escondem o CPF e o CNS pela forma, mas não o nome da pessoa, o da mãe nem os outros
-  dados que a coluna traga (endereço, telefone com máscara, um campo de texto livre), nem o documento fora das formas
-  acima (com letras no meio, ou em grupos separados por barra junto de outro número). Os exemplos servem para
-  reconhecer a coluna no mapeamento e ficam só até o fim da importação; os cabeçalhos ficam (no arquivo sem linha de
-  cabeçalho, com a primeira pessoa: acima, "Prazo de guarda"). Só a gestão os vê, com a leitura na trilha; o
-  acompanhamento mostra "Coluna N".
+- Os exemplos e os cabeçalhos escondem o CPF e o CNS pela forma, mas não o nome da pessoa, o da mãe nem os outros dados
+  que a coluna traga (endereço, telefone com máscara, um campo de texto livre), nem o documento fora das formas acima
+  (com letras no meio, com ":" entre os grupos, com parênteses no meio de um texto, ou em grupos separados por barra
+  junto de outro número). Os exemplos servem para reconhecer a coluna no mapeamento e ficam só até o fim da importação;
+  os cabeçalhos ficam (no arquivo sem linha de cabeçalho, com a primeira pessoa: acima, "Prazo de guarda"). Só a gestão
+  os vê, com a leitura na trilha; o acompanhamento mostra "Coluna N".
 - A importação RECEBIDA ou PREVIA enviada antes desta entrega guarda os exemplos como eram: sem a máscara e cortados
   em 60 caracteres. A leitura os esconde, mas o documento cortado no meio perde a forma, e o começo dele aparece até a
   importação terminar ou expirar (no máximo 7 dias). A aplicada ou descartada antes desta entrega perde os exemplos na

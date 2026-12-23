@@ -4,11 +4,22 @@ import { constants, crc32, deflateRawSync } from 'node:zlib';
 import { CNES_PENDENTE, competencia as competenciaOf } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
+import { CargasDoProcesso, MSG_ENVIO_DO_TENANT } from '../src/core/raw-body';
 import { lerCid10 } from '../src/modules/atendimento/cid.service';
+import { BillingService } from '../src/modules/billing/billing.service';
 import { BPA_C_LINE, BPA_HEADER, BPA_I_LINE, controlField, lineWidth } from '../src/modules/billing/bpa-layout';
 import { isFirstBusinessDay } from '../src/modules/billing/calendar';
-import { readSigtapZip, SIGTAP_MAX_CELLS, SIGTAP_MAX_LAYOUT_BYTES, SIGTAP_MAX_LINES, SIGTAP_MAX_TABLE_BYTES, SIGTAP_MAX_TOTAL_BYTES } from '../src/modules/billing/sigtap-parser';
-import { readZip, ZipError } from '../src/modules/billing/zip';
+import {
+  readSigtapZip,
+  SIGTAP_MAX_CELLS,
+  SIGTAP_MAX_LAYOUT_BYTES,
+  SIGTAP_MAX_LINE_CHARS,
+  SIGTAP_MAX_LINES,
+  SIGTAP_MAX_TABLE_BYTES,
+  SIGTAP_MAX_TOTAL_BYTES,
+  SIGTAP_ZIP_MAX_BYTES,
+} from '../src/modules/billing/sigtap-parser';
+import { readZip, tamanhoLegivel, ZipError } from '../src/modules/billing/zip';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 
 const enabled = await pgAvailable();
@@ -160,6 +171,36 @@ function umaEntrada(nome: string, dados: Buffer, tamanho: number, metodo = 8): B
   return Buffer.concat([local, nomeBuf, dados, central, nomeBuf, fim]);
 }
 
+/** Um fluxo deflate só, com o cabeçalho local, e várias entradas do diretório central apontando para ele. */
+function sobrepostas(fluxo: Buffer, entradas: { nome: string; tamanho: number }[]): Buffer {
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(fluxo.length, 18);
+  const diretorio = Buffer.concat(
+    entradas.map(({ nome, tamanho }) => {
+      const nomeBuf = Buffer.from(nome, 'latin1');
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0);
+      central.writeUInt16LE(20, 4);
+      central.writeUInt16LE(20, 6);
+      central.writeUInt16LE(8, 10);
+      central.writeUInt32LE(fluxo.length, 20);
+      central.writeUInt32LE(tamanho, 24);
+      central.writeUInt16LE(nomeBuf.length, 28);
+      return Buffer.concat([central, nomeBuf]);
+    }),
+  );
+  const fim = Buffer.alloc(22);
+  fim.writeUInt32LE(0x06054b50, 0);
+  fim.writeUInt16LE(entradas.length, 8);
+  fim.writeUInt16LE(entradas.length, 10);
+  fim.writeUInt32LE(diretorio.length, 12);
+  fim.writeUInt32LE(30 + fluxo.length, 16);
+  return Buffer.concat([local, fluxo, diretorio, fim]);
+}
+
 describe('leitor de zip da SIGTAP e da CID-10', () => {
   const texto = 'CO_PROCEDIMENTO;NO_PROCEDIMENTO;TP_COMPLEXIDADE\r\n'.repeat(100);
   const maior = 'Arquivo ZIP inválido: tb_procedimento.txt descompacta mais do que o tamanho declarado';
@@ -183,7 +224,7 @@ describe('leitor de zip da SIGTAP e da CID-10', () => {
     // A entrada declara 2.000 bytes e tem bytes inválidos: com o teto de 1.999, a recusa vem antes do zlib.
     const lixo = umaEntrada('a.txt', Buffer.alloc(16, 0xff), 2000);
     expect(() => readZip(lixo)).toThrow('invalid block type');
-    expect(() => readZip(lixo, { maxTotal: 1999 })).toThrow(new ZipError('Arquivo ZIP inválido: passa de 1999 bytes descompactado'));
+    expect(() => readZip(lixo, { maxTotal: 1999 })).toThrow(new ZipError('Arquivo ZIP inválido: os arquivos lidos do zip passam de 1.999 bytes descompactados'));
     const dois = makeZip({ 'a.txt': 'x'.repeat(1000), 'b.txt': 'y'.repeat(1000) });
     expect(readZip(dois, { maxTotal: 2000 }).map((e) => e.data.length)).toEqual([1000, 1000]);
     expect(() => readZip(dois, { maxTotal: 1999 })).toThrow(ZipError);
@@ -215,6 +256,44 @@ describe('leitor de zip da SIGTAP e da CID-10', () => {
     expect(() => codigos(cid(cabecalho + '\n'.repeat(16 * 1024 * 1024 - 4096)))).toThrow('CID-10-CATEGORIAS.CSV passa de 100.000 linhas');
   });
 
+  it('a carga da CID-10 confere cada linha nos bytes (até 4.096): o campo entre aspas de quase 16 MB é recusado antes de virar texto', () => {
+    const categorias = 'CAT;CLASSIF;DESCRICAO;DESCRABREV;REFER;EXCLUIDOS;\r\nA00;;Cólera;A00   Colera;;;\r\n';
+    const cid = (subcategorias: Buffer | string) => makeZip({ 'CID-10-CATEGORIAS.CSV': categorias, 'CID-10-SUBCATEGORIAS.CSV': subcategorias });
+    // O caso da revisão: um zip de uns 16 KB com o cabeçalho de quase 16 MB, num campo entre aspas. Antes, o campo era
+    // montado letra a letra (16 milhões de pedaços de texto) e o processo caía com o heap de 512 MB da produção.
+    const grande = Buffer.concat([Buffer.from('"'), Buffer.alloc(Math.floor(15.8 * 1024 * 1024), 'x'), Buffer.from('";SUBCAT;RESTRSEXO;DESCRICAO;DESCRABREV\n')]);
+    const zip = cid(grande);
+    expect(zip.length).toBeLessThan(32 * 1024);
+    const cpu = process.cpuUsage();
+    expect(() => lerCid10(zip)).toThrow('O arquivo não é a CID-10 do DATASUS: a linha 1 de CID-10-SUBCATEGORIAS.CSV passa de 4.096 caracteres');
+    // Com quase 16 MB de ";" no lugar das aspas, também (antes, recusado só no fim, com uns 300 MB de heap).
+    expect(() => lerCid10(cid(Buffer.concat([Buffer.alloc(Math.floor(15.8 * 1024 * 1024), ';'), Buffer.from('SUBCAT;RESTRSEXO;DESCRICAO;DESCRABREV\n')])))).toThrow(
+      'a linha 1 de CID-10-SUBCATEGORIAS.CSV passa de 4.096 caracteres',
+    );
+    const { user, system } = process.cpuUsage(cpu);
+    expect((user + system) / 1e6).toBeLessThan(2);
+    // A linha conta com o \r: 4.096 bytes passam, 4.097 não; a última linha, sem quebra no fim, também é conferida.
+    const cabecalho = 'SUBCAT;CLASSIF;RESTRSEXO;CAUSAOBITO;DESCRICAO;DESCRABREV;REFER;EXCLUIDOS;\r\n';
+    const linha = (tamanho: number, fim: string) => {
+      const inicio = 'A000;;;;"Cólera ';
+      return inicio + 'x'.repeat(tamanho - inicio.length - '";A00.0 Colera;;;'.length - fim.length) + '";A00.0 Colera;;;' + fim;
+    };
+    expect(lerCid10(cid(cabecalho + linha(4096, '\r'))).map((l) => l.code)).toEqual(['A00', 'A000']);
+    expect(() => lerCid10(cid(cabecalho + linha(4097, '\r')))).toThrow('a linha 2 de CID-10-SUBCATEGORIAS.CSV passa de 4.096 caracteres');
+    expect(() => lerCid10(cid(cabecalho + linha(4096, '\r\n') + linha(4097, '')))).toThrow('a linha 3 de CID-10-SUBCATEGORIAS.CSV passa de 4.096 caracteres');
+  });
+
+  it('os campos entre aspas da CID-10 seguem lidos como antes: o ";" dentro das aspas e as aspas dobradas', () => {
+    const zip = makeZip({
+      'CID-10-CATEGORIAS.CSV': 'CAT;CLASSIF;DESCRICAO;DESCRABREV;REFER;EXCLUIDOS;\r\n"A00";;"Cólera; com ""aspas"" dentro";A00   Colera;;;\r\n',
+      'CID-10-SUBCATEGORIAS.CSV': '"SUBCAT";CLASSIF;RESTRSEXO;CAUSAOBITO;DESCRICAO;DESCRABREV;REFER;EXCLUIDOS;\r\nA000;;"F";;Có"lera" devida;"A00.0 ""Colera"" dev";;;\r\n',
+    });
+    expect(lerCid10(zip)).toEqual([
+      { code: 'A00', description: 'Cólera; com "aspas" dentro', shortDescription: 'Colera', category: true, sexRestriction: 'F' },
+      { code: 'A000', description: 'Cólera devida', shortDescription: '"Colera" dev', category: false, sexRestriction: 'F' },
+    ]);
+  });
+
   it('com `select`, só as entradas escolhidas são abertas, cada uma com o teto do tamanho declarado dela', () => {
     // A entrada b.txt tem o fluxo estragado: lida, quebra o zip inteiro; deixada de fora, nem é aberta.
     const zip = estragar(makeZip({ 'a.txt': 'aaaa', 'b.txt': 'bbbb', 'c.txt': 'cccc' }), 1);
@@ -230,12 +309,64 @@ describe('leitor de zip da SIGTAP e da CID-10', () => {
     // estragado).
     expect(() => readZip(estragar(zip, 0), { select: sem('b.txt', 3) })).toThrow(new ZipError('Arquivo ZIP inválido: a.txt passa de 3 bytes descompactado'));
   });
+
+  it('as entradas lidas não dividem bytes: as sobrepostas são recusadas antes de descompactar qualquer uma, na SIGTAP e na CID-10', () => {
+    // Um fluxo só, estragado no fim (descompactado, daria "corrompido"), sob várias entradas do diretório central.
+    // Antes, cada entrada descompactava o fluxo inteiro: com blocos deflate vazios, que não geram saída, 65.535
+    // entradas num zip de 10 MB travavam o processo da API por quase uma hora (a revisão da entrega 7).
+    const fluxo = Buffer.concat([deflateRawSync(Buffer.from('x'.repeat(100)), { finishFlush: constants.Z_SYNC_FLUSH }), Buffer.alloc(16, 0xff)]);
+    const duas = sobrepostas(fluxo, [
+      { nome: 'a.txt', tamanho: 100 },
+      { nome: 'b.txt', tamanho: 100 },
+    ]);
+    expect(() => readZip(duas)).toThrow(new ZipError('Arquivo ZIP inválido: b.txt divide os dados com a.txt'));
+    // Só uma das duas lida: não divide nada com outra lida, e o fluxo é descompactado (e recusado como corrompido).
+    expect(() => readZip(duas, { select: (nome) => (nome === 'a.txt' ? 100 : null) })).toThrow(new ZipError('Arquivo ZIP inválido: a.txt está corrompido (invalid block type)'));
+    const muitas = sobrepostas(
+      fluxo,
+      Array.from({ length: 65_535 }, (_, i) => ({ nome: `CID-10-${i}.CSV`, tamanho: 100 })),
+    );
+    const cpu = process.cpuUsage();
+    expect(() => readZip(muitas, { maxTotal: 16 * 1024 * 1024 })).toThrow('divide os dados com');
+    expect(() => lerCid10(muitas)).toThrow('O arquivo não é a CID-10 do DATASUS: o zip não abriu');
+    const { user, system } = process.cpuUsage(cpu);
+    expect((user + system) / 1e6).toBeLessThan(2);
+    // As oito partes da SIGTAP sobre o mesmo fluxo.
+    const partes = Object.keys(sigtapFiles()).map((nome) => ({ nome, tamanho: 100 }));
+    expect(() => readSigtapZip(sobrepostas(fluxo, partes))).toThrow(new ZipError('Arquivo ZIP inválido: tb_procedimento_layout.txt divide os dados com tb_procedimento.txt'));
+  });
+
+  it('o fluxo de cada entrada cabe no tamanho declarado: os blocos deflate vazios, que não geram saída, não passam', () => {
+    // Blocos guardados vazios (5 bytes cada, nenhum byte de saída) antes do bloco final com os dados (8.192 bytes): o
+    // teto do fluxo é o tamanho declarado + 1/8 + 1 KB, 10.240 bytes. O deflate de verdade cresce no máximo uns 0,03%.
+    const dados = Buffer.alloc(8192, 0x61);
+    const vazio = (n: number) => Buffer.concat(Array.from({ length: n }, () => Buffer.from([0x00, 0x00, 0x00, 0xff, 0xff])));
+    // O bloco final guardado: o bit do último bloco, o tamanho (8.192) e o complemento dele, seguidos dos dados.
+    const fluxo = (vazios: number) => Buffer.concat([vazio(vazios), Buffer.from([0x01, 0x00, 0x20, 0xff, 0xdf]), dados]);
+    expect(fluxo(408).length).toBe(10_237);
+    expect(readZip(umaEntrada('a.txt', fluxo(408), 8192))[0]!.data).toEqual(dados);
+    expect(() => readZip(umaEntrada('a.txt', fluxo(409), 8192))).toThrow(new ZipError('Arquivo ZIP inválido: a.txt tem mais dados compactados do que o tamanho declarado comporta'));
+    // 1 MiB de blocos vazios sob uma entrada que declara 0 byte: recusada antes do zlib.
+    expect(() => readZip(umaEntrada('a.txt', vazio(209_715), 0))).toThrow(new ZipError('Arquivo ZIP inválido: a.txt tem mais dados compactados do que o tamanho declarado comporta'));
+  });
+
+  it('o nome da entrada nas mensagens: sem a pasta, sem caracteres de controle e com até 120 caracteres; os tamanhos em MB, KB ou bytes', () => {
+    const tres = Buffer.from('abc');
+    expect(() => readZip(umaEntrada('pasta\u0000/a\u0001b.csv', tres, 3, 99))).toThrow(new ZipError('Método de compressão não suportado (99) em a?b.csv'));
+    expect(() => readZip(umaEntrada(`${'n'.repeat(200)}.csv`, tres, 3, 99))).toThrow(new ZipError(`Método de compressão não suportado (99) em ${'n'.repeat(120)}…`));
+    expect([64 * 1024 * 1024, 24 * 1024 * 1024, 65_536, 1536, 1999, 1].map(tamanhoLegivel)).toEqual(['64 MB', '24 MB', '64 KB', '1.536 bytes', '1.999 bytes', '1 byte']);
+  });
 });
 
-/** O caso da revisão (entrega 7): um zip honesto de uns 64 KB, com 64 MiB de quebras de linha nos procedimentos. */
-function bombaDaRevisao(): Buffer {
-  return makeZip({ 'tb_procedimento.txt': Buffer.alloc(64 * 1024 * 1024, 0x0a), 'tb_procedimento_layout.txt': 'Coluna,Tamanho,Inicio,Fim,Tipo\nCO_PROCEDIMENTO,10,1,10,VARCHAR2\n' });
+/**
+ * O caso da revisão (entrega 7): um zip honesto de uns 64 KB, com 64 MiB de quebras de linha nos procedimentos (hoje,
+ * acima do teto da parte, de 24 MiB); com `mb`, as quebras no tamanho dado.
+ */
+function bombaDaRevisao(mb = 64): Buffer {
+  return makeZip({ 'tb_procedimento.txt': Buffer.alloc(mb * 1024 * 1024, 0x0a), 'tb_procedimento_layout.txt': 'Coluna,Tamanho,Inicio,Fim,Tipo\nCO_PROCEDIMENTO,10,1,10,VARCHAR2\n' });
 }
+
+const MB = 1024 * 1024;
 
 describe('o teto da carga da SIGTAP (pacotes sintéticos)', () => {
   const base = () => readSigtapZip(sigtapZip());
@@ -313,25 +444,31 @@ describe('o teto da carga da SIGTAP (pacotes sintéticos)', () => {
     const zip = sigtapZip();
     const nomes = Object.keys(sigtapFiles());
     const k = (nome: string) => nomes.indexOf(nome);
-    // A parte que declara mais do que tem continua lida, como antes: cada tabela até 64 MB, cada layout até 64 KB. Um
-    // byte a mais, é recusada sem abrir o fluxo (estragado aqui: aberto, daria "invalid block type").
+    // A parte que declara mais do que tem continua lida, como antes: a tabela de procedimentos até 24 MB, as outras até
+    // 64 MB, cada layout até 64 KB. Um byte a mais, é recusada sem abrir o fluxo (estragado aqui: aberto, daria
+    // "invalid block type").
     expect(() => readSigtapZip(estragar(zip, k('tb_procedimento.txt')))).toThrow('invalid block type');
-    expect(readSigtapZip(declarar(zip, k('tb_procedimento.txt'), SIGTAP_MAX_TABLE_BYTES))).toEqual(base());
-    expect(() => readSigtapZip(estragar(declarar(zip, k('tb_procedimento.txt'), SIGTAP_MAX_TABLE_BYTES + 1), k('tb_procedimento.txt')))).toThrow(
-      new ZipError('Arquivo ZIP inválido: tb_procedimento.txt passa de 67108864 bytes descompactado'),
-    );
+    for (const [tabela, teto] of Object.entries(SIGTAP_MAX_TABLE_BYTES)) {
+      const i = k(`${tabela}.txt`);
+      expect(readSigtapZip(declarar(zip, i, teto))).toEqual(base());
+      expect(() => readSigtapZip(estragar(declarar(zip, i, teto + 1), i))).toThrow(new ZipError(`Arquivo ZIP inválido: ${tabela}.txt passa de ${tamanhoLegivel(teto)} descompactado`));
+    }
+    expect(SIGTAP_MAX_TABLE_BYTES).toEqual({ tb_procedimento: 24 * MB, rl_procedimento_ocupacao: 64 * MB, rl_procedimento_cid: 64 * MB, rl_procedimento_registro: 64 * MB });
+    expect(() => readSigtapZip(estragar(declarar(zip, k('tb_procedimento.txt'), 24 * MB + 1), k('tb_procedimento.txt')))).toThrow(new ZipError('Arquivo ZIP inválido: tb_procedimento.txt passa de 24 MB descompactado'));
     expect(readSigtapZip(declarar(zip, k('rl_procedimento_cid_layout.txt'), SIGTAP_MAX_LAYOUT_BYTES))).toEqual(base());
     expect(() => readSigtapZip(estragar(declarar(zip, k('rl_procedimento_cid_layout.txt'), SIGTAP_MAX_LAYOUT_BYTES + 1), k('rl_procedimento_cid_layout.txt')))).toThrow(
-      new ZipError('Arquivo ZIP inválido: rl_procedimento_cid_layout.txt passa de 65536 bytes descompactado'),
+      new ZipError('Arquivo ZIP inválido: rl_procedimento_cid_layout.txt passa de 64 KB descompactado'),
     );
-    // A soma das partes lidas vai até 96 MB: a de procedimentos declarando 48 MB e a de CIDs, o que falta.
+    // A soma das partes lidas vai até 96 MB: as de procedimentos e de ocupações declarando 24 MB cada, e a de CIDs, o
+    // que falta.
     const tamanho = (nome: string) => sigtapFiles()[nome]!.length;
-    const outras = nomes.reduce((s, nome) => s + tamanho(nome), 0) - tamanho('tb_procedimento.txt') - tamanho('rl_procedimento_cid.txt');
-    const metade = SIGTAP_MAX_TOTAL_BYTES / 2;
-    const somando = (mais: number) => declarar(declarar(zip, k('tb_procedimento.txt'), metade), k('rl_procedimento_cid.txt'), SIGTAP_MAX_TOTAL_BYTES - metade - outras + mais);
+    const declaradas = ['tb_procedimento.txt', 'rl_procedimento_ocupacao.txt', 'rl_procedimento_cid.txt'];
+    const outras = nomes.reduce((s, nome) => s + tamanho(nome), 0) - declaradas.reduce((s, nome) => s + tamanho(nome), 0);
+    const somando = (mais: number) =>
+      declarar(declarar(declarar(zip, k('tb_procedimento.txt'), 24 * MB), k('rl_procedimento_ocupacao.txt'), 24 * MB), k('rl_procedimento_cid.txt'), SIGTAP_MAX_TOTAL_BYTES - 48 * MB - outras + mais);
     expect(readSigtapZip(somando(0))).toEqual(base());
     // Um byte a mais: a soma passa na última parte (estragada), recusada antes de abrir.
-    expect(() => readSigtapZip(estragar(somando(1), nomes.length - 1))).toThrow(new ZipError('Arquivo ZIP inválido: passa de 100663296 bytes descompactado'));
+    expect(() => readSigtapZip(estragar(somando(1), nomes.length - 1))).toThrow(new ZipError('Arquivo ZIP inválido: os arquivos lidos do zip passam de 96 MB descompactados'));
     // As partes que a carga não lê não contam na soma: o leia-me declarando 4 GB.
     expect(readSigtapZip(declarar(makeZip({ ...sigtapFiles(), 'LEIAME.TXT': 'x' }), nomes.length, 0xffffffff))).toEqual(base());
   });
@@ -355,9 +492,11 @@ describe('o teto da carga da SIGTAP (pacotes sintéticos)', () => {
     const layout = ate(layoutProc, 1_000);
     expect(readSigtapZip(makeZip({ ...sigtapFiles(), 'tb_procedimento_layout.txt': layout }))).toEqual(base());
     expect(() => readSigtapZip(makeZip({ ...sigtapFiles(), 'tb_procedimento_layout.txt': layout + '\r\n' }))).toThrow('tb_procedimento_layout.txt passa de 1.000 linhas');
-    // O caso da revisão para na quebra 50.001, sem montar 64 milhões de linhas (o custo dele, no processo filho de
+    // O caso da revisão (64 MiB de quebras) passa do teto da parte e é recusado sem descompactar; com 24 MiB (o teto),
+    // para na quebra 50.001, sem montar 24 milhões de linhas (o custo dos dois, no processo filho de
     // billing-sigtap-memoria.test.ts).
-    expect(() => readSigtapZip(bombaDaRevisao())).toThrow(recusa.tb_procedimento);
+    expect(() => readSigtapZip(bombaDaRevisao())).toThrow(new ZipError('Arquivo ZIP inválido: tb_procedimento.txt passa de 24 MB descompactado'));
+    expect(() => readSigtapZip(bombaDaRevisao(24))).toThrow(recusa.tb_procedimento);
   });
 
   it('as linhas × colunas do layout de cada tabela vão até 8 milhões (cada linha vira um registro com todas as colunas)', () => {
@@ -370,6 +509,59 @@ describe('o teto da carga da SIGTAP (pacotes sintéticos)', () => {
     expect(colunas).toBe(160);
     expect(readSigtapZip(pacote(colunas))).toEqual(base());
     expect(() => readSigtapZip(pacote(colunas + 1))).toThrow('tb_procedimento.txt tem linhas e colunas demais: 50.000 linhas × 161 colunas do layout passam de 8.000.000');
+  });
+
+  it('as colunas do layout ficam dentro da linha, e a soma das larguras e cada linha vão até 4.096 caracteres', () => {
+    const ler = (partes: Record<string, string | Buffer>) => () => readSigtapZip(makeZip({ ...sigtapFiles(), ...partes }));
+    expect(SIGTAP_MAX_LINE_CHARS).toBe(4096);
+    // 999 colunas em branco sobrepostas sobre a linha: na revisão, 60 s de CPU com o laço de eventos parado (cada
+    // coluna percorre a linha no trim). Agora, recusado antes de ler uma linha.
+    const sobrepostas = layoutProc + Array.from({ length: 986 }, (_, i) => `\r\nX${i},4000,1,4000,CHAR`).join('');
+    expect(ler({ 'tb_procedimento_layout.txt': sobrepostas })).toThrow('tb_procedimento_layout.txt tem colunas largas demais: a soma das larguras passa de 4.096 caracteres');
+    // A soma no teto é lida (o layout real com uma coluna a mais, que a carga não usa, até 4.096).
+    expect(ler({ 'tb_procedimento_layout.txt': `${layoutProc}\r\nX,${4096 - 324},1,${4096 - 324},CHAR` })()).toEqual(base());
+    expect(ler({ 'tb_procedimento_layout.txt': `${layoutProc}\r\nX,${4097 - 324},1,${4097 - 324},CHAR` })).toThrow('a soma das larguras passa de 4.096 caracteres');
+    // A coluna fora da linha: depois de 4.096, começando em 0, acabando antes de começar, ou sem posição inteira.
+    for (const coluna of ['X,1,4097,4097,CHAR', 'X,1,0,1,CHAR', 'X,1,5,4,CHAR', 'X,1,1.5,2,CHAR', 'X,1,a,2,CHAR']) {
+      expect(ler({ 'rl_procedimento_cid_layout.txt': `${layoutCid}\r\n${coluna}` })).toThrow('rl_procedimento_cid_layout.txt tem a coluna X fora da linha (início e fim de 1 a 4.096)');
+    }
+    // A linha: até 4.096 caracteres sem a quebra (em branco aqui, para não mudar o resultado), lida; um a mais,
+    // recusada nos bytes, antes de virar texto, com quebra ou na última linha.
+    const procs = sigtapFiles()['tb_procedimento.txt']!;
+    expect(ler({ 'tb_procedimento.txt': `${procs}\r\n${' '.repeat(4096)}\r\n` })()).toEqual(base());
+    expect(ler({ 'tb_procedimento.txt': `${procs}\r\n${' '.repeat(4097)}\r\n` })).toThrow('tb_procedimento.txt tem linha com mais de 4.096 caracteres');
+    expect(ler({ 'tb_procedimento.txt': `${procs}\r\n${' '.repeat(4097)}` })).toThrow('tb_procedimento.txt tem linha com mais de 4.096 caracteres');
+    // O nome de procedimento de 20 MiB (na revisão, 60 MiB gravados no banco e devolvidos inteiros em cada busca).
+    expect(ler({ 'tb_procedimento.txt': `${procs}\r\n0301060118${'N'.repeat(20 * MB)}` })).toThrow('tb_procedimento.txt tem linha com mais de 4.096 caracteres');
+    // O byte nulo, que o texto do Postgres não aceita.
+    expect(ler({ 'rl_procedimento_cid.txt': '0301060061I10\u0000S' })).toThrow('rl_procedimento_cid.txt tem bytes nulos: não é um arquivo de texto');
+  });
+
+  it('o que o banco não guardaria fica de fora (CID, competência e números fora da coluna) ou recusa o pacote (procedimento repetido)', () => {
+    const layoutCidDe = (largura: number) => `Coluna,Tamanho,Inicio,Fim,Tipo\r\nCO_PROCEDIMENTO,10,1,10,VARCHAR2\r\nCO_CID,${largura},11,${10 + largura},VARCHAR2`;
+    const cids = (linhas: string[]) => readSigtapZip(makeZip({ ...sigtapFiles(), 'rl_procedimento_cid.txt': linhas.join('\r\n'), 'rl_procedimento_cid_layout.txt': layoutCidDe(5) })).cid;
+    // O CID com 3 ou 4 letras ou algarismos (VARCHAR(4) no banco), em maiúsculas. Antes, 'ÿ12' virava 'Ÿ12' (fora do
+    // latin1), 'ß10' virava 'SS10', e com a coluna larga passava o CID de 5 letras ou mais (o banco recusava a carga
+    // inteira com 500, sem o ERRO no histórico).
+    const linhas = ['\u00ff12', '\u00df10', '\u00b512', 'A0000', 'R5', 'I10.', 'r074', 'I10'].map((cid) => `0301060061${cid}`);
+    expect(cids(linhas)).toEqual([
+      { procedureCode: '0301060061', cid: 'R074' },
+      { procedureCode: '0301060061', cid: 'I10' },
+    ]);
+    // A competência do procedimento com 6 algarismos (senão, vazia: na carga, vale a do pacote, a primeira válida); o
+    // inteiro até o máximo do INTEGER e o valor até 9.999.999.999,99 (DECIMAL(12,2)): fora disso, 0.
+    const layout = ['Coluna,Tamanho,Inicio,Fim,Tipo', 'CO_PROCEDIMENTO,10,1,10,VARCHAR2', 'QT_MAXIMA_EXECUCAO,10,11,20,NUMBER', 'VL_SA,13,21,33,NUMBER', 'DT_COMPETENCIA,8,34,41,VARCHAR2'].join('\r\n');
+    const procs = ['0301060061' + '2147483648' + '1000000000000' + '20261299', '0211020036' + '2147483647' + '0999999999999' + '202612'].join('\r\n');
+    const lido = readSigtapZip(makeZip({ ...sigtapFiles(), 'tb_procedimento.txt': procs, 'tb_procedimento_layout.txt': layout }));
+    const vazio = { name: '', complexity: null, sex: 'I', minAgeMonths: 0, maxAgeMonths: 0, valueSh: 0, valueSp: 0 };
+    expect(lido.procedures).toEqual([
+      { ...vazio, code: '0301060061', maxQuantity: 0, valueSa: 0, competencia: '' },
+      { ...vazio, code: '0211020036', maxQuantity: 2_147_483_647, valueSa: 9_999_999_999.99, competencia: '202612' },
+    ]);
+    expect(lido.competencia).toBe('202612');
+    // O procedimento repetido (o código é a chave da tabela no banco: antes, 500 na gravação).
+    const repetido = [sigtapFiles()['tb_procedimento.txt']!, proc('0301060061', 'OUTRO NOME', 'I', 1, 0, 9999, 1)].join('\r\n');
+    expect(() => readSigtapZip(makeZip({ ...sigtapFiles(), 'tb_procedimento.txt': repetido }))).toThrow('tb_procedimento.txt repete o procedimento 0301060061');
   });
 });
 
@@ -388,6 +580,22 @@ describe.runIf(enabled)('faturamento SUS', () => {
         res.writeHead(200, { 'content-type': 'application/zip' }).end(sigtapZip());
       } else if (req.url === '/sigtap/TabelaUnificada_209901.zip') {
         res.writeHead(200, { 'content-type': 'application/zip' }).end(bomba);
+      } else if (req.url === '/sigtap/TabelaUnificada_209902.zip') {
+        // Declara 60 MB e um byte e manda só o começo: a recusa é pelo cabeçalho, sem esperar o corpo.
+        res.writeHead(200, { 'content-type': 'application/zip', 'content-length': String(SIGTAP_ZIP_MAX_BYTES + 1) }).write(Buffer.alloc(1024));
+      } else if (req.url === '/sigtap/TabelaUnificada_209903.zip') {
+        // Sem Content-Length (em pedaços): 61 pedaços de 1 MB, até a API desistir.
+        res.writeHead(200, { 'content-type': 'application/zip' });
+        const pedaco = Buffer.alloc(1024 * 1024);
+        let enviados = 0;
+        const enviar = () => {
+          while (enviados < 61 && !res.destroyed) {
+            enviados++;
+            if (!res.write(pedaco)) return void res.once('drain', enviar);
+          }
+          if (!res.destroyed) res.end();
+        };
+        enviar();
       } else res.writeHead(404).end();
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -399,6 +607,7 @@ describe.runIf(enabled)('faturamento SUS', () => {
   });
   afterAll(async () => {
     await t?.close();
+    server?.closeAllConnections();
     server?.close();
   });
 
@@ -515,10 +724,12 @@ describe.runIf(enabled)('faturamento SUS', () => {
 
   it('o pacote fora dos tetos é recusado como inválido, antes do banco: o caso da revisão, por upload e por sincronização', async () => {
     await t.http().post('/api/billing/sigtap/import').set(auth(faturamento)).set('content-type', 'application/zip').send(sigtapZip()).expect(201);
-    // Os 64 MiB de quebras de linha num zip de uns 64 KB derrubavam o processo (todas as instituições) em 4 s.
+    // Os 64 MiB de quebras de linha num zip de uns 64 KB derrubavam o processo (todas as instituições) em 4 s. Agora,
+    // passam do teto da parte (24 MB), sem descompactar; a resposta e o histórico, sem o "Arquivo ZIP inválido" do
+    // leitor.
     const bomba = bombaDaRevisao();
     expect(bomba.length).toBeLessThan(128 * 1024);
-    const recusa = 'tb_procedimento.txt passa de 50.000 linhas';
+    const recusa = 'tb_procedimento.txt passa de 24 MB descompactado';
     const up = await t.http().post('/api/billing/sigtap/import').set(auth(faturamento)).set('content-type', 'application/zip').send(bomba).expect(422);
     expect(up.body).toMatchObject({ code: 'SIGTAP_INVALIDA', message: `Pacote SIGTAP inválido: ${recusa}` });
     const sync = await t.http().post('/api/billing/sigtap/sync').set(auth(faturamento)).send({ competencia: '209901' }).expect(422);
@@ -532,6 +743,59 @@ describe.runIf(enabled)('faturamento SUS', () => {
     // A tabela carregada antes continua lá.
     const procs = await t.http().get('/api/billing/sigtap/procedures?q=0211').set(auth(faturamento)).expect(200);
     expect(procs.body[0]).toMatchObject({ code: '0211020036', name: 'ELETROCARDIOGRAMA', instruments: ['BPA_C', 'BPA_I'] });
+  });
+
+  it('a recusa com caractere de controle no nome da parte é 422 com o ERRO no histórico; a gravação que falha também fica com o ERRO', async () => {
+    // O NUL na pasta da parte (na revisão: a mensagem com o NUL não entrava no histórico, e o 422 virava 500).
+    const partes = Object.entries(sigtapFiles()).map(([nome, texto]) => [nome === 'tb_procedimento.txt' ? `a\u0000${'x'.repeat(2000)}/${nome}` : nome, texto]);
+    const zip = declarar(makeZip(Object.fromEntries(partes)), 0, SIGTAP_MAX_TABLE_BYTES.tb_procedimento + 1);
+    const recusa = 'tb_procedimento.txt passa de 24 MB descompactado';
+    const tenants = t.app.get(TenantsService);
+    const db = await tenants.client((await tenants.resolve(t.slug)).id);
+    const recusas = () => db.sigtapSync.count({ where: { source: 'UPLOAD', status: 'ERRO', error: recusa } });
+    const antes = await recusas();
+    const up = await t.http().post('/api/billing/sigtap/import').set(auth(faturamento)).set('content-type', 'application/zip').send(zip).expect(422);
+    expect(up.body).toMatchObject({ code: 'SIGTAP_INVALIDA', message: `Pacote SIGTAP inválido: ${recusa}` });
+    expect(await recusas()).toBe(antes + 1);
+    // A transação que falha (o banco caiu no meio da carga): a falha sobe como veio, e o histórico fica com o ERRO, sem
+    // os caracteres de controle.
+    const falha = new Proxy(db, { get: (alvo, chave) => (chave === '$transaction' ? () => Promise.reject(new Error('a conexão caiu\u0000 no meio')) : Reflect.get(alvo, chave)) });
+    await expect(t.app.get(BillingService).loadSigtap(falha, sigtapZip(), 'UPLOAD')).rejects.toThrow('a conexão caiu');
+    const erro = await db.sigtapSync.findFirst({ where: { error: { startsWith: 'Gravação falhou' } } });
+    expect(erro).toMatchObject({ source: 'UPLOAD', status: 'ERRO', competencia: '202611', error: 'Gravação falhou: a conexão caiu  no meio' });
+    // A tabela carregada antes continua lá.
+    const procs = await t.http().get('/api/billing/sigtap/procedures?q=0211').set(auth(faturamento)).expect(200);
+    expect(procs.body[0]).toMatchObject({ code: '0211020036', name: 'ELETROCARDIOGRAMA' });
+  });
+
+  it('a sincronização reserva a carga do processo, como o envio, e baixa só até 60 MB', async () => {
+    const tenants = t.app.get(TenantsService);
+    const tenantId = (await tenants.resolve(t.slug)).id;
+    const db = await tenants.client(tenantId);
+    const cargas = CargasDoProcesso.atual;
+    // Com outra carga da instituição em andamento (um envio sendo recebido): 409, sem baixar, e o ERRO no histórico (a
+    // tarefa mensal não falha calada).
+    const soltar = cargas.reservar(tenantId);
+    try {
+      const ocupado = await t.http().post('/api/billing/sigtap/sync').set(auth(faturamento)).send({ competencia: '202611' }).expect(409);
+      expect(ocupado.body).toMatchObject({ code: 'IMPORTACAO_SERVIDOR_OCUPADO', message: MSG_ENVIO_DO_TENANT });
+    } finally {
+      soltar();
+    }
+    expect(await db.sigtapSync.findFirst({ where: { error: `Não iniciada: ${MSG_ENVIO_DO_TENANT}` } })).toMatchObject({ source: 'DATASUS', status: 'ERRO', competencia: '202611' });
+    // A reserva é solta no fim, com a carga feita ou não.
+    const livre = () => expect([cargas.total, cargas.porTenant.get(tenantId)]).toEqual([0, undefined]);
+    await t.http().post('/api/billing/sigtap/sync').set(auth(faturamento)).send({ competencia: '202611' }).expect(201);
+    livre();
+    await t.http().post('/api/billing/sigtap/sync').set(auth(faturamento)).send({ competencia: '209901' }).expect(422);
+    livre();
+    // O pacote acima de 60 MB: pelo Content-Length, antes de ler o corpo; sem ele, no pedaço que passa do teto.
+    for (const competencia of ['209902', '209903']) {
+      const grande = await t.http().post('/api/billing/sigtap/sync').set(auth(faturamento)).send({ competencia }).expect(502);
+      expect(grande.body).toMatchObject({ code: 'SIGTAP_DOWNLOAD', message: `Não foi possível baixar a SIGTAP de ${competencia}: o pacote passa de 60 MB` });
+      expect(await db.sigtapSync.findFirst({ where: { competencia }, orderBy: { startedAt: 'desc' } })).toMatchObject({ status: 'ERRO', error: 'Download falhou: o pacote passa de 60 MB' });
+      livre();
+    }
   });
 
   it('a unidade com o CNES pendente não gera o BPA (422 CNES_PENDENTE) até o número ser informado', async () => {

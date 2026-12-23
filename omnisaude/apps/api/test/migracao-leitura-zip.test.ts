@@ -398,6 +398,21 @@ describe('tetos da leitura da folha', () => {
     ]);
   });
 
+  it('os nomes das folhas: cortados em 31 caracteres (sem partir o emoji), e só os 50 primeiros na lista; o aviso dá o total', () => {
+    // 10 mil folhas de nome comprido (um zip de uns 136 KB com 30 MB de pasta de trabalho): antes, todos os nomes iam
+    // inteiros para a estrutura gravada e devolvida em cada detalhe (uns 30 MB).
+    const nomes = ['Dados', `${'x'.repeat(30)}\u{1F415}resto`, ...Array.from({ length: 9_998 }, (_, k) => `F${k + 2}-${'N'.repeat(3_000)}`)];
+    const workbook = `<workbook xmlns:r="r"><sheets>${nomes.map((n, k) => `<sheet name="${n}" sheetId="${k + 1}" r:id="rId${k + 1}"/>`).join('')}</sheets></workbook>`;
+    const t = lerTabela(planilha({ texto: folhaCom(CABECALHO + dados(2, 3)) }, [{ nome: 'xl/workbook.xml', texto: workbook }]));
+    expect(t.planilha).toBe('Dados');
+    expect(t.planilhas).toHaveLength(50);
+    expect(t.planilhas.slice(0, 3)).toEqual(['Dados', 'x'.repeat(30), `F2-${'N'.repeat(28)}`]);
+    expect(t.planilhas.every((n) => n.length <= 31)).toBe(true);
+    expect(t.avisos).toContain('A planilha tem 10000 folhas: foi lida a "Dados".');
+    expect(JSON.stringify(t.planilhas).length).toBeLessThan(2_000);
+    expect(linhas(t)).toHaveLength(2);
+  });
+
   it('a parte que descompacta mais de 100 vezes o compactado só é recusada depois de 8 MB', () => {
     const folha = (espacos: number) => folhaCom(CABECALHO + ' '.repeat(espacos) + dados(2, 3));
     expect(linhas(lerTabela(planilha({ texto: folha(7 * MB) })))).toHaveLength(2);

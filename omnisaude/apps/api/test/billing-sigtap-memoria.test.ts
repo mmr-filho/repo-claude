@@ -3,35 +3,53 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { applyMigrations } from '@omnisaude/database';
 import { buildSync } from 'esbuild';
+import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SIGTAP_MAX_CELLS, SIGTAP_MAX_LINES, SIGTAP_MAX_TABLE_BYTES, SIGTAP_MAX_TOTAL_BYTES } from '../src/modules/billing/sigtap-parser';
+import { SIGTAP_MAX_CELLS, SIGTAP_MAX_LINE_CHARS, SIGTAP_MAX_LINES, SIGTAP_MAX_TABLE_BYTES } from '../src/modules/billing/sigtap-parser';
+import { pgAvailable, TEST_PG } from './harness';
 
 /**
- * Memória da leitura do pacote da SIGTAP (entrega 7, o teto da carga), num processo filho com --max-old-space-size=512
- * (o heap da produção). A leitura é síncrona: o pico do heap é o maior heap usado logo antes de uma coleta (o que o
- * --trace-gc imprime), menos a base do filho; o retido é medido depois do coletor (gc()), com o resultado ainda na
- * memória (é o que a carga segura enquanto grava no banco). O tempo de relógio sai só na medida impressa; a asserção
- * de "depressa" é pelo tempo de CPU do filho, que pouco muda com a máquina carregada.
+ * Memória da carga do pacote da SIGTAP (entrega 7, o teto da carga), num processo filho com --max-old-space-size=512
+ * (o heap da produção). O pico do heap é o maior heap usado logo antes de uma coleta (o que o --trace-gc imprime),
+ * menos a base do filho; o retido é medido depois do coletor (gc()). O tempo de relógio sai só na medida impressa; a
+ * asserção de "depressa" é pelo tempo de CPU do filho, que pouco muda com a máquina carregada.
  * - O caso da revisão: um zip honesto de uns 64 KB com 64 MiB de quebras de linha na tabela de procedimentos. Antes,
- *   derrubava o processo (todas as instituições) em uns 4 s; agora, recusado na quebra 50.001, com cerca de 1 MB a
- *   mais de heap e a parte descompactada (64 MiB fora do heap).
- * - O pior caso aceito, no teto de tudo: as linhas das quatro tabelas, as linhas × colunas do layout (8 milhões em três
- *   delas, 7,5 na de CIDs), os bytes da parte de CIDs (98% dos 64 MB) e da soma (99% dos 96 MB), com 1,5 milhão de
- *   CIDs de 32 letras minúsculas (o toUpperCase copia cada um para o heap: o pior caso da memória). Medido: de 272 a
- *   283 MB de pico e 212 a 215 MB retidos, em uns 3,4 s; antes, o mesmo pacote derrubava o processo. O orçamento:
- *   abaixo de 320 MB (a API ocupa uns 66 MB dos 512).
+ *   derrubava o processo (todas as instituições) em uns 4 s; agora, recusado pelo teto da parte (24 MiB), sem
+ *   descompactar. As mesmas quebras na tabela de CIDs (teto de 64 MiB) são descompactadas e recusadas na quebra
+ *   1.500.001, com a parte descompactada fora do heap.
+ * - O pior caso aceito, a carga inteira (a leitura e a gravação no banco, a mesma de loadSigtap), com um lastro de 66
+ *   MB no filho (o que a API ocupa) além do cliente do Prisma: as quatro tabelas no teto de linhas, os layouts no teto
+ *   de linhas × colunas (com colunas de largura 1, dentro da soma das larguras) e a de procedimentos no teto de bytes
+ *   (24 MiB, com nomes largos). É o pior caso do heap: os procedimentos viram lista e os textos deles passam pelo
+ *   Prisma; as tabelas de pares são lidas e gravadas em lotes (o texto delas fica fora do heap, e cada valor tem até 10
+ *   caracteres), e os bytes delas além do teto de linhas não mudam o heap. Medido: de 142 a 146 MB de pico acima da
+ *   base (de 251 a 255 MB de heap com o lastro e o Prisma), uns 35 MB retidos depois (os argumentos das últimas
+ *   chamadas, que o Prisma guarda), em 22 a 24 s (uns 10 s de CPU). Antes da correção e7kc (createMany em lotes de
+ *   5.000, com todas as listas), um pacote do tamanho do real (5 mil procedimentos, 200 mil ocupações e 300 mil CIDs)
+ *   já chegava a 341 MB acima da base, e o pior caso derrubava o processo. O orçamento de uma carga do processo é de
+ *   uns 250 MB (docs/RELATORIOS.md).
  * Dados sintéticos (códigos e nomes inventados).
  */
 
 const RAIZ = resolve(__dirname, '../../..');
 const SIGTAP = join(RAIZ, 'apps/api/src/modules/billing/sigtap-parser');
+const CLIENTE = join(RAIZ, 'packages/database/src/generated/tenant/client');
 const MB = 1024 * 1024;
+const enabled = await pgAvailable();
+const SUFIXO = (process.env.OMNI_TEST_SUFFIX ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const BANCO = `tenant_db_t_sigtapmemoria${SUFIXO}`;
 
-/** O que roda no processo filho: lê o pacote do arquivo e mede. */
+/**
+ * O que roda no processo filho: abre o pacote do arquivo e, com o banco, grava (writeSigtap, na transação da carga).
+ * Antes da base: a conexão do Prisma e o lastro.
+ */
 const FILHO = `
 import { readFileSync } from 'node:fs';
-import { readSigtapZip } from '${SIGTAP}';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '${CLIENTE}';
+import { openSigtapZip, writeSigtap } from '${SIGTAP}';
 
 const MB = 1048576;
 const gc = globalThis.gc;
@@ -43,16 +61,26 @@ const picoRss = () => {
     return null;
   }
 };
-const zip = readFileSync(process.argv[2]);
+const [arquivo, banco, lastroMB] = process.argv.slice(2);
+const db = banco ? new PrismaClient({ adapter: new PrismaPg({ connectionString: banco }) }) : null;
+if (db) await db.$queryRawUnsafe('SELECT 1');
+// O lastro: objetos pequenos até o heap crescer o pedido, conferido depois do coletor.
+const lastro = [];
+gc();
+const vazio = process.memoryUsage().heapUsed;
+const cresceu = () => process.memoryUsage().heapUsed - vazio >= Number(lastroMB) * MB;
+while (Number(lastroMB) > 0 && !(cresceu() && (gc(), cresceu()))) for (let i = 0; i < 20000; i++) lastro.push({ i, s: 'lastro ' + lastro.length });
+const zip = readFileSync(arquivo);
 gc();
 gc();
 const base = process.memoryUsage();
 const cpu = process.cpuUsage();
 const t0 = performance.now();
-let lido = null;
+let gravado = null;
 let recusa = null;
 try {
-  lido = readSigtapZip(zip);
+  const pacote = openSigtapZip(zip);
+  if (db) gravado = await writeSigtap(db, pacote, '209912');
 } catch (e) {
   recusa = e.message;
 }
@@ -63,16 +91,17 @@ gc();
 const fim = process.memoryUsage();
 console.log('RESULTADO ' + JSON.stringify({
   recusa,
-  procedimentos: lido ? lido.procedures.length : null,
-  ocupacoes: lido ? lido.cbo.length : null,
-  cids: lido ? lido.cid.length : null,
-  instrumentos: lido ? [...lido.instruments.values()].reduce((s, v) => s + v.size, 0) : null,
+  gravado,
   segundos: +segundos.toFixed(2),
   cpuSegundos: +((user + system) / 1e6).toFixed(2),
+  lastroMB: +((base.heapUsed - vazio) / MB).toFixed(1),
   baseMB: +(base.heapUsed / MB).toFixed(1),
   retidoMB: +((fim.heapUsed - base.heapUsed) / MB).toFixed(1),
   rssMB: picoRss() === null ? null : +((picoRss() - base.rss) / MB).toFixed(1),
+  // O lastro é usado aqui, no fim: sem uso depois do laço, o V8 o deixaria para o coletor antes da base.
+  objetosDoLastro: lastro.length,
 }));
+if (db) await db.$disconnect();
 `;
 
 /** Zip (deflate) das partes, no formato do pacote do DATASUS. */
@@ -127,133 +156,146 @@ function linhas(n: number, largura: number, linha: (i: number) => string): Buffe
   return out;
 }
 
-/** O layout com as colunas dadas e mais colunas sobre a linha inteira, até `total` colunas. */
-function layout(colunas: string[], total: number, largura: number): Buffer {
-  const extras = Array.from({ length: total - colunas.length }, (_, i) => `X${i},${largura},1,${largura},CHAR`);
+type Tabela = keyof typeof SIGTAP_MAX_LINES;
+const L = SIGTAP_MAX_LINES;
+const colunasNoTeto = (t: Tabela) => Math.floor(SIGTAP_MAX_CELLS / L[t]);
+
+/** O layout com as colunas dadas e colunas de largura 1 espalhadas pela linha, até o teto de linhas × colunas. */
+function layout(colunas: string[], t: Tabela, largura: number): Buffer {
+  const extras = Array.from({ length: colunasNoTeto(t) - colunas.length }, (_, i) => `X${i},1,${1 + (i % largura)},${1 + (i % largura)},CHAR`);
   return Buffer.from(['Coluna,Tamanho,Inicio,Fim,Tipo', ...colunas, ...extras].join('\r\n'), 'latin1');
 }
 
-/** O pacote no teto de tudo (ver o comentário do topo). */
-function pacoteNoTeto(): { zip: Buffer; somaMB: number; cidMB: number; largCid: number } {
-  type Tabela = keyof typeof SIGTAP_MAX_LINES;
-  const L = SIGTAP_MAX_LINES;
+/** O pior caso aceito (ver o comentário do topo). */
+function piorCaso(): { zip: Buffer; procMB: number; largura: number; somaLarguras: number } {
   const P = L.tb_procedimento;
-  const colunas = (t: Tabela) => Math.floor(SIGTAP_MAX_CELLS / L[t]);
   const porProc = (t: Tabela) => L[t] / P;
   const codigo = (i: number) => String(301_000_000 + i).padStart(10, '0');
-  const procCols = [
-    'CO_PROCEDIMENTO,10,1,10,VARCHAR2',
-    'NO_PROCEDIMENTO,250,11,260,VARCHAR2',
-    'TP_COMPLEXIDADE,1,261,261,VARCHAR2',
-    'TP_SEXO,1,262,262,VARCHAR2',
-    'QT_MAXIMA_EXECUCAO,4,263,266,NUMBER',
-    'QT_DIAS_PERMANENCIA,4,267,270,NUMBER',
-    'QT_PONTOS,4,271,274,NUMBER',
-    'VL_IDADE_MINIMA,4,275,278,NUMBER',
-    'VL_IDADE_MAXIMA,4,279,282,NUMBER',
-    'VL_SH,12,283,294,NUMBER',
-    'VL_SA,12,295,306,NUMBER',
-    'VL_SP,12,307,318,NUMBER',
-    'CO_FINANCIAMENTO,2,319,320,VARCHAR2',
-    'CO_RUBRICA,6,321,326,VARCHAR2',
-    'QT_TEMPO_PERMANENCIA,4,327,330,NUMBER',
-    'DT_COMPETENCIA,6,331,336,VARCHAR2',
-  ];
+  // A linha de procedimentos mais larga que cabe no teto de bytes da tabela, com o nome levando a sobra.
+  const largura = Math.floor((SIGTAP_MAX_TABLE_BYTES.tb_procedimento - 1024) / P) - 2;
+  const nome = largura - 86;
+  const campos = ['TP_COMPLEXIDADE,1', 'TP_SEXO,1', 'QT_MAXIMA_EXECUCAO,4', 'QT_DIAS_PERMANENCIA,4', 'QT_PONTOS,4', 'VL_IDADE_MINIMA,4', 'VL_IDADE_MAXIMA,4'];
+  const procCols = ['CO_PROCEDIMENTO,10,1,10,VARCHAR2', `NO_PROCEDIMENTO,${nome},11,${10 + nome},VARCHAR2`];
+  let fim = 10 + nome;
+  for (const c of [...campos, 'VL_SH,12', 'VL_SA,12', 'VL_SP,12', 'CO_FINANCIAMENTO,2', 'CO_RUBRICA,6', 'QT_TEMPO_PERMANENCIA,4', 'DT_COMPETENCIA,6']) {
+    const [coluna, tamanho] = c.split(',') as [string, string];
+    procCols.push(`${coluna},${tamanho},${fim + 1},${fim + Number(tamanho)},VARCHAR2`);
+    fim += Number(tamanho);
+  }
+  // O nome com letras que variam de um procedimento para outro (um texto próprio por linha).
+  const letras = (i: number) => Array.from({ length: nome }, (_, k) => String.fromCharCode(65 + ((i * 7 + k * 13) % 26))).join('');
   const zero = (n: number) => '0'.repeat(n);
   const partes: [string, Buffer][] = [
-    [
-      'tb_procedimento.txt',
-      linhas(P, 336, (i) => codigo(i) + `PROCEDIMENTO SINTÉTICO NÚMERO ${i}`.padEnd(250) + '2I0001' + zero(12) + '9999' + zero(12) + String(i % 100_000).padStart(12, '0') + zero(12) + '06' + zero(10) + '202611'),
-    ],
-    ['tb_procedimento_layout.txt', layout(procCols, colunas('tb_procedimento'), 336)],
+    ['tb_procedimento.txt', linhas(P, largura, (i) => codigo(i) + letras(i) + '2I0001' + zero(12) + '9999' + zero(12) + String(i % 100_000).padStart(12, '0') + zero(12) + '06' + zero(10) + '202611')],
+    ['tb_procedimento_layout.txt', layout(procCols, 'tb_procedimento', largura)],
     ['rl_procedimento_ocupacao.txt', linhas(L.rl_procedimento_ocupacao, 16, (j) => codigo(Math.floor(j / porProc('rl_procedimento_ocupacao'))) + String(100_000 + (j % porProc('rl_procedimento_ocupacao'))))],
-    ['rl_procedimento_ocupacao_layout.txt', layout(['CO_PROCEDIMENTO,10,1,10,VARCHAR2', 'CO_OCUPACAO,6,11,16,CHAR'], colunas('rl_procedimento_ocupacao'), 16)],
+    ['rl_procedimento_ocupacao_layout.txt', layout(['CO_PROCEDIMENTO,10,1,10,VARCHAR2', 'CO_OCUPACAO,6,11,16,CHAR'], 'rl_procedimento_ocupacao', 16)],
+    ['rl_procedimento_cid.txt', linhas(L.rl_procedimento_cid, 14, (j) => codigo(Math.floor(j / porProc('rl_procedimento_cid'))) + 'A' + String(j % porProc('rl_procedimento_cid')).padStart(3, '0'))],
+    ['rl_procedimento_cid_layout.txt', layout(['CO_PROCEDIMENTO,10,1,10,VARCHAR2', 'CO_CID,4,11,14,VARCHAR2'], 'rl_procedimento_cid', 14)],
     ['rl_procedimento_registro.txt', linhas(L.rl_procedimento_registro, 12, (j) => codigo(Math.floor(j / porProc('rl_procedimento_registro'))) + '0' + (1 + (j % porProc('rl_procedimento_registro'))))],
-    ['rl_procedimento_registro_layout.txt', layout(['CO_PROCEDIMENTO,10,1,10,VARCHAR2', 'CO_REGISTRO,2,11,12,VARCHAR2'], colunas('rl_procedimento_registro'), 12)],
+    ['rl_procedimento_registro_layout.txt', layout(['CO_PROCEDIMENTO,10,1,10,VARCHAR2', 'CO_REGISTRO,2,11,12,VARCHAR2'], 'rl_procedimento_registro', 12)],
   ];
-  // A largura do CID: o que cabe no teto da parte e no que sobra da soma (com 1 KB para o layout dela).
-  const outras = partes.reduce((s, [, dados]) => s + dados.length, 0) + 1024;
-  const largCid = Math.floor(Math.min(SIGTAP_MAX_TABLE_BYTES, SIGTAP_MAX_TOTAL_BYTES - outras) / L.rl_procedimento_cid) - 12;
-  const cid = (j: number) => ('cid' + (j % porProc('rl_procedimento_cid'))).padEnd(largCid, 'x');
-  partes.push(
-    ['rl_procedimento_cid.txt', linhas(L.rl_procedimento_cid, 10 + largCid, (j) => codigo(Math.floor(j / porProc('rl_procedimento_cid'))) + cid(j))],
-    ['rl_procedimento_cid_layout.txt', layout(['CO_PROCEDIMENTO,10,1,10,VARCHAR2', `CO_CID,${largCid},11,${10 + largCid},VARCHAR2`], colunas('rl_procedimento_cid'), 10 + largCid)],
-  );
-  const soma = partes.reduce((s, [, dados]) => s + dados.length, 0);
-  return { zip: zipar(partes, 1), somaMB: soma / MB, cidMB: partes[6]![1].length / MB, largCid };
+  return { zip: zipar(partes, 1), procMB: partes[0]![1].length / MB, largura, somaLarguras: largura + colunasNoTeto('tb_procedimento') - procCols.length };
+}
+
+/** As quebras de linha (64 MiB) na parte dada, com o resto do pacote de dois procedimentos. */
+function bomba(arquivo: string): Buffer {
+  const layoutProc = 'Coluna,Tamanho,Inicio,Fim,Tipo\nCO_PROCEDIMENTO,10,1,10,VARCHAR2\n';
+  const partes: [string, Buffer][] = [
+    ['tb_procedimento.txt', Buffer.from('0301060061\r\n0211020036\r\n')],
+    ['tb_procedimento_layout.txt', Buffer.from(layoutProc)],
+    ['rl_procedimento_cid_layout.txt', Buffer.from('Coluna,Tamanho,Inicio,Fim,Tipo\nCO_PROCEDIMENTO,10,1,10,VARCHAR2\nCO_CID,4,11,14,VARCHAR2\n')],
+  ];
+  const i = partes.findIndex(([nome]) => nome === arquivo);
+  const quebras: [string, Buffer] = [arquivo, Buffer.alloc(64 * MB, 0x0a)];
+  if (i >= 0) partes[i] = quebras;
+  else partes.push(quebras);
+  return zipar(partes, 9);
 }
 
 let pasta = '';
-let pacote = '';
-let teto: ReturnType<typeof pacoteNoTeto>;
+let filho = '';
+let pior: ReturnType<typeof piorCaso>;
+const urlDoBanco = () => {
+  const url = new URL(TEST_PG);
+  return `postgresql://omni_app:omni_app@${url.hostname}:${url.port}/${BANCO}`;
+};
 
-beforeAll(() => {
+async function noCluster(sql: string): Promise<void> {
+  const c = new Client({ connectionString: TEST_PG });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
+beforeAll(async () => {
   pasta = mkdtempSync(join(tmpdir(), 'omni-sigtap-memoria-'));
   writeFileSync(join(pasta, 'filho.ts'), FILHO);
-  pacote = join(pasta, 'filho.cjs');
+  filho = join(pasta, 'filho.mjs');
   buildSync({
     entryPoints: [join(pasta, 'filho.ts')],
     bundle: true,
     platform: 'node',
-    format: 'cjs',
+    format: 'esm',
     target: 'node22',
-    outfile: pacote,
+    outfile: filho,
     nodePaths: [join(RAIZ, 'node_modules')],
     logLevel: 'silent',
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   });
-  const bomba = Buffer.alloc(64 * MB, 0x0a);
-  writeFileSync(
-    join(pasta, 'bomba.zip'),
-    zipar(
-      [
-        ['tb_procedimento.txt', bomba],
-        ['tb_procedimento_layout.txt', Buffer.from('Coluna,Tamanho,Inicio,Fim,Tipo\nCO_PROCEDIMENTO,10,1,10,VARCHAR2\n')],
-      ],
-      9,
-    ),
-  );
-  teto = pacoteNoTeto();
-  writeFileSync(join(pasta, 'teto.zip'), teto.zip);
-}, 120_000);
+  writeFileSync(join(pasta, 'bomba.zip'), bomba('tb_procedimento.txt'));
+  writeFileSync(join(pasta, 'bomba-cid.zip'), bomba('rl_procedimento_cid.txt'));
+  if (!enabled) return;
+  pior = piorCaso();
+  writeFileSync(join(pasta, 'pior.zip'), pior.zip);
+  await noCluster(`DROP DATABASE IF EXISTS ${BANCO} WITH (FORCE)`);
+  await noCluster(`CREATE DATABASE ${BANCO} OWNER omni_app`);
+  await applyMigrations(urlDoBanco(), 'tenant');
+}, 240_000);
 
-afterAll(() => {
+afterAll(async () => {
   if (pasta) rmSync(pasta, { recursive: true, force: true });
+  if (enabled) await noCluster(`DROP DATABASE IF EXISTS ${BANCO} WITH (FORCE)`);
 });
 
 interface Medida {
   recusa: string | null;
-  procedimentos: number | null;
-  ocupacoes: number | null;
-  cids: number | null;
-  instrumentos: number | null;
+  objetosDoLastro: number;
+  gravado: { procedures: number; cboLinks: number; cidLinks: number } | null;
   segundos: number;
   cpuSegundos: number;
+  lastroMB: number;
   baseMB: number;
   retidoMB: number;
   /** O pico do RSS do filho (VmHWM) menos o RSS da base; null fora do Linux. */
   rssMB: number | null;
-  /** O maior heap usado antes de uma coleta, menos a base. */
+  /** O maior heap usado antes de uma coleta, menos a base; e o mesmo heap inteiro (com o lastro e o Prisma). */
   picoMB: number;
+  picoTotalMB: number;
   coletas: number;
 }
 
 /** Uma linha do --trace-gc: o heap usado antes da coleta é o primeiro número (MB). */
 const COLETA = /: (?:Scavenge|Mark-Compact|Mark-Sweep|Mark-sweep|Minor Mark-Sweep)[^\d]*([\d.]+) \(([\d.]+)\) ->/;
 
-async function medir(arquivo: string): Promise<Medida> {
-  const filho = spawn(process.execPath, ['--max-old-space-size=512', '--expose-gc', '--trace-gc', pacote, join(pasta, arquivo)], { cwd: RAIZ, stdio: ['ignore', 'pipe', 'pipe'] });
+async function medir(arquivo: string, banco = '', lastroMB = 0): Promise<Medida> {
+  const args = ['--max-old-space-size=512', '--expose-gc', '--trace-gc', filho, join(pasta, arquivo), banco, String(lastroMB)];
+  const processo = spawn(process.execPath, args, { cwd: RAIZ, stdio: ['ignore', 'pipe', 'pipe'] });
   let saida = '';
   let erro = '';
-  filho.stdout.on('data', (d: Buffer) => (saida += d.toString()));
-  filho.stderr.on('data', (d: Buffer) => (erro += d.toString()));
-  const prazo = setTimeout(() => filho.kill('SIGKILL'), 170_000);
-  const [codigo, sinal] = (await new Promise((ok) => filho.on('close', (c, s) => ok([c, s])))) as [number | null, string | null];
+  processo.stdout.on('data', (d: Buffer) => (saida += d.toString()));
+  processo.stderr.on('data', (d: Buffer) => (erro += d.toString()));
+  const prazo = setTimeout(() => processo.kill('SIGKILL'), 280_000);
+  const [codigo, sinal] = (await new Promise((ok) => processo.on('close', (c, s) => ok([c, s])))) as [number | null, string | null];
   clearTimeout(prazo);
   if (codigo !== 0) throw new Error(`processo filho falhou (${codigo} ${sinal ?? ''}): ${erro.slice(-1500)}`);
   const linhasDaSaida = saida.split('\n');
   const resultado = linhasDaSaida.find((l) => l.startsWith('RESULTADO '));
   if (!resultado) throw new Error(`processo filho sem resultado: ${saida.slice(-1500)}`);
-  const m = JSON.parse(resultado.slice('RESULTADO '.length)) as Omit<Medida, 'picoMB' | 'coletas'>;
+  const m = JSON.parse(resultado.slice('RESULTADO '.length)) as Omit<Medida, 'picoMB' | 'picoTotalMB' | 'coletas'>;
   let maior = 0;
   let coletas = 0;
   for (const l of linhasDaSaida) {
@@ -262,34 +304,60 @@ async function medir(arquivo: string): Promise<Medida> {
     coletas++;
     maior = Math.max(maior, Number(c[1]));
   }
-  const medida = { ...m, picoMB: +(maior - m.baseMB).toFixed(1), coletas };
+  const medida = { ...m, picoMB: +(maior - m.baseMB).toFixed(1), picoTotalMB: +maior.toFixed(1), coletas };
   console.log(`[memória da SIGTAP] ${arquivo} ${JSON.stringify(medida)}`);
   return medida;
 }
 
-describe('SIGTAP: a memória da leitura do pacote (processo filho com 512 MB de heap)', () => {
+describe('SIGTAP: a memória da carga do pacote (processo filho com 512 MB de heap)', () => {
   it('o caso da revisão (64 MiB de quebras de linha num zip de 64 KB) é recusado depressa e com pouca memória', async () => {
+    // Na tabela de procedimentos: o teto da parte recusa sem descompactar.
     const m = await medir('bomba.zip');
-    expect(m.recusa).toBe('tb_procedimento.txt passa de 50.000 linhas');
-    // Medido: cerca de 1 MB a mais de heap e uns 76 MB a mais de RSS (a parte descompactada, fora do heap), em 0,06 a
-    // 0,08 s de CPU. Antes: mais de 512 MB de heap e o processo derrubado.
+    expect(m.recusa).toBe('Arquivo ZIP inválido: tb_procedimento.txt passa de 24 MB descompactado');
     expect(m.picoMB).toBeLessThan(32);
-    if (m.rssMB !== null) expect(m.rssMB).toBeLessThan(128);
+    if (m.rssMB !== null) expect(m.rssMB).toBeLessThan(32);
     expect(m.cpuSegundos).toBeLessThan(1);
-  }, 180_000);
+    // Na de CIDs (teto de 64 MiB): descompactada (fora do heap) e recusada na quebra 1.500.001. Medido: menos de 1 MB a
+    // mais de heap e uns 64 MB a mais de RSS, em menos de 0,1 s de CPU. Antes: o processo derrubado.
+    const cid = await medir('bomba-cid.zip');
+    expect(cid.recusa).toBe('rl_procedimento_cid.txt passa de 1.500.000 linhas');
+    expect(cid.picoMB).toBeLessThan(32);
+    if (cid.rssMB !== null) expect(cid.rssMB).toBeLessThan(128);
+    expect(cid.cpuSegundos).toBeLessThan(1);
+  }, 120_000);
 
-  it('o pior caso aceito, no teto de tudo, é lido sem derrubar o processo, com o pico do heap abaixo de 320 MB', async () => {
-    const L = SIGTAP_MAX_LINES;
-    // O pacote está mesmo no teto: os bytes da parte de CIDs e da soma (as linhas e as colunas saem das constantes).
-    expect(teto.largCid).toBe(32);
-    expect(teto.cidMB).toBeGreaterThan((SIGTAP_MAX_TABLE_BYTES / MB) * 0.98);
-    expect(teto.somaMB).toBeGreaterThan((SIGTAP_MAX_TOTAL_BYTES / MB) * 0.99);
-    expect(teto.somaMB).toBeLessThanOrEqual(SIGTAP_MAX_TOTAL_BYTES / MB);
-    const m = await medir('teto.zip');
-    expect(m.recusa).toBeNull();
-    expect(m).toMatchObject({ procedimentos: L.tb_procedimento, ocupacoes: L.rl_procedimento_ocupacao, cids: L.rl_procedimento_cid, instrumentos: 3 * L.tb_procedimento });
-    expect(m.coletas).toBeGreaterThan(0);
-    expect(m.picoMB).toBeLessThan(320);
-    expect(m.retidoMB).toBeLessThan(256);
-  }, 180_000);
+  it.runIf(enabled)(
+    'o pior caso aceito é carregado inteiro (leitura e gravação no banco), com o lastro da API, sem passar de 200 MB acima da base',
+    async () => {
+      // O pacote está mesmo no teto: os bytes da tabela de procedimentos, a soma das larguras (as linhas e as colunas
+      // saem das constantes).
+      expect(pior.procMB).toBeGreaterThan((SIGTAP_MAX_TABLE_BYTES.tb_procedimento / MB) * 0.99);
+      expect(pior.somaLarguras).toBeLessThanOrEqual(SIGTAP_MAX_LINE_CHARS);
+      const m = await medir('pior.zip', urlDoBanco(), 66);
+      expect(m.recusa).toBeNull();
+      expect(m.gravado).toEqual({ procedures: L.tb_procedimento, cboLinks: L.rl_procedimento_ocupacao, cidLinks: L.rl_procedimento_cid });
+      const c = new Client({ connectionString: urlDoBanco() });
+      await c.connect();
+      try {
+        const { rows } = await c.query<{ p: number; o: number; c: number; i: number; largo: number }>(
+          `SELECT (SELECT count(*) FROM sigtap_procedures)::int AS p, (SELECT count(*) FROM sigtap_procedure_cbo)::int AS o,
+                (SELECT count(*) FROM sigtap_procedure_cid)::int AS c, (SELECT sum(cardinality(instruments)) FROM sigtap_procedures)::int AS i,
+                (SELECT max(length(name)) FROM sigtap_procedures)::int AS largo`,
+        );
+        // Três instrumentos por procedimento (os registros 01 a 04: BPA-C, BPA-I e AIH duas vezes) e o nome largo
+        // inteiro.
+        expect(rows[0]).toEqual({ p: L.tb_procedimento, o: L.rl_procedimento_ocupacao, c: L.rl_procedimento_cid, i: 3 * L.tb_procedimento, largo: pior.largura - 86 });
+      } finally {
+        await c.end();
+      }
+      expect(m.lastroMB).toBeGreaterThanOrEqual(66);
+      expect(m.coletas).toBeGreaterThan(0);
+      // O orçamento de uma carga do processo é de uns 250 MB; o heap inteiro (com o lastro e o Prisma) fica longe dos
+      // 512.
+      expect(m.picoMB).toBeLessThan(200);
+      expect(m.picoTotalMB).toBeLessThan(446);
+      expect(m.retidoMB).toBeLessThan(80);
+    },
+    300_000,
+  );
 });

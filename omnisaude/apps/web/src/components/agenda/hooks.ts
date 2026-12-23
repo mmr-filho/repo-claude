@@ -186,10 +186,10 @@ export function medirAvisos(medida: MedidaDosAvisos | null) {
  * em linhas) e, com a pilha de avisos erguida por ela, também a da pilha (rolagemDaBarra). A variável
  * `--folga-do-rodape` leva a folga da posição dela na janela (folgaDaBarra), e os avisos (ui/toast.tsx) sobem acima
  * da barra em vez de cobrir o botão principal dela; `--avisos-sobre-a-pagina` dá espaço no fim da página enquanto há
- * avisos (avisosSobreAPagina). As barras são medidas de novo quando a
- * barra, a página ou a janela mudam de tamanho, quando a página rola (a barra da página fica no meio da janela com a
- * lista curta e no fim da rolagem) e quando a pilha muda. `camada`: o rodapé do diálogo ou da gaveta, fora da rolagem
- * da página. Com várias barras ao mesmo tempo, vale a maior, e o <html> só volta ao que era quando a última sai.
+ * avisos (avisosSobreAPagina). As barras são medidas de novo quando a barra, a página ou a janela mudam de tamanho,
+ * quando a página rola (a barra da página fica no meio da janela com a lista curta e no fim da rolagem) e quando a
+ * pilha muda. `camada`: o rodapé do diálogo ou da gaveta, fora da rolagem da página. Com várias barras ao mesmo tempo,
+ * vale a maior, e o <html> só volta ao que era quando a última sai.
  * Devolve a ref de callback para a barra.
  */
 export function useFolgaDoRodape({ camada = false }: { camada?: boolean } = {}) {

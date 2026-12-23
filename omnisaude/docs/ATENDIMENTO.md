@@ -437,12 +437,16 @@ leito em que a pessoa está quando a trava sai (o da transferência que terminou
   CNS); no comprovante, só o nome. O atendimento registrado com data passada leva no rodapé de cada PDF "Registrado
   depois (em <created_at>, por <quem registrou>)", sem o motivo.
 - **CID-10**: a carga aceita o zip cru (`application/zip`, até 10 MB) ou `{ fileBase64 }`; lê as duas planilhas
-  (ISO-8859-1, `;`), confere o cabeçalho (`CARGA_CID_INVALIDA`) e troca a tabela numa transação (upsert e remoção do
-  que saiu). Desde a entrega 7, o zip é lido com teto: até 16 MB na soma dos tamanhos que as entradas do zip declaram
-  (cada uma descompacta só até o tamanho que declara, `billing/zip.ts`) e cada planilha até 100.000 linhas, contadas
-  antes de virar texto (o DATASUS tem menos de 15 mil subcategorias); acima disso, `CARGA_CID_INVALIDA` ("O arquivo
-  não é a CID-10 do DATASUS: o zip não abriu" ou "...: <planilha> passa de 100.000 linhas"). A busca sem a tabela
-  devolve `tabelaCarregada: false`.
+  (ISO-8859-1, `;`), confere o cabeçalho (`CARGA_CID_INVALIDA`) e troca a tabela numa transação (upsert e remoção do que
+  saiu). Desde a entrega 7, o zip é lido com teto: até 16 MB na soma dos tamanhos que as entradas do zip declaram (cada
+  uma descompacta só até o tamanho que declara, sem dividir bytes com outra e com o fluxo dentro do tamanho declarado,
+  `billing/zip.ts`) e cada planilha até 100.000 linhas, contadas antes de virar texto (o DATASUS tem menos de 15 mil
+  subcategorias), com até 4.096 caracteres por linha, medidos nos bytes (a do DATASUS tem menos de 300); acima disso,
+  `CARGA_CID_INVALIDA` ("O arquivo não é a CID-10 do DATASUS: o zip não abriu", "...: <planilha> passa de 100.000
+  linhas" ou "...: a linha N de <planilha> passa de 4.096 caracteres"). Antes, o campo entre aspas de quase 16 MB, num
+  zip de 16 KB, era montado letra a letra e derrubava o processo da API (de todas as instituições); agora a linha é
+  recusada antes de virar texto, em uns 15 ms, e os campos saem de fatias da linha. A busca sem a tabela devolve
+  `tabelaCarregada: false`.
 - **Gerar Atendimentos** (API-FLUXOS): `GET /atendimento/dia` junta todos os agendamentos do dia da unidade (também
   os cancelados e os remarcados, que ficam no filtro "Cancelados" de `FILTROS_DO_DIA`), cada um com a situação no dia
   (`situacaoNoDia`), o atendimento dele e as ações; a chegada em lote confere o lote (`conferirLoteDeChegadas`: 422
@@ -650,11 +654,13 @@ o motivo na dica; os estados **carregando** (esqueleto da tabela ou do cartão),
 campo e de volta no botão que abriu), contraste de 4,5:1; os avisos (`toast`, desde a entrega 7): o erro fica até a
 pessoa fechar (× ou `Esc`) e é anunciado uma vez, com prioridade, e o sucesso e a informação ficam 5 s, com pausa; o ×
 e o `Esc` do aviso não fecham o diálogo nem a gaveta; a pilha sobe acima das barras fixas do Gerar atendimentos e da
-Validação e do rodapé do diálogo ou da gaveta (`--folga-do-rodape`); quando o último aviso sai com o foco nele, o foco
-volta a quem o tinha antes (o botão que enviou, se continua habilitado; senão, o conteúdo); e os avisos saem na saída,
-no 401 e na troca de lotação; no **celular**, as tabelas viram cartões, a barra de ações fica presa embaixo e os
-diálogos ocupam a tela. Os campos do legado que faltarem (sem prints) entram como colunas e filtros a mais nestas
-mesmas telas, sem mudar as rotas.
+Validação, e do rodapé do diálogo ou da gaveta, quando passaria por cima dos botões deles (`--folga-do-rodape`); no
+Gerar atendimentos, o Registrar chegada do lote e o Chegada da linha ficam ocupados sem desabilitar enquanto a API
+responde (`BotaoOcupavel`, em `components/ui/button.tsx`), e o foco fica no botão durante o pedido e depois da recusa;
+quando o último aviso sai com o foco nele, o foco volta a quem o tinha antes (o botão que enviou, se continua
+habilitado; senão, o conteúdo); e os avisos saem na saída, no 401 e na troca de lotação; no **celular**, as tabelas
+viram cartões, a barra de ações fica presa embaixo e os diálogos ocupam a tela. Os campos do legado que faltarem (sem
+prints) entram como colunas e filtros a mais nestas mesmas telas, sem mudar as rotas.
 
 ### 8.1 Atendimento (`/atendimento?id=`, TELAS-ATENDIMENTO)
 

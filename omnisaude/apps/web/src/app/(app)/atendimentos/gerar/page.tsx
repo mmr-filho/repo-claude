@@ -436,13 +436,7 @@ export default function GerarAtendimentosPage() {
                 )}
                 {/* Ocupado sem desabilitar: o foco fica no botão enquanto a API responde e depois da recusa (o aviso não o
                     devolve; desabilitado, o navegador o mandava para o corpo da página). */}
-                <BotaoOcupavel
-                  onClick={registrar}
-                  ocupado={enviando}
-                  disabled={!sel.size}
-                  aria-keyshortcuts={ATALHOS_DO_DIA.REGISTRAR.aria}
-                  title={`${rotuloDoLote(sel.size)} (${ATALHOS_DO_DIA.REGISTRAR.texto})`}
-                >
+                <BotaoOcupavel onClick={registrar} ocupado={enviando} disabled={!sel.size} aria-keyshortcuts={ATALHOS_DO_DIA.REGISTRAR.aria} title={`${rotuloDoLote(sel.size)} (${ATALHOS_DO_DIA.REGISTRAR.texto})`}>
                   <UserCheck className="h-4 w-4" aria-hidden /> {rotuloDoLote(sel.size)}
                 </BotaoOcupavel>
               </div>

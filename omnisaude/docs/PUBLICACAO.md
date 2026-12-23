@@ -8,7 +8,8 @@ navegador ──HTTPS──► Cloudflare: Worker "repo-claude" (rota mm.api.br/
                       └─ /omnisaude/api, /omnisaude/socket.io  → API NestJS no Cloudflare Containers
                                                                    ├──TLS──► PostgreSQL (PlanetScale)
                                                                    └───────► R2 (documentos)
-Cron Triggers do Worker (a cada 5 min e 1x por dia) → jobs de WhatsApp, RNDS, vigilância e SIGTAP
+Cron Triggers do Worker (a cada 5 min, de hora em hora e 1x por dia) → jobs de WhatsApp, RNDS, vigilância, agenda,
+                                                                       migração do legado e SIGTAP
 ```
 
 A configuração está em `wrangler.jsonc` (na pasta `omnisaude`) e o código do Worker em `apps/cloudflare`. O restante de
@@ -199,6 +200,16 @@ configurar o banco; sem os segredos, só o login falha, com uma mensagem dizendo
   no ar e o erro fica no log do container. Cada migração vai numa transação: a que falha não leva junto as
   anteriores da mesma partida e volta na partida seguinte (uma troca de segredo ou uma versão nova); até lá, a
   plataforma mostra a versão anterior do banco da instituição.
+- **Antes de publicar (desde a entrega 7 da Fase 1):** rode `npm run test:navegador` na máquina de quem publica, no
+  código que vai para o branch de produção (precisa do PostgreSQL dos testes e do Chromium, como diz o `README.md`, em
+  "Testes"; leva cerca de 6 minutos). Ela gera as telas, sobe a API com a carga de demonstração e dados sintéticos e
+  confere as telas no Chromium (acessibilidade, foco e avisos), e tem de passar inteira. Sem o PostgreSQL dos testes,
+  ela falha logo no início de cada arquivo, com a mensagem de falha do ambiente; não pula os testes. Publicar sem ela,
+  só numa correção urgente ou com o ambiente falhando (o Chromium ou o banco dos testes fora do ar, ou o feriado
+  nacional, em que a suíte para de propósito). Nesse caso, registre no pedido da publicação (ou na mensagem do commit) o
+  motivo e o que foi conferido à mão nas telas que mudaram, rode a suíte assim que der (no feriado, no primeiro dia
+  útil) e registre o resultado no mesmo lugar. Não rode a suíte ao mesmo tempo que o `npm run cloudflare:deploy` da
+  publicação pelo computador: os dois refazem `apps/cloudflare/public`.
 - **Publicação da entrega 7 da Fase 1:** confira no log da partida que cada instituição aplicou a
   `0042_pendencias_da_equipe` e a `0043_chave_do_nome`. A `0043` espera até 30 s pela trava da tabela de pessoas e
   pode falhar pela espera (55P03) ou por um impasse com a unificação de pessoas (40P01). Nesse caso, a `0042` já

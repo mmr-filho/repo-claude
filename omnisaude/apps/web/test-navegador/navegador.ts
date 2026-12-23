@@ -182,7 +182,9 @@ export async function abrir(page: Page, amb: Ambiente, rota: string, marcador: s
   await esperarTela(page, marcador);
 }
 
-/** Entra pela tela de entrada, como a pessoa: instituição, CPF e senha da carga; a lotação no contexto, se aparecer. */
+/**
+ * Entra pela tela de entrada, como a pessoa: instituição, CPF e senha da carga; a lotação no contexto, se aparecer.
+ */
 export async function entrarPelaTela(page: Page, amb: Ambiente, papel: Papel, o: { pararNoContexto?: boolean } = {}): Promise<void> {
   const p = PAPEIS[papel];
   const cpf = demoFixtures.STAFF.find((s) => s.key === p.chave)!.cpf;

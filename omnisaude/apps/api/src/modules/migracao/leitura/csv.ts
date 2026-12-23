@@ -46,50 +46,57 @@ function separadorDe(linha: string): string {
 }
 
 /**
- * Registros do texto a partir de `inicio` (posição) e `linhaInicial` (número da linha física): cada registro com a
- * linha em que começa. Quebra de linha dentro de aspas fica no valor.
+ * Teto de cada registro (a linha, ou as linhas com quebra dentro de aspas), em caracteres desde o começo dele,
+ * conferido antes de montar o valor: o mesmo do maior elemento do XLSX. Sem ele, um CSV abaixo do teto do arquivo (60
+ * MB) com uma linha de 59 milhões de separadores, um valor entre aspas com 59 MB de aspas dobradas ou um cabeçalho de
+ * 59 milhões de colunas derrubava o processo da API, de todas as instituições.
  */
-function* registros(texto: string, sep: string, inicio: number, linhaInicial: number): Generator<{ linha: number; valores: string[] }> {
+export const MAX_REGISTRO = 8 * 1024 * 1024;
+
+const registroGrande = (linha: number) => new ErroArquivo(`O registro da linha ${linha.toLocaleString('pt-BR')} passa de 8 MB: confira se falta a aspa que fecha um valor (sem ela, o resto do arquivo vira um valor só).`);
+
+/**
+ * Registros do texto a partir de `inicio` (posição) e `linhaInicial` (número da linha física): cada registro com a
+ * linha em que começa, os valores das MAX_COLUNAS primeiras colunas e quantas colunas ele tem. Quebra de linha dentro
+ * de aspas fica no valor. Cada valor é recortado do texto de uma vez (as aspas dobradas viram uma no fim); depois da
+ * coluna MAX_COLUNAS, os valores só são contados; o registro de mais de MAX_REGISTRO caracteres lança `ErroArquivo`.
+ */
+function* registros(texto: string, sep: string, inicio: number, linhaInicial: number): Generator<{ linha: number; valores: string[]; colunas: number }> {
   const n = texto.length;
   const codigoSep = sep.charCodeAt(0);
   let i = inicio;
   let linha = linhaInicial;
   while (i < n) {
     const comeco = linha;
+    const fimMaximo = i + MAX_REGISTRO;
     const valores: string[] = [];
+    let colunas = 0;
     for (;;) {
+      const guardar = ++colunas <= MAX_COLUNAS;
+      let valor = '';
       if (texto.charCodeAt(i) === 0x22) {
         // Valor entre aspas: até a aspa que fecha (aspas dobradas viram uma); o que vier depois dela, até o separador,
         // fica junto (arquivo malformado, mas sem perder o texto).
-        let valor = '';
-        let ini = ++i;
-        for (;;) {
-          const q = texto.indexOf('"', i);
-          if (q < 0) {
-            valor += texto.slice(ini);
-            i = n;
-            break;
-          }
-          if (texto.charCodeAt(q + 1) === 0x22) {
-            valor += texto.slice(ini, q + 1);
-            i = ini = q + 2;
-            continue;
-          }
-          valor += texto.slice(ini, q);
-          i = q + 1;
-          break;
+        const ini = i + 1;
+        let q = texto.indexOf('"', ini);
+        let dobradas = false;
+        while (q >= 0 && q <= fimMaximo && texto.charCodeAt(q + 1) === 0x22) {
+          dobradas = true;
+          q = texto.indexOf('"', q + 2);
         }
-        for (let k = valor.indexOf('\n'); k >= 0; k = valor.indexOf('\n', k + 1)) linha++;
-        let j = i;
-        while (j < n && texto.charCodeAt(j) !== codigoSep && texto.charCodeAt(j) !== 0x0a && texto.charCodeAt(j) !== 0x0d) j++;
-        valores.push(valor + texto.slice(i, j));
-        i = j;
-      } else {
-        let j = i;
-        while (j < n && texto.charCodeAt(j) !== codigoSep && texto.charCodeAt(j) !== 0x0a && texto.charCodeAt(j) !== 0x0d) j++;
-        valores.push(texto.slice(i, j));
-        i = j;
+        const fim = q < 0 ? n : q;
+        if (fim > fimMaximo) throw registroGrande(comeco);
+        // O recorte não copia o texto; as quebras de linha contam só dentro dele.
+        const bruto = texto.slice(ini, fim);
+        for (let k = bruto.indexOf('\n'); k >= 0; k = bruto.indexOf('\n', k + 1)) linha++;
+        if (guardar) valor = dobradas ? bruto.split('""').join('"') : bruto;
+        i = q < 0 ? n : q + 1;
       }
+      let j = i;
+      while (j < n && j <= fimMaximo && texto.charCodeAt(j) !== codigoSep && texto.charCodeAt(j) !== 0x0a && texto.charCodeAt(j) !== 0x0d) j++;
+      if (j > fimMaximo) throw registroGrande(comeco);
+      if (guardar) valores.push(j > i ? valor + texto.slice(i, j) : valor);
+      i = j;
       if (i >= n) break;
       if (texto.charCodeAt(i) === codigoSep) {
         i++;
@@ -100,7 +107,7 @@ function* registros(texto: string, sep: string, inicio: number, linhaInicial: nu
       linha++;
       break;
     }
-    yield { linha: comeco, valores };
+    yield { linha: comeco, valores, colunas };
   }
 }
 
@@ -122,7 +129,7 @@ export function lerCsv(bytes: Uint8Array, opcoes: { codificacao?: CodificacaoMig
 
   // Cabeçalho: a primeira linha com duas células ou mais que não é comentário. Antes dela, comentários do modelo e
   // linhas soltas (título do relatório) são pulados.
-  let cabecalho: { linha: number; valores: string[]; sep: string } | null = null;
+  let cabecalho: { linha: number; valores: string[]; colunas: number; sep: string } | null = null;
   let puladas = 0;
   let linhaFisica = 1;
   let pos = 0;
@@ -130,9 +137,10 @@ export function lerCsv(bytes: Uint8Array, opcoes: { codificacao?: CodificacaoMig
     const q = texto.indexOf('\n', pos);
     const bruta = texto.slice(pos, q < 0 ? texto.length : q).replace(/\r$/, '');
     if (bruta.trim() !== '' && !bruta.trim().startsWith('#')) {
-      const sep = separadorDe(bruta);
+      // O separador sai do começo da linha (no arquivo só com CR, a linha física é o arquivo inteiro).
+      const sep = separadorDe(bruta.length > MAX_REGISTRO ? bruta.slice(0, MAX_REGISTRO) : bruta);
       const [primeiro] = registros(texto, sep, pos, linhaFisica);
-      if (primeiro && pareceCabecalho(primeiro.valores)) cabecalho = { linha: linhaFisica, valores: primeiro.valores, sep };
+      if (primeiro && pareceCabecalho(primeiro.valores)) cabecalho = { linha: linhaFisica, valores: primeiro.valores, colunas: primeiro.colunas, sep };
       else puladas++;
     }
     if (!cabecalho) {
@@ -145,10 +153,7 @@ export function lerCsv(bytes: Uint8Array, opcoes: { codificacao?: CodificacaoMig
   if (!cabecalho) throw new ErroArquivo('Não achei o cabeçalho: a primeira linha do arquivo deve ter os nomes das colunas, separados por ponto e vírgula, vírgula ou tabulação.');
   if (puladas) avisos.push(`${puladas} linha(s) antes do cabeçalho foram ignoradas (título ou comentário).`);
   const cabecalhos = cabecalho.valores.map((v) => limparValor(v).trim());
-  if (cabecalhos.length > MAX_COLUNAS) {
-    avisos.push(`O arquivo tem ${cabecalhos.length} colunas: só as ${MAX_COLUNAS} primeiras são lidas.`);
-    cabecalhos.length = MAX_COLUNAS;
-  }
+  if (cabecalho.colunas > MAX_COLUNAS) avisos.push(`O arquivo tem ${cabecalho.colunas} colunas: só as ${MAX_COLUNAS} primeiras são lidas.`);
   const sep = cabecalho.sep;
   const inicioDados = posicaoDaLinha(texto, cabecalho.linha);
   const linhaCabecalho = cabecalho.linha;
@@ -172,7 +177,7 @@ export function lerCsv(bytes: Uint8Array, opcoes: { codificacao?: CodificacaoMig
         }
         if (r.valores.every((v) => v.trim() === '')) continue;
         if (++n > LIMITE_LINHAS_MIGRACAO) throw new ErroArquivo(`O arquivo passa de ${LIMITE_LINHAS_MIGRACAO.toLocaleString('pt-BR')} linhas: separe em arquivos menores.`);
-        yield { linha: r.linha, valores: r.valores.slice(0, MAX_COLUNAS).map(limparValor) };
+        yield { linha: r.linha, valores: r.valores.map(limparValor) };
       }
     },
   };

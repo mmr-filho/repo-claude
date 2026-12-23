@@ -9,7 +9,21 @@ import { TenantsService } from '../src/core/database';
 import { AdminService } from '../src/modules/admin/admin.service';
 import { conferirLogotipo } from '../src/modules/admin/logotipo';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
-import { apngSintetico, ihdr, jpegSintetico, pedacoPng, pngComCabecalho, pngComDados, pngComPedacos, pngComTamanho, pngComTextoSemNulo, pngSintetico } from './helpers/imagens';
+import {
+  apngSintetico,
+  ihdr,
+  jpegComMetadados,
+  jpegSintetico,
+  MARCAS_DOS_METADADOS,
+  pedacoPng,
+  pngComCabecalho,
+  pngComDados,
+  pngComPedacos,
+  pngComTamanho,
+  pngComTextoSemNulo,
+  pngSintetico,
+  segmentoJpeg,
+} from './helpers/imagens';
 import { binario } from './helpers/relatorios';
 
 /*
@@ -52,11 +66,44 @@ async function pdfLibTermina(png: Buffer, ms: number): Promise<boolean> {
 }
 
 describe('conferirLogotipo: o arquivo pelo conteúdo, na ordem (tipo, tamanho, estrutura do PNG, pixels, dados, PDF)', () => {
-  it('aceita o PNG e o JPEG de verdade e devolve os pixels do cabeçalho, o tamanho e o sha256', async () => {
+  it('aceita o PNG e o JPEG de verdade e devolve os pixels do cabeçalho, o tamanho, o sha256 e o arquivo a gravar', async () => {
     const png = pngSintetico(120, 40);
-    expect(await conferirLogotipo('image/png', png)).toEqual({ tipo: 'image/png', largura: 120, altura: 40, bytes: png.length, sha256: sha(png) });
+    expect(await conferirLogotipo('image/png', png)).toEqual({ tipo: 'image/png', largura: 120, altura: 40, bytes: png.length, sha256: sha(png), conteudo: new Uint8Array(png) });
+    // O JPEG só com o que a imagem usa sai igual.
     const jpeg = jpegSintetico();
-    expect(await conferirLogotipo('image/jpeg', jpeg)).toEqual({ tipo: 'image/jpeg', largura: 1, altura: 1, bytes: jpeg.length, sha256: sha(jpeg) });
+    expect(await conferirLogotipo('image/jpeg', jpeg)).toEqual({ tipo: 'image/jpeg', largura: 1, altura: 1, bytes: jpeg.length, sha256: sha(jpeg), conteudo: new Uint8Array(jpeg) });
+  });
+
+  it('o JPEG é regravado só com o que a imagem usa: sem o EXIF, o XMP, o perfil de cor, o Photoshop, o comentário, a miniatura e o que vem depois do EOI', async () => {
+    const { sujo, limpo } = jpegComMetadados();
+    const c = await conferirLogotipo('image/jpeg', sujo);
+    // O tamanho e o sha256 são os do arquivo limpo, o que vai para a tabela, a trilha e o PDF.
+    expect(c).toEqual({ tipo: 'image/jpeg', largura: 1, altura: 1, bytes: limpo.length, sha256: sha(limpo), conteudo: new Uint8Array(limpo) });
+    expect(sujo.length).toBeGreaterThan(200_000);
+    expect(limpo.length).toBeLessThan(250);
+    const gravado = Buffer.from(c.conteudo).toString('latin1');
+    for (const marca of MARCAS_DOS_METADADOS) expect(gravado).not.toContain(marca);
+    // O APP14 Adobe (como converter as cores) fica nos 12 bytes dele; o JFIF, sem a miniatura (16 bytes).
+    expect(gravado).toContain('Adobe');
+    expect(c.conteudo.subarray(2, 6)).toEqual(new Uint8Array([0xff, 0xe0, 0x00, 0x10]));
+  });
+
+  it('o JPEG malformado é recusado: sem o EOI, o segmento que sai do arquivo, o marcador de outro tipo de JPEG e o SOF repetido', async () => {
+    const jpeg = jpegSintetico();
+    const sof = segmentoJpeg(0xc0, Buffer.from([8, 0, 1, 0, 1, 1, 1, 0x11, 0]));
+    const comSegmento = (segmento: Buffer) => Buffer.concat([jpeg.subarray(0, 20), segmento, jpeg.subarray(20)]);
+    for (const ruim of [
+      jpeg.subarray(0, jpeg.length - 2),
+      Buffer.concat([jpeg.subarray(0, 20), Buffer.from([0xff, 0xe1, 0xff, 0xff, 0x00])]),
+      comSegmento(segmentoJpeg(0xcc, Buffer.from([0, 0]))),
+      comSegmento(segmentoJpeg(0xdf, Buffer.from([0]))),
+      comSegmento(sof),
+    ]) {
+      await expect(conferirLogotipo('image/jpeg', ruim)).rejects.toMatchObject(invalido(MENSAGENS_LOGOTIPO.ilegivel));
+    }
+    // Os bytes de preenchimento (0xFF) antes de um marcador são aceitos e saem do arquivo.
+    const preenchido = Buffer.concat([jpeg.subarray(0, 20), Buffer.from([0xff, 0xff]), jpeg.subarray(20)]);
+    expect((await conferirLogotipo('image/jpeg', preenchido)).conteudo).toEqual(new Uint8Array(jpeg));
   });
 
   it('aceita o JPEG no meio de um buffer maior (o leitor de JPEG do pdf-lib lê o buffer desde o começo, sem o deslocamento)', async () => {
@@ -190,7 +237,8 @@ async function logotiposDoPdf(arquivo: Buffer) {
     const xobjetos = pagina.node.Resources()?.lookupMaybe(PDFName.of('XObject'), PDFDict);
     const ref = xobjetos?.get(PDFName.of('Logotipo'));
     if (!(ref instanceof PDFRef)) return null;
-    const imagem = pdf.context.lookup(ref, PDFRawStream);
+    const imagem = pdf.context.lookup(ref);
+    if (!(imagem instanceof PDFRawStream)) throw new Error('o Logotipo da página não é uma imagem');
     const n = (chave: string) => imagem.dict.lookup(PDFName.of(chave), PDFNumber).asNumber();
     return { ref: ref.toString(), largura: n('Width'), altura: n('Height') };
   });
@@ -302,17 +350,25 @@ describe.runIf(enabled)('/admin/logo: GET, PUT e DELETE com parametros.gerir, a 
     expect(await trilha('salvar')).toHaveLength(antes);
   });
 
-  it('o PUT troca o logotipo (a linha única): o JPEG no lugar do PNG', async () => {
-    const jpeg = jpegSintetico();
-    const r = (await t.http().put('/api/admin/logo').set(auth(gestora)).send(pedido('image/jpeg', jpeg)).expect(200)).body;
-    expect(r.logotipo).toMatchObject({ tipo: 'image/jpeg', largura: 1, altura: 1, bytes: jpeg.length, sha256: sha(jpeg) });
+  it('o PUT troca o logotipo (a linha única): o JPEG no lugar do PNG, gravado e levado ao PDF sem os metadados da foto', async () => {
+    const { sujo, limpo } = jpegComMetadados();
+    const resumo = { tipo: 'image/jpeg', largura: 1, altura: 1, bytes: limpo.length, sha256: sha(limpo) };
+    const r = (await t.http().put('/api/admin/logo').set(auth(gestora)).send(pedido('image/jpeg', sujo)).expect(200)).body;
+    expect(r.logotipo).toMatchObject({ ...resumo, conteudoBase64: limpo.toString('base64') });
     expect(await db.institutionLogo.count()).toBe(1);
-    expect(await trilha('salvar')).toHaveLength(2);
-    expect((await logotiposDoPdf((await exportarPdf()).body))[0]).toMatchObject({ largura: 1, altura: 1 });
+    expect(Buffer.from((await db.institutionLogo.findUniqueOrThrow({ where: { id: 1 } })).content).equals(limpo)).toBe(true);
+    const salvos = await trilha('salvar');
+    expect(salvos).toHaveLength(2);
+    expect(payloadMatches(resumo, salvos[1]!.payloadHash)).toBe(true);
+    const pdf = (await exportarPdf()).body as Buffer;
+    expect((await logotiposDoPdf(pdf))[0]).toMatchObject({ largura: 1, altura: 1 });
+    // O JPEG vai cru para o PDF (DCTDecode): o arquivo limpo está nele, e nenhuma das marcas dos metadados.
+    expect(pdf.includes(limpo)).toBe(true);
+    for (const marca of MARCAS_DOS_METADADOS) expect(pdf.toString('latin1')).not.toContain(marca);
   });
 
   it('o DELETE tira o logotipo e registra a trilha uma vez; repetir responde o mesmo, sem trilha nova; o PDF volta a sair sem a imagem', async () => {
-    const jpeg = jpegSintetico();
+    const jpeg = jpegComMetadados().limpo;
     expect((await t.http().delete('/api/admin/logo').set(auth(gestora)).expect(200)).body).toEqual({ logotipo: null });
     expect((await t.http().get('/api/admin/logo').set(auth(gestora)).expect(200)).body).toEqual({ logotipo: null });
     expect(await db.institutionLogo.count()).toBe(0);

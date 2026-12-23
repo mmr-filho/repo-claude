@@ -239,15 +239,26 @@ mesma instância na hora, nas outras em até 60 s (cache do catálogo).
   `Connection: close`, o resto do corpo não é lido e a conexão é derrubada em até 5 s. O webhook do WhatsApp continua
   com o `rawBody` do Nest, para conferir a assinatura (HMAC). O ingress do k8s aceita corpos de até 100 MB.
 - **Cargas do processo** (`CargasDoProcesso`, no mesmo arquivo): um contador só, dividido entre a importação da
-  vigilância e o upload da SIGTAP, com no máximo 2 arquivos na memória do processo, de qualquer tenant, e 1 por tenant,
-  contando os dois envios. Quem lê reserva a carga antes de ler o corpo; no teto, 409 IMPORTACAO_SERVIDOR_OCUPADO sem
-  ler o corpo (o Node descarta o resto), com "O servidor está recebendo ou processando outros envios agora. Tente de
-  novo em instantes." (processo) ou "Outro envio da sua instituição está sendo recebido agora. Tente de novo quando ele
-  terminar." (tenant). No `POST /api/billing/sigtap/import`, a ordem é o 413 pelo Content-Length acima de 60 MB e
-  depois a reserva (também no envio em JSON, `{ fileBase64 }`), que fica presa até a carga das tabelas acabar e sai em
-  qualquer resposta; a tela do faturamento mostra a mensagem da API. Na importação, a carga fica presa enquanto o
-  arquivo está na memória (o corpo e a leitura em segundo plano). Assim, o upload da SIGTAP e a importação da
-  vigilância do mesmo tenant não correm ao mesmo tempo.
+  vigilância, a carga da SIGTAP (o upload e a sincronização, também a da tarefa mensal), a carga da CID-10 e a
+  importação do legado (o envio, a prévia e a aplicação), com no máximo 2 cargas na memória do processo, de qualquer
+  tenant, e 1 por tenant, contando todas. Quem lê reserva a carga antes de ler o corpo (a sincronização da SIGTAP, antes
+  de baixar); no teto, 409 IMPORTACAO_SERVIDOR_OCUPADO sem ler o corpo (o Node descarta o resto), com "O servidor está
+  recebendo ou processando outros envios agora. Tente de novo em instantes." (processo) ou "Outro envio da sua
+  instituição está sendo recebido agora. Tente de novo quando ele terminar." (tenant, também quando a outra carga é uma
+  sincronização). No `POST /api/billing/sigtap/import`, a ordem é o 413 pelo Content-Length acima de 60 MB e depois a
+  reserva (também no envio em JSON, `{ fileBase64 }`), que fica presa até a carga das tabelas acabar e sai em qualquer
+  resposta; a tela do faturamento mostra a mensagem da API. Na sincronização, a reserva fica no serviço (vale também
+  para a tarefa mensal) e sai no fim, com a carga feita ou não; recusada, fica o ERRO "Não iniciada: …" no histórico (a
+  tarefa mensal só sincroniza no primeiro dia útil; se ela não concluir, a carga do mês fica para a tela). O download
+  tem o mesmo teto de 60 MB (`SIGTAP_ZIP_MAX_BYTES`), pelo Content-Length ou pedaço a pedaço, em até 120 s. A leitura do
+  pacote tem tetos (`billing/sigtap-parser.ts`): só as partes que a leitura usa são descompactadas, com o tamanho
+  declarado de cada uma e da soma conferido antes e sem entradas que dividem bytes; as linhas de cada tabela são
+  contadas antes de virar texto, cada linha e a soma das larguras do layout vão até 4.096 caracteres, e as linhas ×
+  colunas do layout também têm teto. Fora deles, 422 SIGTAP_INVALIDA, antes do banco, tanto no upload quanto na
+  sincronização. A gravação lê os pares em lotes de 2.500; no pior caso aceito, a carga inteira fica em uns 146 MB de
+  heap acima da base. Na importação da vigilância, a carga fica presa enquanto o arquivo está na memória (o corpo e a
+  leitura em segundo plano). Assim, duas cargas do mesmo tenant (a carga da SIGTAP e a importação da vigilância, por
+  exemplo) não correm ao mesmo tempo.
 - **Filtro global de erros** (`apps/api/src/core/errors.ts`): o `DomainError` responde com o status, o código e a
   mensagem dele, e a `HttpException` com o status e a mensagem; o P2002 do Prisma, 409 DUPLICADO "Registro duplicado";
   o P2025, 404 NAO_ENCONTRADO. O impasse (40P01) e a falha de serialização (40001) do Postgres respondem 409
@@ -289,6 +300,22 @@ contra PostgreSQL real (`apps/api/test/harness.ts`). O `fileParallelism: false` 
 é ignorado pelo Vitest 3.2.7, porque o pool de forks lê a opção da raiz da configuração. Por isso a suíte da API roda
 3 arquivos ao mesmo tempo (o padrão do Vitest, CPUs − 1, numa máquina de 4 CPUs), cada um com os seus bancos
 (`omni_test_master_<arquivo>` e `tenant_db_t_<arquivo>`).
+
+A suíte no navegador (`npm run test:navegador`, desde a entrega 7 da Fase 1) confere as telas no Chromium: a
+acessibilidade com o axe-core (as regras dele até a WCAG 2.2, níveis A e AA, numa matriz de estados e tamanhos), o foco
+depois de cada ação e os avisos. Fica fora do `npm test`, porque precisa das telas geradas (o `build:web` da Cloudflare,
+que o comando roda antes), do Chromium e de uns 6 minutos: tem configuração própria (`vitest.navegador.config.ts`, que
+só inclui `apps/web/test-navegador/**/*.navegador.ts`), e os projetos do `vitest.config.ts` não a incluem (o da web só
+lê `test/**/*.test.ts`). Cada arquivo sobe o seu ambiente (`apps/web/test-navegador/navegador.ts`): os bancos
+`omni_test_master_nav<arquivo>` e `tenant_db_t_nav<arquivo>`, com a carga de demonstração; a API no próprio processo,
+pelo harness dos testes da API (`startTestApp`); um servidor das telas em 127.0.0.1 (`servidor.ts`), que serve
+`apps/cloudflare/public` em `/omnisaude` e repassa `/omnisaude/api` e `/omnisaude/socket.io` (também o WebSocket) para a
+API, como o Worker na publicação; e o Chromium do playwright-core, com o axe-core posto na página. O relógio da agenda
+(`AgendasService.agora`) e o do navegador ficam em hoje às 13:00 no fuso da instituição, e o feriado nacional para a
+suíte com uma mensagem. Aqui o `fileParallelism: false` fica na raiz da configuração e vale: um arquivo por vez. Não há
+nova tentativa automática, e, sem o PostgreSQL dos testes, cada arquivo falha na subida, e o comando sai com erro. As
+exceções do axe ficam em `excecoes.ts` (hoje, nenhuma); as decisões, em [`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)
+(entrega 7), e o passo da publicação, em [`PUBLICACAO.md`](PUBLICACAO.md).
 
 ## IA de relatórios: especificação, nunca SQL
 

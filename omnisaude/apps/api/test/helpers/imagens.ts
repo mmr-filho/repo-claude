@@ -129,3 +129,48 @@ export function jpegSintetico(o: { largura?: number; altura?: number; sof?: numb
     0xd9,
   ]);
 }
+
+/** Um segmento do JPEG: o marcador, o tamanho (2 bytes, que contam a si mesmos) e os dados. */
+export const segmentoJpeg = (marcador: number, dados: Buffer) => Buffer.concat([Buffer.from([0xff, marcador, ((dados.length + 2) >> 8) & 0xff, (dados.length + 2) & 0xff]), dados]);
+
+/** As marcas dos metadados de `jpegComMetadados`: nenhuma chega ao arquivo gravado nem ao PDF. */
+export const MARCAS_DOS_METADADOS = [
+  'GPS:-10.18,-48.33',
+  'Artist=Fulana Inventada',
+  'Serial=CAM-INVENTADA-0001',
+  'Autoria XMP Inventada',
+  'Perfil de cor inventado',
+  'Photoshop inventado',
+  'Comentario inventado',
+  'Miniatura inventada',
+  'DEPOIS-DO-EOI',
+];
+
+/**
+ * O JPEG de `jpegSintetico` com o que uma foto traz além da imagem: o APP0 JFIF com uma miniatura de 19 × 1, o APP1 com
+ * o EXIF (a localização, o autor e o número de série da câmera) e com o XMP, o APP2 com o perfil de cor, o APP13 do
+ * Photoshop, o APP14 Adobe com 4 bytes a mais, o comentário (COM) e 200 KB depois do EOI. `limpo` é o arquivo que a
+ * conferência grava: o da base com o APP14 Adobe nos 12 bytes dele, depois do JFIF (que fica sem a miniatura).
+ */
+export function jpegComMetadados(): { sujo: Buffer; limpo: Buffer } {
+  const base = jpegSintetico();
+  // O SOI e o APP0 JFIF da base (2 + 18 bytes) são trocados; o resto (as tabelas, o SOF, o SOS e o EOI) fica.
+  const jfif = base.subarray(2 + 4, 2 + 4 + 12);
+  const resto = base.subarray(2 + 18);
+  const adobe = Buffer.from([...Buffer.from('Adobe', 'latin1'), 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  const texto = (s: string) => Buffer.from(s, 'latin1');
+  const sujo = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    segmentoJpeg(0xe0, Buffer.concat([jfif, Buffer.from([19, 1]), texto('Miniatura inventada'.repeat(3))])),
+    segmentoJpeg(0xe1, texto('Exif\0\0GPS:-10.18,-48.33;Artist=Fulana Inventada;Serial=CAM-INVENTADA-0001')),
+    segmentoJpeg(0xe1, texto('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><dc:creator>Autoria XMP Inventada</dc:creator></x:xmpmeta>')),
+    segmentoJpeg(0xe2, Buffer.concat([texto('ICC_PROFILE\0'), Buffer.from([1, 1]), texto('Perfil de cor inventado')])),
+    segmentoJpeg(0xed, texto('Photoshop 3.0\0Photoshop inventado')),
+    segmentoJpeg(0xee, Buffer.concat([adobe, texto('xxxx')])),
+    segmentoJpeg(0xfe, texto('Comentario inventado')),
+    resto,
+    texto('DEPOIS-DO-EOI'.repeat(16_000)),
+  ]);
+  const limpo = Buffer.concat([base.subarray(0, 2 + 18), segmentoJpeg(0xee, adobe), resto]);
+  return { sujo, limpo };
+}
