@@ -11,10 +11,10 @@ import {
   type RespostaOpcoes,
   type ResultadoRelatorio,
 } from '@omnisaude/shared/relatorios';
-import { AlertTriangle, Download, FileSearch, Loader2 } from 'lucide-react';
-import { forwardRef, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Download, FileSearch } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFuso } from '@/components/consolidacao/fuso';
-import { Button, type ButtonProps } from '@/components/ui/button';
+import { BotaoOcupavel, Button } from '@/components/ui/button';
 import { Card, EmptyState } from '@/components/ui/card';
 import { Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
@@ -120,29 +120,9 @@ export function useCadastroDoPdf(spec: EspecificacaoNormalizada | null | undefin
   return useMemo(() => (itens ? { tipos_vaga: itens } : {}), [itens]);
 }
 
-/**
- * Botão de uma ação demorada (gerar, baixar) que guarda o foco enquanto trabalha. O `loading` do Button desabilita o
- * botão, e o navegador manda o foco para o começo da página: quem usa o teclado perdia o lugar (e, na recusa da API, não
- * sabia onde estava). Ocupado, ele mostra o giro, avisa o leitor de tela (aria-busy e aria-disabled) e ignora o clique e
- * o Enter (no botão de enviar, também o envio do formulário).
- */
-export const BotaoOcupavel = forwardRef<HTMLButtonElement, Omit<ButtonProps, 'loading'> & { ocupado: boolean }>(({ ocupado, onClick, className, children, ...props }, ref) => (
-  <Button
-    ref={ref}
-    {...props}
-    aria-busy={ocupado || undefined}
-    aria-disabled={ocupado || undefined}
-    className={cn(ocupado && 'cursor-wait', className)}
-    onClick={(e) => {
-      if (ocupado) e.preventDefault();
-      else onClick?.(e);
-    }}
-  >
-    {ocupado && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-    {children}
-  </Button>
-));
-BotaoOcupavel.displayName = 'BotaoOcupavel';
+// O botão que guarda o foco enquanto trabalha (BotaoOcupavel) mora em ui/button, porque o Gerar atendimentos também o
+// usa; as telas dos relatórios continuam a importá-lo daqui.
+export { BotaoOcupavel };
 
 const CURTO: Record<FormatoExportacao, string> = { pdf: 'PDF', xlsx: 'Excel', csv: 'CSV' };
 

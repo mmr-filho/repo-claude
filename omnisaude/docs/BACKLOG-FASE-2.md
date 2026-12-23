@@ -170,6 +170,98 @@ Da correção da entrega 6 (13/12/2026):
   sugerir o mesmo desfecho para o sumário de alta (hoje a alta só libera o leito e encerra a internação, sem mexer no
   atendimento, e o sumário vai com o desfecho escolhido nela).
 
+## Pendências da equipe (o que ficou da entrega 7, 22/12/2026, [`PENDENCIAS.md`](PENDENCIAS.md))
+
+O que as frentes da entrega 7 deixaram para depois. O que é risco a acompanhar ou decisão da instituição está em
+[`PENDENCIAS.md`](PENDENCIAS.md) (entrega 7) e não se repete aqui.
+
+Banco e busca de pessoas ([`PESSOA.md`](PESSOA.md)):
+
+- **Transliterar as letras sem decomposição** (ł para L, đ para D, ø para O, æ para AE, œ para OE, ð para D, þ para
+  TH) em `personNameKey` e em `omni_chave_nome` ao mesmo tempo, numa migração que recalcule `name_key`,
+  `social_name_key` e `mother_name_key`. Hoje o nome com essas letras só é achado pela grafia exata, como desde a
+  entrega 1.
+- **Registrar no mestre o progresso parcial das migrações** de uma instituição: quando uma migração falha depois de
+  outras entrarem na mesma partida, `schemaVersion` fica na versão de antes (`migrateAllTenants`, em
+  `packages/database/src/provision.ts`) e a mensagem da partida ("segue na versão anterior", em
+  `packages/database/src/cli.ts`) fica inexata.
+
+Importação do legado e leitura de zip ([`MIGRACAO.md`](MIGRACAO.md)):
+
+- **Leitor da malha territorial** (`apps/api/src/modules/territorio/leitor-malha.ts`): ainda usa o `unzipSync` do
+  fflate com um filtro que soma o tamanho declarado; a entrada que declara pouco é descompactada inteira e cortada em
+  silêncio no declarado, e o zip64 é lido como 4 GiB. Passar a usar o `readZip` de `billing/zip.ts`, com o teto da
+  soma (150 MB), ou o leitor da migração.
+- **Um leitor de zip só na API**: hoje são três, o da migração (`migracao/leitura/zip.ts`: zip64, nome em UTF-8 e
+  leitura aos pedaços), o comum (`billing/zip.ts`) e o `unzipSync` da malha territorial.
+- **Baixar o teto da quantidade de textos da planilha** (`MAX_COMPARTILHADAS`, em `migracao/leitura/xlsx.ts`), se
+  virar problema: a planilha com 4.194.304 textos curtos distintos e o cabeçalho usando os últimos é aceita em 3,3 s,
+  com 91 MB a mais.
+- **Recusar já no envio o defeito no fim da folha** (o fluxo cortado depois dos 200 exemplos), que hoje aparece na
+  prévia (422 `ARQUIVO_RECUSADO`): pede uma passada completa no envio, uns 2,3 s numa folha de 400 mil linhas.
+- **Testar com duas instituições o isolamento do erro da tarefa `migracao`** (hoje coberto só pelo `runForAllTenants`
+  comum a todas as tarefas).
+- **Atualizar o comentário do cron em `wrangler.jsonc`**, que cita só a agenda na hora em hora (o de
+  `apps/cloudflare/src/routing.ts` já cita a migração).
+
+Relatórios ([`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
+
+- **Exportação em segundo plano**, ou uma fila com aviso, para os PDFs grandes (decisão 21): o maior PDF aceito leva de
+  12 a 14 s, e os PDFs esperam um ao outro no processo. Entra se a espera aparecer com o uso (o risco está em
+  [`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+- **No máximo 1 PDF por instituição na fila do processo** (a fila de `execucao.ts` não tem limite de tamanho), junto
+  com a decisão de onde o PDF toma a vez do processo, se a equipe não a fizer ainda na Fase 1
+  ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+- **Cortar também o `arquivo()` do PDF pelo prazo de 60 s**: o desenho depois da última consulta e o save não são
+  cortados (já era assim).
+- **Os outros PDFs da API** (`apps/api/src/modules/signatures/pdf.ts`: as guias e os documentos) usam o `drawText` do
+  pdf-lib, que cria uma chave de fonte a cada texto e guarda os operadores até o save; hoje são pequenos. Se crescerem,
+  usar as chaves fixas e a folha compactada de `relatorios/exportacao/pdf.ts`.
+- **Buscar os nomes dos escolhidos pelo id**: a rota de opções aceita a busca e o limite de até 200, e, numa lista
+  maior, o escolhido além deles aparece como "Item fora da sua lista" (no formulário repetido do histórico, com o aviso
+  à toa; no construtor, já era assim).
+- **Declarar o esbuild** no `package.json` de quem o usa: os testes de memória (o do PDF dos relatórios e os dois da
+  vigilância) o importam, e ele chega só pelo vitest.
+- **O logotipo nos documentos clínicos** (a guia, a receita e o atestado, `signatures/pdf.ts`), com a mesma tabela
+  `institution_logo` e a mesma leitura (decisão 104).
+- **Rotas da plataforma para o logotipo** (`PUT` e `DELETE /platform/tenants/:id/logo`, com a mesma conferência), se a
+  equipe precisar enviá-lo por uma instituição; foi a opção menor da crítica, descartada como caminho único na decisão
+  104.
+- **Reduzir no navegador a imagem maior que 600 pixels** antes de enviar o logotipo, em vez de recusar com a mensagem.
+- **O JPEG com a orientação EXIF diferente de 1**: recusar com mensagem própria (salvar de novo sem girar) ou girá-lo
+  no PDF, se o uso pedir; hoje o PDF põe a imagem como veio, e a prévia mostra o mesmo.
+- **Rever as regras da conferência do PNG** (`pedacosPng`, em `apps/api/src/modules/admin/logotipo.ts`) ao atualizar o
+  pdf-lib: o teste do laço sem fim falha se a versão nova deixar de travar.
+- **O endereço `/bi`** baixa de início o pedaço do zod (143 KB com gzip), porque importa `ENDERECO_IA_RELATORIOS` de
+  `apps/web/src/components/relatorios/ia-regras.ts`, que importa `@omnisaude/shared/relatorios` (da entrega 6); mover a
+  constante para um arquivo sem o zod resolve.
+
+Atendimento e encaminhamentos ([`ATENDIMENTO.md`](ATENDIMENTO.md)):
+
+- **A assinatura com o rodapé nos outros documentos** (a receita, o pedido de exames, o atestado, o comprovante e os
+  documentos dos módulos fora da Fase 1): ligar `assinaturaComORodape` neles pede medir também o campo da assinatura
+  digital (o espaço do certificado ICP), que hoje fica fora da medida.
+- **Um teste do caminho de recusa da guarda do roteiro da demonstração**
+  (`packages/database/src/seed/encaminhamentos.ts`): pede poder injetar um roteiro com a data antes da emissão.
+- **Uma lista "Histórico do atendimento"** com os eventos de `encounter_events`, quando houver mais tipos além da troca
+  de preceptor (cada tipo novo pede migração para o CHECK `encounter_events_tipo`).
+
+Telas: os avisos e a lista de espera ([`AGENDA.md`](AGENDA.md)):
+
+- **Agendar a partir da vaga oferecida**: o Agendar da lista de espera abrir o Marcar com a vaga oferecida já escolhida
+  (hoje a recepção escolhe o horário de novo).
+- **O 409 do Marcar ouvido duas vezes**: o erro aparece no campo do horário, que recebe o foco, e no aviso assertivo, e
+  o leitor de tela pode ler a mesma frase duas vezes; calar o aviso quando o campo já diz (a opção (b) do desenho).
+- **O helper das camadas nos menus suspensos** (`DropdownMenu`, em `acoes-agendamento.tsx` e
+  `atendimento/cabecalho.tsx`): hoje o clique no × de um aviso com o menu aberto fecha o menu junto.
+- **A pilha de avisos sob o diálogo modal**: a que já estava na tela quando o diálogo abriu fica com `aria-hidden`
+  enquanto ele está aberto (o Radix marca uma vez só); o anúncio sai, mas o cartão novo e o × não entram na navegação do
+  leitor de tela. Estudar se vale desmarcar a pilha ao incluir um aviso com um modal aberto.
+- **A tela de entrada dizer "Sua sessão terminou: entre de novo" quando vem do 401**: desde a entrega 7, o 401 limpa os
+  avisos e nenhum aviso entra na tela de entrada.
+- **Levar a folga do rodapé** (`useFolgaDoRodape` e a variável `--folga-do-rodape`) **para `lib/`**: hoje fica em
+  `components/agenda/hooks.ts`, e o diálogo, o aviso e as barras fixas dos outros módulos a importam de lá.
+
 ## Fora do escopo da Fase 1, apontado no inventário
 
 - App Android (Capacitor): o APK nunca foi compilado; ícone, abertura, assinatura e distribuição. Na Fase 1, tablet e

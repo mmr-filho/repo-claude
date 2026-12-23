@@ -87,20 +87,27 @@ export const TETO_LINHAS_RELATORIO = { tela: 10_000, pdf: 30_000, xlsx: 100_000,
 /**
  * Teto do peso do PDF (docs/RELATORIOS.md, decisão 101), além do teto das linhas. O PDF fica na memória até o fim, e o
  * que pesa é o que se desenha (`pesoDoPdf`): cada linha com os textos dela mais um, cada grupo que começa folha nova com
- * 18 e cada outro grupo com 3. Com a folha pronta compactada e a chave fixa das fontes, o pior caso no teto (folhas só
- * com o cabeçalho do grupo, como o AG09 sem agendamentos: 16.666 folhas) usa uns 125 MB de heap, dentro do orçamento de
- * 150 MB de um PDF; as linhas pesam bem menos (o AG02 com 30.000 linhas, uns 17 MB). Acima, 422 LINHAS_DEMAIS com o
- * motivo 'peso' (o PDF vai até menos linhas, na proporção) ou 'paginas' (só os grupos já passam do teto).
+ * 18 e cada outro grupo com 3. Calibrado com a folha pronta compactada (apps/api, exportacao/pdf.ts): o caso mais caro
+ * por unidade são as folhas só com o cabeçalho do grupo (o AG09 sem agendados), até 0,5 KB por unidade no pico com o
+ * lixo; dois terços do orçamento de 150 MB de um PDF (100 MB) dão uns 204.800. No teto, 11.109 folhas, de 87 a 104 MB
+ * no pico (uns 70 MB vivos). As linhas custam bem menos (o AG02 com 30.000 linhas, uns 25 MB). Acima do teto, 422
+ * LINHAS_DEMAIS (`recusaDoPdf`).
  */
-export const TETO_PESO_PDF = 300_000;
-/** Peso do grupo que começa folha nova (`quebraPagina`) e do grupo que não começa. */
+export const TETO_PESO_PDF = 200_000;
+/** Peso do grupo que começa folha nova (`quebraPagina`) e do grupo que não começa (a faixa do cabeçalho e o rodapé). */
 const PESO_FOLHA = 18;
 const PESO_GRUPO = 3;
 
-/** Por que o arquivo não sai: as linhas passam do teto do formato; o PDF pesa demais; só os grupos do PDF já pesam demais. */
+/**
+ * Por que o arquivo não sai: as linhas passam do teto do formato ('linhas'); o PDF pesa demais ('peso'); os grupos do
+ * PDF, cada um com a sua folha, pesam quase tudo ('paginas').
+ */
 export type MotivoLinhasDemais = 'linhas' | 'peso' | 'paginas';
 
-/** Detalhes do 422 LINHAS_DEMAIS. `teto`: as linhas que o formato aceita (no motivo 'peso', na proporção; 0 em 'paginas'). */
+/**
+ * Detalhes do 422 LINHAS_DEMAIS. `teto`: as linhas que o formato aceita; no PDF pesado ('peso'), na proporção do teto
+ * do peso (com estas colunas e grupos, num período menor); 0 em 'paginas'.
+ */
 export interface DetalhesLinhasDemais {
   linhas: number;
   teto: number;
@@ -108,41 +115,47 @@ export interface DetalhesLinhasDemais {
   motivo: MotivoLinhasDemais;
 }
 
-/** Mensagem da API (e do histórico) quando o PDF é recusado pelo peso ou pelas páginas, não pelas linhas. */
+/** Mensagem do PDF recusado pelo peso (na API e no histórico, que não guarda o motivo): não são as linhas. */
 export const MENSAGEM_PDF_GRANDE = 'O PDF ficaria grande demais (colunas, grupos ou páginas). Baixe em Excel (XLSX) ou CSV, ou use um período ou filtro menor.';
+/** Mensagem do PDF recusado pelas páginas (motivo 'paginas'). */
+export const MENSAGEM_PDF_PAGINAS = 'O PDF teria páginas demais (um grupo por página). Baixe em Excel (XLSX) ou CSV, ou use um período menor.';
 
-/**
- * O peso do PDF (`TETO_PESO_PDF`) pelo layout e pela contagem: as linhas, cada uma com os textos dela mais um (as colunas
- * do detalhe, as linhas de texto ou, no sintético, as colunas da linha), e os grupos (18 o que começa folha nova, 3 os
- * outros). No sintético, os grupos do último nível são as linhas e não vêm de novo nos grupos.
- */
-export function pesoDoPdf(
-  spec: EspecificacaoNormalizada,
-  layout: Pick<LayoutRelatorio, 'grupos' | 'detalhe'>,
-  resumo: { totalLinhas: number; grupos: readonly { nivel: number }[] },
-): { linhas: number; grupos: number } {
-  const niveis = spec.agrupamentos.length;
+type LayoutDoPeso = Pick<LayoutRelatorio, 'grupos' | 'detalhe'>;
+type ResumoDoPeso = { totalLinhas: number; grupos: readonly { nivel: number }[] };
+
+/** As duas partes do peso: as linhas (cada uma com os textos dela mais um) e os grupos (18 ou 3). */
+function partesDoPeso(layout: LayoutDoPeso, resumo: ResumoDoPeso): { linhas: number; grupos: number } {
   const d = layout.detalhe;
-  const textos = d.modo === 'colunas' ? d.colunas.length : d.modo === 'linhas' ? d.linhas.length : spec.modo === 'sintetico' && niveis > 0 ? (layout.grupos[niveis - 1]?.linha?.length ?? colunasDoResultado(spec).length) : 0;
+  // No sintético (sem detalhe), as linhas são os grupos do último nível, com as colunas da linha dele; eles não vêm de
+  // novo em `resumo.grupos`.
+  const textos = d.modo === 'colunas' ? d.colunas.length : d.modo === 'linhas' ? d.linhas.length : (layout.grupos[layout.grupos.length - 1]?.linha?.length ?? 0);
   let grupos = 0;
   for (const g of resumo.grupos) grupos += layout.grupos[g.nivel - 1]?.quebraPagina ? PESO_FOLHA : PESO_GRUPO;
   return { linhas: resumo.totalLinhas * (textos + 1), grupos };
 }
 
 /**
- * A recusa do PDF pelo peso (null: cabe): 'paginas' quando só os grupos passam do teto; senão 'peso', com as linhas que
- * cabem na proporção (entre 1 e o teto das linhas do PDF).
+ * O peso do PDF (`TETO_PESO_PDF`) pelo layout e pela contagem: as linhas, cada uma com os textos dela mais um (as
+ * colunas do detalhe, as linhas de texto ou, no sintético, as colunas da linha), e os grupos (18 o que começa folha
+ * nova, 3 os outros).
  */
-export function recusaDoPdf(
-  spec: EspecificacaoNormalizada,
-  layout: Pick<LayoutRelatorio, 'grupos' | 'detalhe'>,
-  resumo: { totalLinhas: number; grupos: readonly { nivel: number }[] },
-): { teto: number; motivo: 'peso' | 'paginas' } | null {
-  const peso = pesoDoPdf(spec, layout, resumo);
-  const total = peso.linhas + peso.grupos;
-  if (total <= TETO_PESO_PDF) return null;
-  if (peso.grupos > TETO_PESO_PDF) return { teto: 0, motivo: 'paginas' };
-  return { teto: Math.max(1, Math.min(TETO_LINHAS_RELATORIO.pdf, Math.floor((resumo.totalLinhas * TETO_PESO_PDF) / total))), motivo: 'peso' };
+export function pesoDoPdf(layout: LayoutDoPeso, resumo: ResumoDoPeso): number {
+  const p = partesDoPeso(layout, resumo);
+  return p.linhas + p.grupos;
+}
+
+/**
+ * A recusa do PDF pelo peso (null: cabe). 'peso': o PDF vai até menos linhas, na proporção do teto (o mesmo relatório
+ * num período menor), até o teto das linhas do PDF. 'paginas' (teto 0): os grupos pesam quase tudo, sozinhos passam do
+ * teto ou, com eles, a proporção não chega a uma linha.
+ */
+export function recusaDoPdf(layout: LayoutDoPeso, resumo: ResumoDoPeso): { teto: number; motivo: 'peso' | 'paginas' } | null {
+  const { linhas, grupos } = partesDoPeso(layout, resumo);
+  const peso = linhas + grupos;
+  if (peso <= TETO_PESO_PDF) return null;
+  const teto = Math.min(TETO_LINHAS_RELATORIO.pdf, Math.floor((resumo.totalLinhas * TETO_PESO_PDF) / peso));
+  if (grupos > TETO_PESO_PDF || teto < 1) return { teto: 0, motivo: 'paginas' };
+  return { teto, motivo: 'peso' };
 }
 
 /** Última página possível da tela (o teto da tela em páginas de 200: 50); acima disso, o pedido nem passa da validação. */
@@ -2941,6 +2954,82 @@ export function nomeArquivoRelatorio(titulo: string, formato: FormatoExportacao,
  * nome de `nomeArquivoRelatorio`). X-Total-Rows já é exposto pelo CORS da API; X-Execucao-Id entra na lista exposta.
  */
 export const CABECALHOS_EXPORTACAO = { linhas: 'X-Total-Rows', execucao: 'X-Execucao-Id' } as const;
+
+/**
+ * O logotipo da instituição no canto esquerdo do cabeçalho de todas as páginas do PDF dos relatórios (docs/RELATORIOS.md,
+ * decisão 104), trocado em Administração > Instituição (parametros.gerir; GET, PUT e DELETE /admin/logo): PNG ou JPEG,
+ * até 300 KB e até 600 pixels no lado maior. O pdf-lib abre o PNG a cada PDF (o JPEG entra como veio): os limites
+ * seguram esse custo. A API confere o arquivo pelo conteúdo, não pelo nome.
+ */
+export const LOGOTIPO_RELATORIOS = { tipos: ['image/png', 'image/jpeg'], bytes: 307_200, ladoMaximo: 600 } as const;
+export type TipoLogotipo = (typeof LOGOTIPO_RELATORIOS.tipos)[number];
+const NOME_DO_TIPO: Record<TipoLogotipo, string> = { 'image/png': 'PNG', 'image/jpeg': 'JPEG' };
+const kb = (bytes: number) => Math.ceil(bytes / 1024);
+const milhar = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+/**
+ * PUT /admin/logo: o tipo e o arquivo em base64 (sem quebras de linha). O base64 de 300 KB tem 409.600 caracteres: o teto
+ * do texto deixa folga para o arquivo pouco maior que o limite receber a mensagem com o tamanho dele (LOGOTIPO_INVALIDO).
+ */
+export const pedidoLogotipoSchema = z.object({
+  tipo: z.enum(LOGOTIPO_RELATORIOS.tipos),
+  conteudoBase64: z
+    .string()
+    .min(8)
+    .max(420_000, `O arquivo passa de ${kb(LOGOTIPO_RELATORIOS.bytes)} KB, o limite.`)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'O arquivo não veio em base64.'),
+});
+export type PedidoLogotipo = z.infer<typeof pedidoLogotipoSchema>;
+
+/** O logotipo gravado (GET, PUT e DELETE /admin/logo respondem `{ logotipo }`; null: sem logotipo). */
+export interface LogotipoInstituicao {
+  tipo: TipoLogotipo;
+  /** Em pixels, lidos do cabeçalho do arquivo. */
+  largura: number;
+  altura: number;
+  bytes: number;
+  sha256: string;
+  atualizadoEm: string;
+  /** Quem enviou; null quando a equipe gravou pela plataforma, sem usuário da instituição. */
+  atualizadoPor: { id: string; nome: string } | null;
+  conteudoBase64: string;
+}
+export interface RespostaLogotipo {
+  logotipo: LogotipoInstituicao | null;
+}
+
+/** As mensagens do 400 LOGOTIPO_INVALIDO; a tela confere o tipo e o tamanho antes de enviar, com as mesmas. */
+export const MENSAGENS_LOGOTIPO = {
+  tipo: 'Envie um arquivo PNG ou JPEG.',
+  ilegivel: 'Não foi possível ler a imagem. Salve de novo como PNG ou JPEG e envie.',
+  tipoTrocado: (real: TipoLogotipo, enviado: TipoLogotipo) => `O arquivo é ${NOME_DO_TIPO[real]}, mas foi enviado como ${NOME_DO_TIPO[enviado]}. Envie com o tipo do arquivo.`,
+  tamanho: (bytes: number) => `O arquivo tem ${milhar(kb(bytes))} KB; o limite é ${kb(LOGOTIPO_RELATORIOS.bytes)} KB.`,
+  pixels: (largura: number, altura: number) => `A imagem tem ${milhar(largura)} × ${milhar(altura)} pixels; o limite é ${LOGOTIPO_RELATORIOS.ladoMaximo} pixels no lado maior. Reduza a imagem e envie de novo.`,
+} as const;
+
+/** O tipo pela assinatura do arquivo (os primeiros bytes), não pelo nome: PNG (89 50 4E 47 0D 0A 1A 0A) ou JPEG (FF D8 FF). */
+export function tipoDoLogotipo(bytes: Uint8Array): TipoLogotipo | null {
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length >= png.length && png.every((b, i) => bytes[i] === b)) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  return null;
+}
+
+/**
+ * A primeira conferência do arquivo, a da tela antes de enviar (a API repete e confere também os pixels e se o PDF abre a
+ * imagem): o tipo pela assinatura e o tamanho.
+ */
+export function conferirArquivoDoLogotipo(bytes: Uint8Array): { ok: true; tipo: TipoLogotipo } | { ok: false; erro: string } {
+  const tipo = tipoDoLogotipo(bytes);
+  if (!tipo) return { ok: false, erro: MENSAGENS_LOGOTIPO.tipo };
+  if (bytes.length > LOGOTIPO_RELATORIOS.bytes) return { ok: false, erro: MENSAGENS_LOGOTIPO.tamanho(bytes.length) };
+  return { ok: true, tipo };
+}
+
+/** "PNG · 480 × 160 pixels · 42 KB" (a tela acrescenta quando e quem enviou). */
+export function resumoDoLogotipo(l: Pick<LogotipoInstituicao, 'tipo' | 'largura' | 'altura' | 'bytes'>): string {
+  return `${NOME_DO_TIPO[l.tipo]} · ${milhar(l.largura)} × ${milhar(l.altura)} pixels · ${milhar(kb(l.bytes))} KB`;
+}
 
 /** Começo de texto que a planilha leria como fórmula (=, +, -, @, tabulação, retorno e o sinal de menos −). */
 const FORMULA = /^[=+\-@\t\r−]/;

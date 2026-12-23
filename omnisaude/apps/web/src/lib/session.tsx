@@ -1,7 +1,7 @@
 'use client';
 
 import type { Permission, Role } from '@omnisaude/shared';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAvisos } from '@/components/ui/toast';
 import { api, ApiError, setUnauthorizedHandler } from './api';
 import { meStore, tokenStore } from './storage';
@@ -42,8 +42,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   // O erro fica na tela até alguém fechar, e o texto pode ter nome de paciente: os avisos saem na saída, na sessão
-  // recusada (401) e na troca de lotação (o computador da recepção é compartilhado).
-  const { limpar: limparAvisos } = useAvisos();
+  // recusada (401) e na troca de lotação (o computador da recepção é compartilhado). Na saída e no 401, a sessão dos
+  // avisos termina: o que uma tela dela ainda pedir depois (a resposta de um pedido em voo, o erro do próprio 401) não
+  // entra, e a tela de entrada fica sem aviso.
+  const { limpar: limparAvisos, encerrarSessao } = useAvisos();
+  // Há uma sessão aberta. O 401 do token velho na carga da página, antes de abrir a sessão, só limpa: a tela montada
+  // nessa hora (o app do cidadão, que tem a sessão dele) continua avisando.
+  const aberta = useRef(false);
+  useEffect(() => {
+    aberta.current = !!me;
+  }, [me]);
 
   const refresh = useCallback(async () => {
     if (!tokenStore.get()) {
@@ -73,11 +81,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setUnauthorizedHandler(() => {
       tokenStore.clear();
       meStore.clear();
-      limparAvisos();
+      if (aberta.current) encerrarSessao();
+      else limparAvisos();
       setMe(null);
     });
     void refresh();
-  }, [refresh, limparAvisos]);
+  }, [refresh, limparAvisos, encerrarSessao]);
 
   const value = useMemo<SessionValue>(
     () => ({
@@ -117,13 +126,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         tokenStore.clear();
         meStore.clear();
         pendingToken = null;
-        limparAvisos();
+        encerrarSessao();
         setMe(null);
       },
       refresh,
       can: (...permissions) => !!me && permissions.some((p) => me.permissions.includes(p)),
     }),
-    [me, loading, refresh, limparAvisos],
+    [me, loading, refresh, limparAvisos, encerrarSessao],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

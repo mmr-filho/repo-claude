@@ -5,22 +5,26 @@ import {
   colunasDoResultado,
   ERROS_RELATORIO,
   FUNCOES_POR_TIPO,
+  MENSAGEM_PDF_GRANDE,
+  MENSAGEM_PDF_PAGINAS,
   normalizarEspecificacao,
   PAGINA_MAXIMA_RELATORIO,
   ROTAS_RELATORIOS,
   temAlgumaPermissao,
   TETO_LINHAS_RELATORIO,
+  TETO_PESO_PDF,
   validarEspecificacao,
   type FonteCatalogo,
 } from '@omnisaude/shared/relatorios';
 import { strFromU8, unzipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DomainError } from '../src/core/errors';
 import { TenantsService } from '../src/core/database';
 import { lerXlsx } from '../src/modules/migracao/leitura/xlsx';
 import { CATALOGO_SQL, colunasDoCampo, RELACOES_RELATORIOS } from '../src/modules/relatorios/catalogo';
 import { ExecucaoRelatorios } from '../src/modules/relatorios/execucao';
+import { EscritorPdf } from '../src/modules/relatorios/exportacao/pdf';
 import { RegistroRelatoriosFixos } from '../src/modules/relatorios/fixos';
 import { MotorRelatorios } from '../src/modules/relatorios/motor';
 import { RelatoriosService } from '../src/modules/relatorios/relatorios.service';
@@ -778,7 +782,7 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
     expect(JSON.parse(pdf.body.toString())).toMatchObject({
       code: 'LINHAS_DEMAIS',
       message: ERROS_RELATORIO.LINHAS_DEMAIS.mensagem,
-      details: { linhas: LINHAS_VOLUME, teto: TETO_LINHAS_RELATORIO.pdf, formato: 'pdf' },
+      details: { linhas: LINHAS_VOLUME, teto: TETO_LINHAS_RELATORIO.pdf, formato: 'pdf', motivo: 'linhas' },
     });
     const falha = await d.db.reportRun.findFirstOrThrow({ where: { action: 'EXPORTAR', format: 'pdf', ok: false }, orderBy: { createdAt: 'desc' } });
     expect(falha).toMatchObject({ error: 'LINHAS_DEMAIS', rowCount: LINHAS_VOLUME });
@@ -792,6 +796,100 @@ describe.runIf(enabled)('relatórios: execução, escopo, auditoria e exportaç�
     // O arquivo sai na ordem da tela (a mesma ordem estável, com o desempate pela identificação da linha).
     const tela = await executar(gestora, volume, { pagina: 1 }).expect(200);
     expect(linhas.slice(1, 201).map((l) => l.split(';')[0])).toEqual(tela.body.linhas.map((l: { paciente: string }) => l.paciente));
+  }, 60_000);
+
+  it('PDF pesado demais (TETO_PESO_PDF) dentro do teto das linhas: 422 LINHAS_DEMAIS pelo peso, com o motivo; o XLSX sai', async () => {
+    // As linhas do volume sem as 250 das 9h (29.751, abaixo das 30.000 do PDF) e 9 colunas: 10 por linha.
+    const pesado = {
+      v: 1,
+      fonte: 'agendamentos',
+      periodo: JULHO,
+      colunas: ['paciente', 'paciente_cpf', 'data_agendada', 'hora_inicial', 'data_hora_agendada', 'situacao', 'executado', 'unidade_realizadora', 'profissional'].map((campo) => ({ campo })),
+      filtros: [
+        { campo: 'unidade_realizadora', operador: 'igual', valores: [d.unidades.volume] },
+        { campo: 'hora_inicial', operador: 'maior_igual', valores: ['09:30'] },
+      ],
+      ordenacao: [{ campo: 'data_hora_agendada' }],
+    };
+    const linhas = (await executar(gestora, pesado, { pagina: 1 }).expect(200)).body.totalLinhas as number;
+    expect(linhas).toBe(LINHAS_VOLUME - EMPATADOS_VOLUME);
+    expect(linhas).toBeLessThanOrEqual(TETO_LINHAS_RELATORIO.pdf);
+    expect(linhas * 10).toBeGreaterThan(TETO_PESO_PDF);
+    const pdf = await exportar(gestora, pesado, 'pdf').expect(422);
+    expect(JSON.parse(pdf.body.toString())).toMatchObject({
+      code: 'LINHAS_DEMAIS',
+      message: MENSAGEM_PDF_GRANDE,
+      details: { linhas, teto: TETO_PESO_PDF / 10, formato: 'pdf', motivo: 'peso' },
+    });
+    const falha = await d.db.reportRun.findFirstOrThrow({ where: { action: 'EXPORTAR', format: 'pdf', ok: false }, orderBy: { createdAt: 'desc' } });
+    expect(falha).toMatchObject({ error: 'LINHAS_DEMAIS', rowCount: linhas });
+    const xlsx = await exportar(gestora, pesado, 'xlsx').expect(200);
+    expect(xlsx.headers['x-total-rows']).toBe(String(linhas));
+
+    // Páginas demais: a mensagem própria e o teto 0 (o escritor do PDF decide; aqui, forçado). Recusado antes do início,
+    // e a vez do PDF fica livre: o PDF seguinte sai.
+    const recusa = vi.spyOn(EscritorPdf.prototype, 'recusa').mockReturnValue({ teto: 0, motivo: 'paginas' });
+    const inicio = vi.spyOn(EscritorPdf.prototype, 'inicio');
+    try {
+      const paginas = await exportar(gestora, TOTAIS, 'pdf').expect(422);
+      expect(JSON.parse(paginas.body.toString())).toMatchObject({ code: 'LINHAS_DEMAIS', message: MENSAGEM_PDF_PAGINAS, details: { teto: 0, formato: 'pdf', motivo: 'paginas' } });
+      expect(inicio).not.toHaveBeenCalled();
+    } finally {
+      recusa.mockRestore();
+      inicio.mockRestore();
+    }
+    const depois = await exportar(gestora, TOTAIS, 'pdf').expect(200);
+    expect(depois.headers['content-type']).toBe('application/pdf');
+  }, 60_000);
+
+  it('um PDF por vez no processo, pelo baixar de verdade: o segundo PDF só começa a desenhar depois do arquivo pronto do primeiro; o XLSX não espera', async () => {
+    // O arquivo() do primeiro PDF fica preso até `soltar`: a consulta dele já terminou (saiu da vez da instituição), mas
+    // ele ainda segura a vez do PDF no processo, que vai até o arquivo pronto.
+    const original = EscritorPdf.prototype.arquivo;
+    let soltar: () => void = () => undefined;
+    let noArquivo!: () => void;
+    const chegou = new Promise<void>((r) => (noArquivo = r));
+    const arquivo = vi.spyOn(EscritorPdf.prototype, 'arquivo').mockImplementationOnce(async function (this: EscritorPdf) {
+      noArquivo();
+      await new Promise<void>((r) => (soltar = r));
+      return original.call(this);
+    });
+    const inicio = vi.spyOn(EscritorPdf.prototype, 'inicio');
+    const vez = vi.spyOn(ExecucaoRelatorios.prototype, 'vezDoArquivo');
+    const pdfsNaVez = () => vez.mock.calls.filter(([formato]) => formato === 'pdf').length;
+    const ate = async (condicao: () => boolean) => {
+      for (let i = 0; i < 1000 && !condicao(); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    let primeiro: Promise<Awaited<ReturnType<typeof exportar>>> | undefined;
+    let segundo: typeof primeiro;
+    try {
+      primeiro = exportar(gestora, TOTAIS, 'pdf').then((r) => r);
+      await chegou;
+      expect(inicio).toHaveBeenCalledTimes(1);
+      segundo = exportar(gestora, PLANILHA, 'pdf').then((r) => r);
+      // O segundo PDF chega à vez do processo (sem ela, iria direto ao desenho).
+      await ate(() => pdfsNaVez() >= 2 || inicio.mock.calls.length >= 2);
+      // O XLSX da mesma instituição não espera: a vaga dela está livre (o primeiro PDF já saiu dela, e o segundo espera
+      // a vez do processo sem ocupar vaga).
+      const xlsx = await exportar(gestora, TOTAIS, 'xlsx');
+      expect(xlsx.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 200));
+      // Enquanto o arquivo do primeiro não fica pronto, o segundo não desenha nada: espera na vez do processo.
+      expect(inicio).toHaveBeenCalledTimes(1);
+      expect(pdfsNaVez()).toBe(2);
+      soltar();
+      const [r1, r2] = await Promise.all([primeiro, segundo]);
+      expect([r1.status, r2.status]).toEqual([200, 200]);
+      expect(r2.headers['content-type']).toBe('application/pdf');
+      expect(inicio).toHaveBeenCalledTimes(2);
+      expect(arquivo).toHaveBeenCalledTimes(2);
+    } finally {
+      soltar();
+      await Promise.allSettled([primeiro, segundo]);
+      arquivo.mockRestore();
+      inicio.mockRestore();
+      vez.mockRestore();
+    }
   }, 60_000);
 
   // ─── Opções, histórico e módulo ─────────────────────────────────────────────

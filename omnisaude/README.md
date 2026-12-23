@@ -49,8 +49,9 @@ e a montagem de relatórios a partir de um pedido em português).
   ([`docs/ENDEMIAS.md`](docs/ENDEMIAS.md)).
 - **Leitos/NIR**, **POPs** (hard e soft gates), **faturamento** (SIGTAP, crítica pré-glosa, BPA-I/BPA-C),
   **relatórios** (os prontos, o construtor e a IA que monta a especificação do construtor a partir de um pedido em
-  português, sem SQL vindo de fora; [`docs/RELATORIOS.md`](docs/RELATORIOS.md)), **gestão** (produtividade, SLAs,
-  pautas) e **busca ativa**. O BI conversacional, que aceitava SQL, saiu na entrega 6 da Fase 1.
+  português, sem SQL vindo de fora, com o logotipo da instituição no PDF; [`docs/RELATORIOS.md`](docs/RELATORIOS.md)),
+  **gestão** (produtividade, SLAs, pautas) e **busca ativa**. O BI conversacional, que aceitava SQL, saiu na entrega 6
+  da Fase 1.
 - **Acessibilidade**: VLibras e chamada de intérprete de Libras por vídeo (WebRTC).
 
 O que está parcial ou pendente está listado em [`docs/STATUS.md`](docs/STATUS.md); o que depende da instituição

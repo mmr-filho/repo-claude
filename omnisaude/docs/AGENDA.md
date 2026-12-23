@@ -196,7 +196,7 @@ de agenda, com o evento `CRIADO` (`data.migrado`).
 | `created_by` | Pode ser nulo só nos canais `WHATSAPP`, `APLICATIVO` e `IMPORTACAO` (o cidadão ou o usuário do legado; CHECK `appointments_autor`) |
 | `confirmed_by`, `cancelled_by`, `cancel_channel` | Quem confirmou e quem cancelou, e o canal do cancelamento (`confirmation_channel` já existia; `APP` virou `APLICATIVO`) |
 | `no_show_at`, `no_show_by`, `arrived_at`, `arrived_by` | A falta e a chegada |
-| `updated_at`, `legacy_source`, `legacy_code`, `legacy_data` | Alteração, código no sistema anterior (único com a origem) e os campos de lá sem lugar no modelo (o usuário que marcou, a situação original e, no que não entrou cancelado, a data e o motivo do cancelamento de lá, que vão para o `REMARCADO` da remarcação importada) |
+| `updated_at`, `legacy_source`, `legacy_code`, `legacy_data` | Alteração, código no sistema anterior (único com a origem) e os campos de lá sem lugar no modelo (o usuário que marcou, a situação original e, no que não entrou cancelado, a data e o motivo do cancelamento de lá, atualizados na reimportação, que vão para o `REMARCADO` da remarcação importada) |
 | `rescheduled_from_id` | Ganha a chave estrangeira (a remarcação aponta para o anterior) |
 | índice único parcial `appointments_vaga_ocupada` | `(schedule_id, starts_at, seat)` quando a situação ocupa a vaga (`AGENDADO`, `CONFIRMADO`, `ATENDIDO`, `FALTOU`) e não é encaixe |
 
@@ -385,7 +385,12 @@ data do reagendamento (`at`), paciente, data e hora anteriores (`data.de`), nova
 motivo, canal e usuário. A remarcação importada do legado também entra: no fim da aplicação, a importação grava o
 `REMARCADO` na origem (situação `REMARCADO` ou `FALTOU` sem o evento), com o canal `IMPORTACAO`, o autor do
 agendamento novo, o motivo do cancelamento de lá (ou "Remarcado no sistema anterior") e a data do cancelamento de lá
-(ou a digitação do novo) como `at`.
+(ou a digitação do novo) como `at`. Na reimportação, a data e o motivo do cancelamento de lá são atualizados em
+`legacy_data` (quando a situação muda e também na falta remarcada depois, fora do agendamento cancelado), e a origem
+ligada nessa aplicação ganha o `REMARCADO` com eles. Só o par ligado na própria aplicação ganha o evento: o `REMARCADO`
+gravado antes com o padrão não é refeito quando o legado passa a trazer a data e o motivo, e a origem ligada numa
+importação anterior que só depois fica remarcada ou faltosa não o ganha (pendência em [`MIGRACAO.md`](MIGRACAO.md),
+"Limites e pendências").
 
 ## 8. API
 
@@ -541,7 +546,10 @@ Regras:
   relê a situação e grava o evento.
 - **Cancelar** libera a vaga e a oferece ao primeiro da lista de espera do CBO (como hoje: item `OFERTADO`, mensagem e
   `agenda.vaga_liberada` no tempo real), se o horário ainda não passou (o de hoje que já passou não se oferece: ninguém
-  chega nele); o cancelamento em lote não oferece (o dia costuma estar fechado).
+  chega nele); o cancelamento em lote não oferece (o dia costuma estar fechado). O item oferecido diz qual é a vaga
+  (`vagaOfertada`, entrega 7, PENDENCIAS-92): a agenda, o dia, o início, a ficha e se era encaixe, lidos do agendamento
+  cancelado, sem a pessoa que cancelou. O encaixe cancelado também se oferece (como antes), e a tela diz que era
+  encaixe.
 - **Remarcar**: na mesma agenda (padrão) ou noutra da unidade; trava o agendamento e depois os dois dias em ordem;
   confere a vaga nova sem contar o agendamento que sai (`ignorar`); o anterior passa a `REMARCADO` (o que faltou fica
   `FALTOU`) **antes** de o novo ser gravado, na mesma transação, para o índice único deixar o novo no mesmo horário e
@@ -573,9 +581,11 @@ Regras:
   situação, para as abas); `texto` acha nome, CNS, CPF, código anterior da pessoa ou código do agendamento (a lista não
   devolve o CPF nem os telefones: `PacienteRef`).
 - **Do paciente**: os próximos, os 20 mais recentes do passado e as faltas dos últimos 12 meses, na unidade da sessão.
-- **Lista de espera** e **absenteísmo**: os de `/scheduling`, com os tipos de `agenda-api.ts` e a data local. O
-  absenteísmo conta por `appointments.date`, com `de` e `ate` inclusivos (o de `/scheduling` usava instantes em UTC e o
-  `ate` exclusivo): `total` sem os cancelados e os remarcados, `faltas` (`FALTOU`), `atendidos` (`ATENDIDO`, a
+- **Lista de espera** e **absenteísmo**: os de `/scheduling`, com os tipos de `agenda-api.ts` e a data local. O item
+  que teve oferta traz `vagaOfertada` (`VagaOfertada`: `agenda`, `data`, `inicio`, `ficha`, `encaixe`), também depois
+  de `AGENDADO`; null sem oferta ou quando o agendamento oferecido não existe mais (a coluna não tem chave estrangeira).
+  O absenteísmo conta por `appointments.date`, com `de` e `ate` inclusivos (o de `/scheduling` usava instantes em UTC e
+  o `ate` exclusivo): `total` sem os cancelados e os remarcados, `faltas` (`FALTOU`), `atendidos` (`ATENDIDO`, a
   chegada) e `semBaixa` (agendado ou confirmado de um dia que já passou: a falta que ninguém lançou, como no legado),
   para a taxa não parecer menor do que é.
 
@@ -667,9 +677,9 @@ Dados pessoais (LGPD, o mínimo para a finalidade): as listas (vagas do dia, age
 trazem a pessoa sem CPF nem telefones (`PacienteRef`); o detalhe do agendamento traz os telefones (`PacienteDetalhe`:
 é onde se liga para a pessoa); o comprovante, nome, CNS, nascimento e prontuário; o aviso do lote, o nome e os
 telefones, e o texto sem o profissional, a especialidade nem o tipo de vaga (o telefone de recado pode ser de outra
-pessoa); as rotas
-da regulação não mostram quem está marcado; o histórico (`appointment_events.data`) guarda ids, datas e posições. O
-tempo real (`agenda.alterada`, `agenda.vaga_liberada`) leva só ids e datas.
+pessoa); a vaga oferecida da lista de espera leva só a agenda, o dia, a hora, a ficha e o encaixe, sem a pessoa que
+cancelou; as rotas da regulação não mostram quem está marcado; o histórico (`appointment_events.data`) guarda ids,
+datas e posições. O tempo real (`agenda.alterada`, `agenda.vaga_liberada`) leva só ids e datas.
 
 ## 9. Permissões
 
@@ -698,8 +708,9 @@ Início, as descrições.
 **Estados comuns**: carregando (esqueleto); vazio (sem agenda na unidade: link para Gerar agenda com `agenda.gerir`);
 erro com "Tentar de novo"; dia fechado (aviso com o motivo, "Feriado: Natal"); fora do horizonte ("Marcação até
 dd/mm"); agenda encerrada ou sem grade (só leitura, com o selo e o motivo); sem a permissão de escrever (os botões não
-aparecem); 409 de vaga (aviso com a mensagem e as vagas recarregadas); erro de campo (400 com `details`, no próprio
-campo). O tempo real (`agenda.alterada`, `agenda.vaga_liberada`) recarrega o dia aberto.
+aparecem); 409 de vaga (aviso de erro com a mensagem, que fica até a pessoa fechar, e as vagas recarregadas); erro de
+campo (400 com `details`, no próprio campo). O tempo real (`agenda.alterada`, `agenda.vaga_liberada`) recarrega o dia
+aberto.
 
 **Atalhos** (fora dos campos de texto e com nenhum diálogo aberto, pelo `code` da tecla, que funciona com o Option do
 Mac): Alt+Shift+N novo agendamento (ou nova agenda em Gerar agenda), Alt+Shift+← e Alt+Shift+→ dia (ou semana)
@@ -716,8 +727,21 @@ agendamento num menu do cartão; a semana vira uma fila de dias rolável; os di�
 ligado por `aria-describedby` e `aria-invalid`); o foco visível do sistema; o `Dialog` prende o foco e o devolve a quem
 abriu; a situação, o tipo e o fechamento aparecem como texto no `Badge` (nunca só pela cor), com contraste de pelo
 menos 4,5:1; a vaga é um botão com o nome acessível, e a grade se percorre com Tab; o aviso de 409 e o "salvo" saem
-no `Toast` (anunciado pelo leitor de tela); a tabela de turnos tem o cabeçalho de cada coluna e o rótulo de cada
-campo da linha ("Início do turno 2").
+no aviso de `components/ui/toast.tsx` (entrega 7, critério 2): o erro fica até a pessoa fechar (o × ou o Esc) e o leitor
+de tela o anuncia uma vez, com prioridade (região `assertive`, "Erro: …"); o "salvo" fica 5 s, com pausa sob o ponteiro
+e o foco, e é anunciado sem interromper (região `polite`). Com o diálogo aberto (o Marcar, o Remarcar), o clique no
+× de um aviso não fecha o diálogo, também com dois ou mais avisos à vista (o cartão que o × tira continua contando como
+aviso, `[data-aviso]`), e o primeiro Esc fecha o aviso que apareceu com ele aberto; o segundo, o diálogo; o aviso de
+antes de abrir fica até a pessoa fechar. Quando o último aviso sai, o foco volta a quem o tinha antes, e o botão que
+ficou desabilitado enquanto enviava (o Registrar) volta a recebê-lo, em vez do conteúdo. Os avisos sobem acima das
+barras fixas do rodapé (`useFolgaDoRodape`, que publica a folga em `--folga-do-rodape`) e, quando passariam por cima
+dele, do rodapé do diálogo e da gaveta (`useFolgaDoRodape({ camada: true })`: a distância do topo do rodapé até o fim da
+janela, sem mexer na rolagem da página): o Marcar não fica coberto em 1280×720, 1366×768 e 1366×860; na janela alta
+ou larga, onde a pilha cabe embaixo do diálogo ou fica à direita dele, ela não sobe. O fim do corpo da gaveta e do
+diálogo em tela cheia no celular ganha o espaço da pilha (`--avisos-sobre-a-camada`), e o campo que recebe o foco rola
+para cima dela. Na saída e na sessão recusada (401), os avisos saem e o que uma tela dessa sessão ainda pedir (a
+resposta de um pedido em voo, o erro do próprio 401) não entra: a tela de entrada fica sem aviso. A tabela de turnos
+tem o cabeçalho de cada coluna e o rótulo de cada campo da linha ("Início do turno 2").
 
 ### 10.1 Gerar agenda (`/agenda/gerar`, etapa AGENDAS)
 
@@ -783,6 +807,10 @@ Arquivos: `app/(app)/agenda/manutencao/page.tsx`, `components/agenda/bloqueios.t
   histórico (quem, papel, unidade, canal, motivo, de e para).
 - **Encaixe** (`agenda.encaixar`): pessoa, data, hora, tipo, solicitante, canal e motivo, com o uso do limite ("2 de 3
   encaixes hoje"). **Baixa de faltas** do dia, com a confirmação de quantos. **Lista de espera** e **absenteísmo**.
+  O item com a vaga oferecida diz qual, para a recepção falar na ligação ("Vaga oferecida: Quarta-feira, 09/12/2026,
+  07:20 · 12 · Clínica médica - Ana Exemplo"); na ordem de chegada, só o turno ("turno das 13:00 (ordem de chegada)"),
+  porque a marcação dá a menor ficha livre do turno, não a do cancelado; no encaixe, "07:20 (encaixe)". O Agendar abre
+  a marcação sem a vaga, como antes (`descricaoDaVagaOfertada`, em `agendamentos-regras.ts`).
 
 Arquivos: `app/(app)/agenda/page.tsx` (reescrita), `components/agenda/vagas-dia.tsx`, `semana.tsx`,
 `agendamentos-lista.tsx`, `marcar-dialog.tsx`, `vagas-picker.tsx`, `acoes-agendamento.tsx`, `encaixe-dialog.tsx`,
@@ -1004,7 +1032,10 @@ motivo), código do agendamento de origem da remarcação, prontuário e observa
   primeiro), e a origem ganha o evento `REMARCADO` (seção 7), para o AG08 do OmniSaúde mostrar a remarcação feita no
   legado. O vínculo com o atendimento (AG09) vem com a importação dos atendimentos (entrega 3).
 - Reimportar: a mesma linha não muda nada; a situação que mudou no legado (durante a transição) atualiza o agendamento
-  e grava `IMPORTADO` com `data.mudou`; nada se apaga. O que o OmniSaúde gravou depois da última importação vale: o
+  e grava `IMPORTADO` com `data.mudou` e, em `legacy_data`, a situação de lá e, fora do cancelado, a data e o motivo do
+  cancelamento; a linha que muda sem mudar a situação (a falta remarcada no legado depois da última importação) também
+  leva a data e o motivo, se o agendamento não está cancelado (o `||` troca só essas chaves; o cálculo do hash da linha
+  não mudou); nada se apaga. O que o OmniSaúde gravou depois da última importação vale: o
   agendamento com evento de outro canal depois do último `IMPORTADO`, ou com o atendimento ligado, fica como está
   (aviso `MUDOU_NO_OMNISAUDE`); e a situação que o faria voltar a ocupar um horário de hoje em diante sem vaga
   (ocupado, fora da grade, fechado ou acima da cota) não se aplica (aviso `VOLTA_SEM_VAGA`). Os dois avisos vão para
@@ -1129,6 +1160,9 @@ usuário digita do relatório do legado. Os números reais de conferência não 
     reconstrói; `de` é o horário anterior, e `para`, o id do agendamento novo.
 40. O remanejamento em lote não conta o agendamento que sai; o afetado acima das vagas é o que passa delas na ordem
     das posições ocupadas.
+41. Entrega 7 (PENDENCIAS-92): o item da lista de espera com a vaga oferecida mostra o dia, a hora e a agenda; na
+    ordem de chegada, só o turno (sem o número da ficha, que a marcação não garante), e o encaixe dito. A linha
+    aparece só no `OFERTADO`; o Agendar com a vaga oferecida já escolhida ficou para depois.
 
 ## 15. Perguntas em aberto
 

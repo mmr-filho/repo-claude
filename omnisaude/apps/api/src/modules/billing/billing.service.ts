@@ -9,8 +9,7 @@ import { cnesPendente, DomainError, notFound } from '../../core/errors';
 import { BPA_C_LINE, BPA_I_LINE, controlField, renderHeader, renderLine, sheetPosition, validateBpaFile, type BpaValidation } from './bpa-layout';
 import { competenciaRange } from './calendar';
 import { evaluateRecord, type ProcedureRules } from './pre-glosa';
-import { readSigtapTables } from './sigtap-parser';
-import { readZip } from './zip';
+import { readSigtapZip } from './sigtap-parser';
 
 type Instrument = 'BPA_I' | 'BPA_C' | 'APAC' | 'AIH';
 type ProductionStatus = 'PENDENTE' | 'VALIDADO' | 'GLOSA_PREVISTA' | 'EXPORTADO';
@@ -35,12 +34,15 @@ export class BillingService {
 
   // ───────────────────────────── SIGTAP ─────────────────────────────
 
-  /** Carrega um pacote da Tabela Unificada, substituindo procedimentos e compatibilidades. */
+  /**
+   * Carrega um pacote da Tabela Unificada, substituindo procedimentos e compatibilidades. O pacote fora dos tetos da
+   * leitura (sigtap-parser.ts: as partes lidas, os tamanhos e as linhas) é recusado como inválido, antes do banco.
+   */
   async loadSigtap(db: TenantClient, zip: Buffer, source: string) {
     const startedAt = new Date();
     let tables;
     try {
-      tables = readSigtapTables(readZip(zip));
+      tables = readSigtapZip(zip);
     } catch (err) {
       await db.sigtapSync.create({ data: { competencia: '000000', source, status: 'ERRO', error: (err as Error).message, finishedAt: new Date() } });
       throw new DomainError('SIGTAP_INVALIDA', `Pacote SIGTAP inválido: ${(err as Error).message}`);

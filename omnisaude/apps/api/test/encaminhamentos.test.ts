@@ -164,6 +164,8 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
   const get = (url: string, token: string, query: Record<string, string> = {}) => t.http().get(url).query(query).set(auth(token));
   const erro = (r: Resposta) => [r.status, r.body?.code];
   const caminhos = (r: Resposta) => ((r.body?.details ?? []) as { path: string }[]).map((x) => x.path).sort();
+  /** O status com o campo e a mensagem de cada erro (a mesma mensagem da tela). */
+  const mensagens = (r: Resposta) => ((r.body?.details ?? []) as { path: string; message: string }[]).map((x) => [r.status, x.path, x.message]);
 
   /** Troca o relógio da agenda (AgendasService.agora, o dos serviços da agenda, do atendimento e dos encaminhamentos) enquanto `fn` roda. */
   async function comRelogio<T>(quando: string, fn: () => Promise<T>): Promise<T> {
@@ -856,6 +858,16 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
       return a.body as DetalheEncaminhamento;
     };
     expect(caminhos(await acompanhar(e.id, { acao: 'MARCADO_FORA' }))).toEqual(['em']);
+    // A data marcada não é de antes do dia da emissão (PENDENCIAS-204; o registro, hoje às 09:15): 400 no campo, sem gravar.
+    expect(mensagens(await acompanhar(e.id, { acao: 'MARCADO_FORA', em: instante(somarDias(hoje, -1), '14:00'), local: 'Hospital Regional' }))).toEqual([
+      [400, 'em', `A data marcada não pode ser antes da emissão do encaminhamento (${dataBr(hoje)})`],
+    ]);
+    // O dia fora dos anos da tela é data inválida: o do ano 26 ("26-12-05") passava da regra da emissão pelo texto, e o
+    // ano antes de Cristo sai com o número da era (-2026 vira "2027").
+    for (const em of ['0026-12-05T12:00:00.000Z', '-002026-06-01T12:00:00.000Z']) {
+      expect(mensagens(await acompanhar(e.id, { acao: 'MARCADO_FORA', em, local: 'Hospital Regional' })), em).toEqual([[400, 'em', 'Data e hora inválidas']]);
+      expect(mensagens(await acompanhar(e.id, { acao: 'REALIZADO', em })), em).toEqual([[400, 'em', 'Data e hora inválidas']]);
+    }
     const marcadoEm = instante(somarDias(hoje, 20), '09:00');
     let d = await ok({ acao: 'MARCADO_FORA', em: marcadoEm, local: 'Hospital Regional - ambulatório de cardiologia', codigoExterno: 'SISREG-778899' });
     expect(d).toMatchObject({
@@ -872,8 +884,10 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     d = await ok({ acao: 'MARCADO_FORA', em: remarcadoEm, local: 'Policlínica regional', codigoExterno: 'SISREG-778900' });
     expect(d).toMatchObject({ situacao: 'AGENDADO', marcadoFora: { em: remarcadoEm, codigoExterno: 'SISREG-778900' } });
     expect(caminhos(await acompanhar(e.id, { acao: 'REALIZADO', em: new Date(Date.now() + 86_400_000).toISOString() }))).toEqual(['em']);
-    const realizadoEm = new Date(Date.now() - 3_600_000).toISOString();
-    d = await ok({ acao: 'REALIZADO', em: realizadoEm });
+    expect(mensagens(await acompanhar(e.id, { acao: 'REALIZADO', em: instante(somarDias(hoje, -1), '10:00') }))).toEqual([[400, 'em', `A realização não pode ser antes da emissão do encaminhamento (${dataBr(hoje)})`]]);
+    // O relógio fixo: com o real, uma hora antes de agora cairia no dia anterior à emissão logo depois da meia-noite.
+    const realizadoEm = instante(hoje, '09:30');
+    d = await comRelogio(instante(hoje, '10:00'), () => ok({ acao: 'REALIZADO', em: realizadoEm }));
     expect(d).toMatchObject({ situacao: 'REALIZADO', exibida: 'REALIZADO', realizadoEm, acoes: { acompanhar: ['CONTRARREFERENCIA', 'OBSERVACAO'], cancelar: false, imprimirGuia: true } });
     const contrarreferencia = 'Fibrilação atrial paroxística; iniciada anticoagulação. Seguimento na UBS.';
     d = await ok({ acao: 'CONTRARREFERENCIA', texto: contrarreferencia });
@@ -920,6 +934,51 @@ describe.runIf(enabled)('encaminhamentos: o catálogo, o interno, o externo, a g
     expect(erro(await post(`/api/encaminhamentos/${outro.id}/guia`, tk.recepcao))).toEqual([409, 'ENCAMINHAMENTO_SITUACAO']);
     expect((await acompanhar(outro.id, { acao: 'OBSERVACAO', texto: 'Avisada por telefone' })).status).toBe(200);
     expect(caminhos(await acompanhar(outro.id, { acao: 'MARCADO_FORA', em: remarcadoEm }))).toEqual(['acao']);
+  });
+
+  it('o acompanhamento confere só a data enviada: o externo antigo, realizado antes da emissão, recebe a contrarreferência sem data e a observação (PENDENCIAS-204)', async () => {
+    const p = await comAtendimento('Xenia Realizado Antes Teste');
+    const oftalmo = await db.referralDestination.findUniqueOrThrow({ where: { code: 'OFTALMOLOGIA' } });
+    const e = (await encaminhado({ atendimentoId: p.atendimentoId, destinoId: oftalmo.id, motivo: 'Baixa visual progressiva em ambos os olhos há seis meses', prioridade: 'AZUL' })).encaminhamento;
+    // Gravado antes da regra (direto no banco): realizado dois dias antes do registro e do início do atendimento.
+    const antigo = instante(somarDias(hoje, -2), '10:00');
+    await db.referral.update({ where: { id: e.id }, data: { status: 'REALIZADO', performedAt: new Date(antigo) } });
+    const texto = 'Catarata bilateral; cirurgia programada no hospital regional.';
+    // A data que vem no pedido é conferida, também na contrarreferência (que manteria a realização gravada).
+    expect(mensagens(await acompanhar(e.id, { acao: 'CONTRARREFERENCIA', em: antigo, texto }))).toEqual([[400, 'em', `A realização não pode ser antes da emissão do encaminhamento (${dataBr(hoje)})`]]);
+    const c = await acompanhar(e.id, { acao: 'CONTRARREFERENCIA', texto });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body).toMatchObject({ situacao: 'CONTRARREFERENCIA', realizadoEm: antigo, contrarreferencia: { texto } });
+    const o = await acompanhar(e.id, { acao: 'OBSERVACAO', texto: 'A pessoa trouxe a contrarreferência impressa' });
+    expect(o.status, JSON.stringify(o.body)).toBe(200);
+    expect(o.body).toMatchObject({ situacao: 'CONTRARREFERENCIA', realizadoEm: antigo });
+    expect(await auditorias('encaminhamento.acompanhar', e.id)).toHaveLength(2);
+  });
+
+  it('o encaminhamento feito no atendimento com data passada: vale o dia do atendimento, que a mensagem nomeia, e a realização entre ele e o registro vale (PENDENCIAS-204)', async () => {
+    const p = await pessoa('Yara Data Passada Encaminha Teste');
+    const dia = somarDias(hoje, -3);
+    const r = await post('/api/atendimento/data-passada', tk.medica, { pacienteId: p.id, data: dia, horario: '10:00', motivo: 'Queda de energia na unidade: atendimento anotado no papel' });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const oftalmo = await db.referralDestination.findUniqueOrThrow({ where: { code: 'OFTALMOLOGIA' } });
+    const e = (await encaminhado({ atendimentoId: r.body.id, destinoId: oftalmo.id, motivo: 'Baixa visual progressiva em ambos os olhos há seis meses', prioridade: 'AZUL' })).encaminhamento;
+    // O registro é de hoje; o atendimento, de três dias atrás.
+    expect(localDateString(new Date(e.criadoEm), fuso)).toBe(hoje);
+    expect(e.atendimento).toMatchObject({ id: r.body.id, inicio: instante(dia, '10:00') });
+    // Antes do dia do atendimento: recusa, com o dia dele e dizendo de onde ele vem (o detalhe mostra o registro em
+    // "Emitido em").
+    expect(mensagens(await acompanhar(e.id, { acao: 'MARCADO_FORA', em: instante(somarDias(dia, -1), '08:00'), local: 'Hospital Regional' }))).toEqual([
+      [400, 'em', `A data marcada não pode ser antes do início do atendimento de origem (${dataBr(dia)})`],
+    ]);
+    expect(mensagens(await acompanhar(e.id, { acao: 'REALIZADO', em: instante(somarDias(dia, -1), '15:00') }))).toEqual([
+      [400, 'em', `A realização não pode ser antes do início do atendimento de origem (${dataBr(dia)})`],
+    ]);
+    // Entre o atendimento e o registro (antes do dia do registro): vale.
+    const realizadoEm = instante(somarDias(dia, 1), '09:00');
+    const ok = await acompanhar(e.id, { acao: 'REALIZADO', em: realizadoEm });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ situacao: 'REALIZADO', realizadoEm });
+    expect(await auditorias('encaminhamento.acompanhar', e.id)).toHaveLength(1);
   });
 
   // ─── Cancelar ────────────────────────────────────────────────────────────────

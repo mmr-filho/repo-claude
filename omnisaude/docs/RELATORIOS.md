@@ -47,6 +47,9 @@ Relatórios Personalizados; ficam o pool só de leitura e o `validateBiQuery`, q
 | Definições dos AG02 a AG09                                                                                                 | `packages/shared/src/relatorios-ag.ts`, em `RELATORIOS_FIXOS`                                   | entrega 4 |
 | IA: contrato (formato da resposta, máscara, conversão, tipos da rota), prompt, laço de correção e modelo simulado          | `packages/shared/src/relatorios-ia.ts` e `packages/ai-engine/src/relatorios-ia*.ts`             | entrega 6 |
 | IA: rota, provedor, limites, registro e trilha; a tabela dos pedidos (`report_ai_requests`)                                | `apps/api/src/modules/relatorios/ia`, migração `0041_relatorios_ia` e `schema.prisma`           | entrega 6 |
+| Logotipo no PDF: a tabela `institution_logo`, a conferência do arquivo e as rotas `/admin/logo`                            | migração `0042_pendencias_da_equipe` e `apps/api/src/modules/admin` (`logotipo.ts`)             | entrega 7 |
+| Logotipo no PDF: a aba Instituição da Administração (o envio, a prévia e a remoção)                                        | `apps/web/src/components/admin/logotipo-admin.tsx`                                              | entrega 7 |
+| Testes do logotipo, com imagens sintéticas montadas byte a byte                                                            | `apps/{api,web}/test/admin-logotipo.test.ts` e `apps/api/test/helpers/imagens.ts`               | entrega 7 |
 
 ## Visão geral
 
@@ -484,6 +487,13 @@ Os encaminhamentos feitos no atendimento (entrega 3), desde a `0040` (entrega 5,
   agendado com o agendamento: pelo agendamento no fim da cadeia, atendido com o atendimento realizado é Realizado (só
   atendido, Agendado), faltou é Não compareceu, cancelado é Agendamento cancelado, os outros Agendado. O teste da API
   confere o relatório contra a lista da tela, enviados e recebidos, em cada unidade.
+- **Dias negativos** (pendência da entrega 7, em [`PENDENCIAS.md`](PENDENCIAS.md)): o encaminhamento feito num
+  atendimento iniciado num dia anterior ao do registro do encaminhamento ainda pode dar dias negativos em "Dias até o
+  agendamento" e "Dias até a realização". Esses campos partem de `encaminhado_em` (`referrals.created_at`, na view da
+  `0040`), e o acompanhamento aceita a data marcada e a realização desde o dia do início do atendimento de origem
+  (PENDENCIAS-204; [`ATENDIMENTO.md`](ATENDIMENTO.md), decisão (k)). No atendimento registrado com data passada, o
+  início fica até 7 dias (`DIAS_DATA_PASSADA`) antes do registro do atendimento; no deixado aberto de um dia anterior
+  ("Aberto desde"), não há limite. A correção pede uma migração nova na view ou outra conta no catálogo.
 - Ficam de fora (conferido contra a lista e o detalhe na correção da entrega 5; [BACKLOG-FASE-2.md](BACKLOG-FASE-2.md)):
   a marca de pessoa falecida (está na fonte Pessoas), a data do atendimento de origem (sai o código dele), o histórico
   do encaminhamento (`referral_events`: quem agendou, quem registrou o acompanhamento e quando; da fonte, só quem
@@ -669,7 +679,8 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
    `coalesce(<data do instante>, to_char(dia_agenda, 'YYYY-MM-DD'))`; a hora e a data e hora ficam vazias.
 4. **Texto sem acento e sem caixa.** `contem`, `nao_contem`, `comeca_com` e `igual` em texto comparam chaves: os nomes de
    pessoa usam as colunas de chave guardadas (`name_key`, `social_name_key`, `mother_name_key`) e o valor passa por
-   `personNameKey` (a mesma regra de `omni_chave_nome`); os outros textos usam a coluna `_chave` da view
+   `personNameKey` (a mesma regra de `omni_chave_nome` desde a `0043_chave_do_nome`, da entrega 7: antes, com ś, š ou
+   ć, as duas davam chaves diferentes); os outros textos usam a coluna `_chave` da view
    (`omni_chave_nome(coluna)`). `LIKE` com `%`, `_` e `\` escapados no valor por `\`, **sem** cláusula `ESCAPE`: a barra
    já é o escape padrão do `LIKE`, e o `ESCAPE` explícito vira a função `like_escape`, fora da lista do guarda.
    Telefone: só dígitos. Código: `igual` exato e `comeca_com` por `LIKE`, sem mudar o texto (CPF e CNS já chegam só com
@@ -734,7 +745,12 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
    atrás da tela. O pool tem **4 conexões por instituição** (divididas com o BI conversacional até a entrega 6, que o
    tirou), e a exportação pode segurar uma por até 60 s: a API deixa no máximo 2 relatórios rodando ao mesmo tempo por
    instituição (os outros esperam a vez; a espera conta no tempo limite e, estourado, dá 422 `CONSULTA_DEMORADA`), para
-   a tela não ficar sem conexão.
+   a tela não ficar sem conexão. Desde a entrega 7, o PDF tem também uma vez no processo inteiro: um PDF por vez, de
+   todas as instituições (`PDFS_SIMULTANEOS` = 1, `ExecucaoRelatorios.vezDoArquivo`), tomada antes da consulta e solta
+   com o arquivo pronto (o desenho e o `save` ficam dentro dela e fora da vez da instituição), com o mesmo prazo de 60 s
+   contando a espera; o XLSX e o CSV não esperam (decisão 101). Como a vez do processo vem antes da vaga da
+   instituição, o PDF que espera a vaga da própria instituição segura a vez de todas (o risco e o que fica para a
+   equipe decidir estão na decisão 101).
 2. Cada execução: `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (`INICIO_TRANSACAO`: um retrato só para a contagem,
    os grupos, os totais, a página e o cursor; no READ COMMITTED, um agendamento gravado entre uma consulta e outra
    entrava nas linhas e não nos totais, ou caía num grupo sem cabeçalho; a réplica aceita esse nível),
@@ -747,7 +763,9 @@ Entrada: `EspecificacaoNormalizada` já validada com o catálogo do usuário, o 
    célula (regra 3 do compilador); contagens e somas (`bigint`, `numeric`) viram número no TypeScript, como fazia o
    `toCell` do BI.
 3. Ordem: (a) contagem das linhas; (b) na exportação, acima de `TETO_LINHAS_RELATORIO[formato]` → 422 `LINHAS_DEMAIS`
-   com `{ linhas, teto, formato }` (nada é cortado em arquivo); na tela, acima de 10.000, `truncado: true` e só as
+   com `{ linhas, teto, formato, motivo: 'linhas' }` (nada é cortado em arquivo; no PDF, desde a entrega 7, também pelo
+   peso, conferido com os grupos antes da primeira linha, com o `motivo` `'peso'` ou `'paginas'`: ver "Exportação");
+   na tela, acima de 10.000, `truncado: true` e só as
    páginas até o teto; página além da última → 400 `PAGINA_INVALIDA` com `{ pagina, paginas }` (o pedido já recusa, com
    400 `VALIDACAO` e sem ler nada, a página acima de `PAGINA_MAXIMA_RELATORIO` = 50, o teto da tela em páginas de 200);
    (c) a página (`TAMANHO_PAGINA_RELATORIO` = 200, `LIMIT/OFFSET` com a ordem estável) ou todas as linhas (exportação,
@@ -804,12 +822,17 @@ outras.
 CPF, um nome), que a trilha não guarda. Só o próprio usuário a vê (no histórico, para repetir); o `audit_payload` e a
 trilha ficam com os valores mascarados. O prazo de guarda fica para a UNIRG decidir (pendência): a limpeza, quando houver,
 mascara os valores pessoais da `spec` antiga como `resumoParaAuditoria` faz, sem apagar a linha (o `audit_payload`
-continua conferindo com a trilha).
+continua conferindo com a trilha). Desde a entrega 7, a especificação guardada também refaz o formulário do relatório
+fixo na repetição pelo histórico (`formularioDaExecucao`, decisão 103). Por isso a limpeza, quando houver, precisa
+marcar a execução cuja `spec` foi mascarada (por exemplo, numa coluna `spec_mascarada`), e a repetição trata essa
+execução como incompleta: o formulário abre sem os valores mascarados e com o aviso para conferir os filtros, e o valor
+mascarado nunca volta a um filtro.
 
 ## Exportação (etapa da API)
 
 Síncrona, com os tetos de `TETO_LINHAS_RELATORIO` (PDF 30.000, XLSX 100.000, CSV 200.000 linhas; acima, 422
-`LINHAS_DEMAIS`). A resposta é o arquivo (`StreamableFile`), com `Content-Type` de `FORMATOS_EXPORTACAO[formato]`,
+`LINHAS_DEMAIS`) e, no PDF, desde a entrega 7, também com o teto do peso (`TETO_PESO_PDF`, em "O peso do PDF e a
+memória", abaixo). A resposta é o arquivo (`StreamableFile`), com `Content-Type` de `FORMATOS_EXPORTACAO[formato]`,
 `Content-Disposition` (`attachment`, com o nome de `nomeArquivoRelatorio(titulo, formato, hoje)`) e os cabeçalhos de
 `CABECALHOS_EXPORTACAO`: `X-Total-Rows` (linhas) e `X-Execucao-Id` (id em `report_runs`). `main.ts` passa a expor
 `X-Execucao-Id` em `exposedHeaders` (ao lado de `Content-Disposition` e `X-Total-Rows`); a web baixa com `api.download()`.
@@ -819,8 +842,9 @@ a interface de `tipos.ts`), que recebe o resumo (grupos e totais de todas as lin
 em lotes de 1.000, na ordem do relatório (cursor; ver "Execução"); `apresentacao.ts` tem o que os três dividem (texto
 das partes do layout, rótulo com a unidade de medida, formatos das colunas). O CSV e a folha Dados do XLSX são
 comprimidos ou escritos lote a lote; o PDF desenha a página conforme os lotes chegam e numera as páginas no fim. O
-arquivo pronto vai na resposta inteiro (o teto do formato limita a memória: o maior, o CSV de 200.000 linhas). Se der
-errado no meio, nada é enviado: a resposta é o erro, e `report_runs` e a trilha registram a falha.
+arquivo pronto vai na resposta inteiro (o teto do formato limita a memória: o maior, o CSV de 200.000 linhas; no PDF,
+o teto do peso e a folha compactada, abaixo). Se der errado no meio, nada é enviado: a resposta é o erro, e
+`report_runs` e a trilha registram a falha.
 
 As colunas do arquivo são as de `colunasDoResultado(spec)`: os campos dos grupos (com os exibidos), por nível, sem
 repetir as colunas do detalhe, e depois as do detalhe; no sintético, os campos dos grupos e os totalizadores. O título
@@ -840,7 +864,9 @@ dd/mm/aaaa hh:mm no fuso, enumeração pelo rótulo, booleano "Sim"/"Não", más
   cortado com reticências acima de 32.767 caracteres, o teto da célula do Excel, que com célula maior só abre o arquivo
   no modo de reparo; títulos em negrito, primeira linha congelada, filtro automático, largura pelo tipo), **Totais**
   (cada grupo com o nível, os valores dos grupos e os totais, com os rótulos e formatos de `totalizadoresDoResultado`, e
-  o total geral) e **Filtros** (instituição, título, período, filtros descritos, escopo, gerado em, usuário).
+  o total geral; desde a entrega 7, o grupo sem valor sai com o texto do `semValor` do layout, pelo critério do PDF:
+  "Sem profissional" no AG09, decisão 102) e **Filtros** (instituição, título, período, filtros descritos, escopo,
+  gerado em, usuário).
 - **PDF** (pdf-lib, Helvetica com o texto passado por `toWinAnsi` de `apps/api/src/modules/signatures/pdf.ts`), no
   `LayoutRelatorio`: A4 retrato (595,28 × 841,89) ou paisagem (`layout.orientacao`); em toda página, o cabeçalho, de
   altura limitada e montado uma vez: o nome da instituição (`ctx.tenant.name`, numa linha) e "Página X de Y" (numeração
@@ -867,7 +893,93 @@ dd/mm/aaaa hh:mm no fuso, enumeração pelo rótulo, booleano "Sim"/"Não", más
   medidas curtas); no sintético, o
   último nível em linha de tabela (`LayoutGrupo.linha`); total geral no fim com os rótulos de `totaisGerais`; o texto
   solto maior que uma página (a lista dos filtros, as observações) segue linha a linha pelas páginas. Metadados: título
-  e idioma pt-BR. O logotipo ainda não existe na configuração da instituição (pendência): até lá, só o nome.
+  e idioma pt-BR. O logotipo da instituição, quando há (abaixo), sai no canto de cima à esquerda de toda página, no
+  maior tamanho que cabe em 110 × 32 pt (`LOGO`), sem deformar; só as linhas do cabeçalho que começam acima da base dele
+  ficam ao lado, recuadas (a largura dele mais 8 pt) e mais estreitas; as de baixo quebram com a largura toda.
+
+**O logotipo da instituição** (entrega 7, decisão 104). Uma linha só (`id` 1) na tabela `institution_logo` do banco da
+instituição (migração `0042`): o tipo (`image/png` ou `image/jpeg`), o arquivo (`bytea`, até 300 KB), a largura e a
+altura em pixels, o sha256, quem enviou e quando. A gestão troca o logotipo em **Administração > Instituição**
+(`parametros.gerir`):
+
+- **Rotas** (`AdminController`, sem `@ModuloAtivo`): `GET /admin/logo` responde `{ logotipo }` (`LogotipoInstituicao`:
+  tipo, largura, altura, bytes, sha256, `atualizadoEm`, `atualizadoPor` e `conteudoBase64`; `null` sem logotipo);
+  `PUT /admin/logo` (`pedidoLogotipoSchema`: o tipo e o arquivo em base64, até 420.000 caracteres, sem quebras de linha)
+  grava (o upsert da linha) e responde o mesmo; `DELETE /admin/logo` tira e responde `{ logotipo: null }` (sem
+  logotipo, responde o mesmo, sem trilha). Quem não tem `parametros.gerir`: 403.
+- **Conferência** (`conferirLogotipo`, em `admin/logotipo.ts`, antes da transação), pelo conteúdo, não pelo nome, nesta
+  ordem, com 400 `LOGOTIPO_INVALIDO` e a mensagem de `MENSAGENS_LOGOTIPO` na primeira falha: a assinatura do arquivo é
+  a do tipo enviado ("Envie um arquivo PNG ou JPEG." ou "O arquivo é PNG, mas foi enviado como JPEG. ..."); até 300 KB
+  ("O arquivo tem 512 KB; o limite é 300 KB."); no PNG, a estrutura dos pedaços, que o leitor de PNG do pdf-lib não
+  confere e pela qual ele repete o trabalho a cada PDF (o CRC dos críticos, um IHDR só e válido, a paleta de até 256
+  cores, sem os pedaços da animação, acTL, fcTL e fdAT, e com o IEND no fim; decisão 104); a largura e a altura do
+  cabeçalho, sem abrir a imagem (PNG: o IHDR; JPEG: o primeiro SOF, onde o pdf-lib também para, só o sequencial ou o
+  progressivo de 8 bits), até 600 pixels no lado maior ("A imagem tem 2.000 × 800 pixels; ..."); no PNG, os dados
+  (IDAT) descomprimem no tamanho exato das linhas que o IHDR declara (com o Adam7, as sete passadas), parando no
+  primeiro byte a mais; e o pdf-lib abre a imagem num PDF novo, com a mesma largura e altura. O resto: "Não foi possível
+  ler a imagem. Salve de novo como PNG ou JPEG e envie.".
+- **Trilha** na mesma transação do upsert e da remoção (como `documents.controller.ts`): `instituicao.logotipo.salvar` e
+  `instituicao.logotipo.remover`, `InstitutionLogo` com o id da instituição, e o payload
+  `{ tipo, largura, altura, bytes, sha256 }`, nunca o conteúdo.
+- **No PDF** (só no PDF; o XLSX e o CSV não mudam): `dadosDoArquivo` lê o logotipo (`lerLogotipo`) e o `EscritorPdf` o
+  embute uma vez por arquivo (o PNG é aberto aqui, a cada PDF; o JPEG entra como veio, em DCTDecode), com a chave fixa
+  `/Logotipo` no dicionário de toda folha, como as fontes. Se o pdf-lib não abre o arquivo gravado, o PDF sai sem ele e
+  o log registra o aviso. A cópia do arquivo antes do pdf-lib é necessária: o leitor de JPEG dele lê o `buffer` desde o
+  começo, sem o deslocamento (o `Buffer` pequeno vem num pedaço de um maior). Medido na entrega 7 (mediana de 7 PDFs,
+  numa máquina de 4 vCPU com outros testes ao lado): o PNG de 600 × 600 soma de 45 a 50 ms a cada PDF, com 100 ou
+  1.000 linhas, e o de 120 × 40, um tempo dentro do ruído da medida. O PDF cresce mais ou menos o tamanho do arquivo
+  (o PNG é comprimido de novo; o JPEG entra como veio): uns 8 KB com o PNG sintético das medidas, que tem 5 KB; 219 e
+  274 KB com PNGs de 600 × 600 de 234 e 295 KB, perto do limite (medido na revisão); de 0,6 a 1,3 KB com o de 120 × 40.
+- **Tela** (`components/admin/logotipo-admin.tsx`): a prévia no quadro do PDF (110 × 32 pt, em dobro), como o PDF a
+  desenha: sem girar pela orientação do EXIF (`image-orientation: none`; o navegador giraria a foto de celular, e o PDF
+  não gira); "PNG · 480 × 160 pixels · 42 KB · enviado em 18/12/2026 10:32 por <nome>", o campo do arquivo com a ajuda
+  ("PNG ou JPEG, até 300 KB e até 600 pixels no lado maior. Prefira o PNG com fundo transparente, mais largo que
+  alto."), a conferência do tipo e do tamanho antes de enviar (`conferirArquivoDoLogotipo`, com as mensagens da API),
+  "Enviar logotipo" (ou "Trocar logotipo") e "Remover", com a confirmação "Remover o logotipo?". Sem logotipo: "Sem
+  logotipo: o cabeçalho do PDF sai só com o nome da instituição.". Os documentos clínicos (guia, receita, atestado)
+  seguem sem logotipo.
+
+**O peso do PDF e a memória** (entrega 7, decisão 101). O pdf-lib guardava os operadores de cada texto da página até
+o `save` (uns 2 KB por texto, com uma chave de fonte nova a cada `drawText`): o AG02 do ano da decisão 66 retinha
+144 MB, 3.600 folhas só com o cabeçalho do grupo (o AG09 de um profissional sem agendados) passavam de 200 MB, e o
+AG09 com 29.808 linhas em 7.452 folhas estourava o heap de 512 MB. Desde a entrega 7:
+
+- **Folha compactada** (`exportacao/pdf.ts`): cada folha é desenhada com as chaves fixas das três fontes
+  (`/Helvetica`, `/Helvetica-Bold` e `/Helvetica-Oblique`, no dicionário de toda folha) e com os mesmos operadores do
+  `drawText`; quando a folha fica pronta, o conteúdo dela vira os bytes já comprimidos (os mesmos que o `save`
+  escreveria), e os operadores saem da memória. O "Página X de Y" vai num segundo conteúdo, desenhado no fim. O texto
+  de cada folha e o número de folhas ficaram iguais aos de antes (conferido pelo hash do conteúdo de cada folha no
+  AG02, no AG05, no AG09 e no construtor); o arquivo ficou menor (o AG02 do ano, de 1,57 para 0,68 MB). O `Buffer` da
+  resposta usa os bytes do `save` sem copiar.
+- **Peso** (`pesoDoPdf(layout, resumo)`, no contrato): linhas × (textos por linha + 1) + 18 por grupo com
+  `quebraPagina` + 3 por outro grupo. Os textos por linha são as colunas do detalhe, as linhas de texto (o AG09 tem 2)
+  ou, no sintético, as colunas da linha do último nível (os grupos dele são as linhas). Acima de `TETO_PESO_PDF` =
+  200.000, 422 `LINHAS_DEMAIS` com `motivo: 'peso'`, o `teto` em linhas na mesma proporção (`recusaDoPdf`; no máximo
+  30.000) e a mensagem `MENSAGEM_PDF_GRANDE`; quando só os grupos já passam do teto (ou a proporção fica abaixo de uma
+  linha), `motivo: 'paginas'`, `teto` 0 e `MENSAGEM_PDF_PAGINAS`. A recusa vem depois dos grupos e antes da primeira
+  linha (o escritor nem começa) e fica em `report_runs` com o número de linhas. A tela diz o porquê e o caminho: "O
+  relatório tem 12.000 linhas e, com estas colunas e grupos, o PDF vai até 4.878. Baixe em Excel (XLSX) ou CSV (Excel
+  em português), ou use um período ou filtro menor." (acima do teto do XLSX, só o CSV); o histórico mostra a mensagem
+  do peso quando o PDF recusado tinha as linhas dentro do teto dele.
+- **Um PDF por vez no processo** (`vezDoArquivo`, em "Execução"), e o desenho cede a vez ao laço de eventos a cada 100
+  linhas, grupos ou folhas (`setImmediate`; o motor já esperava cada lote do escritor): um lote de 1.000 linhas do AG02
+  prendia o processo por uns 0,4 s, e a maior pausa do AG02 do ano caiu de 2,8 s para 0,1 s (no teto do peso, até uns
+  0,3 s com a máquina livre e 0,8 s com a suíte da API rodando ao lado).
+- **A conta do teto**: o orçamento de um PDF é de uns 150 MB de heap (o heap da produção é de 512 MB; a API ocupa uns
+  66 MB, e outra carga do processo, como a importação da vigilância, chega a uns 250 MB). O caso mais caro por unidade
+  são as folhas só com o cabeçalho do grupo: até 0,5 KB por unidade no pico, com o lixo. Dois terços do orçamento
+  (100 MB) ÷ 0,5 KB = 204.800 → 200.000. Medido num processo filho com `--max-old-space-size=512`: no teto, 11.109
+  folhas do AG09 sem agendados (peso 199.983), pico de 87 a 104 MB (heap e buffers; o maior com a suíte da API rodando
+  ao lado), uns 70 MB vivos, de 12 a 14 s e 9,8 MB de arquivo; o AG02 do ano da decisão 66 (6.864 linhas, peso de uns
+  69.000) com pico de uns 37 MB e uns 2 MB retidos depois do desenho (antes, 144 MB), em 2 s. As linhas custam bem
+  menos que a fórmula supõe (o AG02 com 30.000 linhas, uns 25 MB, menos de 0,1 KB por unidade): a fórmula fica do lado
+  seguro.
+- **Até onde vai**: o AG02 até 19.955 linhas com 150 grupos; o construtor com 40 colunas até 4.878 linhas, com 20 até
+  9.523, com 6 até 28.571, e com até 5 colunas vale o teto das linhas (30.000); 11.109 folhas só de grupo. O AG02 e o
+  AG09 do ano da decisão 66 (pesos de uns 69.000 e uns 50.000) cabem. O teste `relatorios-pdf-memoria.test.ts` mede o
+  AG09 no teto e o AG02 do ano num processo filho com o heap da produção. A maior pausa do laço de eventos sai só na
+  medida que ele imprime, sem asserção: é tempo de relógio e depende da carga da máquina (revisão da entrega 7). Que o
+  desenho cede a vez, o `relatorios-pdf.test.ts` confere pela contagem das voltas do laço.
 
 **As colunas no PDF, antes de exportar** (entrega 5, decisões 80, 84 e 85). A conta das larguras saiu do PDF para o
 contrato, para o construtor avisar antes de exportar o que vai sair cortado; o PDF da API usa a mesma função (na
@@ -1269,7 +1381,8 @@ coluna é lida.
 
 Datas e horas ficam em UTC nas views (o compilador converte com o fuso), menos a `data` de `bi.rel_agendamentos` e de
 `bi.rel_agenda_dias`, que já é a data civil gravada pela agenda; as colunas `_chave` usam `omni_chave_nome` (public, da
-`0032`), calculadas na view. As views usam o dono da migração e não precisam de grant nas tabelas.
+`0032`, com a regra de `personNameKey` desde a `0043_chave_do_nome`, que trocou a função sem mexer nas views),
+calculadas na view. As views usam o dono da migração e não precisam de grant nas tabelas.
 
 > **Dado pessoal no schema `bi`.** As views do BI (0002) foram feitas sem CPF, telefone ou endereço; as `bi.rel_*` têm,
 > porque os relatórios da recepção listam pacientes. Até a entrega 6, o BI conversacional aceitava SQL do navegador e
@@ -1603,7 +1716,9 @@ produção).
   Não Compareceram: N" (os agendados sem atendimento realizado: os "Não Atendido" e os sem atendimento, com a falta
   lançada ou não) e "Total Sem Agenda: N" (os atendimentos do profissional no dia sem agendamento, de todo tipo, fora o
   cancelado; não aparecem como linha). Sem rodapé da unidade e do profissional; sem total geral. Na aba Totais do XLSX,
-  os títulos são "Total de Agendados", "Total Não Compareceram" e "Total Sem Agenda".
+  os títulos são "Total de Agendados", "Total Não Compareceram" e "Total Sem Agenda", e o grupo sem profissional e os
+  dias dele saem com "Sem profissional" na coluna do profissional e o código vazio, como no PDF (desde a entrega 7,
+  decisão 102; antes, a célula ficava vazia).
 - **Ordem**: unidade, profissional (pelo nome; "Sem profissional" por último), data e, no dia, a hora.
 - O agendado de hoje ou de depois ainda sem atendimento conta em "Não Compareceram": o relatório confere o que já
   passou.
@@ -1657,9 +1772,10 @@ produção).
   o código, como "AG02"); voltar à lista leva o foco ao botão Abrir do relatório de onde veio. Repetir um relatório
   fixo pelo histórico abre o formulário com o período da execução e, quando ele tem outros filtros, avisa que estes
   estão no padrão ("confira antes de gerar"): o histórico guarda a especificação, não os valores do formulário
-  (pendência). A tabela mostra o texto do `semValor` no grupo sem valor ("Profissional: Sem profissional") e, quando as
-  linhas só estão escondidas pelos filtros do detalhe, avisa "os grupos aparecem só com os totais". O separador entre
-  partes do cabeçalho só sai quando vem valor depois dele (`textoDasPartes`, igual na tela e nos arquivos).
+  (pendência; _resolvida na entrega 7, abaixo: todos os filtros voltam_). A tabela mostra o texto do `semValor` no
+  grupo sem valor ("Profissional: Sem profissional") e, quando as linhas só estão escondidas pelos filtros do detalhe,
+  avisa "os grupos aparecem só com os totais". O separador entre partes do cabeçalho só sai quando vem valor depois
+  dele (`textoDasPartes`, igual na tela e nos arquivos).
 - **Entrega 5** (13/12/2026): a lista das fontes mostra a descrição e o escopo ("Rede" ou "Sua unidade") e, quando o
   construtor já vem com a fonte (o modelo, a cópia, o histórico), fica fechada, com a escolhida e "Trocar a fonte". Os
   campos aparecem em grupos (`gruposDeCampos`: o registro da fonte, como "Encaminhamento" ou "Atendimento", Datas e
@@ -1698,6 +1814,24 @@ produção).
   (`/relatorios?aba=personalizados&ia=1`); sem a IA, `/bi` leva só à aba, e o item "BI conversacional" saiu do menu (a
   busca global acha Relatórios por "bi"). O texto que vem do modelo quebra a palavra comprida: no celular, a página não
   rola de lado.
+- **Entrega 7** (22/12/2026): **repetir um relatório fixo pelo histórico traz todos os filtros** (decisão 103): o
+  formulário abre com os valores de `formularioDaExecucao(definicao, especificacao)` (o caminho de volta do
+  `aplicarFormulario`, a partir da especificação gravada), campo a campo sobre os iniciais, e um aviso lembra que os
+  dados são os de agora ("O relatório abriu com os filtros da execução. Gere de novo para ver os dados de agora.").
+  Quando a execução não volta inteira, o formulário avisa: acima dele, "Este relatório mudou desde essa execução:
+  confira os filtros antes de gerar." (a definição de hoje não tem algum filtro da execução), até "Voltar aos padrões",
+  que volta aos padrões da definição (e não aos da execução) e tira o aviso; e, no próprio campo da referência, "Algum
+  item escolhido nessa execução está fora da sua lista (de outra unidade, por exemplo): confira os filtros antes de
+  gerar." Os nomes dos escolhidos vêm da lista de quem abre (`useNomesDosEscolhidos`, no formulário do fixo e no filtro
+  do construtor), já na passada em que ela chega: "Carregando…" enquanto ela não chega e "Item fora da sua lista" para
+  o que não está nela (`escolhidosForaDaLista`). O aviso do campo sai dessa mesma conta, sem efeito que suba o valor ao
+  formulário (revisão da entrega 7: assim o teste da tela, que roda sem navegador, confere o aviso, e ele aponta o campo
+  a conferir). **O PDF recusado** diz o porquê e o caminho (`mensagemDasLinhasDemais`):
+  pelas linhas, "O relatório tem 45.210 linhas e o PDF vai até 30.000. Baixe em Excel (XLSX) ou CSV (Excel em
+  português), ou use um período ou filtro menor." (acima do teto do XLSX, só o CSV; o XLSX recusado aponta o CSV);
+  pelo peso, com "com estas colunas e grupos"; pelas páginas, `MENSAGEM_PDF_PAGINAS`. No histórico, o PDF recusado com
+  as linhas dentro do teto dele mostra `MENSAGEM_PDF_GRANDE` (`situacaoDaExecucao`, com o formato), e não a mensagem das
+  linhas.
 - Tudo com os componentes de `apps/web/src/components/ui` e no tom das outras telas.
 - **Peso do zod na web.** `relatorios.ts` é o único arquivo do shared que importa o zod (~550 KB minificado, ~104 KB com
   gzip, medido com esbuild). Ele fica fora do barril, no subcaminho `@omnisaude/shared/relatorios` (`exports` do
@@ -1705,7 +1839,11 @@ produção).
   importam (conferido na integração). No export estático de 09/12/2026, o pedaço com o zod (146 KB com gzip) carregou
   só em `/relatorios/` (1 de 58 páginas). Em uso, a busca antecipada do link "Relatórios" (menu e Início) baixava o
   pedaço em toda página; desde a correção da integração o link vai com `prefetch={false}` (`NavItem.prefetch`), e o
-  pedaço só baixa para quem abre a tela.
+  pedaço só baixa para quem abre a tela. Desde a entrega 7, a aba Instituição da Administração (o logotipo, decisão
+  104) também importa o subcaminho, e a página a carrega sob demanda (`next/dynamic`). No export estático de
+  22/12/2026, `/administracao/` carrega de início só o carregador da aba (232 bytes com gzip); o pedaço dela (2 KB) e o
+  do zod (143 KB) baixam quando a aba abre. Nesse export, o pedaço do zod carrega de início em `/relatorios/` e também
+  em `/bi/`, que importa `ENDERECO_IA_RELATORIOS` de `ia-regras.ts` desde a entrega 6.
 
 ## IA que monta a especificação (entrega 6)
 
@@ -2220,9 +2358,10 @@ vem antes de ligar a IA na UNIRG ([`PUBLICACAO.md`](PUBLICACAO.md), "IA dos rela
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2 (agenda)      | resolvidas na integração com a agenda (09/12/2026): unidade solicitante, códigos de exibição, prontuário, remarcação com motivo, canal e autor (fonte Remarcações; a remarcação pelo WhatsApp fica sem usuário, com o canal), cotas do dia e reservas por unidade solicitante (fonte Vagas, da linha do dia), teto no motivo do cancelamento (500 caracteres na agenda, 300 no aplicativo do cidadão, 2.000 na regulação); a unidade solicitante não vê o que pediu a outra unidade (decisão: como a lista da agenda)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 3 (atendimento) | resolvidas na entrega 4 (`0039_relatorios_ag`, 13/12/2026): o código do atendimento, o atendimento realizado (o `executado` e o "Não compareceu" seguem o `realized_at`) e a chegada separada do atendimento (o atendimento cancelado não conta em nada); na entrega 5 (`0040_construtor`): os encaminhamentos do atendimento (fonte `referencias`), e nos atendimentos a situação da tela, o acadêmico, a revisão do preceptor, o lançamento com data passada e os procedimentos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| 4 (relatórios)  | o PDF guarda o documento inteiro na memória até o fim (pdf-lib): de 16 a 22 KB por linha no AG02 de um ano (decisão 66), uns 0,5 a 0,7 GB no teto de 30.000 linhas; conferir a memória do servidor de produção (ou baixar o teto do PDF) antes de liberar a rede inteira; no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela: desde a entrega 5, o construtor mostra, edita e tira os `filtrosDoDetalhe` do modelo ou da execução e os mantém ao salvar, mas não os cria (só o analítico sem limite os aceita); repetir um relatório fixo pelo histórico traz só o período, e os outros filtros do formulário voltam ao padrão, com um aviso (o histórico guarda a especificação: refazer o formulário a partir dela é o caminho inverso de `aplicarFormulario`, e a referência escolhida sairia sem o nome); a especialidade com CBO fora das 27 sugestões (`CBO_SUGESTOES`) sai com o código no lugar da ocupação ("Especialidade: 225275 225275" no AG07; também no AG02 e no AG08): falta a tabela de CBO (ou o nome que vem na importação); na aba Totais do XLSX, o grupo "Sem profissional" do AG09 sai com a célula vazia (a tela e o PDF usam o `semValor`); logotipo da instituição no PDF; prazo de guarda da especificação em `report_runs` (LGPD); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
+| 4 (relatórios)  | resolvidas na entrega 7 (22/12/2026): a memória do PDF (decisão 101: a folha compactada, o teto do peso e um PDF por vez no processo), o "Sem profissional" do AG09 na aba Totais do XLSX (decisão 102) a repetição do relatório fixo pelo histórico com todos os filtros (decisão 103) e o logotipo da instituição no cabeçalho do PDF (decisão 104); no PDF, o texto mais largo que a coluna sai cortado com reticências (o Motivo do AG08, as Unidades Solicitantes do AG04 com várias reservas), e a tela, o XLSX e o CSV têm o texto inteiro: ajustar com o uso, se a UNIRG pedir; na tela: desde a entrega 5, o construtor mostra, edita e tira os `filtrosDoDetalhe` do modelo ou da execução e os mantém ao salvar, mas não os cria (só o analítico sem limite os aceita); a especialidade com CBO fora das 27 sugestões (`CBO_SUGESTOES`) sai com o código no lugar da ocupação ("Especialidade: 225275 225275" no AG07; também no AG02 e no AG08): falta a tabela de CBO (ou o nome que vem na importação); prazo de guarda da especificação em `report_runs` (LGPD), com a marca da execução mascarada para a repetição pelo histórico (decisão 103); a lista dos fechamentos da agenda (`bi.rel_agenda_bloqueios` está pronta, sem fonte que a leia); a consulta de conferência dos AG (fora do repositório, da verificação do legado) conta como executado qualquer atendimento ligado e ordena pelo CBO: antes de usá-la na conferência, contar só o atendimento realizado e seguir a ordem do catálogo |
 | 5 (construtor)  | o teste de navegador do foco (abaixo, Web); ideias de fonte que ficaram para a Fase 2 ([BACKLOG-FASE-2.md](BACKLOG-FASE-2.md)): os procedimentos registrados um por um (código, quantidade, CID), o protocolo do encaminhamento nas fontes da agenda (o remarcado pelo próprio encaminhamento pede andar a cadeia para trás ou ler o histórico) e o que as telas mostram e ficou de fora na conferência da correção (em cada fonte, acima: o responsável legal, o ponto de referência e o endereço completo da pessoa; a lista de espera, o histórico do agendamento e quem autorizou o encaixe; a vigência e as versões da grade; os feriados; quem fechou o dia; os documentos impressos; o histórico do encaminhamento e o catálogo dos destinos)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 6 (IA)          | o prazo de guarda de `report_ai_requests` segue o de `report_runs` (a UNIRG decide); o ajuste por conversa ("agora só a UBS Centro"); a avaliação com o modelo de verdade (pede a chave e o encarregado de dados da instituição; o script está pronto, em "Avaliação", com 36 pedidos por papel, e a rodada com o simulado passa); o pedido que fica `EM_ANDAMENTO` quando o processo cai no meio continua contando no limite até sair da janela e não serve de `pedidoIa` (não há limpeza); nome de pessoa não é mascarado (só o aviso da tela); o e-mail mascarado não volta em filtro nenhum (o catálogo não tem campo de e-mail); "Cancelar" na tela só para de esperar: o pedido segue na API até o fim, conta no limite e fica registrado com a situação em que terminar; na correção (13/12/2026), a máscara passou a mascarar na dúvida: o par de números de 4 dígitos começando por 2 a 5 e ligados por hífen ("agendas 3001-3010") sai como telefone, e a pessoa ajusta no construtor; o filtro por profissional, agenda ou usuário citado pelo nome continua como pendência (as listas deles não vão ao modelo, e o id que não veio da mensagem volta à correção; escolher pelo nome num passo seguro está no [BACKLOG-FASE-2.md](BACKLOG-FASE-2.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 7 (pendências)  | o PDF no teto do peso leva de 12 a 14 s com a máquina livre (37 s com a suíte da API rodando ao lado), e os PDFs esperam um ao outro no processo: com vários PDFs grandes na fila, o último pode passar dos 60 s (a espera conta) e receber 422 `CONSULTA_DEMORADA` (o desenho depois da última consulta, o `arquivo()`, não é cortado pelo prazo; exportação em segundo plano, se a espera aparecer com o uso); a fórmula do peso fica do lado seguro para as linhas (medido: o AG02 com 30.000 linhas, uns 25 MB, menos de 0,1 KB por unidade, contra até 0,5 KB por unidade nas folhas só de grupo): recalibrar o peso da linha com o uso, se o teto recusar PDFs de muitas colunas que caberiam; o orçamento supõe o heap de 512 MB da produção: conferir a memória do servidor com o uso; a vez do PDF no processo é tomada antes da vaga da instituição, e o PDF que espera a vaga da própria instituição segura a vez de todas até os 60 s (sem limite de pedidos nas rotas de relatórios, uma instituição que enche a própria fila barra os PDFs das outras): decidir com a equipe se a vez passa para depois da vaga (o PDF na espera ocupa uma vaga da instituição) e limitar a 1 PDF por instituição na fila do processo (decisão 101); o logotipo nos documentos clínicos (a guia, a receita e o atestado, `signatures/pdf.ts`), com a mesma tabela (decisão 104); o encaminhamento feito num atendimento iniciado num dia anterior ao do registro pode dar dias negativos na fonte Encaminhamentos (acima, "Dias negativos") |
 | Publicação      | feita em 10/12/2026: a `0037_relatorios` entrou em `migracoes-publicadas.json`; o commit levou a `0037`, `catalogo/remarcacoes.ts`, `migracao-0037.test.ts`, `relatorios-agenda.test.ts` e `relatorios-pdf.test.ts`, sem a `0035`; a medição do pedaço do zod no navegador está em [PENDENCIAS.md](PENDENCIAS.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Web             | teste de navegador para o foco (a suíte da web não tem DOM: o foco ao trocar de vista, tirar um valor e excluir um modelo foi conferido no Chromium na correção, e os casos da entrega 5, ao baixar, ao gerar com a especificação recusada e ao repetir pelo histórico, foram achados no Chromium na verificação e corrigidos sem conferir de novo no navegador; o teste regular confere o código); resolvido na entrega 5: o "hoje" da tela vira à meia-noite (`useHojeDaTela`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Depois          | exportação em segundo plano, se os tetos não bastarem; PDF com marcação de acessibilidade (pdf-lib não faz: a tela é a versão acessível); PDF com a lista de filtros longa nos AG: na 1ª página, os títulos das colunas ficam acima da lista, e não junto das linhas (no construtor e nos modelos, resolvido na entrega 5: a lista sai numa faixa antes dos títulos; o AG ficou como o validado com o legado); PDF com colunas demais para as larguras mínimas (dezenas): volta aos pesos e corta com reticências (desde a entrega 5, `avisoDasColunasNoPdf` dá o aviso ao construtor antes de exportar)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -2278,7 +2417,8 @@ Decisões da etapa da API:
     _Mudou na correção (28): os relatórios passam a 20.000 nós._
 21. A exportação lê em lotes de 1.000 (cursor) e escreve o arquivo conforme os lotes chegam; o arquivo pronto vai
     inteiro na resposta, com a memória limitada pelo teto do formato. Exportação em segundo plano só se os tetos não
-    bastarem.
+    bastarem. _Mudou na entrega 7 (101): no PDF, a memória é limitada pelo teto do peso e pela folha compactada, e um
+    PDF por vez no processo._
 22. A execução que falha (tempo, teto, erro do banco) também grava `report_runs` e a trilha, com o código do erro; o
     detalhe do banco fica só no log. Se essa gravação falha, a resposta é o erro genérico, sem os detalhes (correção).
 23. `report_runs.title_key` (`chaveDeBusca` do título) para a busca do histórico sem acento e sem caixa.
@@ -2386,7 +2526,8 @@ REPLACE`, as colunas novas no fim, o GRANT de novo; nenhuma tabela, índice ou l
     aparece no detalhe (o AG09 lista só os agendados; o atendimento sem agendamento e o dia de agenda contam só nos
     totais). A normalizada não leva a propriedade vazia, e o hash dos modelos e do histórico não muda.
 57. O grupo sem valor pode ter texto próprio no lugar do cabeçalho (`LayoutGrupo.semValor`, que não pode ficar vazio):
-    "Profissional: Sem profissional" no AG09, em vez de "Não informado".
+    "Profissional: Sem profissional" no AG09, em vez de "Não informado". _Na entrega 7 (102), também na aba Totais do
+    XLSX._
 58. O padrão da lista do formulário pode ter vários valores (`CampoFormulario.padrao` com lista, só na lista de vários
     valores): o AG02 e o AG03 abrem com Agendado e Confirmado, e o cabeçalho mostra a escolha. A tela recebe pelos
     `valoresIniciais`; a API não junta o padrão sozinha.
@@ -2419,7 +2560,7 @@ Decisões da entrega 4 (13/12/2026, as definições dos AG):
     CSV, em menos de 0,7 s. O maior caso fica abaixo do teto da tela (10.000 linhas). Nenhum ajuste nas definições. O
     PDF guarda o documento inteiro na memória (de 16 a 22 KB por linha): fica nas pendências. _Na correção (68): com a
     linha de todo dia do horizonte, como a agenda grava, o AG04 de um ano passava do teto da tela; com só os dias de
-    agenda, fica abaixo dele._
+    agenda, fica abaixo dele. Resolvido na entrega 7 (101): o AG02 do ano retém uns 2 MB depois do desenho._
 
 Decisões da correção da entrega 4 (13/12/2026, achados da verificação):
 
@@ -2454,6 +2595,7 @@ Decisões da correção da entrega 4 (13/12/2026, achados da verificação):
 72. Foco e repetição na aba Relatórios: abrir um relatório leva o foco ao título do formulário, e voltar, ao botão
     Abrir de onde veio. Repetir um relatório fixo pelo histórico abre com o período da execução e avisa quando os
     outros filtros voltaram ao padrão; refazer o formulário inteiro a partir da especificação fica nas pendências.
+    _Mudou na entrega 7 (103): todos os filtros voltam._
 
 Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
 
@@ -2670,3 +2812,69 @@ Decisões da entrega 5 (construtor dinâmico, 13/12/2026):
      o DDD e o rótulo do telefone, e "contatos 12.000 - 15.000", com o ponto de milhar, sai telefone), aceitos e
      escritos no preço da dúvida e na lista do que não pega da "Máscara do pedido", com testes regulares (`C6M4V-*`) que
      afirmam a saída de hoje; o código da máscara não mudou depois dela.
+
+Decisões da entrega 7 (pendências da equipe, 22/12/2026):
+
+101. O PDF dos relatórios cabe na memória pela folha compactada e pelo teto do peso (PENDENCIAS-178; detalhes e medidas
+     em "O peso do PDF e a memória"). A folha pronta vira os bytes comprimidos, e os operadores do pdf-lib saem da
+     memória; foi adotada porque passou no critério da equipe: o heap retido por unidade caiu de uns 2,1 KB para uns
+     0,03 KB no AG02 do ano (mais de 3 vezes), o texto de cada folha e o número de folhas ficaram iguais aos de antes no
+     AG02, no AG09 e no construtor, e as suítes passam. A recusa é pelo peso, não pelas linhas: `TETO_PESO_PDF` =
+     200.000, com a conta: dois terços do orçamento de 150 MB de um PDF (100 MB) ÷ 0,5 KB por unidade (o pior caso
+     medido, as folhas só com o cabeçalho do grupo, no pico, com o lixo) = 204.800. O teto de 30.000 linhas continua. A
+     recusa traz o `motivo` (`'linhas'` no teto das linhas; `'peso'`; `'paginas'` quando só os grupos passam do teto ou
+     a proporção fica abaixo de uma linha, com `teto` 0), e a mensagem aponta o XLSX e o CSV. Um PDF por vez no processo
+     inteiro (todas as instituições), com o prazo de 60 s contando a espera; por instituição, continuam 2 relatórios. O
+     desenho cede a vez ao laço de eventos a cada 100 linhas, grupos ou folhas (o motor já esperava o escritor). A vez
+     do processo é tomada antes da vaga da instituição (o `arquivo()` fica fora da vaga): o PDF que espera a vaga da
+     própria instituição segura a vez de todas, até os 60 s, e a fila do processo não tem limite de PDFs por
+     instituição. Risco registrado na revisão da entrega 7: sem limite de pedidos nas rotas de relatórios, quem enche a
+     fila da própria instituição (com exportações em XLSX, por exemplo) e pede um PDF barra os PDFs das outras
+     instituições, até 60 s a cada pedido (na demonstração, a senha é pública e o processo é o mesmo da UNIRG). Fica
+     para a equipe decidir (pendência da entrega 7): tomar a vez do processo depois da vaga da instituição e antes da
+     transação, com a contrapartida de o PDF que espera a vez ocupar uma vaga da instituição (com 2 PDFs na espera, a
+     tela dela espera também), e deixar no máximo 1 PDF por instituição na fila do processo.
+102. A aba Totais do XLSX escreve o grupo sem valor com o texto do `semValor` (PENDENCIAS-181), pelo critério do PDF
+     (nenhum campo do cabeçalho do nível com valor, `textoDasPartes(...).temValor`), na coluna do campo do nível, na
+     linha do grupo e nas dos grupos de dentro dele, sem o texto fixo do começo do cabeçalho, que a coluna já tem no
+     título ("Sem profissional", e não "Profissional: Sem profissional"); o código fica vazio. Com o critério do PDF, o
+     cabeçalho com outro campo com valor (o código, ou um campo de fora que o cabeçalho repete) não ganha o texto, como
+     no PDF.
+103. Repetir um relatório fixo pelo histórico traz todos os filtros (PENDENCIAS-179), sem guardar os valores do
+     formulário: `formularioDaExecucao(definicao, especificacao)` faz o caminho de volta do `aplicarFormulario` a
+     partir da especificação normalizada de `report_runs`. Os filtros fixos da definição saem antes; cada filtro volta
+     ao seu campo; o vazio volta vazio (a lista sem escolha é "qualquer", e não o padrão); o campo com máscara volta só
+     com os dígitos (a normalização tirou a máscara). `completo: false` quando a execução tem o que a definição de hoje
+     não tem (um filtro novo, um campo que saiu, outra fonte, o período noutro campo): o formulário abre com o que
+     voltou e avisa, até "Voltar aos padrões". O escolhido que não está na lista de quem repete aparece como "Item fora
+     da sua lista", com o aviso no próprio campo (na revisão da entrega 7, o aviso saiu do alto do formulário para o
+     campo: é calculado na mesma passada que o nome dos escolhidos, sem efeito, e o teste da tela o confere). A limpeza
+     futura do prazo de guarda de `report_runs` (LGPD) precisa marcar a execução cuja especificação foi mascarada, e a
+     repetição a trata como incompleta: o valor mascarado nunca volta a um filtro ("Dado pessoal em `report_runs`").
+104. O logotipo da instituição sai no cabeçalho do PDF dos relatórios (PENDENCIAS-116). Fica numa tabela de uma linha no
+     banco da instituição (`institution_logo`, `0042`), e não no `tenants.settings` do master, que é lido inteiro a cada
+     resolução do catálogo (cache de 60 s) e não foi feito para guardar arquivo. A gestão troca o logotipo em
+     Administração > Instituição (`parametros.gerir`, que só o GESTOR tem). Com a tela, o "Quem" da pendência passa da
+     equipe para a gestão da UNIRG, e a equipe ajuda se pedirem. A crítica propôs uma opção menor: só a equipe, por
+     `PUT` e `DELETE /platform/tenants/:id/logo`, sem tela, como hoje se liga a IA. Ela foi comparada e descartada: o
+     logotipo é da instituição, e cada troca dependeria da equipe; a tela custa uma aba e um componente. O arquivo é PNG
+     ou JPEG, de até 300 KB e até 600 pixels no lado maior. O pdf-lib abre o PNG a cada PDF (no desenho: 600 × 600 custa
+     uns 0,11 s e 7 MB fora do heap; 2.000 × 2.000, 0,6 s e 76 MB), e 600 pixels em 110 pt dão uns 390 dpi. Os dois
+     limites não seguram o PNG cujos dados descomprimem muito além das linhas: um PNG de menos de 290 KB, com 600 × 600
+     pixels e 290 milhões de bytes de dados, passa no pdf-lib e custava de 0,8 a 1,1 s a cada PDF (0,04 s o normal),
+     dentro da vez do PDF no processo (decisão 101). Por isso a conferência descomprime os dados uma vez, no envio, e
+     recusa os que passam do tamanho que o IHDR declara. Na revisão da entrega 7, a mesma falta de limites do leitor de
+     PNG do pdf-lib apareceu na estrutura do arquivo, e a conferência passou a recusar o que um logotipo não usa: os
+     pedaços da animação (APNG: acTL, fcTL e fdAT; o pdf-lib abre o quadro do fcTL na largura e na altura dele e
+     descomprime o fdAT até o fim, e um arquivo de 342 bytes com um quadro de 11.000 × 11.000 levava 8 s e uns 460 MB a
+     cada PDF); a paleta acima de 256 cores (o pdf-lib a percorre a cada hIST: 150 KB de paleta com 12.000 hIST levavam
+     18 s a cada PDF); o segundo IHDR (o pdf-lib usa o último: um de 4.000 × 4.000 custava 0,9 s e uns 130 MB no envio,
+     antes da recusa); e o arquivo sem o IEND no fim (sem ele, um tEXt sem o byte nulo no fim do arquivo deixava o
+     pdf-lib num laço sem fim, que travava o processo inteiro já no envio). Os PNG de um programa de imagem (com paleta,
+     transparência, entrelaçamento, 16 bits ou perfil ICC) continuam aceitos. A prévia da tela mostra a imagem como o
+     PDF a desenha, sem girar pela orientação do EXIF (também correção da revisão). No cabeçalho, só as linhas que
+     começam acima da base do logotipo ficam ao lado dele, recuadas (correção da crítica ao desenho, que recuava todas):
+     os filtros, sempre abaixo, não perdem até 118 pt de largura nem passam a ser cortados (com a lista inteira mandada
+     para a 1ª página) mais vezes. O upsert e a trilha vão na mesma transação; o modelo é `documents.controller.ts`, e
+     não o `updateSecurity`, que grava no master e registra a trilha depois, noutra transação. Os documentos clínicos (a
+     guia, a receita e o atestado) ficam para depois, com a mesma tabela.

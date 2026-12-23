@@ -1879,8 +1879,13 @@ export const ROTULO_SEPARADOR: Record<string, string> = { ';': 'ponto e vírgula
 
 export interface ColunaArquivo {
   indice: number;
+  /** O cabeçalho (no arquivo sem cabeçalho, a primeira linha de dados), com o CPF e o CNS escondidos. */
   cabecalho: string;
-  /** Até 3 valores não vazios das primeiras linhas, para reconhecer a coluna. */
+  /**
+   * Até 3 valores não vazios das primeiras linhas, para reconhecer a coluna, com o CPF e o CNS escondidos (só os 2
+   * últimos dígitos). Vazio no acompanhamento (`?acompanhar=1`) e depois do fim da importação (aplicada, descartada,
+   * expirada ou encerrada).
+   */
   exemplos: string[];
 }
 
@@ -1916,12 +1921,14 @@ export interface ErroMigracao {
 export interface ResultadoMigracao extends ContagensMigracao {
   /**
    * As recusas decididas contra o banco na aplicação (CPF ou CNS de outra pessoa): valem no lugar das da prévia, porque o
-   * banco pode ter mudado entre as duas (até 1.000).
+   * banco pode ter mudado entre as duas (até 1.000). Vazia na lista e no acompanhamento: vem no detalhe, que vai para a
+   * trilha.
    */
   recusadosNaAplicacao: RecusaMigracao[];
   /**
    * Os avisos decididos contra o banco na aplicação (agendas e agendamentos: os conflitos dos futuros com a vaga, a
-   * unidade externa criada...): valem no lugar dos da prévia (até 5.000).
+   * unidade externa criada...): valem no lugar dos da prévia (até 5.000). Fora da lista e do acompanhamento: vêm no
+   * detalhe, que vai para a trilha.
    */
   avisosNaAplicacao?: AvisoMigracao[];
   lotes: number;

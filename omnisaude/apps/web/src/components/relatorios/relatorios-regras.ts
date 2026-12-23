@@ -11,6 +11,7 @@ import {
   formatarNumero,
   LISTA_FORMATOS_EXPORTACAO,
   MENSAGEM_PDF_GRANDE,
+  MENSAGEM_PDF_PAGINAS,
   mensagemDosErros,
   nomeArquivoRelatorio,
   PERIODOS_RAPIDOS,
@@ -338,13 +339,10 @@ const ehErroEspecificacao = (x: unknown): x is ErroEspecificacao => !!x && typeo
 /** Texto do formato para as mensagens ("o PDF", "o Excel (XLSX)"). */
 const rotuloDoFormato = (f: unknown) => (typeof f === 'string' && f in FORMATOS_EXPORTACAO ? FORMATOS_EXPORTACAO[f as FormatoExportacao].rotulo : 'arquivo');
 
-/** A recusa do PDF pelas páginas (só os grupos, cada um na sua folha, já passam do peso do PDF). */
-export const MENSAGEM_PDF_PAGINAS = 'O PDF teria páginas demais (um grupo por página). Baixe em Excel (XLSX) ou CSV, ou use um período menor.';
-
 /**
  * O LINHAS_DEMAIS com os números: as linhas e até onde o formato vai (no PDF pesado, "com estas colunas e grupos") e os
- * outros formatos em que o relatório cabe (o XLSX e o CSV; só o CSV acima do teto do XLSX); nas páginas demais, o texto
- * próprio.
+ * outros formatos em que o relatório cabe (o XLSX e o CSV; só o CSV acima do teto do XLSX); nas páginas demais (os
+ * grupos, cada um na sua folha, pesam quase tudo), o texto próprio.
  */
 function mensagemDasLinhasDemais(d: { linhas: number; teto: number; formato?: unknown; motivo?: unknown }): string {
   if (d.motivo === 'paginas') return MENSAGEM_PDF_PAGINAS;

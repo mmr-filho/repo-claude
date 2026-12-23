@@ -37,6 +37,13 @@ export interface DocumentModel {
    * referência do encaminhamento). Sem ele, o documento sai como sempre saiu.
    */
   compacto?: boolean;
+  /**
+   * A última seção (a assinatura) não se separa do fim (a faixa de sem assinatura digital e o rodapé): se não cabem
+   * juntos no que sobra da folha, passam juntos para a seguinte (a guia de referência, PENDENCIAS-153). Vale só no
+   * documento sem o campo da assinatura digital (renderDocument sem `placeholder`; a guia nunca é assinada). Sem ela, o
+   * documento sai como sempre saiu.
+   */
+  assinaturaComORodape?: boolean;
 }
 
 const PAGE = { width: 595.28, height: 841.89, margin: 50 } as const;
@@ -123,6 +130,15 @@ class Writer {
   ensure(height: number) {
     if (this.y - height < PAGE.margin + 30) this.newPage();
   }
+  /** A altura que text() ocupa com o mesmo texto e as mesmas opções: as linhas quebradas e o espaço depois. */
+  altura(text: string, opts: { size?: number; bold?: boolean; gap?: number } = {}): number {
+    const size = opts.size ?? 10.5;
+    return wrap(text, opts.bold ? this.bold : this.regular, size, this.width).length * size * 1.35 + (opts.gap ?? 0);
+  }
+  /** Abre a folha seguinte se o bloco não cabe no que sobra desta (e só se ele cabe numa folha inteira). */
+  manterJunto(height: number) {
+    if (height <= PAGE.height - PAGE.margin * 2 - 30) this.ensure(height);
+  }
   text(
     text: string,
     opts: {
@@ -199,11 +215,13 @@ export async function renderDocument(model: DocumentModel, placeholder?: { reaso
   w.text(`Profissional: ${model.professional.name}${model.professional.council ? ` · ${model.professional.council}` : ''}`, { bold: true });
   w.text(`${model.professional.roleLabel} · CBO ${model.professional.cbo} · emitido em ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9.5, color: [0.3, 0.3, 0.3] });
   w.rule();
-  for (const section of model.sections) {
+  for (const [i, section] of model.sections.entries()) {
+    if (model.assinaturaComORodape && !placeholder && i === model.sections.length - 1) w.manterJunto(alturaDoFimSemAssinatura(w, model, section));
     if (section.heading) w.text(section.heading, { bold: true, size: model.compacto ? 10.5 : 11, gap: 2 });
     for (const p of section.paragraphs) w.text(p, model.compacto ? { size: 9.5, gap: 2 } : { gap: 4 });
     w.space(model.compacto ? 4 : 6);
   }
+  // O fim. Sem o campo da assinatura digital, alturaDoFimSemAssinatura mede o mesmo (mude as duas juntas).
   w.space(10);
   w.rule(6);
   if (placeholder) {
@@ -247,6 +265,23 @@ export async function renderDocument(model: DocumentModel, placeholder?: { reaso
       appName: 'OmniSaude',
     });
   return Buffer.from(await doc.save({ useObjectStreams: false }));
+}
+
+/**
+ * A altura do fim do documento sem o campo da assinatura digital, a partir da última seção (assinaturaComORodape): a
+ * seção, o espaço depois dela, o space(10) e o rule(6) antes da faixa, a faixa de sem assinatura digital e o rodapé,
+ * com os mesmos textos e tamanhos que renderDocument escreve. O desenho do fim continua lá, sem mudança (os outros
+ * documentos saem iguais): se ele mudar, esta conta muda junto (encaminhamentos-guia.test.ts confere a guia perto do
+ * limite da folha).
+ */
+function alturaDoFimSemAssinatura(w: Writer, model: DocumentModel, ultima: DocumentModel['sections'][number]): number {
+  let altura = ultima.heading ? w.altura(ultima.heading, { bold: true, size: model.compacto ? 10.5 : 11, gap: 2 }) : 0;
+  for (const p of ultima.paragraphs) altura += w.altura(p, model.compacto ? { size: 9.5, gap: 2 } : { gap: 4 });
+  altura += (model.compacto ? 4 : 6) + 10 + 6 * 2;
+  altura += w.altura('DOCUMENTO SEM ASSINATURA DIGITAL', { bold: true, size: 9 });
+  altura += w.altura(`Emitido pelo sistema por ${model.signer.name} · CPF ${cpfParcial(model.signer.cpf)} · ${formatDateTime(model.issuedAt, model.timeZone)}`, { size: 9 });
+  for (const line of model.footer) altura += w.altura(line, { size: 7.5 });
+  return altura;
 }
 
 class CmsSigner extends Signer {

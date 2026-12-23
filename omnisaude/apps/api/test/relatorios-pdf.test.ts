@@ -5,15 +5,18 @@ import {
   colunasNoPdf,
   layoutPadrao,
   normalizarEspecificacao,
+  PAGINA_PDF,
+  TETO_LINHAS_RELATORIO,
   totalizadoresDoResultado,
   type EspecificacaoNormalizada,
   type ValorCelula,
 } from '@omnisaude/shared/relatorios';
-import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, type PDFStream } from 'pdf-lib';
-import { describe, expect, it } from 'vitest';
+import { decodePDFRawStream, PDFArray, PDFContentStream, PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts, type PDFPage, type PDFStream } from 'pdf-lib';
+import { describe, expect, it, vi } from 'vitest';
 import { EscritorPdf } from '../src/modules/relatorios/exportacao/pdf';
 import type { DadosExportacao } from '../src/modules/relatorios/exportacao/tipos';
 import type { GrupoMontado } from '../src/modules/relatorios/resultado';
+import { jpegSintetico, pngSintetico } from './helpers/imagens';
 
 /**
  * O PDF do relatório (docs/RELATORIOS.md, "Exportação"), direto no escritor, sem banco (dados sintéticos, nomes
@@ -45,28 +48,29 @@ interface TextoNaPagina {
   texto: string;
 }
 
+/** Os operadores da página (os fluxos de conteúdo descomprimidos, em ordem), como texto latin1. */
+function conteudoDaPagina(doc: PDFDocument, p: PDFPage): string {
+  const conteudo = p.node.Contents();
+  const fluxos = (conteudo instanceof PDFArray ? conteudo.asArray().map((r) => doc.context.lookup(r)) : [conteudo]) as PDFStream[];
+  return fluxos.map((f) => Buffer.from(f instanceof PDFRawStream ? decodePDFRawStream(f).decode() : new Uint8Array()).toString('latin1')).join('\n');
+}
+
 /** Os textos de cada página, na ordem em que foram desenhados, com a posição (pdf-lib: "1 0 0 1 x y Tm" e "<hex> Tj", WinAnsi). */
 async function textosPorPagina(pdf: Buffer): Promise<TextoNaPagina[][]> {
   const doc = await PDFDocument.load(pdf);
-  return doc.getPages().map((p) => {
-    const conteudo = p.node.Contents();
-    const fluxos = (conteudo instanceof PDFArray ? conteudo.asArray().map((r) => doc.context.lookup(r)) : [conteudo]) as PDFStream[];
-    const textos: TextoNaPagina[] = [];
-    for (const f of fluxos) {
-      const bytes = f instanceof PDFRawStream ? decodePDFRawStream(f).decode() : new Uint8Array();
-      for (const m of Buffer.from(bytes)
-        .toString('latin1')
-        .matchAll(/(-?[\d.]+) (-?[\d.]+) Tm\s*<([0-9A-Fa-f]*)>\s*Tj/g))
-        textos.push({ x: Number(m[1]), y: Number(m[2]), texto: Buffer.from(m[3]!, 'hex').toString('latin1').replace(/\x85/g, '…') });
-    }
-    return textos;
-  });
+  return doc.getPages().map((p) =>
+    [...conteudoDaPagina(doc, p).matchAll(/(-?[\d.]+) (-?[\d.]+) Tm\s*<([0-9A-Fa-f]*)>\s*Tj/g)].map((m) => ({
+      x: Number(m[1]),
+      y: Number(m[2]),
+      texto: Buffer.from(m[3]!, 'hex').toString('latin1').replace(/\x85/g, '…'),
+    })),
+  );
 }
 
 async function pdfDe(spec: EspecificacaoNormalizada, titulo: string, linhas: Record<string, ValorCelula>[]) {
   const escritor = new EscritorPdf(dadosDoPdf(spec, titulo));
   await escritor.inicio({ totalLinhas: linhas.length, grupos: [], totalGeral: null });
-  escritor.linhas(linhas);
+  await escritor.linhas(linhas);
   return textosPorPagina(await escritor.arquivo());
 }
 
@@ -273,7 +277,7 @@ describe('relatórios: o PDF', () => {
       });
       const escritor = new EscritorPdf(dadosDoPdf(SPEC, 'Agendamentos por solicitante e dia'));
       await escritor.inicio({ totalLinhas: total, grupos, totalGeral: { q: total } });
-      escritor.linhas(linhas);
+      await escritor.linhas(linhas);
       return (await textosPorPagina(await escritor.arquivo())).map((p) => p.map((t) => t.texto));
     }
 
@@ -333,7 +337,7 @@ describe('relatórios: o PDF', () => {
     async function paginas(filtros: string[], fixo = false) {
       const escritor = new EscritorPdf({ ...dadosDoPdf(SPEC, 'Encaminhamentos do mês'), filtrosDescritos: filtros, ...(fixo ? { fixo } : {}) });
       await escritor.inicio({ totalLinhas: LINHAS.length, grupos: [], totalGeral: null });
-      escritor.linhas(LINHAS);
+      await escritor.linhas(LINHAS);
       return textosPorPagina(await escritor.arquivo());
     }
     /** Onde estão, na ordem do desenho da página, os títulos das colunas e a primeira linha (-1: não estão). */
@@ -493,5 +497,235 @@ describe('relatórios: o PDF', () => {
       expect(pdf.colunas.find((c) => c.chave === 'protocolo')).toMatchObject({ valoresIguais: true });
       expect(avisoDasColunasNoPdf(pdf)).toMatch(/Protocolo/);
     });
+  });
+});
+
+describe('relatórios: o PDF grande (PENDENCIAS-178)', () => {
+  const SPEC = especificacao('agendamentos', ['data_agendada', 'hora_inicial', 'paciente', 'situacao']);
+  const linhas = (n: number, de = 0) => Array.from({ length: n }, (_, i) => ({ data_agendada: '2031-03-10', hora_inicial: '08:00', paciente: `Pessoa Sintética ${de + i + 1}`, situacao: 'AGENDADO' }));
+  /** O escritor com um nível de grupo (`grupos`: os grupos do nível 1, cada um com `inicio` e `linhas`). */
+  const comGrupos = (grupos: { inicio: number; linhas: number }[]) => {
+    const spec = normalizarEspecificacao({ v: 1, fonte: 'agendamentos', colunas: SPEC.colunas, periodo: PERIODO, agrupamentos: [{ campo: 'unidade_solicitante' }] } as never);
+    const montados: GrupoMontado[] = grupos.map((g, i) => {
+      const caminho = `Unidade Sintética ${i + 1}`;
+      return { nivel: 1, valores: { unidade_solicitante: caminho }, inicio: g.inicio, linhas: g.linhas, totais: {}, caminho, pai: { inicio: 0, fim: 0 } };
+    });
+    return { escritor: new EscritorPdf(dadosDoPdf(spec, 'Grupos sintéticos')), resumo: { totalLinhas: grupos.reduce((s, g) => s + g.linhas, 0), grupos: montados, totalGeral: null } };
+  };
+  /** As voltas que o laço de eventos deu enquanto `fn` rodava (um setImmediate atrás do outro). */
+  async function voltasDoLaco(fn: () => Promise<unknown>): Promise<number> {
+    let voltas = 0;
+    let ativo = true;
+    const girar = () => {
+      if (!ativo) return;
+      voltas++;
+      setImmediate(girar);
+    };
+    setImmediate(girar);
+    await fn();
+    ativo = false;
+    return voltas;
+  }
+
+  it('cada folha usa as três fontes com a chave fixa (o nome delas), não uma chave nova por texto', async () => {
+    const escritor = new EscritorPdf(dadosDoPdf(SPEC, 'Agendamentos sintéticos'));
+    await escritor.inicio({ totalLinhas: 300, grupos: [], totalGeral: null });
+    await escritor.linhas(linhas(300));
+    const doc = await PDFDocument.load(await escritor.arquivo());
+    expect(doc.getPageCount()).toBeGreaterThan(3);
+    for (const pagina of doc.getPages()) {
+      const fontes = pagina.node.Resources()!.lookup(PDFName.of('Font'), PDFDict);
+      expect(fontes.keys().map((k) => k.decodeText())).toEqual(['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique']);
+    }
+    // E o conteúdo só chama essas chaves ("/Helvetica-Bold 9 Tf"); com o drawText, seria uma chave por texto.
+    const conteudo = Buffer.from(await doc.save({ useObjectStreams: false })).toString('latin1');
+    expect(conteudo).not.toMatch(/\/Helvetica(-Bold|-Oblique)?-\d+/);
+  });
+
+  it('a folha pronta sai compactada: só a folha em desenho guarda os operadores do pdf-lib, e o texto de cada folha não muda', async () => {
+    const escritor = new EscritorPdf(dadosDoPdf(SPEC, 'Agendamentos sintéticos'));
+    await escritor.inicio({ totalLinhas: 400, grupos: [], totalGeral: null });
+    await escritor.linhas(linhas(400));
+    const doc = (escritor as unknown as { doc: PDFDocument }).doc;
+    const objetos = doc.context.enumerateIndirectObjects().map(([, o]) => o);
+    expect(doc.getPageCount()).toBeGreaterThan(5);
+    expect(objetos.filter((o) => o instanceof PDFContentStream)).toHaveLength(1);
+    expect(objetos.filter((o) => o instanceof PDFRawStream).length).toBeGreaterThanOrEqual(doc.getPageCount() - 1);
+    // As linhas em ordem, todas, uma vez cada, folha a folha (o conteúdo compactado é o mesmo do desenho).
+    const paginas = await textosPorPagina(await escritor.arquivo());
+    const pessoas = paginas.flatMap((p) => p.map((t) => t.texto).filter((t) => t.startsWith('Pessoa Sintética ')));
+    expect(pessoas).toEqual(linhas(400).map((l) => l.paciente));
+    expect(paginas.map((p) => p.find((t) => t.texto.startsWith('Página '))?.texto)).toEqual(paginas.map((_, i) => `Página ${i + 1} de ${paginas.length}`));
+  });
+
+  it('a recusa pelo peso (TETO_PESO_PDF) usa o layout do relatório: o construtor com 40 colunas vai até 4.878 linhas', () => {
+    const campos = CATALOGO_RELATORIOS.find((f) => f.chave === 'agendamentos')!
+      .campos.slice(0, 40)
+      .map((c) => c.chave);
+    const escritor = new EscritorPdf(dadosDoPdf(especificacao('agendamentos', campos), 'Quarenta colunas'));
+    expect(escritor.recusa({ totalLinhas: 4878, grupos: [], totalGeral: null })).toBeNull();
+    expect(escritor.recusa({ totalLinhas: TETO_LINHAS_RELATORIO.pdf, grupos: [], totalGeral: null })).toEqual({ teto: 4878, motivo: 'peso' });
+    expect(new EscritorPdf(dadosDoPdf(SPEC, 'Quatro colunas')).recusa({ totalLinhas: TETO_LINHAS_RELATORIO.pdf, grupos: [], totalGeral: null })).toBeNull();
+  });
+
+  it('o desenho cede a vez ao laço de eventos a cada 100 linhas, grupos ou folhas (os outros pedidos não ficam parados)', async () => {
+    // Um lote de 1.000 linhas (o do cursor): dez vezes.
+    const escritor = new EscritorPdf(dadosDoPdf(SPEC, 'Agendamentos sintéticos'));
+    await escritor.inicio({ totalLinhas: 1000, grupos: [], totalGeral: null });
+    expect(await voltasDoLaco(() => escritor.linhas(linhas(1000)))).toBeGreaterThanOrEqual(9);
+    // 1.000 grupos sem linhas antes da primeira linha (como os dias sem agendados do AG09), dentro do `linhas`.
+    const antes = comGrupos([...Array.from({ length: 1000 }, () => ({ inicio: 0, linhas: 0 })), { inicio: 0, linhas: 5 }]);
+    await antes.escritor.inicio(antes.resumo);
+    expect(await voltasDoLaco(() => antes.escritor.linhas(linhas(5)))).toBeGreaterThanOrEqual(9);
+    // E 1.000 depois da última, no `arquivo` (com as folhas numeradas).
+    const depois = comGrupos([{ inicio: 0, linhas: 5 }, ...Array.from({ length: 1000 }, () => ({ inicio: 5, linhas: 0 }))]);
+    await depois.escritor.inicio(depois.resumo);
+    await depois.escritor.linhas(linhas(5));
+    expect(await voltasDoLaco(() => depois.escritor.arquivo())).toBeGreaterThanOrEqual(9);
+  });
+});
+
+describe('relatórios: o logotipo da instituição no cabeçalho do PDF (PENDENCIAS-116)', () => {
+  const SPEC = especificacao('agendamentos', ['data_agendada', 'hora_inicial', 'paciente', 'situacao']);
+  const linhas = (n: number) => Array.from({ length: n }, (_, i) => ({ data_agendada: '2031-03-10', hora_inicial: '08:00', paciente: `Pessoa Sintética ${i + 1}`, situacao: 'AGENDADO' }));
+  const MARGEM = 36;
+  const INSTITUICAO = 'Instituição Sintética dos Relatórios';
+  // 482,8 pt em negrito 13: cabe numa linha com a largura toda (523,28 pt), não ao lado de um logotipo de 96 pt (419,28).
+  const TITULO_LONGO = 'Agendamentos sintéticos da rede por unidade, profissional e situação do mês';
+  // 846 pt em 8 pt: cabe em duas linhas com a largura toda, não em duas recuadas (2 × 419,28 = 838,56).
+  const FILTROS = [
+    'Período: 01/03/2031 a 31/03/2031',
+    'Unidade solicitante é UBS Sintética Norte, UBS Sintética Sul ou UBS Sintética Leste',
+    'Situação é Aguardando vaga, Guia emitida ou Agendado',
+    'Prioridade é Emergência ou Urgência',
+    'Via é Interno',
+  ];
+
+  async function pdfComLogotipo(extra: Partial<DadosExportacao>, n = 5) {
+    const escritor = new EscritorPdf({ ...dadosDoPdf(SPEC, 'Agendamentos sintéticos'), ...extra });
+    await escritor.inicio({ totalLinhas: n, grupos: [], totalGeral: null });
+    await escritor.linhas(linhas(n));
+    // Antes do `arquivo`, que compacta a última: só a folha em desenho guarda os operadores do pdf-lib.
+    const objetos = () => (escritor as unknown as { doc: PDFDocument }).doc.context.enumerateIndirectObjects().map(([, o]) => o);
+    const emDesenho = objetos().filter((o) => o instanceof PDFContentStream).length;
+    return { arquivo: await escritor.arquivo(), emDesenho, objetos };
+  }
+
+  /** Onde cada página desenha o logotipo (a posição e o tamanho dos `cm` antes do `/Logotipo Do`) e a imagem da chave. */
+  async function logotiposDasPaginas(pdf: Buffer) {
+    const doc = await PDFDocument.load(pdf);
+    return doc.getPages().map((p) => {
+      const m = /1 0 0 1 (\S+) (\S+) cm\s+\S+ \S+ \S+ \S+ 0 0 cm\s+(\S+) 0 0 (\S+) 0 0 cm\s+\S+ \S+ \S+ \S+ 0 0 cm\s+\/Logotipo Do/.exec(conteudoDaPagina(doc, p));
+      const xobjetos = p.node.Resources()?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+      const ref = xobjetos?.get(PDFName.of('Logotipo'));
+      if (!m) return ref ? 'chave sem desenho' : null;
+      return { x: Number(m[1]), y: Number(m[2]), largura: Number(m[3]), altura: Number(m[4]), chaves: xobjetos!.keys().map((k) => k.decodeText()), ref: String(ref) };
+    });
+  }
+
+  it('em toda página, no canto de cima à esquerda e no maior tamanho que cabe em 110 × 32 pt (120 × 40 px: 96 × 32), a mesma imagem, com a instituição e o título ao lado', async () => {
+    const { arquivo, emDesenho, objetos } = await pdfComLogotipo({ logotipo: { tipo: 'image/png', conteudo: pngSintetico(120, 40) } }, 150);
+    // As folhas prontas com o logotipo saem compactadas como as outras: um só fluxo de operadores, o da folha em desenho.
+    expect(emDesenho).toBe(1);
+    const altura = (await PDFDocument.load(arquivo)).getPage(0).getHeight();
+    const logos = await logotiposDasPaginas(arquivo);
+    expect(logos.length).toBeGreaterThan(2);
+    for (const l of logos) {
+      expect(l).toMatchObject({ x: MARGEM, largura: 96, altura: 32, chaves: ['Logotipo'], ref: (logos[0] as { ref: string }).ref });
+      expect((l as { y: number }).y).toBeCloseTo(altura - MARGEM - 32, 2);
+    }
+    // A imagem entra uma vez no arquivo, para todas as páginas: ela e a máscara da transparência (SMask) do PNG RGBA.
+    const imagens = objetos().filter((o) => o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype'))?.toString() === '/Image');
+    expect(imagens).toHaveLength(2);
+    // O texto ao lado começa 8 pt depois da imagem: 36 + 96 + 8 = 140.
+    for (const pagina of await textosPorPagina(arquivo)) {
+      expect(pagina.find((t) => t.texto === INSTITUICAO)?.x).toBe(140);
+      expect(pagina.find((t) => t.texto === 'Agendamentos sintéticos')?.x).toBe(140);
+      expect(pagina.find((t) => t.texto.startsWith('Gerado em '))?.x).toBe(140);
+    }
+  });
+
+  it('só as linhas que começam ao lado do logotipo ficam recuadas: o título de duas linhas, sim; o "Gerado em" e os filtros, abaixo da base dele, quebram com a largura toda e não são cortados', async () => {
+    const doc = await PDFDocument.create();
+    const regular = await doc.embedFont(StandardFonts.Helvetica);
+    const negrito = await doc.embedFont(StandardFonts.HelveticaBold);
+    const util = PAGINA_PDF.a4.menor - 2 * MARGEM;
+    const recuo = 96 + 8;
+    expect(negrito.widthOfTextAtSize(TITULO_LONGO, 13)).toBeGreaterThan(util - recuo);
+    expect(negrito.widthOfTextAtSize(TITULO_LONGO, 13)).toBeLessThan(util);
+    // Recuados os filtros (o desenho), não caberiam nas duas linhas e sairiam cortados, com o aviso.
+    expect(regular.widthOfTextAtSize(FILTROS.join('  ·  '), 8)).toBeGreaterThan(2 * (util - recuo));
+
+    const { arquivo } = await pdfComLogotipo({ titulo: TITULO_LONGO, filtrosDescritos: FILTROS, logotipo: { tipo: 'image/png', conteudo: pngSintetico(120, 40) } });
+    const [pagina] = await textosPorPagina(arquivo);
+    const fim = pagina!.findIndex((t) => t.texto === 'Data agendada');
+    const cabecalho = pagina!.slice(0, fim).filter((t) => !t.texto.startsWith('Página '));
+    expect(cabecalho.map((t) => [t.texto.slice(0, 12), t.x])).toEqual([
+      ['Instituição ', 140],
+      ['Agendamentos', 140],
+      [expect.any(String), 140],
+      ['Gerado em 10', MARGEM],
+      ['Período: 01/', MARGEM],
+      [expect.any(String), MARGEM],
+    ]);
+    expect(
+      cabecalho
+        .slice(1, 3)
+        .map((t) => t.texto)
+        .join(' '),
+    ).toBe(TITULO_LONGO);
+    // A lista inteira, sem o aviso de lista cortada e sem a faixa "Filtros" antes da tabela.
+    expect(
+      cabecalho
+        .slice(4)
+        .map((t) => t.texto)
+        .join(' '),
+    ).toBe(FILTROS.join(' · '));
+    expect(pagina!.some((t) => t.texto === 'Filtros' || t.texto.endsWith('(lista completa na 1ª página)'))).toBe(false);
+  });
+
+  it('o logotipo mais largo que alto (600 × 100 px) sai com 110 pt de largura e 18,3 de altura: só a instituição e a 1ª linha do título ficam ao lado dele', async () => {
+    const { arquivo } = await pdfComLogotipo({ titulo: `${TITULO_LONGO} com a segunda linha`, logotipo: { tipo: 'image/png', conteudo: pngSintetico(600, 100) } });
+    const [logo] = (await logotiposDasPaginas(arquivo)) as { x: number; largura: number; altura: number }[];
+    expect(logo!.x).toBe(MARGEM);
+    expect(logo!.largura).toBeCloseTo(110, 6);
+    expect(logo!.altura).toBeCloseTo(18.333, 2);
+    const [pagina] = await textosPorPagina(arquivo);
+    const x = (inicio: string) => pagina!.filter((t) => t.texto.startsWith(inicio)).map((t) => t.x);
+    expect(x(INSTITUICAO)).toEqual([MARGEM + 110 + 8]);
+    // A 2ª linha do título começa a 29,9 pt do alto do cabeçalho, abaixo da base do logotipo (18,3): na margem.
+    const titulo = pagina!.slice(1, 3);
+    expect(titulo.map((t) => t.x)).toEqual([154, MARGEM]);
+    expect(titulo.map((t) => t.texto).join(' ')).toBe(`${TITULO_LONGO} com a segunda linha`);
+  });
+
+  it('o JPEG entra como veio (DCTDecode, os mesmos bytes), também no meio de um buffer maior; sem logotipo, o cabeçalho fica como antes', async () => {
+    const jpeg = jpegSintetico();
+    // Como o Buffer pequeno que o Postgres devolve, num pedaço de um maior: o leitor de JPEG do pdf-lib ignora o deslocamento.
+    const maior = new Uint8Array(jpeg.length + 16);
+    maior.set(jpeg, 16);
+    const { arquivo } = await pdfComLogotipo({ logotipo: { tipo: 'image/jpeg', conteudo: maior.subarray(16) } });
+    const doc = await PDFDocument.load(arquivo);
+    const ref = doc.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict).get(PDFName.of('Logotipo'))!;
+    const imagem = doc.context.lookup(ref, PDFRawStream);
+    expect(imagem.dict.get(PDFName.of('Filter'))?.toString()).toBe('/DCTDecode');
+    expect(Buffer.from(imagem.getContents()).equals(jpeg)).toBe(true);
+    // 1 × 1 px: o maior tamanho que cabe é 32 × 32 pt.
+    expect((await logotiposDasPaginas(arquivo))[0]).toMatchObject({ largura: 32, altura: 32 });
+    expect((await textosPorPagina(arquivo))[0]!.find((t) => t.texto === INSTITUICAO)?.x).toBe(MARGEM + 32 + 8);
+
+    const sem = await pdfComLogotipo({ logotipo: null });
+    expect(await logotiposDasPaginas(sem.arquivo)).toEqual([null]);
+    expect((await textosPorPagina(sem.arquivo))[0]!.find((t) => t.texto === INSTITUICAO)?.x).toBe(MARGEM);
+  });
+
+  it('o pdf-lib não abre o arquivo gravado: o PDF sai sem o logotipo, como sem ele, e o aoFalhar recebe o erro (para o log)', async () => {
+    const aoFalhar = vi.fn();
+    const quebrado = Buffer.concat([pngSintetico(120, 40).subarray(0, 33), Buffer.from('dados que não são de um PNG')]);
+    const { arquivo } = await pdfComLogotipo({ logotipo: { tipo: 'image/png', conteudo: quebrado, aoFalhar } });
+    expect(aoFalhar).toHaveBeenCalledTimes(1);
+    expect(aoFalhar.mock.calls[0]![0]).toBeInstanceOf(Error);
+    expect(await logotiposDasPaginas(arquivo)).toEqual([null]);
+    expect((await textosPorPagina(arquivo))[0]!.find((t) => t.texto === INSTITUICAO)?.x).toBe(MARGEM);
   });
 });

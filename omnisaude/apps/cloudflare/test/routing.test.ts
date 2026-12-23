@@ -132,8 +132,8 @@ describe('tarefas agendadas', () => {
     expect(CRON_JOBS['0 9 * * *']).toBe('sigtap');
   });
 
-  it('de hora em hora dispara a tarefa da agenda (as vagas dos dias até o horizonte)', () => {
-    expect(CRON_JOBS['0 * * * *']).toBe('agenda');
+  it('de hora em hora dispara a tarefa da agenda (as vagas dos dias até o horizonte) e a da migração (a expiração)', () => {
+    expect(CRON_JOBS['0 * * * *']).toBe('agenda,migracao');
   });
 
   it('todo cron do wrangler.jsonc tem tarefa e toda tarefa tem cron', () => {

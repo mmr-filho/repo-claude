@@ -17,6 +17,7 @@ import {
   SITUACOES_QUE_OCUPAM,
   somarDias,
   tipoDoAtendimentoDaAgenda,
+  validarAcompanhamento,
   verificarProtocolo,
   type AgendamentoDoDia,
   type BloqueioVigente,
@@ -261,6 +262,7 @@ async function encaminhar(
   const { e, d, pacienteId, quem, emitidoEm, marcacao } = a;
   const cid = normalizarCid(e.cid);
   const urgencia = UNITS.find((u) => u.key === e.por[1])?.type === 'UPA';
+  const inicioDoAtendimento = depois(emitidoEm, -15);
   const atendimento = await tx.encounter.create({
     data: {
       unitId: quem.unidadeId,
@@ -270,7 +272,7 @@ async function encaminhar(
       responsibleId: quem.usuarioId,
       mainCid: cid,
       outcome: 'ENCAMINHAMENTO',
-      startedAt: depois(emitidoEm, -15),
+      startedAt: inicioDoAtendimento,
       endedAt: depois(emitidoEm, 10),
       endedBy: quem.usuarioId,
       createdBy: a.abertoPor,
@@ -377,9 +379,25 @@ async function encaminhar(
       situacao = 'CANCELADO';
       continue;
     }
-    // O acompanhamento do externo, com as regras da tela (situacaoDepoisDoAcompanhamento).
+    // O acompanhamento do externo, com as regras da tela e da API (situacaoDepoisDoAcompanhamento e validarAcompanhamento,
+    // com o registro do passo como o agora): a realização não é depois do registro, e ela e a data marcada não são de
+    // antes do dia da emissão (o mais antigo entre o encaminhamento e o início do atendimento de origem).
     const para: SituacaoEncaminhamento | null = d.route === 'EXTERNO' ? situacaoDepoisDoAcompanhamento(situacao, p.acao) : null;
     if (!para) throw new Error(`Roteiro da demonstração: ${e.chave} não pode registrar ${p.acao} com o encaminhamento ${situacao}`);
+    const informado = p.acao === 'MARCADO_FORA' ? a.momento(p.marcadoPara) : p.acao === 'REALIZADO' ? a.momento(p.realizadoEm) : null;
+    const recusa = validarAcompanhamento(
+      {
+        acao: p.acao,
+        em: informado?.toISOString() ?? null,
+        local: p.acao === 'MARCADO_FORA' ? p.local : null,
+        codigoExterno: p.acao === 'MARCADO_FORA' ? p.codigoExterno : null,
+        texto: p.acao === 'CONTRARREFERENCIA' ? p.texto : null,
+      },
+      situacao,
+      em,
+      { criadoEm: emitidoEm, inicioDoAtendimento, fuso: a.fuso },
+    );
+    if (recusa.length) throw new Error(`Roteiro da demonstração: ${e.chave} não pode registrar ${p.acao}: ${recusa.map((r) => r.mensagem).join('; ')}`);
     const mudou = para !== situacao ? { de: situacao, para } : { de: null, para: null };
     if (p.acao === 'MARCADO_FORA') {
       const marcadoPara = a.momento(p.marcadoPara);
@@ -387,7 +405,6 @@ async function encaminhar(
       await evento({ tipo: p.acao, em, por, ...mudou, dados: { em: marcadoPara.toISOString(), local: p.local, codigoExterno: p.codigoExterno } });
     } else if (p.acao === 'REALIZADO') {
       const realizadoEm = a.momento(p.realizadoEm);
-      if (realizadoEm > em) throw new Error(`Roteiro da demonstração: ${e.chave} realizado depois do registro`);
       await mudar({ status: para, performedAt: realizadoEm, updatedAt: em });
       await evento({ tipo: p.acao, em, por, ...mudou, dados: { em: realizadoEm.toISOString() } });
     } else {

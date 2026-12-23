@@ -45,7 +45,7 @@ import {
 } from '@/components/gerar-atendimentos/regras';
 import { ResultadoDoLote } from '@/components/gerar-atendimentos/resultado';
 import { CaixaGeral, CartoesDoDia, TabelaDoDia } from '@/components/gerar-atendimentos/tabela';
-import { Button, buttonClass } from '@/components/ui/button';
+import { BotaoOcupavel, Button, buttonClass } from '@/components/ui/button';
 import { Card, CardBody, EmptyState, PageHeader } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/input';
 import { Alert, Spinner } from '@/components/ui/misc';
@@ -434,9 +434,17 @@ export default function GerarAtendimentosPage() {
                     Limpar a seleção
                   </Button>
                 )}
-                <Button onClick={registrar} loading={enviando} disabled={!sel.size} aria-keyshortcuts={ATALHOS_DO_DIA.REGISTRAR.aria} title={`${rotuloDoLote(sel.size)} (${ATALHOS_DO_DIA.REGISTRAR.texto})`}>
+                {/* Ocupado sem desabilitar: o foco fica no botão enquanto a API responde e depois da recusa (o aviso não o
+                    devolve; desabilitado, o navegador o mandava para o corpo da página). */}
+                <BotaoOcupavel
+                  onClick={registrar}
+                  ocupado={enviando}
+                  disabled={!sel.size}
+                  aria-keyshortcuts={ATALHOS_DO_DIA.REGISTRAR.aria}
+                  title={`${rotuloDoLote(sel.size)} (${ATALHOS_DO_DIA.REGISTRAR.texto})`}
+                >
                   <UserCheck className="h-4 w-4" aria-hidden /> {rotuloDoLote(sel.size)}
-                </Button>
+                </BotaoOcupavel>
               </div>
             </div>
           )}

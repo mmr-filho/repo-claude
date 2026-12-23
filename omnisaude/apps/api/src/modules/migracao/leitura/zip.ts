@@ -3,21 +3,25 @@ import { Inflate } from 'fflate';
 import { ErroArquivo } from './tabela';
 
 /**
- * Leitor de zip da migração (a planilha XLSX), sem pacote novo, que nunca descompacta uma parte além do tamanho que o
- * próprio zip declara (F1VMIG-09: antes, uma parte que declarava 1.000 bytes e descompactava 1 GiB prendia o processo).
+ * Leitor de zip da migração (a planilha XLSX), sem pacote novo, que para a parte logo depois do tamanho que o próprio
+ * zip declara (F1VMIG-09: antes, uma parte que declarava 1.000 bytes e descompactava 1 GiB prendia o processo).
  *
  * As partes vêm do diretório central, como no fflate que lia a planilha antes: o zip64 (o registro do fim e o extra
  * 0x0001 de cada entrada, só com os campos que vêm com 0xFFFFFFFF, na ordem do formato); o nome em UTF-8 com a flag 0x800
  * e em Latin-1 sem ela; o último de nomes repetidos vale; e os tamanhos do diretório central, que não dependem do
  * descritor de dados (o cabeçalho local pode vir com os tamanhos zerados).
  *
- * Duas formas de descompactar, as duas paradas no declarado: `descompactar` (a parte inteira, com o zlib e
- * `maxOutputLength`, para as partes pequenas) e `pedacos` (em pedaços, com o Inflate do fflate, para a folha e as
- * strings compartilhadas, que podem ter centenas de MB e são lidas sem ficar inteiras na memória).
+ * Duas formas de descompactar, as duas paradas logo depois do declarado: `descompactar` (a parte inteira, com o zlib e
+ * `maxOutputLength`, para as partes pequenas: pasta de trabalho, relações e estilos) e `pedacos` (em pedaços, com o
+ * Inflate do fflate, para a folha e as strings compartilhadas, que podem ter centenas de MB e são lidas sem ficar
+ * inteiras na memória; o zlib do Node não descompacta em pedaços de forma síncrona).
  */
 
 /** A parte descompacta mais do que o zip declara: o texto do 422 ARQUIVO_RECUSADO. */
 export const MENSAGEM_PARTE_MAIOR = 'A planilha está corrompida: uma parte dela descompacta mais do que o próprio arquivo declara. Salve de novo como "Pasta de Trabalho do Excel (.xlsx)" e envie.';
+/** A parte grande descompacta mais de RAZAO_MAXIMA vezes o que foi lido dela. */
+export const MENSAGEM_COMPACTACAO =
+  'A planilha descompacta mais de 100 vezes o tamanho compactado, o que uma planilha de dados não faz (arquivo corrompido ou montado para travar a leitura). Salve de novo como "Pasta de Trabalho do Excel (.xlsx)" ou como CSV e envie.';
 
 /** Uma parte do zip, como o diretório central a descreve. */
 export interface ParteZip {
@@ -33,8 +37,37 @@ export interface ParteZip {
   local: number;
 }
 
-/** Bytes compactados empurrados por vez para o inflate: o pior caso do deflate (1:1032) dá uns 16 MB descompactados. */
-export const PASSO_DEFLATE = 16 * 1024;
+/** Bytes compactados empurrados por vez para o inflate em pedaços (medido: o mais rápido entre 4 KB e 256 KB). */
+const PASSO_DEFLATE = 16 * 1024;
+/** O máximo que um byte compactado dá no deflate: 4 cópias de 258 bytes (códigos de 1 bit). */
+const EXPANSAO_MAXIMA = 1032;
+/** Tamanho que cada pedaço descompactado procura ter: a parte muito compactada não sai em pedaços de 16 MB. */
+const ALVO_PEDACO = 1024 * 1024;
+/**
+ * Bytes compactados seguidos sem nenhum byte descompactado: passado isso, o fluxo acabou e o resto é sobra (que o zlib
+ * e o fflate de antes ignoravam; sem o limite, o fflate juntaria a sobra toda a cada pedaço). O bloco guardado (tipo 0,
+ * o deflate do nível 0) só sai inteiro: até 65.535 bytes e 5 de cabeçalho sem saída; o passo a mais cobre os blocos
+ * vazios antes dele (o flush de sincronização grava um). O cabeçalho do bloco dinâmico não passa de uns 300 bytes.
+ */
+const MAX_SEM_SAIDA = 65_535 + 5 + PASSO_DEFLATE;
+/**
+ * Passo máximo enquanto não sai nada: perto do declarado o passo vai a 1 byte, e o bloco guardado ou a sobra seriam
+ * empurrados byte a byte (cada empurrão do fflate copia a janela de 32 KB e o que está à espera). Sem saída, o passo
+ * dobra até 1 KB, que dá no máximo ~1 MB: é o máximo que a leitura passa do declarado antes de parar.
+ */
+const PASSO_SEM_SAIDA = 1024;
+/** Pedaço da parte guardada sem compressão (fatia do arquivo, sem cópia). */
+const PASSO_GUARDADO = 64 * 1024;
+/**
+ * Razão máxima entre o descompactado e o compactado lido, conferida depois de RAZAO_DEPOIS_DE bytes descompactados.
+ * Medido com o deflate nos níveis 1, 6 e 9: a folha de 77 MiB de dados do desenho compacta 8 vezes; a de números em
+ * sequência, 6; a de células vazias formatadas (com r e s), de 8 a 12; a de linhas só com o número, 23; a montada com
+ * linhas, células ou textos vazios repetidos, de 400 a 1.000. Só a de linhas todas iguais e sem o número (sem dado de
+ * verdade) passa de 100 (144 a 294). Sem a razão, um zip de 1 MB que declara 400 MB faria descompactar e percorrer os
+ * 400 MB a cada passada (medido: 25 s na prévia).
+ */
+const RAZAO_MAXIMA = 100;
+const RAZAO_DEPOIS_DE = 8 * 1024 * 1024;
 
 const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
@@ -117,7 +150,7 @@ export function partesDoZip(b: Uint8Array, quer: (nome: string) => boolean): Map
   return out;
 }
 
-/** Os bytes compactados da parte (fatia do arquivo, sem cópia), conferido o cabeçalho local. */
+/** Os bytes compactados da parte (fatia do arquivo, sem cópia), conferido o cabeçalho local. Fora do lugar: `Error`. */
 function dadosDaParte(b: Uint8Array, p: ParteZip): Uint8Array {
   if (p.flags & 0x1) throw new Error(`${p.nome} protegido por senha`);
   if (p.metodo !== 0 && p.metodo !== 8) throw new Error(`${p.nome} com compressão que não é lida (método ${p.metodo})`);
@@ -134,7 +167,7 @@ function dadosDaParte(b: Uint8Array, p: ParteZip): Uint8Array {
  * primeiro byte a mais (`ERR_BUFFER_TOO_LARGE`), e o `chunkSize` do declarado mais 1 dá um buffer só, do tamanho
  * declarado, sem o Buffer.concat que dobraria o pico. Guardada sem compressão, devolve a fatia, sem cópia. A parte
  * maior que o declarado lança `ErroArquivo` (MENSAGEM_PARTE_MAIOR); o fluxo cortado ou inválido, `Error`. A que
- * descompacta menos do que declara é aceita, como antes.
+ * descompacta menos do que declara é aceita, como antes; o fluxo vazio (0 bytes) é a parte vazia, como no fflate.
  */
 export function descompactar(b: Uint8Array, p: ParteZip): Uint8Array {
   const dados = dadosDaParte(b, p);
@@ -142,6 +175,7 @@ export function descompactar(b: Uint8Array, p: ParteZip): Uint8Array {
     if (dados.length > p.tamanho) throw new ErroArquivo(MENSAGEM_PARTE_MAIOR);
     return dados;
   }
+  if (!dados.length) return new Uint8Array(0);
   let r: Buffer;
   try {
     r = inflateRawSync(dados, { maxOutputLength: Math.max(1, p.tamanho), chunkSize: Math.max(64, p.tamanho + 1) });
@@ -155,28 +189,60 @@ export function descompactar(b: Uint8Array, p: ParteZip): Uint8Array {
 }
 
 /**
- * A parte em pedaços, sem nunca ficar inteira na memória: o Inflate do fflate recebe `PASSO_DEFLATE` bytes compactados
- * por vez, e cada pedaço descompactado é entregue antes do próximo. Para no primeiro pedaço que passa do tamanho
- * declarado (`ErroArquivo`, MENSAGEM_PARTE_MAIOR), sem ler o resto do fluxo; o fluxo inválido lança `Error`. Guardada
- * sem compressão, é a fatia do arquivo, de uma vez.
+ * A parte em pedaços, sem nunca ficar inteira na memória: o Inflate do fflate recebe até 16 KB compactados por vez, e
+ * cada pedaço descompactado é entregue antes do próximo. O passo encolhe quando a parte compacta muito (cada pedaço
+ * fica perto de 1 MB) e perto do tamanho declarado (cada byte compactado dá no máximo 1.032; sem saída, volta a crescer
+ * até 1 KB), e a leitura para no primeiro empurrão que passa do declarado (`ErroArquivo`, MENSAGEM_PARTE_MAIOR), sem
+ * descompactar o resto do fluxo: passa dele no máximo 1.032 bytes, ou ~1 MB logo depois de um trecho sem saída.
+ * Passados 8 MB descompactados, a parte que descompacta mais de 100 vezes o que foi lido dela é recusada
+ * (MENSAGEM_COMPACTACAO). O fluxo cortado ou inválido e a estrutura fora do lugar lançam `ErroArquivo(seFalhar)`; o fim
+ * do fluxo antes do fim dos bytes encerra a leitura (a sobra fica de fora, MAX_SEM_SAIDA). Guardada sem compressão
+ * (método 0), sai em fatias do arquivo, sem cópia; o deflate sem compressão (blocos guardados) passa pelo Inflate.
  */
-export function* pedacos(b: Uint8Array, p: ParteZip): Generator<Uint8Array> {
-  const dados = dadosDaParte(b, p);
+export function* pedacos(b: Uint8Array, p: ParteZip, seFalhar: string): Generator<Uint8Array> {
+  let dados: Uint8Array;
+  try {
+    dados = dadosDaParte(b, p);
+  } catch {
+    throw new ErroArquivo(seFalhar);
+  }
   if (p.metodo === 0) {
     if (dados.length > p.tamanho) throw new ErroArquivo(MENSAGEM_PARTE_MAIOR);
-    if (dados.length) yield dados;
+    for (let i = 0; i < dados.length; i += PASSO_GUARDADO) yield dados.subarray(i, i + PASSO_GUARDADO);
     return;
   }
   let saida = 0;
-  const fila: Uint8Array[] = [];
+  let pronto: Uint8Array | null = null;
   const inflate = new Inflate((pedaco) => {
     if (!pedaco.length) return;
     saida += pedaco.length;
     if (saida > p.tamanho) throw new ErroArquivo(MENSAGEM_PARTE_MAIOR);
-    fila.push(pedaco);
+    pronto = pedaco;
   });
-  for (let i = 0; i < dados.length || i === 0; i += PASSO_DEFLATE) {
-    inflate.push(dados.subarray(i, i + PASSO_DEFLATE), i + PASSO_DEFLATE >= dados.length);
-    while (fila.length) yield fila.shift()!;
+  // O primeiro passo é pequeno: a parte muito compactada já começa em pedaços de ~1 MB.
+  let passo = 1024;
+  let semSaida = 0;
+  for (let i = 0; i < dados.length; ) {
+    const n = Math.max(1, Math.min(passo, Math.floor((p.tamanho - saida) / EXPANSAO_MAXIMA)), Math.min(semSaida, PASSO_SEM_SAIDA));
+    const fim = Math.min(dados.length, i + n);
+    try {
+      inflate.push(dados.subarray(i, fim), fim >= dados.length);
+    } catch (e) {
+      if (e instanceof ErroArquivo) throw e;
+      throw new ErroArquivo(seFalhar);
+    }
+    i = fim;
+    if (saida > RAZAO_DEPOIS_DE && saida > RAZAO_MAXIMA * i) throw new ErroArquivo(MENSAGEM_COMPACTACAO);
+    // O pronto é gravado pelo ondata, dentro do push (o TypeScript não vê a gravação na função).
+    const pedaco = pronto as Uint8Array | null;
+    pronto = null;
+    if (!pedaco) {
+      // Sem saída, o fflate guarda os bytes e junta com os próximos: parar aqui também evita juntar a sobra toda.
+      if ((semSaida += n) > MAX_SEM_SAIDA) return;
+      continue;
+    }
+    semSaida = 0;
+    passo = Math.min(PASSO_DEFLATE, Math.max(64, Math.floor((n * ALVO_PEDACO) / pedaco.length)));
+    yield pedaco;
   }
 }

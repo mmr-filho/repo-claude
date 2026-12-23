@@ -271,8 +271,9 @@ export function DetalheDoEncaminhamento({
   }, []);
   // O clique no aviso não fecha o painel; o Esc fecha antes o aviso que apareceu com ele aberto (o erro da impressão).
   const camada = useCamadaDosAvisos();
-  // Os avisos sobem acima do rodapé das ações (Agendar, Imprimir, Acompanhar, Cancelar).
-  const rodape = useFolgaDoRodape();
+  // Os avisos sobem acima do rodapé das ações (Agendar, Imprimir, Acompanhar, Cancelar); o rodapé da gaveta não rola
+  // com a página, e a rolagem dela não muda.
+  const rodape = useFolgaDoRodape({ camada: true });
 
   const mudou = (novo?: DetalheEncaminhamento) => {
     if (novo) r.setData(novo);
@@ -311,7 +312,8 @@ export function DetalheDoEncaminhamento({
               <X className="h-5 w-5" aria-hidden />
             </D.Close>
           </div>
-          <div className="flex-1 overflow-y-auto px-4 py-4">
+          {/* Os avisos que sobem pelo rodapé cobrem o fim do corpo: ele ganha o espaço, e o foco rola para cima deles. */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 [scroll-padding-bottom:var(--avisos-sobre-a-camada,0px)]">
             {r.error && !e ? (
               <Alert tone="error">
                 {r.error}{' '}
@@ -324,6 +326,7 @@ export function DetalheDoEncaminhamento({
             ) : (
               <ConteudoDoDetalhe e={e} data={data} dataHora={dataHora} abreAtendimento={session.can('prontuario.ler', 'prontuario.evoluir')} unidadeId={session.me?.context.unitId} />
             )}
+            <div aria-hidden style={{ height: 'var(--avisos-sobre-a-camada, 0px)' }} />
           </div>
           {e && (
             <div ref={rodape} className="border-t border-slate-100 px-4 py-3">

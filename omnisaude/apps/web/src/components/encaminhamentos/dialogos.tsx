@@ -22,6 +22,7 @@ import {
   consequenciasDoCancelamento,
   corpoDoAcompanhamento,
   corpoDoAgendar,
+  emissaoDoDetalhe,
   errosDoAcompanhamento,
   errosDoCancelamento,
   mensagemDaRecusaDaVaga,
@@ -161,7 +162,7 @@ export function AcompanhamentoDialog({
   const form = useFormulario<AcompanhamentoForm>(acompanhamentoVazio(inicial ?? (acoes.length === 1 ? acoes[0] : '')));
   const f = form.f;
   const campos = camposDoAcompanhamento(f.acao);
-  const local = errosDoAcompanhamento(f, encaminhamento.situacao, new Date(), fuso);
+  const local = errosDoAcompanhamento(f, encaminhamento.situacao, new Date(), fuso, emissaoDoDetalhe(encaminhamento));
   const erros: Record<string, string> = form.visiveis(local);
   async function salvar() {
     form.setEnviado(true);

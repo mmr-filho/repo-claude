@@ -217,6 +217,11 @@ describe.runIf(enabled)('migração do legado: identidade entre importações', 
     expect(e).toMatchObject({ status: 'DESCARTADA', descartadoPor: 'Íris Campos Gestora', progresso: { processados: 4, total: 6 }, resultado: { novos: 4 }, erro: null });
     expect(await contar("SELECT count(*) AS n FROM patients WHERE legacy_code LIKE 'IP-%'")).toBe(4);
     expect(await contar('SELECT count(*) AS n FROM legacy_imports WHERE id = $1 AND file IS NULL', [r.body.id])).toBe(1);
+    // Os exemplos vão com o arquivo (na resposta e no banco); os cabeçalhos ficam.
+    expect(e.estrutura!.colunas.flatMap((c) => c.exemplos)).toEqual([]);
+    const gravada = (await db.query('SELECT structure FROM legacy_imports WHERE id = $1', [r.body.id])).rows[0].structure as DetalheMigracao['estrutura'];
+    expect(gravada!.colunas.flatMap((c) => c.exemplos)).toEqual([]);
+    expect(gravada!.colunas.map((c) => c.cabecalho)).toEqual(CABECALHO.split(';'));
     expect(await contar("SELECT count(*) AS n FROM audit_entries WHERE action = 'migracao.encerrar' AND entity_id = $1", [r.body.id])).toBe(1);
     await aplicar(r.body.id).expect(409);
     const fim = (await aplicar(fila.body.id).expect(200)).body as DetalheMigracao;

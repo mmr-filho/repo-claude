@@ -892,7 +892,11 @@ describe.runIf(enabled)('agenda: agendamentos (etapa AGENDAMENTOS)', () => {
     await marcado(ag.id, primeira!.id, instante(d, '13:00'));
     const ficha2 = await marcado(ag.id, segunda!.id, instante(d, '13:00'));
     expect([ficha2.ficha, ficha2.inicio, ficha2.encaixe]).toEqual([2, instante(d, '13:01'), false]);
-    const r = await t.http().post('/api/agenda/encaixes').set(auth(tk.recepcao)).send({ agendaId: ag.id, pacienteId: encaixada!.id, data: d, hora: '13:30', tipo: 'PRIMEIRA_CONSULTA', motivo: 'Pessoa chegou com encaminhamento urgente' });
+    const r = await t
+      .http()
+      .post('/api/agenda/encaixes')
+      .set(auth(tk.recepcao))
+      .send({ agendaId: ag.id, pacienteId: encaixada!.id, data: d, hora: '13:30', tipo: 'PRIMEIRA_CONSULTA', motivo: 'Pessoa chegou com encaminhamento urgente' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const encaixe = r.body as DetalheAgendamento;
     expect([encaixe.ficha, encaixe.encaixe]).toEqual([null, true]);

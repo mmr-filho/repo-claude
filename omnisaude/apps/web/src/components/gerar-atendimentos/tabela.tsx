@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useEffect, useRef } from 'react';
 import { linkDoAtendimento } from '@/components/atendimento/lista';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { BotaoOcupavel, Button } from '@/components/ui/button';
 import { formatCns } from '@/lib/format';
 import { agendaDaLinha, horarioDaLinha, rotuloDaSituacaoNoDia, TOM_DA_SITUACAO_NO_DIA } from './regras';
 
@@ -26,7 +26,7 @@ interface PropsDaLista {
   /** A sessão abre o atendimento (lê o prontuário): o código vira link; senão, só o número. */
   abreAtendimento: boolean;
   acoes: AcoesDaLinha;
-  /** O agendamento cuja chegada está indo à API (o botão da linha mostra o carregando). */
+  /** O agendamento cuja chegada está indo à API: o botão da linha fica ocupado, com o foco (BotaoOcupavel). */
   chegando: string | null;
   legenda: string;
 }
@@ -68,9 +68,9 @@ function BotoesDaLinha({ l, acoes, chegando }: { l: LinhaDoDia; acoes: AcoesDaLi
   return (
     <div className="flex flex-wrap gap-2" data-acoes-de={l.agendamento.id}>
       {l.acoes.chegada && (
-        <Button size="sm" variant="secondary" onClick={() => acoes.chegada(l)} loading={chegando === l.agendamento.id} aria-label={`Registrar a chegada de ${nome}`}>
+        <BotaoOcupavel size="sm" variant="secondary" onClick={() => acoes.chegada(l)} ocupado={chegando === l.agendamento.id} aria-label={`Registrar a chegada de ${nome}`}>
           <UserCheck className="h-4 w-4" aria-hidden /> Chegada
-        </Button>
+        </BotaoOcupavel>
       )}
       {l.acoes.chegadaTardia && (
         <Button size="sm" variant="secondary" onClick={() => acoes.tardia(l)} aria-label={`Chegada tardia de ${nome}`}>
@@ -83,7 +83,7 @@ function BotoesDaLinha({ l, acoes, chegando }: { l: LinhaDoDia; acoes: AcoesDaLi
         </Button>
       )}
       {l.acoes.desfazerChegada && (
-        <Button size="sm" variant="ghost" onClick={() => acoes.desfazer(l)} aria-label={`Desfazer a chegada de ${nome}`}>
+        <Button size="sm" variant="ghost" onClick={() => acoes.desfazer(l)} aria-label={`Desfazer chegada de ${nome}`}>
           <RotateCcw className="h-4 w-4" aria-hidden /> Desfazer chegada
         </Button>
       )}

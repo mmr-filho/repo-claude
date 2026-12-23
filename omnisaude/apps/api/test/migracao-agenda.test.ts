@@ -10,6 +10,7 @@ import {
   type ConferenciaMigracao,
   type DetalheMigracao,
   type EntidadeMigracaoInfo,
+  type ResumoMigracao,
   type TabelaConferencia,
 } from '@omnisaude/shared';
 import { strFromU8, unzipSync } from 'fflate';
@@ -508,6 +509,14 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
       ['A-012', 'FORA_DA_GRADE'],
       ['A-017', 'UNIDADE_SOLICITANTE_CRIADA'],
     ]);
+    // O acompanhamento (a tela a cada 2 s) e a lista vêm sem as listas da aplicação, que citam a pessoa e a agenda:
+    // estão no detalhe, que vai para a trilha.
+    const acompanhado = (await t.http().get(`/api/migracao/importacoes/${principal}?acompanhar=1`).set(auth(gestora)).expect(200)).body as DetalheMigracao;
+    expect(acompanhado.resultado).toMatchObject({ novos: 17, recusadosNaAplicacao: [] });
+    expect(acompanhado.resultado).not.toHaveProperty('avisosNaAplicacao');
+    const naLista = ((await t.http().get('/api/migracao/importacoes').set(auth(gestora)).expect(200)).body as ResumoMigracao[]).find((x) => x.id === principal)!;
+    expect(naLista.resultado).toMatchObject({ novos: 17, recusadosNaAplicacao: [] });
+    expect(naLista.resultado).not.toHaveProperty('avisosNaAplicacao');
     expect(await importados()).toBe(17);
     expect(await contar('SELECT count(*) AS n FROM appointments WHERE legacy_code = ANY($1)', [['A-013', 'A-014', 'A-015', 'A-016', 'A-030', 'A-031', 'A-032', 'EXEMPLO-0001']])).toBe(0);
 
@@ -820,5 +829,80 @@ describe.runIf(enabled)('migração do legado: agendas, cotas do dia e agendamen
     const de = await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, segunda.map(linhaAg)), 'agendamentos-reimporta-3.csv');
     expect(de.contagens).toMatchObject({ novos: 0, alterados: 0, iguais: 3 });
     expect([de.contagens!.motivosAviso.MUDOU_NO_OMNISAUDE, de.contagens!.motivosAviso.VOLTA_SEM_VAGA]).toEqual([undefined, undefined]);
+  });
+
+  // ─── A data e o motivo do cancelamento na reimportação (PENDENCIAS-94) ─────
+
+  /** Os eventos REMARCADO do agendamento importado, com o instante em UTC ("AAAA-MM-DD HH:MM"). */
+  const remarcados = async (codigo: string) =>
+    (
+      await db.query(
+        `SELECT e.channel, e.user_id, e.reason, ${hm('e.at')} AS em FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id
+          WHERE a.legacy_source = $1 AND a.legacy_code = $2 AND e.kind = 'REMARCADO'`,
+        [SISTEMA, codigo],
+      )
+    ).rows;
+
+  it('reimportar a remarcação feita no legado entre duas importações: a data e o motivo de lá vão para legacy_data e para o REMARCADO', async () => {
+    expect((await importar('PESSOAS', utf8(CAB_PESSOAS, [`P-111;Paciente Remarca Legado;14/05/1984;F;${cpf(111)};`]), 'pessoas-remarca.csv')).resultado).toMatchObject({
+      novos: 1,
+      recusados: 0,
+    });
+    const primeira = ag('R-111', 'AG-1', 'P-111', d.f1, '10:00', 'Primeira consulta', 'Agendado');
+    expect((await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, [linhaAg(primeira)]), 'agendamentos-remarca-1.csv')).resultado).toMatchObject({ novos: 1, recusados: 0 });
+    expect((await agendamento('R-111'))!.legacy_data).toEqual({ situacao: 'Agendado' });
+
+    // No legado, a pessoa pediu outro dia: R-111 fica Remarcado (com a data e o motivo nas colunas do cancelamento) e
+    // R-112 é a remarcação, digitada pela recepção.
+    const segunda = [
+      linhaAg({ ...primeira, situacao: 'Remarcado', cancelado_em: `${br(somarDias(hoje, -1))} 15:00`, motivo_cancelamento: 'Pessoa pediu outro dia' }),
+      linhaAg(ag('R-112', 'AG-1', 'P-111', d.f1, '10:30', 'Primeira consulta', 'Agendado', { remarcado_de: 'R-111', usuario_cpf: staffCpf('recepcao') })),
+    ];
+    const a = await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, segunda), 'agendamentos-remarca-2.csv');
+    expect(a.resultado).toMatchObject({ novos: 1, alterados: 1, recusados: 0 });
+    const r111 = (await agendamento('R-111'))!;
+    expect(r111).toMatchObject({ status: 'REMARCADO', cancelado: null, cancel_reason: null });
+    expect(r111.legacy_data).toEqual({ situacao: 'Remarcado', canceladoEm: instanteLocal(somarDias(hoje, -1), '15:00', fuso).toISOString(), motivoCancelamento: 'Pessoa pediu outro dia' });
+    expect((await agendamento('R-112'))!.rescheduled_from_id).toBe(r111.id);
+    // O REMARCADO da origem sai com a data e o motivo do legado (antes: o motivo padrão e a digitação de R-112).
+    expect(await remarcados('R-111')).toEqual([{ channel: 'IMPORTACAO', user_id: id.recepcao, reason: 'Pessoa pediu outro dia', em: utc(somarDias(hoje, -1), '15:00') }]);
+
+    // O mesmo arquivo de novo: nada muda, e o REMARCADO não se repete.
+    const de = await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, segunda), 'agendamentos-remarca-3.csv');
+    expect(de.resultado).toMatchObject({ novos: 0, alterados: 0, iguais: 2 });
+    expect(await remarcados('R-111')).toHaveLength(1);
+  });
+
+  it('reimportar a falta remarcada no legado (a situação não muda): a data e o motivo vão para legacy_data e para o REMARCADO; o cancelado não muda', async () => {
+    const pessoas = [`P-112;Paciente Falta Legado;15/06/1985;M;${cpf(112)};`, `P-113;Paciente Cancela Legado;16/07/1986;F;${cpf(113)};`];
+    expect((await importar('PESSOAS', utf8(CAB_PESSOAS, pessoas), 'pessoas-falta.csv')).resultado).toMatchObject({ novos: 2, recusados: 0 });
+    const falta = ag('R-121', 'AG-1', 'P-112', d.pC, '08:00', 'Retorno', 'Faltou');
+    const cancelado = ag('R-131', 'AG-1', 'P-113', d.pC, '08:30', 'Retorno', 'Cancelado', { cancelado_em: `${br(somarDias(d.pC, -1))} 10:00`, motivo_cancelamento: 'Desistiu' });
+    const primeira = [falta, cancelado].map(linhaAg);
+    expect((await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, primeira), 'agendamentos-falta-1.csv')).resultado).toMatchObject({ novos: 2, recusados: 0 });
+    expect((await agendamento('R-121'))!.legacy_data).toEqual({ situacao: 'Faltou' });
+
+    // No legado, a falta ganhou a data e o motivo da remarcação e o agendamento novo; o cancelado só mudou o motivo.
+    const segunda = [
+      linhaAg({ ...falta, cancelado_em: `${br(somarDias(d.pC, 1))} 09:00`, motivo_cancelamento: 'Faltou e pediu nova data' }),
+      linhaAg(ag('R-122', 'AG-1', 'P-112', d.f1, '08:30', 'Retorno', 'Agendado', { remarcado_de: 'R-121', usuario_cpf: staffCpf('recepcao') })),
+      linhaAg({ ...cancelado, motivo_cancelamento: 'Desistiu por telefone' }),
+    ];
+    const a = await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, segunda), 'agendamentos-falta-2.csv');
+    expect(a.resultado).toMatchObject({ novos: 1, alterados: 0, iguais: 2, recusados: 0 });
+    const r121 = (await agendamento('R-121'))!;
+    expect(r121).toMatchObject({ status: 'FALTOU', cancelado: null, cancel_reason: null });
+    expect(r121.legacy_data).toEqual({ situacao: 'Faltou', canceladoEm: instanteLocal(somarDias(d.pC, 1), '09:00', fuso).toISOString(), motivoCancelamento: 'Faltou e pediu nova data' });
+    expect((await agendamento('R-122'))!.rescheduled_from_id).toBe(r121.id);
+    expect(await remarcados('R-121')).toEqual([{ channel: 'IMPORTACAO', user_id: id.recepcao, reason: 'Faltou e pediu nova data', em: utc(somarDias(d.pC, 1), '09:00') }]);
+    // O cancelado tem as colunas: o legacy_data dele não ganha a data nem o motivo, e as colunas ficam como estavam.
+    const r131 = (await agendamento('R-131'))!;
+    expect(r131).toMatchObject({ status: 'CANCELADO', cancel_reason: 'Desistiu', cancelado: utc(somarDias(d.pC, -1), '10:00') });
+    expect(r131.legacy_data).toEqual({ situacao: 'Cancelado' });
+
+    // O mesmo arquivo de novo: nada muda, e o REMARCADO não se repete.
+    const de = await importar('AGENDAMENTOS', utf8(CAB_AGENDAMENTOS, segunda), 'agendamentos-falta-3.csv');
+    expect(de.resultado).toMatchObject({ novos: 0, alterados: 0, iguais: 3 });
+    expect(await remarcados('R-121')).toHaveLength(1);
   });
 });

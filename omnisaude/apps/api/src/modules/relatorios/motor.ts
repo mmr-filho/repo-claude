@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   ERROS_RELATORIO,
   MENSAGEM_PDF_GRANDE,
+  MENSAGEM_PDF_PAGINAS,
   TAMANHO_PAGINA_RELATORIO,
   TETO_LINHAS_RELATORIO,
   type DetalhesLinhasDemais,
@@ -90,9 +91,10 @@ export class MotorRelatorios {
 
   /**
    * A exportação: a contagem, o teto do formato (acima, 422 LINHAS_DEMAIS com { linhas, teto, formato, motivo: 'linhas'
-   * }: o arquivo nunca é cortado), a recusa do escritor (o peso do PDF: motivo 'peso' ou 'paginas', com a
-   * MENSAGEM_PDF_GRANDE) e todas as linhas em lotes (cursor), passadas ao escritor na ordem do relatório. `prazo`: o fim
-   * do tempo da exportação, quando ele começou a contar antes (a espera pela vez do PDF no processo).
+   * }: o arquivo nunca é cortado), a recusa do escritor (o peso do PDF: motivo 'peso' ou 'paginas', com a mensagem
+   * própria) e todas as linhas em lotes (cursor), passadas ao escritor na ordem do relatório, um lote de cada vez (o
+   * escritor pode ceder a vez ao laço de eventos no meio). `prazo`: o fim do tempo da exportação, quando ele começou a
+   * contar antes (a espera pela vez do PDF no processo).
    */
   exportar(e: EntradaMotor, formato: FormatoExportacao, escritor: EscritorRelatorio, prazo?: number): Promise<ResumoRelatorio> {
     const teto = TETO_LINHAS_RELATORIO[formato];
@@ -106,7 +108,10 @@ export class MotorRelatorios {
         const linhas = resumo.totalLinhas;
         if (linhas > teto) throw erroRelatorio('LINHAS_DEMAIS', { linhas, teto, formato, motivo: 'linhas' } satisfies DetalhesLinhasDemais);
         const recusa = escritor.recusa?.(resumo);
-        if (recusa) throw new DomainError('LINHAS_DEMAIS', MENSAGEM_PDF_GRANDE, ERROS_RELATORIO.LINHAS_DEMAIS.status, { linhas, formato, ...recusa } satisfies DetalhesLinhasDemais);
+        if (recusa) {
+          const mensagem = recusa.motivo === 'paginas' ? MENSAGEM_PDF_PAGINAS : MENSAGEM_PDF_GRANDE;
+          throw new DomainError('LINHAS_DEMAIS', mensagem, ERROS_RELATORIO.LINHAS_DEMAIS.status, { linhas, teto: recusa.teto, formato, motivo: recusa.motivo } satisfies DetalhesLinhasDemais);
+        }
         await escritor.inicio(resumo);
         if (linhas > 0) {
           const consulta = this.consultaDasLinhas(compilador, null);

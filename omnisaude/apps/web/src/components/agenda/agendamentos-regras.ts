@@ -1169,12 +1169,13 @@ export function extrasDaCelula(c: CelulaDaSemana): string[] {
 }
 
 /**
- * O nome acessível da célula (o botão que abre o dia): começa pelo que se vê nela ("12 livres de 40, 2 encaixes"; quem
- * fala com o computador diz o que lê, WCAG 2.5.3), depois o fechamento, o dia e a agenda.
+ * O nome acessível da célula (o botão que abre o dia): começa pelo que se vê nela, na mesma ordem ("12 livres de 40, 2
+ * encaixes", "Fechado, Feriado: Natal"; quem fala com o computador diz o que lê, WCAG 2.5.3, e o axe tira do nome o que
+ * está entre parênteses), depois o dia e a agenda.
  */
 export function nomeDaCelula(agenda: Pick<AgendaRef, 'codigo' | 'nome'>, c: CelulaDaSemana): string {
-  const visivel = [textoDaCelula(c), ...extrasDaCelula(c)].join(', ');
-  return `${visivel}${c.fechado ? ` (${c.fechado})` : ''}: ${NOMES_DIAS_SEMANA[diaDaSemana(c.data)]}, ${fmtData(c.data)}, agenda ${agenda.codigo} · ${agenda.nome}. Abrir o dia`;
+  const visivel = [textoDaCelula(c), ...extrasDaCelula(c), ...(c.fechado ? [c.fechado] : [])].join(', ');
+  return `${visivel}: ${NOMES_DIAS_SEMANA[diaDaSemana(c.data)]}, ${fmtData(c.data)}, agenda ${agenda.codigo} · ${agenda.nome}. Abrir o dia`;
 }
 
 /** Os nomes dos feriados de cada dia da semana, juntando as agendas (o cabeçalho da coluna). */

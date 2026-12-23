@@ -3,6 +3,7 @@
 import { X } from 'lucide-react';
 import { Dialog as D } from 'radix-ui';
 import { useLayoutEffect, useRef } from 'react';
+import { useFolgaDoRodape } from '@/components/agenda/hooks';
 import { cn } from '@/lib/cn';
 import { useCamadaDosAvisos } from './toast';
 
@@ -57,6 +58,8 @@ export function Dialog({
   }, [open]);
   // O clique no aviso não fecha o diálogo; o Esc fecha antes o aviso que apareceu depois que ele abriu (ui/toast.tsx).
   const camada = useCamadaDosAvisos(open);
+  // Os avisos sobem acima do rodapé (o erro de antes do diálogo, que o Esc dele não fecha, não cobre o Marcar).
+  const rodape = useFolgaDoRodape({ camada: true });
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
@@ -91,8 +94,17 @@ export function Dialog({
               <X className="h-5 w-5" />
             </D.Close>
           </div>
-          <div className={cn('overflow-y-auto px-5 py-4', fullScreenOnMobile && 'max-sm:flex-1')}>{children}</div>
-          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</div>}
+          {/* A pilha de avisos que sobe pelo rodapé cobre o fim do corpo: o campo que recebe o foco rola para cima dela
+              (a folga na rolagem) e, no celular em tela cheia, o fim do corpo ganha o espaço para rolar até lá. */}
+          <div className={cn('overflow-y-auto px-5 py-4 [scroll-padding-bottom:var(--avisos-sobre-a-camada,0px)]', fullScreenOnMobile && 'max-sm:flex-1')}>
+            {children}
+            {fullScreenOnMobile && <div aria-hidden className="hidden max-sm:block" style={{ height: 'var(--avisos-sobre-a-camada, 0px)' }} />}
+          </div>
+          {footer && (
+            <div ref={rodape} className="flex flex-wrap justify-end gap-2 border-t border-slate-100 px-5 py-3">
+              {footer}
+            </div>
+          )}
         </D.Content>
       </D.Portal>
     </D.Root>

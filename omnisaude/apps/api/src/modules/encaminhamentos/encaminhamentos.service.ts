@@ -460,17 +460,19 @@ export class EncaminhamentosService {
    * POST /encaminhamentos/:id/acompanhamento: o que a equipe soube da regulação do município (validarAcompanhamento e
    * situacaoDepoisDoAcompanhamento, com a situação relida depois da trava): marcado fora (a data, o local e o código),
    * desmarcado (volta a emitido), realizado e contrarreferência recebida (realiza junto, se faltava); a observação não
-   * muda a situação. Só o externo, na unidade que encaminhou.
+   * muda a situação. Só o externo, na unidade que encaminhou. A realização e a data marcada não podem ser de antes do dia
+   * da emissão: o mais antigo entre o registro do encaminhamento e o início do atendimento de origem (o com data
+   * passada ou o aberto de um dia anterior).
    */
   async acompanhar(ctx: RequestContext, id: string, b: AcompanhamentoEntrada): Promise<DetalheEncaminhamento> {
     const agora = this.agora();
     await ctx.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM referrals WHERE id = ${id}::uuid FOR UPDATE`;
-      const e = await tx.referral.findUnique({ where: { id } });
+      const e = await tx.referral.findUnique({ where: { id }, include: { encounter: { select: { startedAt: true } } } });
       if (!e || e.unitId !== ctx.session.unitId) throw notFound('Encaminhamento');
       if (e.route !== 'EXTERNO') throw erroAtendimento('ENCAMINHAMENTO_SITUACAO', 'O acompanhamento é do encaminhamento externo: o interno segue o agendamento');
       const situacao = e.status as SituacaoEncaminhamento;
-      const erros = validarAcompanhamento(b, situacao, agora);
+      const erros = validarAcompanhamento(b, situacao, agora, { criadoEm: e.createdAt, inicioDoAtendimento: e.encounter?.startedAt ?? null, fuso: ctx.tenant.timeZone });
       if (erros.length) throw dadosInvalidos(erros);
       const para = situacaoDepoisDoAcompanhamento(situacao, b.acao)!;
       const em = b.em ? new Date(b.em) : null;

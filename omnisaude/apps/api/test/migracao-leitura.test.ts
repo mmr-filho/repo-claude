@@ -1,9 +1,9 @@
-import { cnsFromBase, COLUNAS_PESSOAS, completeCpf, EXEMPLO_DOCUMENTOS, sugerirMapeamento } from '@omnisaude/shared';
+import { cnsFromBase, COLUNAS_PESSOAS, completeCpf, EXEMPLO_DOCUMENTOS, formatCns, formatCpf, isValidCpf, sugerirMapeamento } from '@omnisaude/shared';
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { lerTabela, serialParaData, type TabelaLida } from '../src/modules/migracao/leitura';
 import { modeloCsv, modeloXlsx } from '../src/modules/migracao/modelo';
-import { categoriasDaLinha, lerDataDoLegado, normalizarPessoa } from '../src/modules/migracao/pessoas';
+import { cabecalhoDaColuna, categoriasDaLinha, esconderDocumentos, exemploDaColuna, exemplosDasColunas, lerDataDoLegado, normalizarPessoa } from '../src/modules/migracao/pessoas';
 import { ClassificadorDoArquivo } from '../src/modules/migracao/processamento';
 
 /*
@@ -319,5 +319,130 @@ describe('duplicidade dentro do arquivo', () => {
           : 'VALIDA',
     );
     expect(tipos).toEqual(['VALIDA', 'DUPLICADA:CPF:2:A', 'DUPLICADA:CODIGO:3:B', 'DUPLICADA:CODIGO:3:B:diferente', 'RECUSADA:CPF_DE_OUTRA_PESSOA_NO_ARQUIVO', 'VALIDA']);
+  });
+});
+
+describe('documentos escondidos nos exemplos e nos cabeçalhos (F1VMIG-08)', () => {
+  /** Como a prévia mostra o documento: "•" no lugar dos dígitos e os 2 últimos (o CPF sem o zero, com 11 posições). */
+  const oculto = (digitos: string) => `${'•'.repeat(Math.max(digitos.length, 11) - 2)}${digitos.slice(-2)}`;
+  // CPF que começa com zero, como a planilha guarda em número (sem o zero) e o legado exporta.
+  const comUmZero = completeCpf('012345678');
+  const comDoisZeros = completeCpf('001234567');
+
+  it('pela forma: 11 ou 15 dígitos, com ou sem máscara, e 9 ou 10 dígitos que fecham um CPF válido', () => {
+    expect(esconderDocumentos(cpf(1))).toBe(oculto(cpf(1)));
+    expect(esconderDocumentos(formatCpf(cpf(1)))).toBe(oculto(cpf(1)));
+    expect(esconderDocumentos(cns(1))).toBe(oculto(cns(1)));
+    expect(esconderDocumentos(formatCns(cns(1)))).toBe(oculto(cns(1)));
+    expect(oculto(cns(1))).toHaveLength(15);
+    // O CPF sem os zeros à esquerda aparece com 11 posições; o número que não fecha um CPF fica.
+    expect(esconderDocumentos(comUmZero.slice(1))).toBe(oculto(comUmZero));
+    expect(esconderDocumentos(comDoisZeros.slice(2))).toBe(oculto(comDoisZeros));
+    const naoFecha = `${comUmZero.slice(1, 10)}${(Number(comUmZero[10]) + 1) % 10}`;
+    expect(isValidCpf(`0${naoFecha}`)).toBe(false);
+    expect(esconderDocumentos(naoFecha)).toBe(naoFecha);
+    // O CPF inválido também tem a forma (o exemplo mostra o que o arquivo traz, não o que vale).
+    expect(esconderDocumentos('123.456.789-00')).toBe(oculto('12345678900'));
+    // O CPF que perdeu o zero e ganhou a máscara: o importador o lê como CPF (os zeros à esquerda completam).
+    const semZeroComMascara = `${comUmZero.slice(1, 3)}.${comUmZero.slice(3, 6)}.${comUmZero.slice(6, 9)}-${comUmZero.slice(9)}`;
+    expect(semZeroComMascara).toMatch(/^\d{2}\.\d{3}\.\d{3}-\d{2}$/);
+    expect(esconderDocumentos(semZeroComMascara)).toBe(oculto(comUmZero));
+    const lida = normalizarPessoa({ codigo_legado: 'Z-1', nome: 'Zelia Zero Teste', data_nascimento: '01/01/1990', sexo: 'F', cpf: semZeroComMascara }, { hoje: HOJE, planilha: false });
+    expect(lida.pessoa?.cpf).toBe(comUmZero);
+    // O número exportado como decimal (o ".0" de quem leu a coluna como número) e o CPF completado com zeros pela
+    // largura da coluna; os 14 dígitos com zeros na frente que não terminam num CPF ficam.
+    expect(esconderDocumentos(`${cpf(1)}.0`)).toBe(`${oculto(cpf(1))}.0`);
+    expect(esconderDocumentos(`${cns(1)}.0`)).toBe(`${oculto(cns(1))}.0`);
+    expect(esconderDocumentos(`000${cpf(1)}`)).toBe(oculto(`000${cpf(1)}`));
+    expect(esconderDocumentos(`00${comUmZero}`)).toBe(oculto(`00${comUmZero}`));
+    const cpfErrado = `${cpf(1).slice(0, 10)}${(Number(cpf(1)[10]) + 1) % 10}`;
+    expect(isValidCpf(cpfErrado)).toBe(false);
+    expect(esconderDocumentos(`000${cpfErrado}`)).toBe(`000${cpfErrado}`);
+  });
+
+  it('no meio do texto, junto da data, de outro CPF ou do CNS em grupos; o resto do texto fica', () => {
+    const [a, b] = [cpf(2), cpf(3)];
+    expect(esconderDocumentos(`CPF ${formatCpf(a)}, tel (63) 99999-0001`)).toBe(`CPF ${oculto(a)}, tel (63) 99999-0001`);
+    expect(esconderDocumentos(`10/05/1990 ${formatCpf(a)}`)).toBe(`10/05/1990 ${oculto(a)}`);
+    expect(esconderDocumentos(`${formatCpf(a)} / ${formatCpf(b)}`)).toBe(`${oculto(a)} / ${oculto(b)}`);
+    expect(esconderDocumentos(`${formatCpf(a)}/${b}`)).toBe(`${oculto(a)}/${oculto(b)}`);
+    expect(esconderDocumentos(`${formatCpf(a)} ${formatCns(cns(4))}`)).toBe(`${oculto(a)} ${oculto(cns(4))}`);
+    expect(esconderDocumentos(`Mãe: Rosa Teste; CNS ${formatCns(cns(5))}.`)).toBe(`Mãe: Rosa Teste; CNS ${oculto(cns(5))}.`);
+    // O CPF em grupos com espaço junto de outro número (também o que perdeu o zero) e dois CPFs ligados por hífen.
+    const grupos = (d: string) => `${d.slice(0, -8)} ${d.slice(-8, -5)} ${d.slice(-5, -2)} ${d.slice(-2)}`;
+    expect(grupos(a)).toMatch(/^\d{3} \d{3} \d{3} \d{2}$/);
+    expect(esconderDocumentos(`${grupos(a)} 10/05/1990`)).toBe(`${oculto(a)} 10/05/1990`);
+    expect(esconderDocumentos(`${grupos(comUmZero.slice(1))} 10/05/1990`)).toBe(`${oculto(comUmZero)} 10/05/1990`);
+    expect(esconderDocumentos(`${a}-${b}`)).toBe(`${oculto(a)}-${oculto(b)}`);
+    expect(esconderDocumentos(`${formatCpf(a)}-${formatCpf(b)}`)).toBe(`${oculto(a)}-${oculto(b)}`);
+    // O mapeamento guardado antes da máscara, com a data e o CPF numa célula: o "_" volta a ser espaço na leitura.
+    expect(esconderDocumentos(`10 05 1990 ${grupos(a)}`)).toBe(`10 05 1990 ${oculto(a)}`);
+  });
+
+  it('o que não tem a forma fica como está; a data com hora e o telefone que fecham um CPF por acaso saem escondidos', () => {
+    // Os dígitos destes trechos (9 ou 10) fecham um CPF com os zeros à esquerda: pela forma, saem escondidos, como o
+    // CPF que perdeu o zero (o falso positivo aceito na decisão: só o exemplo muda, o valor importado não).
+    expect(['00104202408', '02024010814', '00999990055'].map(isValidCpf)).toEqual([true, true, true]);
+    expect(['01/04/2024 08:30', '2024-01-08 14:30:00', '(63) 99999-0055'].map(esconderDocumentos)).toEqual(['•••••••••08:30', '•••••••••14:30:00', '(63) •••••••••55']);
+    // Os mesmos formatos, com dígitos que não fecham um CPF, ficam.
+    expect(['00104202409', '02024010815', '00999990001'].map(isValidCpf)).toEqual([false, false, false]);
+    const ficam = ['01/04/2024 09:30', '2024-01-08 15:30:00', '(63) 99999-0001', '9999-0000', '(63) 3215-0000', 'AP-0001', 'Ana Teste Migracao', 'Rua 10, nº 1.234, apto 56', '12.345.678/0001-90', '10/05/1990', ''];
+    expect(ficam.map(esconderDocumentos)).toEqual(ficam);
+  });
+
+  it('aplicar de novo não muda nada', () => {
+    const c = cpf(6);
+    const emGrupos = `${c.slice(0, 3)} ${c.slice(3, 6)} ${c.slice(6, 9)} ${c.slice(9)}`;
+    // Uma data que, com os 2 dígitos à mostra do CPF escondido, fecha um CPF (10 dígitos): os 2 dígitos não começam
+    // trecho, e a segunda vez não a esconde.
+    const datas = Array.from({ length: 28 * 12 }, (_, k) => `${String((k % 28) + 1).padStart(2, '0')}/${String(Math.floor(k / 28) + 1).padStart(2, '0')}/1990`);
+    const data = datas.find((d) => isValidCpf(`0${c.slice(-2)}${d.replace(/\D/g, '')}`));
+    expect(data).toBeDefined();
+    const valores = [formatCpf(c), `10/05/1990 ${formatCpf(c)}`, comUmZero.slice(1), formatCns(cns(6)), `${c}/${cpf(7)}`, `${c}.0`, `000${c}`, `${c}-${cpf(7)}`, '01/04/2024 08:30', `${emGrupos} ${data}`];
+    expect(esconderDocumentos(`${emGrupos} ${data}`)).toBe(`${oculto(c)} ${data}`);
+    for (const v of valores) {
+      const uma = esconderDocumentos(v);
+      expect(uma).not.toBe(v);
+      expect(esconderDocumentos(uma)).toBe(uma);
+    }
+  });
+
+  it('o exemplo da coluna esconde antes do corte em 60 caracteres: não sobra meio documento', () => {
+    // O CPF começa na posição 50: cortado antes, os 6 primeiros dígitos apareceriam.
+    const v = `${'a'.repeat(50)}${formatCpf(cpf(8))} e mais texto depois do documento`;
+    expect(exemploDaColuna(v)).toBe(`${'a'.repeat(50)}${'•'.repeat(7)}...`);
+    expect(exemploDaColuna(formatCpf(cpf(8)))).toBe(oculto(cpf(8)));
+    // A célula enorme: só o começo é lido; o exemplo tem 60 caracteres.
+    expect(exemploDaColuna(`${formatCpf(cpf(8))} ${'x'.repeat(2_000_000)}`)).toBe(`${oculto(cpf(8))} ${'x'.repeat(45)}...`);
+    expect(exemploDaColuna('Ana Teste Migracao')).toBe('Ana Teste Migracao');
+  });
+
+  it('os exemplos das colunas: até 3 distintos nas 200 primeiras linhas; a coluna com o valor longo repetido para cedo', () => {
+    const linha = (...valores: string[]) => ({ valores });
+    const linhas = [
+      ...Array.from({ length: 15 }, () => linha('L'.repeat(1000), 'F', '', '')),
+      linha('Outro valor', 'M', formatCpf(cpf(10)), ''),
+      ...Array.from({ length: 183 }, (_, i) => linha(`depois ${i}`, 'I', `mais ${i}`, '')),
+      linha('fora', 'fora', 'fora', 'só na linha 200'),
+      linha('fora', 'fora', 'fora', 'na linha 201'),
+    ];
+    const ex = exemplosDasColunas(4, linhas);
+    // O valor de 1.000 caracteres repetido: a máscara custa pelo tamanho, e 10 leituras esgotam a coluna (a linha 16 não
+    // entra). O valor curto repetido não esgota: o segundo distinto entra na linha 16 e o terceiro na 17.
+    expect(ex[0]).toEqual([`${'L'.repeat(57)}...`]);
+    expect(ex[1]).toEqual(['F', 'M', 'I']);
+    expect(ex[2]).toEqual([oculto(cpf(10)), 'mais 0', 'mais 1']);
+    // Só as 200 primeiras linhas contam.
+    expect(ex[3]).toEqual(['só na linha 200']);
+  });
+
+  it('o cabeçalho (a primeira linha de dados, no arquivo sem cabeçalho) esconde o documento e é cortado em 200 caracteres depois', () => {
+    expect(cabecalhoDaColuna('Cód. Paciente')).toBe('Cód. Paciente');
+    expect(cabecalhoDaColuna(formatCpf(cpf(9)))).toBe(oculto(cpf(9)));
+    // A célula enorme na linha do cabeçalho: o documento no corte sai escondido, e só o começo da célula é lido.
+    const enorme = cabecalhoDaColuna(`${'c'.repeat(190)}${formatCpf(cpf(9))} ${'x'.repeat(8_000_000)}`);
+    expect(enorme).toBe(`${'c'.repeat(190)}${'•'.repeat(7)}...`);
+    expect(enorme).toHaveLength(200);
+    expect(cabecalhoDaColuna(enorme)).toBe(enorme);
   });
 });

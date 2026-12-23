@@ -31,6 +31,15 @@ const PLANILHAS = {
 
 const invalida = (detalhe: string) => erroAtendimento('CARGA_CID_INVALIDA', `O arquivo não é a CID-10 do DATASUS: ${detalhe}`);
 
+/**
+ * Teto de quebras de linha de cada planilha, contado nos bytes antes de virar texto (o DATASUS tem menos de 15 mil
+ * subcategorias). Sem ele, a planilha só de quebras de linha (16 MB compactam em 16 KB) viraria um vetor de 16 milhões
+ * de linhas vazias: mais de 400 MB para recusar no fim, e o processo caía com os 100 MB do teto antigo do zip.
+ */
+const MAX_LINHAS_CID = 100_000;
+/** Teto da soma dos tamanhos declarados no zip (o CID10CSV.ZIP do DATASUS descompacta em poucos MB). */
+const MAX_ZIP_CID = 16 * 1024 * 1024;
+
 /** Os campos de uma linha separada por ";" (com o campo entre aspas, se vier). */
 function campos(linha: string): string[] {
   if (!linha.includes('"')) return linha.split(';');
@@ -69,6 +78,10 @@ function abreviada(texto: string, codigo: string): string | null {
  */
 function lerPlanilha(dados: Buffer, qual: keyof typeof PLANILHAS): LinhaCid[] {
   const p = PLANILHAS[qual];
+  let quebras = 0;
+  for (let i = dados.indexOf(0x0a); i >= 0; i = dados.indexOf(0x0a, i + 1)) {
+    if (++quebras > MAX_LINHAS_CID) throw invalida(`${p.arquivo} passa de ${MAX_LINHAS_CID.toLocaleString('pt-BR')} linhas`);
+  }
   const linhas = dados.toString('latin1').replace(/^﻿/, '').split(/\r?\n/);
   const inicio = linhas.findIndex((l) => l.trim() !== '');
   if (inicio < 0) throw invalida(`${p.arquivo} está vazio`);
@@ -109,7 +122,7 @@ function lerPlanilha(dados: Buffer, qual: keyof typeof PLANILHAS): LinhaCid[] {
 export function lerCid10(zip: Buffer): LinhaCid[] {
   let entradas: { name: string; data: Buffer }[];
   try {
-    entradas = readZip(zip);
+    entradas = readZip(zip, { maxTotal: MAX_ZIP_CID });
   } catch {
     throw invalida('o zip não abriu');
   }

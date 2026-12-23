@@ -27,7 +27,8 @@ export interface TabelaLida {
   avisos: string[];
   /**
    * As linhas de dados, em ordem, sem as vazias. Lê do arquivo a cada chamada (pode ser percorrida de novo, e nenhuma
-   * cópia das linhas fica na memória). Lança `ErroArquivo` quando passa do teto de linhas.
+   * cópia das linhas fica na memória). Lança `ErroArquivo` quando passa do teto de linhas e, na planilha, também quando
+   * a leitura chega a um defeito ou a um teto da folha (zip.ts e xlsx.ts).
    */
   linhas(): Generator<LinhaTabela>;
 }

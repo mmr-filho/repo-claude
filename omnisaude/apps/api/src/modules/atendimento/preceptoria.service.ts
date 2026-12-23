@@ -175,7 +175,10 @@ export class PreceptoriaService {
   /**
    * POST /atendimento/encounters/:id/preceptor: troca o preceptor (o responsável) enquanto há registro não validado; o
    * acadêmico que conduz ou a gestão (cadastros.profissionais), com motivo. Os registros que aguardam vão para a fila
-   * do novo preceptor.
+   * do novo preceptor. Na mesma transação, o histórico do atendimento ganha o evento PRECEPTOR_TROCADO (quem trocou,
+   * com o papel e a unidade da sessão, o motivo e os preceptores: o painel mostra a marca "Preceptor trocado"), e a
+   * trilha atendimento.preceptor leva o eventoId, sem o motivo (texto livre). As recusas e a troca para o mesmo
+   * preceptor não gravam evento.
    */
   async trocarPreceptor(ctx: RequestContext, id: string, b: { preceptorId: string; motivo: string }): Promise<PainelAtendimento> {
     const ator = await atorDaSessao(ctx);
@@ -192,7 +195,12 @@ export class PreceptoriaService {
       if (e.responsibleId === b.preceptorId) return;
       await this.conferirPreceptor(tx, ctx.session.unitId, b.preceptorId, await this.academicoDe(tx, ctx, e.academicId));
       await tx.encounter.update({ where: { id }, data: { responsibleId: b.preceptorId } });
-      await this.audit.record(ctx, tx, { action: 'atendimento.preceptor', entityType: 'Encounter', entityId: id, payload: { academicoId: e.academicId, anteriorId: e.responsibleId, preceptorId: b.preceptorId } });
+      const troca = { academicoId: e.academicId, anteriorId: e.responsibleId, preceptorId: b.preceptorId };
+      const evento = await tx.encounterEvent.create({
+        data: { encounterId: id, kind: 'PRECEPTOR_TROCADO', userId: ctx.session.userId, role: ctx.session.role, unitId: ctx.session.unitId, reason: b.motivo, data: troca },
+        select: { id: true },
+      });
+      await this.audit.record(ctx, tx, { action: 'atendimento.preceptor', entityType: 'Encounter', entityId: id, payload: { ...troca, eventoId: evento.id } });
     }, OPCOES_TX);
     return this.atendimento.painel(ctx, id, { auditar: false });
   }

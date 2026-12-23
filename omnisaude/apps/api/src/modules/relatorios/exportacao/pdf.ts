@@ -1,5 +1,23 @@
 import { colunasNoPdf, cortarTextoPdf, PAGINA_PDF, recusaDoPdf, type ColunaNoPdf, type LayoutColuna, type LayoutGrupo, type ValorCelula } from '@omnisaude/shared/relatorios';
-import { cleanText, degrees, drawLinesOfText, lineSplit, PDFArray, PDFContentStream, PDFDocument, PDFName, PDFPage, PDFRawStream, PDFRef, StandardFonts, rgb, type PDFFont, type RGB } from 'pdf-lib';
+import {
+  cleanText,
+  degrees,
+  drawImage,
+  drawLinesOfText,
+  lineSplit,
+  PDFArray,
+  PDFContentStream,
+  PDFDocument,
+  PDFName,
+  PDFPage,
+  PDFRawStream,
+  PDFRef,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFImage,
+  type RGB,
+} from 'pdf-lib';
 import { toWinAnsi } from '../../signatures/pdf';
 import type { LinhaResultado, ResumoRelatorio } from '../motor';
 import type { GrupoMontado } from '../resultado';
@@ -8,8 +26,9 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
 
 /**
  * PDF no `LayoutRelatorio` (pdf-lib, Helvetica com o texto passado por `toWinAnsi`): A4 retrato ou paisagem; em toda
- * página, o cabeçalho (instituição, título, "Gerado em", escopo, filtros e "Página X de Y", numerada na segunda passada)
- * e o rodapé com o usuário. O cabeçalho tem altura limitada (os filtros em até duas linhas; a lista que passa disso sai
+ * página, o cabeçalho (o logotipo da instituição à esquerda, quando há, com as linhas ao lado dele recuadas;
+ * instituição, título, "Gerado em", escopo, filtros e "Página X de Y", numerada na segunda passada) e o rodapé com o
+ * usuário. O cabeçalho tem altura limitada (os filtros em até duas linhas; a lista que passa disso sai
  * inteira uma vez, na primeira página: no construtor, numa faixa própria entre o cabeçalho e os títulos das colunas, que
  * ficam logo acima das linhas; no relatório fixo, depois dos títulos, como o validado com o legado), para sobrar página
  * para as linhas. Os grupos vêm em pré-ordem e as linhas em lotes, na ordem do relatório: o cabeçalho do grupo pelas
@@ -21,9 +40,10 @@ import type { DadosExportacao, EscritorArquivo } from './tipos';
  * linha do sintético e o total geral no fim.
  *
  * Memória (docs/RELATORIOS.md, decisão 101): o pdf-lib guarda o que se desenha até o `save` (uns 2 KB por texto). Aqui
- * a folha pronta vira os bytes já comprimidos (`compactar`) e o texto usa uma chave fixa por fonte (`escrever`): o que
- * fica por folha é pouco, e o peso que o PDF aceita (`recusaDoPdf`, conferido pelo motor antes do `inicio`) cabe no
- * orçamento. O desenho cede a vez ao laço de eventos a cada POR_VEZ linhas, grupos ou folhas.
+ * a folha pronta vira os bytes já comprimidos (`compactar`, os mesmos que o `save` escreveria) e o texto usa uma chave
+ * fixa por fonte (`escrever`): fica pouco por folha, e o maior PDF que o peso aceita (`recusaDoPdf`, conferido pelo motor
+ * antes do `inicio`) cabe no orçamento de 150 MB. O conteúdo de cada folha não muda. O desenho cede a vez ao laço de
+ * eventos a cada POR_VEZ linhas, grupos ou folhas (o motor aguarda cada lote).
  */
 
 const A4 = PAGINA_PDF.a4;
@@ -42,8 +62,8 @@ const LINHAS_TITULO_COLUNA = PAGINA_PDF.linhasTituloColuna;
 /** Entre os totais de um rodapé ("Total de Agendados: 4     Total Sem Agenda: 0"); a linha só quebra entre um e outro. */
 const SEPARADOR_TOTAIS = '     ';
 /**
- * Linhas (ou grupos) desenhadas de uma vez: depois delas o escritor cede a vez ao laço de eventos (o desenho é síncrono
- * e um lote de 1.000 linhas do AG02 leva meio segundo; o motor aguarda o `linhas`).
+ * Linhas, grupos ou folhas desenhadas de uma vez: depois delas o escritor cede a vez ao laço de eventos (o desenho é
+ * síncrono, e um lote de 1.000 linhas do AG02 prendia o processo por uns 0,4 s aqui; os outros pedidos esperavam).
  */
 const POR_VEZ = 100;
 const ceder = () => new Promise<void>((r) => setImmediate(r));
@@ -53,6 +73,13 @@ const ENTRELINHA_PDFLIB = 24;
 const CINZA = rgb(0.35, 0.35, 0.35);
 const LINHA = rgb(0.75, 0.75, 0.75);
 const FUNDO_GRUPO = rgb(0.93, 0.93, 0.93);
+/**
+ * O logotipo da instituição (docs/RELATORIOS.md, decisão 104), em pt: no maior tamanho que cabe em largura × altura, sem
+ * deformar, no canto de cima à esquerda; o texto ao lado começa `espaco` depois dele. Toda folha o desenha com a mesma
+ * chave (CHAVE_LOGO), como as fontes.
+ */
+const LOGO = { largura: 110, altura: 32, espaco: 8 } as const;
+const CHAVE_LOGO = PDFName.of('Logotipo');
 
 interface Coluna {
   layout: LayoutColuna;
@@ -68,6 +95,15 @@ interface LinhaCabecalho {
   fonte: PDFFont;
   tamanho: number;
   cor: RGB;
+  /** Ao lado do logotipo: a largura dele mais o espaço; 0 nas outras linhas. */
+  recuo: number;
+}
+
+/** O logotipo embutido e o tamanho em que sai (pt). */
+interface LogoNoPdf {
+  imagem: PDFImage;
+  largura: number;
+  altura: number;
 }
 
 interface Aberto {
@@ -91,6 +127,8 @@ export class EscritorPdf implements EscritorArquivo {
   private corpoNaPagina = false;
   /** O cabeçalho das páginas, quebrado e limitado uma vez (no início). */
   private cabecalho: LinhaCabecalho[] = [];
+  /** O logotipo da instituição (null: sem logotipo, ou o pdf-lib não o abriu). */
+  private logo: LogoNoPdf | null = null;
   private filtrosCortados = false;
   /** Os títulos das colunas esperam a lista dos filtros (a primeira página do construtor com a lista longa). */
   private titulosDepoisDosFiltros = false;
@@ -112,9 +150,9 @@ export class EscritorPdf implements EscritorArquivo {
     this.formato_ = formatosDoResultado(dados.colunas, dados.totalizadores);
   }
 
-  /** O PDF pesado demais para a memória (`TETO_PESO_PDF`): o motor recusa antes do `inicio`. */
+  /** O PDF pesado demais para a memória (`TETO_PESO_PDF`, `recusaDoPdf`): o motor recusa antes do `inicio`. */
   recusa(resumo: ResumoRelatorio) {
-    return recusaDoPdf(this.dados.spec, this.dados.layout, resumo);
+    return recusaDoPdf(this.dados.layout, resumo);
   }
 
   async inicio(resumo: ResumoRelatorio) {
@@ -129,6 +167,7 @@ export class EscritorPdf implements EscritorArquivo {
     this.regular = await this.doc.embedFont(StandardFonts.Helvetica);
     this.negrito = await this.doc.embedFont(StandardFonts.HelveticaBold);
     this.italico = await this.doc.embedFont(StandardFonts.HelveticaOblique);
+    this.logo = await this.embutirLogotipo();
     [this.largura, this.altura] = layout.orientacao === 'paisagem' ? [A4.maior, A4.menor] : [A4.menor, A4.maior];
 
     this.nivelDaLinha = spec.modo === 'sintetico' ? spec.agrupamentos.length : null;
@@ -192,16 +231,15 @@ export class EscritorPdf implements EscritorArquivo {
 
   async linhas(lote: LinhaResultado[]) {
     for (const linha of lote) {
-      await this.abrirGrupos(this.indice);
+      while (this.gruposAte(this.indice, POR_VEZ)) await ceder();
       this.detalhe(linha);
-      this.indice++;
-      if (this.indice % POR_VEZ === 0) await ceder();
+      if (++this.indice % POR_VEZ === 0) await ceder();
     }
   }
 
   async arquivo(): Promise<Buffer> {
     const { spec, layout } = this.dados;
-    await this.abrirGrupos(Number.POSITIVE_INFINITY);
+    while (this.gruposAte(Number.POSITIVE_INFINITY, POR_VEZ)) await ceder();
     while (this.pilha.length) this.fechar();
     this.imprimirPendentes();
     const semGrupo = spec.modo === 'sintetico' && spec.agrupamentos.length === 0;
@@ -215,29 +253,29 @@ export class EscritorPdf implements EscritorArquivo {
     for (const obs of layout.observacoes ?? []) this.texto(obs, { fonte: this.italico, tamanho: TAM.info, quebrar: true, antes: 4 });
     this.compactar(this.pagina);
 
-    // Segunda passada: "Página X de Y", no invólucro do documento, num conteúdo novo depois do da folha (pequeno: sai
-    // sem compressão, que custaria uma compressão a mais por folha no `save`).
+    // Segunda passada: "Página X de Y", num conteúdo novo depois do da folha, desenhado num invólucro só desta passada
+    // (como em `novaPagina`: o do documento não guarda os operadores). Pequeno, sai sem compressão, que custaria uma
+    // compressão a mais por folha.
     const paginas = this.doc.getPages();
     for (const [i, p] of paginas.entries()) {
       const t = toWinAnsi(`Página ${i + 1} de ${paginas.length}`);
       const w = this.regular.widthOfTextAtSize(t, TAM.info);
-      this.escrever(t, { x: this.largura - MARGEM - w, y: this.altura - MARGEM - TAM.instituicao, size: TAM.info, font: this.regular, color: CINZA }, p);
-      this.compactar(p, false);
+      const folha = PDFPage.of(p.node, p.ref, this.doc);
+      this.escrever(t, { x: this.largura - MARGEM - w, y: this.altura - MARGEM - TAM.instituicao, size: TAM.info, font: this.regular, color: CINZA }, folha);
+      this.compactar(folha, false);
       if ((i + 1) % POR_VEZ === 0) await ceder();
     }
-    return Buffer.from(await this.doc.save());
+    // O Buffer em cima dos bytes do `save` (que são só deste arquivo), sem copiar: no maior PDF, 12 MB a menos no pico.
+    const bytes = await this.doc.save();
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
   // ─── Grupos ─────────────────────────────────────────────────────────────────
 
-  /** Abre os grupos até a linha `indice`, cedendo a vez a cada POR_VEZ (os grupos vazios em sequência podem ser muitos). */
-  private async abrirGrupos(indice: number) {
-    while (this.gruposAte(indice, POR_VEZ)) await ceder();
-  }
-
   /**
    * Abre (e fecha) até `maximo` grupos que começam até a linha `indice`, como a tela: o de fora antes dos de dentro.
-   * Devolve true quando parou no máximo (pode haver mais).
+   * Devolve true quando parou no máximo (pode haver mais): quem chama cede a vez e chama de novo (os grupos sem linhas
+   * em sequência podem ser milhares, como os dias de agenda do AG09).
    */
   private gruposAte(indice: number, maximo: number): boolean {
     const grupos = this.resumo.grupos;
@@ -368,24 +406,55 @@ export class EscritorPdf implements EscritorArquivo {
 
   /**
    * O cabeçalho das páginas, uma vez: a instituição numa linha (com lugar para o "Página X de Y"), o título e o "Gerado
-   * em" em até LINHAS_TITULO e os filtros em até LINHAS_FILTROS, cortados com reticências.
+   * em" em até LINHAS_TITULO e os filtros em até LINHAS_FILTROS, cortados com reticências. Com o logotipo, só a linha
+   * que começa acima da base dele fica ao lado dele, recuada e mais estreita; as de baixo (os filtros, sempre) quebram
+   * com a largura toda.
    */
   private montarCabecalho() {
     const { dados } = this;
     const util = this.largura - 2 * MARGEM;
     const linhas: LinhaCabecalho[] = [];
-    const juntar = (textos: string[], fonte: PDFFont, tamanho: number, cor: RGB) => linhas.push(...textos.map((texto) => ({ texto, fonte, tamanho, cor })));
+    /** Do alto do cabeçalho ao começo da próxima linha (cada linha desce o tamanho × ENTRELINHA). */
+    let topo = 0;
+    const recuoEm = (t: number) => (this.logo && t < this.logo.altura ? this.logo.largura + LOGO.espaco : 0);
+    /** Quebra o texto em até `max` linhas, cada uma com a largura do lugar onde começa; devolve quantas daria sem o limite. */
+    const juntar = (texto: string, fonte: PDFFont, tamanho: number, cor: RGB, max: number, o: { reserva?: number; aviso?: string } = {}) => {
+      const passo = tamanho * ENTRELINHA;
+      const larguraDa = (i: number) => util - (o.reserva ?? 0) - recuoEm(topo + i * passo);
+      const todas = this.quebrar(texto, fonte, tamanho, larguraDa);
+      for (const t of this.limitar(todas, max, fonte, tamanho, larguraDa(max - 1), o.aviso)) {
+        linhas.push({ texto: t, fonte, tamanho, cor, recuo: recuoEm(topo) });
+        topo += passo;
+      }
+      return todas.length;
+    };
     const preto = rgb(0, 0, 0);
-    juntar(this.limitar(this.quebrar(dados.instituicao, this.negrito, TAM.instituicao, util - 90), 1, this.negrito, TAM.instituicao, util - 90), this.negrito, TAM.instituicao, preto);
-    juntar(this.limitar(this.quebrar(dados.titulo, this.negrito, TAM.titulo, util), LINHAS_TITULO, this.negrito, TAM.titulo, util), this.negrito, TAM.titulo, preto);
-    const gerado = `Gerado em ${dados.geradoEm}  ·  ${dados.escopo}`;
-    juntar(this.limitar(this.quebrar(gerado, this.regular, TAM.info, util), LINHAS_TITULO, this.regular, TAM.info, util), this.regular, TAM.info, CINZA);
-    if (dados.layout.filtrosNoCabecalho && dados.filtrosDescritos.length) {
-      const filtros = this.quebrar(dados.filtrosDescritos.join('  ·  '), this.regular, TAM.info, util);
-      this.filtrosCortados = filtros.length > LINHAS_FILTROS;
-      juntar(this.limitar(filtros, LINHAS_FILTROS, this.regular, TAM.info, util, AVISO_FILTROS), this.regular, TAM.info, CINZA);
-    }
+    juntar(dados.instituicao, this.negrito, TAM.instituicao, preto, 1, { reserva: 90 });
+    juntar(dados.titulo, this.negrito, TAM.titulo, preto, LINHAS_TITULO);
+    juntar(`Gerado em ${dados.geradoEm}  ·  ${dados.escopo}`, this.regular, TAM.info, CINZA, LINHAS_TITULO);
+    if (dados.layout.filtrosNoCabecalho && dados.filtrosDescritos.length)
+      this.filtrosCortados = juntar(dados.filtrosDescritos.join('  ·  '), this.regular, TAM.info, CINZA, LINHAS_FILTROS, { aviso: AVISO_FILTROS }) > LINHAS_FILTROS;
     this.cabecalho = linhas;
+  }
+
+  /**
+   * O logotipo da instituição (`dados.logotipo`), embutido uma vez (o PNG é aberto aqui; o JPEG entra como veio), no
+   * maior tamanho que cabe em LOGO.largura × LOGO.altura, sem deformar. O arquivo foi conferido no envio; se o pdf-lib
+   * não o abre, o PDF sai sem ele, e `aoFalhar` registra o aviso.
+   */
+  private async embutirLogotipo(): Promise<LogoNoPdf | null> {
+    const l = this.dados.logotipo;
+    if (!l) return null;
+    try {
+      // Cópia num ArrayBuffer só dela: o leitor de JPEG do pdf-lib lê o `buffer` desde o começo, sem o deslocamento.
+      const copia = new Uint8Array(l.conteudo);
+      const imagem = l.tipo === 'image/png' ? await this.doc.embedPng(copia) : await this.doc.embedJpg(copia);
+      const escala = Math.min(LOGO.largura / imagem.width, LOGO.altura / imagem.height);
+      return { imagem, largura: imagem.width * escala, altura: imagem.height * escala };
+    } catch (e) {
+      l.aoFalhar?.(e);
+      return null;
+    }
   }
 
   /** As `n` primeiras linhas; havendo mais, a última termina em reticências (e no `aviso`). */
@@ -403,13 +472,20 @@ export class EscritorPdf implements EscritorArquivo {
     // `compactar` troca o conteúdo pelos bytes comprimidos e os operadores saem da memória com o invólucro.
     this.pagina = PDFPage.of(folha.node, folha.ref, this.doc);
     for (const fonte of [this.regular, this.negrito, this.italico]) folha.node.setFontDictionary(PDFName.of(fonte.name), fonte.ref);
+    if (this.logo) folha.node.setXObject(CHAVE_LOGO, this.logo.imagem.ref);
     this.corpoNaPagina = false;
     const { dados } = this;
     let y = this.altura - MARGEM;
+    if (this.logo) {
+      const { largura, altura } = this.logo;
+      this.pagina.pushOperators(...drawImage(CHAVE_LOGO, { x: MARGEM, y: y - altura, width: largura, height: altura, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0) }));
+    }
     for (const l of this.cabecalho) {
-      this.escrever(l.texto, { x: MARGEM, y: y - l.tamanho, size: l.tamanho, font: l.fonte, color: l.cor });
+      this.escrever(l.texto, { x: MARGEM + l.recuo, y: y - l.tamanho, size: l.tamanho, font: l.fonte, color: l.cor });
       y -= l.tamanho * ENTRELINHA;
     }
+    // O fio fica abaixo do logotipo também se o texto do cabeçalho for mais baixo que ele.
+    if (this.logo) y = Math.min(y, this.altura - MARGEM - this.logo.altura - 2);
     y -= 3;
     this.pagina.drawLine({ start: { x: MARGEM, y }, end: { x: this.largura - MARGEM, y }, thickness: 0.8, color: CINZA });
     y -= 4;
@@ -428,8 +504,8 @@ export class EscritorPdf implements EscritorArquivo {
   /**
    * A folha pronta: o conteúdo desenhado nela (os operadores do pdf-lib, uns 2 KB por texto, guardados até o `save`)
    * vira os bytes já comprimidos, os mesmos que o `save` escreveria (ou, com `comprimir` false, os bytes sem
-   * compressão). O desenho da folha não muda; nada mais se desenha no invólucro dela (a segunda passada desenha no do
-   * documento, num conteúdo novo).
+   * compressão). O desenho da folha não muda. Nada mais se desenha no invólucro dela: o que se desenhasse iria para o
+   * conteúdo trocado e se perderia (a segunda passada desenha num invólucro novo, num conteúdo novo).
    */
   private compactar(folha: PDFPage, comprimir = true) {
     const conteudo = folha.node.Contents();
@@ -515,16 +591,19 @@ export class EscritorPdf implements EscritorArquivo {
     return linhas;
   }
 
-  private quebrar(texto: string, fonte: PDFFont, tamanho: number, max: number): string[] {
+  /** As linhas do texto (os parágrafos e, neles, as palavras); `max`: a largura das linhas, ou a de cada linha pela posição dela. */
+  private quebrar(texto: string, fonte: PDFFont, tamanho: number, max: number | ((linha: number) => number)): string[] {
+    const larguraDa = typeof max === 'number' ? () => max : max;
     const linhas: string[] = [];
     for (const paragrafo of toWinAnsi(texto).split('\n')) {
       let atual = '';
       for (const palavra of paragrafo.split(/ +/)) {
         const candidata = atual ? `${atual} ${palavra}` : palavra;
-        if (fonte.widthOfTextAtSize(candidata, tamanho) <= max) atual = candidata;
+        if (fonte.widthOfTextAtSize(candidata, tamanho) <= larguraDa(linhas.length)) atual = candidata;
         else {
           if (atual) linhas.push(atual);
-          atual = fonte.widthOfTextAtSize(palavra, tamanho) <= max ? palavra : this.cortar(palavra, fonte, tamanho, max);
+          const m = larguraDa(linhas.length);
+          atual = fonte.widthOfTextAtSize(palavra, tamanho) <= m ? palavra : this.cortar(palavra, fonte, tamanho, m);
         }
       }
       linhas.push(atual);

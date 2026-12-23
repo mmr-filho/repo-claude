@@ -12,8 +12,11 @@ import { pgAvailable, TEST_PG } from './harness';
  * ou da mãe muda. Nenhuma tabela, coluna, índice, restrição, view, gatilho, grant ou outra função muda; o gatilho da
  * 0032 e as views do BI passam a usar a regra nova. Com uma transação aberta gravando em patients, a 0043 desiste pela
  * espera da trava (lock_timeout, encurtado só aqui) sem mudar nada, e o banco continua na 0042 até a tentativa
- * seguinte; uma leitura aberta não a segura. Num banco SQL_ASCII, ela para na guarda com a mensagem, sem mudar nada. A
- * aplicação do zero, com todas as migrações, está em migracao-0042.test.ts.
+ * seguinte; uma leitura aberta não a segura. Com a linha de uma pessoa cuja chave muda travada (FOR SHARE, como a
+ * agenda), a 0043 espera a linha já com a trava de patients, e essa espera tem o mesmo limite; com a unificação dessa
+ * pessoa (FOR UPDATE e depois UPDATE em patients), as duas se travam (impasse), e o banco desfaz a 0043, sem mudar
+ * nada. Num banco SQL_ASCII, ela para na guarda com a mensagem, sem mudar nada. A aplicação do zero, com todas as
+ * migrações, está em migracao-0042.test.ts.
  */
 const enabled = await pgAvailable();
 
@@ -58,6 +61,19 @@ async function aplicarComoOExecutor(c: Client, m: Migration) {
     await c.query('ROLLBACK');
     throw Object.assign(new Error(`Falha ao aplicar tenant/${m.name}: ${(err as Error).message}`), { code: (err as { code?: string }).code });
   }
+}
+
+type Trava = { tipo: string; tabela: string | null; modo: string; concedida: boolean };
+
+/** As travas da sessão (pid) quando ela passa a esperar uma: o observador lê pg_locks a cada 10 ms, por até 10 s. */
+async function travasAoEsperar(observador: Client, pid: number): Promise<Trava[]> {
+  const limite = Date.now() + 10_000;
+  while (Date.now() < limite) {
+    const { rows } = await observador.query<Trava>(`SELECT locktype AS tipo, relation::regclass::text AS tabela, mode AS modo, granted AS concedida FROM pg_locks WHERE pid = $1 ORDER BY locktype, mode`, [pid]);
+    if (rows.some((t) => !t.concedida)) return rows;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`A sessão ${pid} não passou a esperar uma trava em 10 s`);
 }
 
 /** omni_chave_nome no banco, na ordem dos textos. */
@@ -122,6 +138,8 @@ describe.runIf(enabled)('Migração 0043: a chave do nome social e da mãe pela 
   const CIDADE_POLONESA = id();
   let antes: Retrato & { letrasDiferentes: string[]; pessoasNoBi: Record<string, unknown>[] };
   let travada: { erro: { message: string; code?: string } | null; ms: number; depois: Retrato };
+  let naLinha: { erro: { message: string; code?: string } | null; ms: number; depois: Retrato };
+  let impasse: { ordem: string[]; erro: { message: string; code?: string } | null; travas: Trava[]; travasDaUnificacao: Trava[]; unificacao: string; depois: Retrato };
   let depois: Retrato;
   let aplicadas: string[];
 
@@ -179,6 +197,7 @@ describe.runIf(enabled)('Migração 0043: a chave do nome social e da mãe pela 
     await pessoa(CIDADE_POLONESA, 'Zofia Teste Sintética', { cidade: 'Kraśnik', bairro: 'Śródmieście' });
 
     antes = { ...(await retratar()), letrasDiferentes: await letrasDiferentes(db), pessoasNoBi: await pessoasNoBi() };
+    const falha = (e: Error & { code?: string }) => ({ message: e.message, code: e.code });
 
     // 1ª tentativa: uma transação aberta grava em patients (ROW EXCLUSIVE, que a trava da 0043 espera). O SQL é o da
     // 0043 com a espera encurtada de 30 s para 300 ms, só aqui.
@@ -188,15 +207,67 @@ describe.runIf(enabled)('Migração 0043: a chave do nome social e da mãe pela 
       await bloqueio.query('BEGIN');
       await bloqueio.query(`UPDATE patients SET phone = phone WHERE id = $1`, [SO_PORTUGUES]);
       const inicio = Date.now();
-      const erro = await aplicarComoOExecutor(db, { ...A_0043, sql: A_0043.sql.replace(TRAVA, TRAVA_CURTA) }).then(
-        () => null,
-        (e: Error & { code?: string }) => ({ message: e.message, code: e.code }),
-      );
+      const erro = await aplicarComoOExecutor(db, { ...A_0043, sql: A_0043.sql.replace(TRAVA, TRAVA_CURTA) }).then(() => null, falha);
       travada = { erro, ms: Date.now() - inicio, depois: await retratar() };
     } finally {
       await bloqueio.query('ROLLBACK');
       await bloqueio.end();
     }
+
+    // 2ª tentativa: a linha de uma pessoa cuja chave muda travada com FOR SHARE (a agenda, um lote da importação do
+    // legado), que a trava da 0043 não barra: a 0043 pega a trava de patients e espera a linha (a 3ª tentativa mostra
+    // as travas dessa espera). A espera da linha tem o mesmo limite, aqui de novo encurtado para 300 ms.
+    const agenda = new Client({ connectionString: conexao });
+    await agenda.connect();
+    try {
+      await agenda.query('BEGIN');
+      await agenda.query(`SELECT id FROM patients WHERE id = $1 FOR SHARE`, [MAE_POLONESA]);
+      const inicio = Date.now();
+      const erro = await aplicarComoOExecutor(db, { ...A_0043, sql: A_0043.sql.replace(TRAVA, TRAVA_CURTA) }).then(() => null, falha);
+      naLinha = { erro, ms: Date.now() - inicio, depois: await retratar() };
+    } finally {
+      await agenda.query('ROLLBACK');
+      await agenda.end();
+    }
+
+    // 3ª tentativa, com o SQL do arquivo: a unificação (FOR UPDATE das duas pessoas e depois UPDATE em patients, como
+    // em patients.service.ts) de uma pessoa cuja chave muda (a mãe alemã, com o duplicado só em português). Para não
+    // depender de corrida, a 0043 espera antes, já com a trava de patients, uma linha que vem antes na ordem da tabela
+    // (a mãe polonesa, travada com FOR SHARE por outra transação); nesse tempo, a unificação grava o duplicado e passa
+    // a esperar a trava da 0043. Solta a linha anterior, a 0043 chega à linha da unificação e fecha o impasse, que ela
+    // mesma acha depois de 1 s (o deadlock_timeout padrão): o banco a desfaz. A sessão da unificação é do superusuário
+    // só para alongar o deadlock_timeout dela (60 s), que assim não acha o impasse antes.
+    const pidDaMigracao = (await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const superusuario = new URL(TEST_PG);
+    superusuario.pathname = `/${BANCO}`;
+    const unificacao = new Client({ connectionString: superusuario.toString() });
+    const anterior = new Client({ connectionString: conexao });
+    const observador = new Client({ connectionString: conexao });
+    for (const c of [unificacao, anterior, observador]) await c.connect();
+    let resultado: Omit<typeof impasse, 'depois'>;
+    try {
+      const pidDaUnificacao = (await unificacao.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+      const ordem = (await db.query<{ id: string }>('SELECT id FROM patients ORDER BY ctid')).rows.map((r) => r.id);
+      await anterior.query('BEGIN');
+      await anterior.query(`SELECT id FROM patients WHERE id = $1 FOR SHARE`, [MAE_POLONESA]);
+      await unificacao.query('BEGIN');
+      await unificacao.query(`SET LOCAL deadlock_timeout = '60s'`);
+      await unificacao.query(`SELECT id FROM patients WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[MAE_ALEMA, SO_PORTUGUES]]);
+      const tentativa = aplicarComoOExecutor(db, A_0043).then(() => null, falha);
+      const travas = await travasAoEsperar(observador, pidDaMigracao);
+      const gravacao = unificacao.query(`UPDATE patients SET phone = phone WHERE id = $1`, [SO_PORTUGUES]).then(
+        () => 'gravou',
+        (e: { code?: string }) => `falhou: ${e.code}`,
+      );
+      const travasDaUnificacao = await travasAoEsperar(observador, pidDaUnificacao);
+      await anterior.query('ROLLBACK');
+      const erro = await tentativa;
+      resultado = { ordem, erro, travas, travasDaUnificacao, unificacao: await gravacao };
+    } finally {
+      for (const c of [unificacao, anterior]) await c.query('ROLLBACK').catch(() => {});
+      for (const c of [unificacao, anterior, observador]) await c.end();
+    }
+    impasse = { ...resultado, depois: await retratar() };
 
     // A tentativa seguinte (a próxima partida), sem quem grave, com uma leitura aberta em patients: a 0043 sozinha (o
     // retrato de depois é o dela), com o SQL do arquivo; as posteriores, quando houver, vêm em seguida.
@@ -232,6 +303,30 @@ describe.runIf(enabled)('Migração 0043: a chave do nome social e da mãe pela 
     expect(travada.depois).toEqual({ retrato: antes.retrato, estrutura: antes.estrutura, funcao: antes.funcao, chaves: antes.chaves });
     expect(antes.retrato.ultima).toBe('0042_pendencias_da_equipe');
     expect(antes.funcao).toMatchObject([{ linguagem: 'plpgsql' }]);
+  });
+
+  it('com a linha de uma pessoa cuja chave muda travada (FOR SHARE), a espera da linha também tem o limite: desiste sem mudar nada', () => {
+    expect(naLinha.erro).toMatchObject({ code: '55P03' });
+    expect(naLinha.erro!.message.startsWith(`Falha ao aplicar tenant/${MIGRACAO}: `)).toBe(true);
+    expect(naLinha.ms).toBeGreaterThanOrEqual(250);
+    expect(naLinha.ms).toBeLessThan(10_000);
+    expect(naLinha.depois).toEqual({ retrato: antes.retrato, estrutura: antes.estrutura, funcao: antes.funcao, chaves: antes.chaves });
+  });
+
+  it('a unificação de uma pessoa cuja chave muda (FOR UPDATE e depois UPDATE em patients) se trava com a 0043: o banco desfaz a 0043, sem mudar nada', () => {
+    // O UPDATE da 0043 percorre a tabela na ordem física: a linha anterior vem antes da linha da unificação.
+    expect(impasse.ordem.indexOf(MAE_POLONESA)).toBeLessThan(impasse.ordem.indexOf(MAE_ALEMA));
+    // A 0043 esperava a linha anterior já com a trava de patients, e a unificação (o FOR UPDATE, que a trava não barra,
+    // já tinha passado) esperava essa trava para gravar o duplicado.
+    expect(impasse.travas).toEqual(expect.arrayContaining([{ tipo: 'relation', tabela: 'patients', modo: 'ShareRowExclusiveLock', concedida: true }]));
+    expect(impasse.travas.filter((t) => !t.concedida)).toEqual([{ tipo: 'transactionid', tabela: null, modo: 'ShareLock', concedida: false }]);
+    expect(impasse.travasDaUnificacao.filter((t) => !t.concedida)).toEqual([{ tipo: 'relation', tabela: 'patients', modo: 'RowExclusiveLock', concedida: false }]);
+    // 40P01 (deadlock_detected): ao chegar à linha da unificação, a 0043 fechou o impasse, e o banco a desfez; a
+    // unificação, que esperava a trava dela, gravou em seguida.
+    expect(impasse.erro).toMatchObject({ code: '40P01' });
+    expect(impasse.erro!.message.startsWith(`Falha ao aplicar tenant/${MIGRACAO}: `)).toBe(true);
+    expect(impasse.unificacao).toBe('gravou');
+    expect(impasse.depois).toEqual({ retrato: antes.retrato, estrutura: antes.estrutura, funcao: antes.funcao, chaves: antes.chaves });
   });
 
   it('na tentativa seguinte (sem quem grave, com uma leitura aberta), aplica a 0043 e as posteriores', () => {

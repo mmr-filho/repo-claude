@@ -36,8 +36,22 @@ import { montarTabela, segmentosDoTexto, type LinhaTabela } from '../src/compone
 const dados: Record<string, unknown> = {};
 vi.mock('@/components/consolidacao/consulta', () => ({ useConsulta: (path: string | null) => ({ data: path ? (dados[path] ?? null) : null, erro: null, loading: false, reload: async () => undefined }) }));
 vi.mock('@/lib/session', () => ({ useSession: () => ({ me: { tenant: { timeZone: 'America/Araguaina' } }, can: () => true }) }));
-const { FormularioFixo, ListaDeFixos, valoresIniciais } = await import('../src/components/relatorios/fixos');
+// As listas da API pelo useApi (as opções das referências): as respostas inventadas de cada rota; a rota sem resposta
+// fica carregando, como na primeira passada do useApi de verdade.
+const respostas: Record<string, unknown> = {};
+vi.mock('@/lib/hooks', async (original) => ({
+  ...(await original<typeof import('../src/lib/hooks')>()),
+  useApi: (path: string | null) => ({
+    data: path ? (respostas[path] ?? null) : null,
+    error: null,
+    loading: !!path && !(path in respostas),
+    reload: async () => undefined,
+    setData: () => undefined,
+  }),
+}));
+const { AVISO_FORA_DA_LISTA, FormularioFixo, ListaDeFixos, valoresIniciais } = await import('../src/components/relatorios/fixos');
 const { ResultadoRelatorioView } = await import('../src/components/relatorios/resultado');
+const { useNomesDosEscolhidos } = await import('../src/components/relatorios/controles');
 
 /*
  * A aba "Relatórios" com os AG02 a AG09 do registro (entrega 4): a lista com a busca pelas palavras de busca e o que cada
@@ -193,9 +207,79 @@ describe('formulário de cada AG', () => {
     expect(iniciais(AG03)).toEqual({ periodo: MES, situacao: ['AGENDADO', 'CONFIRMADO'] });
     for (const def of [AG04, AG05, AG07, AG09]) expect(iniciais(def), def.id).toEqual({ periodo: MES });
     expect(iniciais(AG08)).toEqual({ periodo: MES, unidade: [], profissional: [], especialidade: [] });
-    // Repetido do histórico: o período usado; o resto, os padrões.
-    expect(valoresIniciais(detalhe(AG02), { de: '2026-11-03', ate: '2026-11-03' })).toMatchObject({ periodo: { de: '2026-11-03', ate: '2026-11-03' }, situacao: ['AGENDADO', 'CONFIRMADO'] });
     for (const def of RELATORIOS_FIXOS) expect(validarFormulario(def, iniciais(def)), def.id).toEqual({});
+  });
+
+  it('repetido do histórico: o formulário abre com todos os filtros da execução (o vazio, vazio); a definição que mudou pede para conferir', () => {
+    // AG02 com a digitação só a partir de uma data e sem situação (todas), não o padrão "pendentes".
+    const usados = { periodo: { de: '2026-11-03', ate: '2026-11-03' }, digitacao: { de: '2026-11-01', ate: null }, situacao: [] };
+    const repetida = resultadoDe(AG02, { valores: usados }).especificacao;
+    expect(valoresIniciais(detalhe(AG02), repetida)).toEqual(usados);
+    // AG08 com as três listas, uma com dois itens.
+    const ag08 = { periodo: MES, unidade: ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2'], profissional: ['00000000-0000-4000-8000-0000000000b1'], especialidade: ['225125'] };
+    expect(valoresIniciais(detalhe(AG08), resultadoDe(AG08, { valores: ag08 }).especificacao)).toEqual(ag08);
+    // Na tela: os filtros da execução, o "Voltar aos padrões" (não está nos padrões) e nenhum aviso.
+    dados['/relatorios/fixos/AG02'] = detalhe(AG02);
+    const tela = (r: typeof repetida) => renderToStaticMarkup(createElement(FormularioFixo, { id: 'AG02', formatos: ['pdf'], podeExportar: true, hoje: HOJE, repetida: r, onVoltar: () => undefined }));
+    const html = tela(repetida);
+    expect(html).toContain('value="2026-11-03"');
+    expect(html).toContain('value="2026-11-01"');
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Qualquer situação</);
+    expect(html).toContain('Voltar aos padrões');
+    expect(html).not.toContain('confira os filtros antes de gerar');
+    // A execução tem um filtro que a definição de hoje não tem: os outros voltam, e o formulário avisa.
+    const deAntes = { ...repetida, filtros: [...repetida.filtros, { campo: 'encaixe', operador: 'igual' as const, valores: [true] }] };
+    expect(valoresIniciais(detalhe(AG02), deAntes)).toEqual(usados);
+    expect(tela(deAntes)).toContain('Este relatório mudou desde essa execução: confira os filtros antes de gerar.');
+  });
+
+  it('repetido do histórico com uma unidade fora da lista de quem repete (de outra unidade): a de dentro pelo nome, a outra como "Item fora da sua lista" e o aviso no campo', () => {
+    const DENTRO = '00000000-0000-4000-8000-0000000000a1';
+    const FORA = '00000000-0000-4000-8000-0000000000f1';
+    const LISTA = '/relatorios/opcoes/unidades?limite=200';
+    const usados = { periodo: MES, unidade: [DENTRO, FORA], profissional: [], especialidade: [] };
+    const repetida = resultadoDe(AG08, { valores: usados }).especificacao;
+    dados['/relatorios/fixos/AG08'] = detalhe(AG08);
+    const tela = (r: typeof repetida) => renderToStaticMarkup(createElement(FormularioFixo, { id: 'AG08', formatos: ['pdf'], podeExportar: true, hoje: HOJE, repetida: r, onVoltar: () => undefined }));
+    try {
+      // A lista de quem repete tem só a de dentro.
+      respostas[LISTA] = { itens: [{ valor: DENTRO, rotulo: 'Unidade Sintética de Dentro', detalhe: null }] };
+      const html = tela(repetida);
+      expect(html).toContain('aria-label="Tirar Unidade Sintética de Dentro"');
+      expect(html).toContain('aria-label="Tirar Item fora da sua lista"');
+      expect(html).toContain(AVISO_FORA_DA_LISTA);
+      // A definição não mudou: só o aviso do campo.
+      expect(html).not.toContain('Este relatório mudou desde essa execução');
+      // Com todas as escolhidas na lista, nenhum aviso.
+      expect(tela(resultadoDe(AG08, { valores: { ...usados, unidade: [DENTRO] } }).especificacao)).not.toContain(AVISO_FORA_DA_LISTA);
+      // Enquanto a lista carrega, ainda não se sabe: "Carregando…" no lugar do nome e nenhum aviso.
+      delete respostas[LISTA];
+      const carregando = tela(repetida);
+      expect(carregando).toContain('aria-label="Tirar Carregando…"');
+      expect(carregando).not.toContain(AVISO_FORA_DA_LISTA);
+    } finally {
+      delete respostas[LISTA];
+    }
+  });
+
+  it('os nomes dos escolhidos (o gancho do relatório pronto e do filtro do construtor): o da lista já na passada em que ela chega; o que ela não tem, fora', () => {
+    const LISTA = '/relatorios/opcoes/profissionais?limite=200';
+    const escolhidos = ['p1', 'p9', 'p2'];
+    function Sonda({ nomes }: { nomes: Record<string, string> }) {
+      const { nomeDe, fora } = useNomesDosEscolhidos('profissionais', escolhidos, nomes, () => undefined);
+      return createElement('p', null, `fora: ${fora.join(', ') || '-'} | nomes: ${escolhidos.map(nomeDe).join(', ')}`);
+    }
+    try {
+      respostas[LISTA] = { itens: [{ valor: 'p1', rotulo: 'Profissional Sintético Um', detalhe: null }] };
+      expect(renderToStaticMarkup(createElement(Sonda, { nomes: { p2: 'Já com nome' } }))).toBe('<p>fora: p9 | nomes: Profissional Sintético Um, Item fora da sua lista, Já com nome</p>');
+      // Todos com nome: nem lê a lista.
+      delete respostas[LISTA];
+      expect(renderToStaticMarkup(createElement(Sonda, { nomes: { p1: 'Um', p9: 'Nove', p2: 'Dois' } }))).toBe('<p>fora: - | nomes: Um, Nove, Dois</p>');
+      // Lendo a lista: ninguém está fora ainda.
+      expect(renderToStaticMarkup(createElement(Sonda, { nomes: {} }))).toBe('<p>fora: - | nomes: Carregando…, Carregando…, Carregando…</p>');
+    } finally {
+      delete respostas[LISTA];
+    }
   });
 
   it('a situação ganha os atalhos de voltar ao padrão e de qualquer situação; as listas sem padrão, não', () => {

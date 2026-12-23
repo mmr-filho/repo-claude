@@ -11,8 +11,10 @@ import { pgAvailable, TEST_PG } from './harness';
  * dados: cria só as duas tabelas novas, o histórico do atendimento (encounter_events, PENDENCIAS-152) e o logotipo da
  * instituição (institution_logo, PENDENCIAS-116), com as chaves, as restrições e o índice delas; nenhuma tabela,
  * coluna, índice, restrição, view, função, gatilho, grant ou linha que já existe muda, e o papel do BI não lê as
- * tabelas novas. O cliente Prisma gerado do schema.prisma (EncounterEvent, InstitutionLogo e a relação events do
- * Encounter) grava e lê as duas. E do zero, num banco vazio, com todas as migrações.
+ * tabelas novas. Sem lock_timeout, ela espera a transação que grava em encounters (a trava da chave estrangeira), e as
+ * gravações novas em encounters esperam atrás dela. O cliente Prisma gerado do schema.prisma (EncounterEvent,
+ * InstitutionLogo e a relação events do Encounter) grava e lê as duas. E do zero, num banco vazio, com todas as
+ * migrações.
  */
 const enabled = await pgAvailable();
 
@@ -25,6 +27,7 @@ const DA_0042_EM_DIANTE = loadMigrations('tenant')
   .filter((x) => x.name >= MIGRACAO)
   .map((x) => x.name);
 const NOVAS = `('encounter_events', 'institution_logo')`;
+const A_0042 = loadMigrations('tenant').find((x) => x.name === MIGRACAO)!;
 
 const id = () => randomUUID();
 const sha256 = (s: string | Uint8Array) => createHash('sha256').update(s).digest('hex');
@@ -40,6 +43,19 @@ async function comoSuperusuario(sql: string, banco?: string) {
   } finally {
     await c.end();
   }
+}
+
+type Trava = { tipo: string; tabela: string | null; modo: string; concedida: boolean };
+
+/** As travas da sessão (pid) quando ela passa a esperar uma: o observador lê pg_locks a cada 10 ms, por até 10 s. */
+async function travasAoEsperar(observador: Client, pid: number): Promise<Trava[]> {
+  const limite = Date.now() + 10_000;
+  while (Date.now() < limite) {
+    const { rows } = await observador.query<Trava>(`SELECT locktype AS tipo, relation::regclass::text AS tabela, mode AS modo, granted AS concedida FROM pg_locks WHERE pid = $1 ORDER BY locktype, mode`, [pid]);
+    if (rows.some((t) => !t.concedida)) return rows;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`A sessão ${pid} não passou a esperar uma trava em 10 s`);
 }
 
 /** Retrato das tabelas que a 0042 toca (encounters, pela chave estrangeira) ou que estão perto: nenhuma linha muda. */
@@ -89,6 +105,7 @@ describe.runIf(enabled)('Migração 0042: o histórico do atendimento e o logoti
   const ATENDIMENTO = id();
   let antes: { retrato: Record<string, string>; estrutura: Record<string, string> };
   let depois: { retrato: Record<string, string>; estrutura: Record<string, string> };
+  let espera: { travasDaMigracao: Trava[]; travasDaChegada: Trava[]; aindaEsperava: Trava[]; lidos: number; aplicacao: string; chegada: string };
   let aplicadas: string[];
 
   /** O código do erro do banco (e a restrição), ou ok. */
@@ -140,8 +157,43 @@ describe.runIf(enabled)('Migração 0042: o histórico do atendimento e o logoti
     ]);
 
     antes = { retrato: (await db.query(RETRATO)).rows[0], estrutura: (await db.query(ESTRUTURA)).rows[0] };
-    // A 0042 sozinha (o retrato de depois é o dela); as posteriores vêm em seguida, como na publicação.
-    await aplicar(loadMigrations('tenant').find((x) => x.name === MIGRACAO)!);
+    // A 0042 sozinha (o retrato de depois é o dela), com o SQL do arquivo, enquanto um lote da importação de
+    // atendimentos grava em encounters: sem lock_timeout, ela espera o lote, e a gravação nova em encounters (a
+    // chegada, que não conflita com o lote) espera atrás dela, na fila da trava. Desfeito o lote, a 0042 entra, e
+    // depois a chegada, que também é desfeita (as linhas ficam como estavam). As posteriores vêm em seguida, como na
+    // publicação.
+    const pidDaMigracao = (await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const lote = new Client({ connectionString: conexao });
+    const chegada = new Client({ connectionString: conexao });
+    const observador = new Client({ connectionString: conexao });
+    for (const c of [lote, chegada, observador]) await c.connect();
+    try {
+      await lote.query('BEGIN');
+      await lote.query(`INSERT INTO encounters (id, unit_id, patient_id, kind, status, created_by) VALUES ($1, $2, $3, 'AMBULATORIAL', 'ABERTO', $4)`, [id(), U1, PESSOA, ACADEMICA]);
+      const aplicacao = aplicar(A_0042).then(
+        () => 'aplicou',
+        async (e: Error) => {
+          await db.query('ROLLBACK').catch(() => {});
+          return `falhou: ${e.message}`;
+        },
+      );
+      const travasDaMigracao = await travasAoEsperar(observador, pidDaMigracao);
+      const pidDaChegada = (await chegada.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+      await chegada.query('BEGIN');
+      const gravacao = chegada.query(`UPDATE encounters SET status = status WHERE id = $1`, [ATENDIMENTO]).then(
+        () => 'gravou',
+        (e: { code?: string }) => `falhou: ${e.code}`,
+      );
+      const travasDaChegada = await travasAoEsperar(observador, pidDaChegada);
+      const aindaEsperava = await travasAoEsperar(observador, pidDaMigracao);
+      // A leitura não entra na fila: só o atendimento que já existia (o do lote não foi gravado).
+      const lidos = (await observador.query<{ n: number }>('SELECT count(*)::int AS n FROM encounters')).rows[0]!.n;
+      await lote.query('ROLLBACK');
+      espera = { travasDaMigracao, travasDaChegada, aindaEsperava, lidos, aplicacao: await aplicacao, chegada: await gravacao };
+    } finally {
+      for (const c of [lote, chegada]) await c.query('ROLLBACK').catch(() => {});
+      for (const c of [lote, chegada, observador]) await c.end();
+    }
     depois = { retrato: (await db.query(RETRATO)).rows[0], estrutura: (await db.query(ESTRUTURA)).rows[0] };
     aplicadas = [MIGRACAO, ...(await applyMigrations(conexao, 'tenant', { fuso: FUSO }))];
   }, 180_000);
@@ -159,6 +211,20 @@ describe.runIf(enabled)('Migração 0042: o histórico do atendimento e o logoti
     expect(depois.estrutura.tabelas!.split(',')).toEqual([...tabelasAntes, 'encounter_events', 'institution_logo'].sort());
     expect({ ...depois.estrutura, tabelas: '' }).toEqual({ ...antes.estrutura, tabelas: '' });
     expect(Object.values(antes.retrato).every((x) => typeof x === 'string')).toBe(true);
+  });
+
+  it('sem lock_timeout: espera a transação que grava em encounters, e a gravação nova em encounters espera atrás dela', () => {
+    expect(A_0042.sql).not.toMatch(/^\s*SET\s+(LOCAL\s+)?lock_timeout/im);
+    // A 0042 esperava a trava da chave estrangeira (SHARE ROW EXCLUSIVE em encounters), que o lote (ROW EXCLUSIVE)
+    // segurava.
+    const esperando = [{ tipo: 'relation', tabela: 'encounters', modo: 'ShareRowExclusiveLock', concedida: false }];
+    expect(espera.travasDaMigracao.filter((t) => !t.concedida)).toEqual(esperando);
+    // A chegada (ROW EXCLUSIVE, que não conflita com a do lote) esperava atrás da 0042, na fila da trava, e a 0042
+    // seguia esperando o lote.
+    expect(espera.travasDaChegada.filter((t) => !t.concedida)).toEqual([{ tipo: 'relation', tabela: 'encounters', modo: 'RowExclusiveLock', concedida: false }]);
+    expect(espera.aindaEsperava.filter((t) => !t.concedida)).toEqual(esperando);
+    // A leitura de encounters seguiu durante a espera. Desfeito o lote, a 0042 entrou, e a chegada gravou.
+    expect(espera).toMatchObject({ lidos: 1, aplicacao: 'aplicou', chegada: 'gravou' });
   });
 
   it('cria encounter_events com as colunas, a chave, a chave estrangeira em cascata, os dois CHECKs e o índice do Prisma', async () => {

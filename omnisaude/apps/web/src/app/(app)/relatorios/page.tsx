@@ -149,7 +149,7 @@ export default function RelatoriosPage() {
                 formatos={cat?.formatos ?? []}
                 podeExportar={pode.exportar}
                 hoje={hoje}
-                execucao={fixo.execucao}
+                repetida={fixo.execucao}
                 onVoltar={() => {
                   setVoltouDoFixo(fixo.id);
                   setFixo(null);

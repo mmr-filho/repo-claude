@@ -3,8 +3,8 @@
 -- trocava por lista só as letras do português e do espanhol: com ś, š ou ć ('Wiśniewska' virava 'WI NIEWSKA'), nem a
 -- grafia exata achava a mãe, porque o termo digitado passa por personNameKey ('WISNIEWSKA'). Nenhuma tabela, coluna,
 -- índice, view ou gatilho muda: o gatilho da 0032 e as views do BI chamam a função pelo nome e passam a usar a regra
--- nova. Separada da 0042: se falhar (codificação ou trava), a 0042 já entrou, nada no código depende desta, e o
--- executor a tenta de novo na próxima partida.
+-- nova. Separada da 0042: se falhar (codificação, espera ou impasse, abaixo), a 0042 já entrou, nada no código depende
+-- desta, e o executor a tenta de novo na próxima partida.
 
 -- normalize() só existe com o banco em UTF8 (produção e testes estão em UTF8). Em outra codificação, a migração para
 -- aqui, com a mensagem, sem mudar nada, em vez de deixar a busca quebrada.
@@ -16,11 +16,17 @@ BEGIN
 END
 $$;
 
--- Nenhuma gravação em patients enquanto a função muda e as chaves são recalculadas (a leitura continua): sem a trava,
--- uma pessoa gravada durante a migração poderia ficar com a chave da função antiga. A espera pela trava tem limite,
--- 30 s: enquanto espera, a migração também segura as gravações novas em patients (a fila da trava), e uma transação
--- longa gravando pessoas (um lote da importação do legado, por exemplo) a faz falhar sem mudar nada; ela é tentada de
--- novo na próxima partida.
+-- Nenhuma gravação em patients enquanto a função muda e as chaves são recalculadas: sem a trava, uma pessoa gravada
+-- durante a migração poderia ficar com a chave da função antiga. A trava não barra quem lê nem quem só trava linhas
+-- (FOR UPDATE, FOR NO KEY UPDATE e FOR SHARE). Cada espera tem limite de 30 s, e ao desistir a migração não muda nada
+-- e é tentada de novo na próxima partida:
+-- - a espera pela trava: nela, a migração já segura as gravações novas em patients (a fila da trava), e uma transação
+--   longa gravando pessoas (um lote da importação do legado, por exemplo) a faz desistir;
+-- - já com a trava, a espera pela linha de uma pessoa cuja chave muda e que outra transação travou (a unificação, a
+--   agenda, o atendimento, um lote da importação): nesse tempo, nenhuma gravação em patients anda.
+-- A unificação (FOR UPDATE das pessoas e depois UPDATE em patients) de uma pessoa cuja chave muda pode se travar com a
+-- migração (impasse): o banco desfaz uma das duas. A migração volta na próxima partida; a unificação responde 409
+-- ("Outra operação alterou os mesmos dados ao mesmo tempo"), e repetir resolve.
 SET LOCAL lock_timeout = '30s';
 LOCK TABLE patients IN SHARE ROW EXCLUSIVE MODE;
 

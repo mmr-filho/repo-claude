@@ -50,7 +50,7 @@ import { conferenciaCsv, linhaCsv } from './conferencia';
 import { implementacaoDaEntidade, MAX_RECUSAS_APLICACAO, type ContextoDaEntidade } from './entidades';
 import { ErroArquivo, lerTabela, type TabelaLida } from './leitura';
 import { modeloCsv, modeloXlsx, TIPO_XLSX } from './modelo';
-import { cortarTexto, type QuemImporta } from './pessoas';
+import { cabecalhoDaColuna, esconderDocumentos, exemplosDasColunas, type QuemImporta } from './pessoas';
 import { Acumulador, contagensVazias, duplicadoDaLinha, somarContagens, somarNaoAceitos, type DuplicadaDoArquivo, type LinhaClassificada, type NaoAceitos } from './processamento';
 
 /**
@@ -59,7 +59,8 @@ import { Acumulador, contagensVazias, duplicadoDaLinha, somarContagens, somarNao
  * arquivo inteiro com o mapeamento escolhido e conta novos, alterados, iguais, vinculados, recusados por motivo e
  * duplicados, sem gravar nada; a aplicação (em segundo plano) grava em lotes, cada lote numa transação com o cursor e
  * o resultado acumulado, e a interrompida continua do cursor; no fim, a conferência origem × destino fica com a
- * importação e o arquivo é apagado. Reaplicar o mesmo arquivo não duplica: os vínculos (legacy_links) acham cada código.
+ * importação e o arquivo e os exemplos são apagados. Reaplicar o mesmo arquivo não duplica: os vínculos
+ * (legacy_links) acham cada código.
  *
  * Um trabalho (prévia ou aplicação) por instituição de cada vez (409 MIGRACAO_OCUPADA), e o arquivo na memória conta
  * nas cargas do processo (core/raw-body), como os envios da vigilância e da SIGTAP. O pedido espera o trabalho até
@@ -72,8 +73,6 @@ type Db = TenantPrisma.TransactionClient;
 const DIA = 86_400_000;
 /** Fatia do arquivo gravada ou lida por comando no banco. */
 const FATIA = 4 * 1024 * 1024;
-/** Linhas por exemplo de coluna na estrutura do arquivo. */
-const LINHAS_DE_EXEMPLO = 200;
 
 const MSG_OCUPADA = 'Outra importação do legado está sendo processada agora. Acompanhe no histórico e tente de novo quando ela terminar.';
 const ERRO_PREVIA_INTERROMPIDA: ErroMigracao = { codigo: 'PREVIA_INTERROMPIDA', mensagem: 'A prévia foi interrompida (o servidor reiniciou). Gere a prévia de novo.' };
@@ -175,6 +174,48 @@ function deParaGuardado(m: unknown): DeParaValores {
   return ((m as Record<string, unknown> | null)?.[CHAVE_DE_PARA] as DeParaValores | undefined) ?? {};
 }
 
+/**
+ * A estrutura sem os exemplos, gravada no fim da importação (aplicada, descartada ou encerrada; a expiração usa
+ * ESTRUTURA_SEM_EXEMPLOS): os exemplos só servem ao mapeamento, como o arquivo, apagado nos mesmos momentos. Os
+ * cabeçalhos ficam (dizem o que era cada coluna).
+ */
+function semExemplos(e: unknown): TenantPrisma.InputJsonValue | undefined {
+  const x = e as EstruturaArquivo | null;
+  return x?.colunas ? json({ ...x, colunas: x.colunas.map((c) => ({ ...c, exemplos: [] })) }) : undefined;
+}
+
+/** O mesmo que `semExemplos`, em SQL, para a expiração em lote. */
+const ESTRUTURA_SEM_EXEMPLOS = TenantPrisma.sql`CASE WHEN jsonb_typeof(structure->'colunas') = 'array' THEN jsonb_set(structure, '{colunas}',
+  COALESCE((SELECT jsonb_agg(c || '{"exemplos": []}'::jsonb ORDER BY i) FROM jsonb_array_elements(structure->'colunas') WITH ORDINALITY AS x(c, i)), '[]'::jsonb))
+  ELSE structure END`;
+
+/**
+ * A estrutura que a API devolve: o CPF e o CNS dos exemplos e dos cabeçalhos escondidos (a estrutura gravada antes da
+ * máscara ainda os tem no banco). No acompanhamento, sem os exemplos e com "Coluna N" no lugar dos cabeçalhos: no
+ * arquivo sem linha de cabeçalho, o cabeçalho é a primeira linha de dados (a primeira pessoa), e a tela não lê a
+ * estrutura enquanto acompanha (só no mapeamento, com o detalhe completo).
+ */
+function estruturaMostrada(e: unknown, acompanhar: boolean): EstruturaArquivo | null {
+  const x = e as EstruturaArquivo | null;
+  if (!x?.colunas) return x ?? null;
+  return {
+    ...x,
+    colunas: x.colunas.map((c) => (acompanhar ? { ...c, cabecalho: `Coluna ${c.indice + 1}`, exemplos: [] } : { ...c, cabecalho: cabecalhoDaColuna(c.cabecalho), exemplos: (c.exemplos ?? []).map(esconderDocumentos) })),
+  };
+}
+
+/**
+ * O resumo sem as listas da aplicação (as recusas, até 1.000, com a pessoa citada, e os avisos, até 5.000), na lista e
+ * no acompanhamento: estão no detalhe, que vai para a trilha, e no CSV das pendências.
+ */
+function semListasDaAplicacao<T extends ResumoMigracao>(x: T): T {
+  if (x.resultado) {
+    const { avisosNaAplicacao: _avisos, ...resultado } = x.resultado;
+    x.resultado = { ...resultado, recusadosNaAplicacao: [] };
+  }
+  return x;
+}
+
 @Injectable()
 export class MigracaoService {
   /** Quanto o pedido espera a prévia ou a aplicação antes de responder 202 (os testes mudam). */
@@ -257,10 +298,22 @@ export class MigracaoService {
     return formato === 'csv' ? { conteudo: modeloCsv(e), nome, tipo: 'text/csv; charset=utf-8' } : { conteudo: modeloXlsx(e), nome, tipo: TIPO_XLSX };
   }
 
+  /**
+   * O mapeamento guardado da instituição, com o CPF e o CNS escondidos nos cabeçalhos e nos cabeçalhos normalizados do
+   * mapeamento: no arquivo sem cabeçalho, a primeira linha de dados vira o cabeçalho, e o guardado antes da máscara
+   * ainda pode trazer os documentos dela. No normalizado, o "_" está no lugar dos separadores e volta a ser espaço
+   * para a forma do documento aparecer; sai normalizado de novo, como a prévia grava agora. A leitura vai para a trilha
+   * (`migracao.ver_mapeamento`): nesse arquivo, os cabeçalhos são a primeira pessoa (o nome, o nascimento).
+   */
   async mapeamentoSalvo(ctx: RequestContext, entidade: string, sistema: string) {
     const e = this.entidadeDisponivel(entidade);
     const m = await ctx.db.legacyImportMapping.findUnique({ where: { entity_source: { entity: e, source: sistema } } });
-    return m ? { mapeamento: soColunas<string | null>(m.mapping) as MapeamentoSalvo, cabecalhos: m.headers as string[], atualizadoEm: m.updatedAt.toISOString() } : null;
+    if (!m) return null;
+    const escondido = (cab: string) => normalizarCabecalho(cabecalhoDaColuna(cab.replace(/_/g, ' ')));
+    const mapeamento: MapeamentoSalvo = Object.fromEntries(Object.entries(soColunas<string | null>(m.mapping) ?? {}).map(([campo, cab]) => [campo, cab === null ? null : escondido(cab)]));
+    const cabecalhos = (m.headers as string[]).map(cabecalhoDaColuna);
+    await this.audit.recordStandalone(ctx, { action: 'migracao.ver_mapeamento', entityType: 'LegacyImportMapping', entityId: `${e}:${sistema}`, payload: { entidade: e, sistema, cabecalhos: cabecalhos.length } });
+    return { mapeamento, cabecalhos, atualizadoEm: m.updatedAt.toISOString() };
   }
 
   // ───────────────────────────── arquivo ─────────────────────────────
@@ -295,18 +348,15 @@ export class MigracaoService {
     }
   }
 
-  /** Estrutura do arquivo para o mapeamento: cabeçalhos com até 3 exemplos das primeiras linhas. */
+  /**
+   * Estrutura do arquivo para o mapeamento: cabeçalhos com até 3 exemplos das primeiras linhas (exemplosDasColunas).
+   * O CPF e o CNS saem escondidos, pela forma, no exemplo (antes do corte em 60 caracteres; o repetido é conferido pelo
+   * que aparece) e no cabeçalho, que no arquivo sem linha de cabeçalho é a primeira linha de dados. O nome e o resto
+   * ficam: servem para reconhecer a coluna, e os exemplos são apagados no fim da importação.
+   */
   private estrutura(t: TabelaLida): EstruturaArquivo {
-    const exemplos: string[][] = t.cabecalhos.map(() => []);
-    let n = 0;
-    for (const l of t.linhas()) {
-      l.valores.forEach((v, i) => {
-        const x = v.trim();
-        if (i < exemplos.length && x && exemplos[i]!.length < 3 && !exemplos[i]!.includes(x)) exemplos[i]!.push(x.length > 60 ? `${cortarTexto(x, 57)}...` : x);
-      });
-      if (++n >= LINHAS_DE_EXEMPLO) break;
-    }
-    const colunas: ColunaArquivo[] = t.cabecalhos.map((cabecalho, indice) => ({ indice, cabecalho: cabecalho || `Coluna ${indice + 1}`, exemplos: exemplos[indice]! }));
+    const exemplos = exemplosDasColunas(t.cabecalhos.length, t.linhas());
+    const colunas: ColunaArquivo[] = t.cabecalhos.map((cabecalho, indice) => ({ indice, cabecalho: cabecalho ? cabecalhoDaColuna(cabecalho) : `Coluna ${indice + 1}`, exemplos: exemplos[indice]! }));
     return { formato: t.formato, codificacao: t.codificacao, separador: t.separador, planilha: t.planilha, planilhas: t.planilhas, linhaCabecalho: t.linhaCabecalho, colunas, avisos: t.avisos };
   }
 
@@ -464,24 +514,47 @@ export class MigracaoService {
   /**
    * Trabalho com o sinal parado há mais de 2 min, que não roda neste processo, foi interrompido: a prévia volta a
    * RECEBIDA com o erro; a aplicação perde a marca (fica APLICANDO, para ser retomada). Também expira a importação
-   * RECEBIDA ou PREVIA parada há mais do prazo (o arquivo e a prévia nominal são apagados).
+   * RECEBIDA ou PREVIA parada há mais do prazo (o arquivo, a prévia nominal e os exemplos são apagados). Roda nas
+   * ações, ao abrir o histórico ou a importação e na tarefa periódica `migracao` (MigracaoJobs), sem `id`. Com `id` e
+   * na tarefa (`todas`), apaga ainda os exemplos da importação terminada antes de eles irem com o arquivo (aplicada ou
+   * descartada antes da entrega 7); no histórico não, que não mostra a estrutura e leria a de todas. Devolve quantas
+   * importações cada passo mudou.
    */
-  private async manutencao(db: Db, id?: string): Promise<void> {
-    const limite = new Date(Date.now() - MigracaoService.sinalParadoMs).toISOString();
+  private async manutencao(db: Db, id?: string, agora = new Date(), todas = false): Promise<{ previasInterrompidas: number; aplicacoesInterrompidas: number; expiradas: number; exemplosAntigos: number }> {
+    const limite = new Date(agora.getTime() - MigracaoService.sinalParadoMs).toISOString();
     const meus = [...MigracaoService.trabalhos.keys()];
     const so = id ? TenantPrisma.sql`AND id = ${id}::uuid` : TenantPrisma.empty;
-    await db.$executeRaw`
+    const previasInterrompidas = await db.$executeRaw`
       UPDATE legacy_imports SET status = 'RECEBIDA', working_step = NULL, working_since = NULL, working_at = NULL, counts = NULL, preview = NULL,
         error = ${JSON.stringify(ERRO_PREVIA_INTERROMPIDA)}::jsonb
       WHERE status = 'PROCESSANDO' AND working_at < ${limite}::timestamptz AT TIME ZONE 'UTC' AND NOT (id = ANY(${meus}::uuid[])) ${so}`;
-    await db.$executeRaw`
+    const aplicacoesInterrompidas = await db.$executeRaw`
       UPDATE legacy_imports SET working_step = NULL, working_since = NULL, working_at = NULL, error = ${JSON.stringify(ERRO_APLICACAO_INTERROMPIDA)}::jsonb
       WHERE status = 'APLICANDO' AND working_step IS NOT NULL AND working_at < ${limite}::timestamptz AT TIME ZONE 'UTC' AND NOT (id = ANY(${meus}::uuid[])) ${so}`;
-    const prazo = new Date(Date.now() - PRAZO_PREVIA_MIGRACAO_DIAS * DIA);
-    await db.legacyImport.updateMany({
-      where: { status: { in: ['RECEBIDA', 'PREVIA'] }, workingStep: null, OR: [{ previewedAt: { lt: prazo } }, { previewedAt: null, createdAt: { lt: prazo } }], ...(id ? { id } : {}) },
-      data: { status: 'DESCARTADA', file: null, preview: TenantPrisma.DbNull, discardedAt: new Date(), discardedBy: null },
-    });
+    // Do envio sem prévia, ou da última prévia: o prazo de PRAZO_PREVIA_MIGRACAO_DIAS.
+    const prazo = new Date(agora.getTime() - PRAZO_PREVIA_MIGRACAO_DIAS * DIA).toISOString();
+    const expiradas = await db.$executeRaw`
+      UPDATE legacy_imports SET status = 'DESCARTADA', file = NULL, preview = NULL, structure = ${ESTRUTURA_SEM_EXEMPLOS},
+        discarded_at = ${agora.toISOString()}::timestamptz AT TIME ZONE 'UTC', discarded_by = NULL
+      WHERE status IN ('RECEBIDA', 'PREVIA') AND working_step IS NULL AND COALESCE(previewed_at, created_at) < ${prazo}::timestamptz AT TIME ZONE 'UTC' ${so}`;
+    // A importação terminada que ainda tem exemplos (terminou antes de eles irem com o arquivo): o fim da finalidade
+    // já passou, e eles saem do mesmo jeito (só os exemplos; os cabeçalhos ficam).
+    const exemplosAntigos =
+      id || todas
+        ? await db.$executeRaw`
+      UPDATE legacy_imports SET structure = ${ESTRUTURA_SEM_EXEMPLOS}
+      WHERE status IN ('APLICADA', 'DESCARTADA') AND jsonb_path_exists(structure, '$.colunas[*].exemplos[0]') ${so}`
+        : 0;
+    return { previasInterrompidas, aplicacoesInterrompidas, expiradas, exemplosAntigos };
+  }
+
+  /**
+   * A tarefa periódica `migracao` (MigracaoJobs, de hora em hora, por instituição): a mesma manutenção das ações, para
+   * todas as importações, sem depender de alguém abrir a tela. O prazo de guarda das importações terminadas, quando o
+   * encarregado de dados decidir, entra aqui (docs/MIGRACAO.md, "Estados, prazos e trabalho em segundo plano").
+   */
+  manutencaoPeriodica(db: Db, agora = new Date()) {
+    return this.manutencao(db, undefined, agora, true);
   }
 
   // ───────────────────────────── prévia ─────────────────────────────
@@ -528,9 +601,11 @@ export class MigracaoService {
       });
       if (count !== 1) throw conflict('A importação mudou: abra de novo.');
       if (body.salvarMapeamento !== false) {
-        const salvo: MapeamentoSalvo = Object.fromEntries(colunas.map((c) => [c.campo, mapeamento[c.campo] === null ? null : normalizarCabecalho(estrutura.colunas[mapeamento[c.campo]!]!.cabecalho)]));
+        // Os cabeçalhos com o CPF e o CNS escondidos, também os da estrutura gravada antes da máscara (no arquivo
+        // sem cabeçalho, a primeira linha de dados): o mapeamento guardado fica com a instituição, para os próximos.
+        const cabecalhos = estrutura.colunas.map((c) => cabecalhoDaColuna(c.cabecalho));
+        const salvo: MapeamentoSalvo = Object.fromEntries(colunas.map((c) => [c.campo, mapeamento[c.campo] === null ? null : normalizarCabecalho(cabecalhos[mapeamento[c.campo]!]!)]));
         const comoGuardar = Object.keys(dePara).length ? { ...salvo, [CHAVE_DE_PARA]: dePara } : salvo;
-        const cabecalhos = estrutura.colunas.map((c) => c.cabecalho);
         await ctx.db.legacyImportMapping.upsert({
           where: { entity_source: { entity: entidade, source: imp.source } },
           create: { entity: entidade, source: imp.source, mapping: json(comoGuardar), headers: json(cabecalhos), updatedBy: ctx.session.userId },
@@ -887,6 +962,7 @@ export class MigracaoService {
             status: 'APLICADA',
             finishedAt: new Date(),
             file: null,
+            structure: semExemplos(imp.structure),
             applyResult: json(acumulado),
             conference: json(conferencia),
             progress: json({ processados: lidas, total: progresso.total }),
@@ -925,9 +1001,10 @@ export class MigracaoService {
   // ───────────────────────────── descarte e conferência ─────────────────────────────
 
   /**
-   * POST /migracao/importacoes/:id/descartar. A importação recebida ou com a prévia pronta é descartada (o arquivo e a
-   * prévia são apagados). A aplicação parada no meio (por erro ou queda, sem trabalho em andamento) é encerrada: a saída
-   * para o erro que volta a cada retomada, que senão seguraria a vez das outras importações da entidade e do sistema.
+   * POST /migracao/importacoes/:id/descartar. A importação recebida ou com a prévia pronta é descartada (o arquivo, a
+   * prévia e os exemplos são apagados). A aplicação parada no meio (por erro ou queda, sem trabalho em andamento) é
+   * encerrada: a saída para o erro que volta a cada retomada, que senão seguraria a vez das outras importações da
+   * entidade e do sistema.
    */
   async descartar(ctx: RequestContext, id: string): Promise<DetalheMigracao> {
     await this.manutencao(ctx.db, id);
@@ -942,7 +1019,7 @@ export class MigracaoService {
     await ctx.db.$transaction(async (tx) => {
       const { count } = await tx.legacyImport.updateMany({
         where: { id, status: { in: ['RECEBIDA', 'PREVIA'] }, workingStep: null },
-        data: { status: 'DESCARTADA', file: null, preview: TenantPrisma.DbNull, discardedAt: new Date(), discardedBy: ctx.session.userId },
+        data: { status: 'DESCARTADA', file: null, preview: TenantPrisma.DbNull, structure: semExemplos(imp.structure), discardedAt: new Date(), discardedBy: ctx.session.userId },
       });
       if (count !== 1) throw conflict('A importação mudou: abra de novo.');
       await this.audit.record(ctx, tx, { action: 'migracao.descartar', entityType: 'LegacyImport', entityId: id, payload: { arquivo: imp.fileName, sha256: imp.sha256 } });
@@ -952,9 +1029,10 @@ export class MigracaoService {
 
   /**
    * Encerra a aplicação parada no meio: o que já foi gravado fica (cadastros, vínculos e a trilha de cada pessoa), o resto
-   * do arquivo não entra, o arquivo e a prévia são apagados e a importação passa a DESCARTADA com o resultado parcial,
-   * soltando a vez (legacy_imports_uma_aplicando). O erro que a parou vai para a trilha, com o quanto foi gravado; sem
-   * conferência (o arquivo não foi até o fim). Para terminar a carga, envie de novo: reaplicar não duplica.
+   * do arquivo não entra, o arquivo, a prévia e os exemplos são apagados e a importação passa a DESCARTADA com o
+   * resultado parcial, soltando a vez (legacy_imports_uma_aplicando). O erro que a parou vai para a trilha, com o
+   * quanto foi gravado; sem conferência (o arquivo não foi até o fim). Para terminar a carga, envie de novo: reaplicar
+   * não duplica.
    */
   private async encerrar(ctx: RequestContext, imp: Importacao): Promise<DetalheMigracao> {
     const r = imp.applyResult as ResultadoGravado | null;
@@ -962,7 +1040,15 @@ export class MigracaoService {
     await ctx.db.$transaction(async (tx) => {
       const { count } = await tx.legacyImport.updateMany({
         where: { id: imp.id, status: 'APLICANDO', workingStep: null },
-        data: { status: 'DESCARTADA', file: null, preview: TenantPrisma.DbNull, error: TenantPrisma.DbNull, discardedAt: new Date(), discardedBy: ctx.session.userId },
+        data: {
+          status: 'DESCARTADA',
+          file: null,
+          preview: TenantPrisma.DbNull,
+          structure: semExemplos(imp.structure),
+          error: TenantPrisma.DbNull,
+          discardedAt: new Date(),
+          discardedBy: ctx.session.userId,
+        },
       });
       if (count !== 1) throw conflict('A importação mudou: abra de novo.');
       await this.audit.record(ctx, tx, {
@@ -1117,35 +1203,42 @@ export class MigracaoService {
       ctx,
       rows.flatMap((r) => [r.createdBy, r.applyStartedBy, r.discardedBy]),
     );
-    // Na lista, sem os avisos da aplicação (até 5.000 por importação): estão no detalhe e no CSV das pendências.
-    return rows.map((r) => {
-      const x = this.resumo(r, nomes);
-      if (x.resultado) delete x.resultado.avisosNaAplicacao;
-      return x;
-    });
+    // Na lista, sem as listas da aplicação (semListasDaAplicacao) e sem trilha: só os números de cada importação.
+    return rows.map((r) => semListasDaAplicacao(this.resumo(r, nomes)));
   }
 
   /**
-   * GET /migracao/importacoes/:id. A prévia (lista nominal) vai para a trilha a cada leitura; com `?acompanhar=1` (a tela
-   * acompanhando a prévia ou a aplicação em segundo plano), vem sem a prévia e sem trilha.
+   * GET /migracao/importacoes/:id. Toda leitura do detalhe completo vai para a trilha: `migracao.ver_previa` com a
+   * prévia nominal (PREVIA, APLICANDO e APLICADA), `migracao.ver_importacao` sem ela (com a situação), porque os
+   * exemplos, os cabeçalhos (no arquivo sem linha de cabeçalho, a primeira pessoa) e as listas da aplicação também têm
+   * dado pessoal. Com `?acompanhar=1` (a tela acompanhando a prévia ou a aplicação em segundo plano, a cada 2 s), vem
+   * sem dado nominal (sem a prévia, sem os exemplos, com "Coluna N" no lugar dos cabeçalhos e sem as listas da
+   * aplicação) e sem trilha. As respostas das ações (`auditar: false`) também não gravam: a ação já está na trilha.
    */
   async detalhe(ctx: RequestContext, id: string, opts: { auditar?: boolean; acompanhar?: boolean } = {}): Promise<DetalheMigracao> {
     await this.manutencao(ctx.db, id);
     const imp = await this.ler(ctx.db, id);
-    const comPrevia = !opts.acompanhar && ['PREVIA', 'APLICANDO', 'APLICADA'].includes(imp.status);
+    const acompanhar = !!opts.acompanhar;
+    const comPrevia = !acompanhar && ['PREVIA', 'APLICANDO', 'APLICADA'].includes(imp.status);
     const previa = comPrevia ? (((await ctx.db.legacyImport.findUnique({ where: { id }, select: { preview: true } }))?.preview as PreviaMigracao | null) ?? null) : null;
     const nomes = await this.nomes(ctx, [imp.createdBy, imp.applyStartedBy, imp.discardedBy]);
-    if (previa && opts.auditar !== false)
-      await this.audit.recordStandalone(ctx, {
-        action: 'migracao.ver_previa',
-        entityType: 'LegacyImport',
-        entityId: id,
-        payload: { novos: previa.novos.length, alterados: previa.alterados.length, vinculados: previa.vinculados.length, recusados: previa.recusados.length },
-      });
+    if (!acompanhar && opts.auditar !== false)
+      await this.audit.recordStandalone(
+        ctx,
+        previa
+          ? {
+              action: 'migracao.ver_previa',
+              entityType: 'LegacyImport',
+              entityId: id,
+              payload: { novos: previa.novos.length, alterados: previa.alterados.length, vinculados: previa.vinculados.length, recusados: previa.recusados.length },
+            }
+          : { action: 'migracao.ver_importacao', entityType: 'LegacyImport', entityId: id, payload: { status: imp.status } },
+      );
     const base = imp.previewedAt ?? imp.createdAt;
+    const resumo = this.resumo(imp, nomes);
     return {
-      ...this.resumo(imp, nomes),
-      estrutura: (imp.structure as EstruturaArquivo | null) ?? null,
+      ...(acompanhar ? semListasDaAplicacao(resumo) : resumo),
+      estrutura: estruturaMostrada(imp.structure, acompanhar),
       mapeamento: soColunas<number | null>(imp.mapping),
       origemMapeamento: (imp.mappingOrigin as OrigemMapeamento | null) ?? null,
       previa,

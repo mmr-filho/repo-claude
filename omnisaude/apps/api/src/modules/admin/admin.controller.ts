@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ROLES, UNIT_TYPES } from '@omnisaude/shared';
+import { pedidoLogotipoSchema, type PedidoLogotipo } from '@omnisaude/shared/relatorios';
 import { z } from 'zod';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { zv } from '../../core/zod';
@@ -155,5 +156,26 @@ export class AdminController {
   @RequirePermission('seguranca.gerir')
   updateSecurity(@Ctx() ctx: RequestContext, @Body(zv(securitySchema)) body: z.infer<typeof securitySchema>) {
     return this.admin.updateSecurity(ctx, body);
+  }
+
+  /** O logotipo da instituição no cabeçalho do PDF dos relatórios (Administração > Instituição; docs/RELATORIOS.md, decisão 104). */
+  @Get('logo')
+  @RequirePermission('parametros.gerir')
+  logo(@Ctx() ctx: RequestContext) {
+    return this.admin.logotipo(ctx);
+  }
+
+  /** PNG ou JPEG, até 300 KB e 600 pixels no lado maior (400 LOGOTIPO_INVALIDO com a mensagem); troca o que houver. */
+  @Put('logo')
+  @RequirePermission('parametros.gerir')
+  saveLogo(@Ctx() ctx: RequestContext, @Body(zv(pedidoLogotipoSchema)) body: PedidoLogotipo) {
+    return this.admin.salvarLogotipo(ctx, body);
+  }
+
+  /** Os próximos PDFs saem só com o nome da instituição; sem logotipo, responde o mesmo. */
+  @Delete('logo')
+  @RequirePermission('parametros.gerir')
+  removeLogo(@Ctx() ctx: RequestContext) {
+    return this.admin.removerLogotipo(ctx);
   }
 }

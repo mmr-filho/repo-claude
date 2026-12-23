@@ -231,7 +231,8 @@ export class AtendimentoService {
    * GET /atendimento/encounters/:id: o atendimento da unidade da sessão (404 fora dela), com as ações da sessão. O
    * acadêmico vê o que conduz e o aguardando da profissão dele (este sem os registros); fora disso, 403
    * ACADEMICO_FORA_DO_ATENDIMENTO. Audita prontuario.visualizar, como a leitura do atendimento (as ações que devolvem o
-   * painel, já auditadas, não repetem).
+   * painel, já auditadas, não repetem). As trocas de preceptor vêm do histórico do atendimento (encounter_events
+   * PRECEPTOR_TROCADO), com o motivo.
    */
   async painel(ctx: RequestContext, id: string, o: { auditar?: boolean } = {}): Promise<PainelAtendimento> {
     const db = ctx.db;
@@ -241,9 +242,11 @@ export class AtendimentoService {
         unit: { select: { id: true, cnes: true, name: true, external: true } },
         patient: { select: { id: true, name: true, socialName: true, cns: true, birthDate: true, sex: true, deceasedAt: true, legacyCode: true } },
         notes: { select: SELECT_REGISTRO, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+        events: { where: { kind: 'PRECEPTOR_TROCADO' }, orderBy: [{ at: 'asc' }, { id: 'asc' }], select: { at: true, userId: true, reason: true, data: true } },
       },
     });
     if (!e || e.unitId !== ctx.session.unitId) throw notFound('Atendimento');
+    const trocas = e.events.map((ev) => ({ ...ev, preceptores: (ev.data ?? {}) as { anteriorId?: string | null; preceptorId?: string | null } }));
     const academico = ctx.session.role === 'ACADEMICO';
     const carregado = (await carregarParaAcoes(db, [id])).get(id)!;
     if (academico && !visivelAoAcademico({ situacao: carregado.acoes.situacao, academicoId: carregado.acoes.academicoId, cboDaAgenda: carregado.cboDaAgenda }, { usuarioId: ctx.session.userId, cbo: ctx.cbo })) {
@@ -256,7 +259,7 @@ export class AtendimentoService {
     const [numeros, agendamentos, usuarios, anterior, encaminhamentosAtivos, ator, registros] = await Promise.all([
       academico ? new Map<string, string>() : prontuarios(db, [e.patientId], e.unitId),
       agendamentosDoAtendimento(db, [e.appointmentId], fuso),
-      carregarUsuarios(db, [e.responsibleId, e.academicId, e.endedBy, e.createdBy, e.cancelledBy]),
+      carregarUsuarios(db, [e.responsibleId, e.academicId, e.endedBy, e.createdBy, e.cancelledBy, ...trocas.flatMap((t) => [t.userId, t.preceptores.anteriorId, t.preceptores.preceptorId])]),
       e.formerAppointmentId ? db.appointment.findUnique({ where: { id: e.formerAppointmentId }, select: { id: true, code: true } }) : null,
       db.referral.count({ where: { encounterId: id, status: { not: 'CANCELADO' } } }),
       atorDaSessao(ctx),
@@ -278,6 +281,13 @@ export class AtendimentoService {
       chegadaDesfeitaDe: anterior ? { id: anterior.id, codigo: anterior.code } : null,
       dataPassada: e.lateEntryReason ? { motivo: e.lateEntryReason, registradoPor: usuarioDe(usuarios, e.createdBy) } : null,
       cancelamento: e.cancelledAt ? { em: e.cancelledAt.toISOString(), por: usuarioDe(usuarios, e.cancelledBy), motivo: e.cancelReason ?? '' } : null,
+      trocasDePreceptor: trocas.map((t) => ({
+        em: t.at.toISOString(),
+        por: usuarioDe(usuarios, t.userId),
+        de: usuarioDe(usuarios, t.preceptores.anteriorId),
+        para: usuarioDe(usuarios, t.preceptores.preceptorId),
+        motivo: t.reason ?? '',
+      })),
       legado: e.legacySource && e.legacyCode ? { sistema: e.legacySource, codigo: e.legacyCode } : null,
       registros,
       acoes: acoesDoAtendimento(carregado.acoes, ator, hoje),

@@ -1,0 +1,131 @@
+import { crc32, deflateSync } from 'node:zlib';
+
+/**
+ * Imagens sintéticas para os testes do logotipo da instituição (docs/RELATORIOS.md, decisão 104): PNG e JPEG montados
+ * byte a byte, sem biblioteca de imagem e sem arquivo de fora (a UNIRG ainda não mandou o logotipo dela).
+ */
+
+const ASSINATURA_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Um pedaço do PNG: tamanho, tipo, dados e o CRC do tipo com os dados. */
+export function pedacoPng(tipo: string, dados: Uint8Array = Buffer.alloc(0)): Buffer {
+  const corpo = Buffer.concat([Buffer.from(tipo, 'latin1'), dados]);
+  const tamanho = Buffer.alloc(4);
+  tamanho.writeUInt32BE(dados.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(corpo));
+  return Buffer.concat([tamanho, corpo, crc]);
+}
+
+/** O IHDR: largura, altura, 8 bits por canal, o tipo de cor (2 RGB, 6 RGBA) e o entrelaçamento (0 ou 1, Adam7). */
+export function ihdr(largura: number, altura: number, cor = 6, entrelacamento = 0): Buffer {
+  const d = Buffer.alloc(13);
+  d.writeUInt32BE(largura, 0);
+  d.writeUInt32BE(altura, 4);
+  d[8] = 8;
+  d[9] = cor;
+  d[12] = entrelacamento;
+  return pedacoPng('IHDR', d);
+}
+
+/** As linhas da imagem com o byte do filtro (0) no começo de cada uma: RGBA, a metade esquerda azul e a direita transparente. */
+function linhasRgba(largura: number, altura: number): Buffer {
+  const linha = 1 + largura * 4;
+  const b = Buffer.alloc(altura * linha);
+  for (let y = 0; y < altura; y++)
+    for (let x = 0; x < largura; x++) {
+      const i = y * linha + 1 + x * 4;
+      if (x < largura / 2) b.set([0x1d, 0x4e, 0xd8, 0xff], i);
+    }
+  return b;
+}
+
+/** Um PNG de verdade (RGBA, sem entrelaçamento), que o pdf-lib e o navegador abrem. */
+export function pngSintetico(largura: number, altura: number): Buffer {
+  return Buffer.concat([ASSINATURA_PNG, ihdr(largura, altura), pedacoPng('IDAT', deflateSync(linhasRgba(largura, altura))), pedacoPng('IEND')]);
+}
+
+/** Só a assinatura, o IHDR e o IEND: o cabeçalho de uma imagem de largura × altura, sem os dados (nada para abrir). */
+export function pngComCabecalho(largura: number, altura: number): Buffer {
+  return Buffer.concat([ASSINATURA_PNG, ihdr(largura, altura), pedacoPng('IEND')]);
+}
+
+/**
+ * O IHDR de largura × altura (RGBA; `entrelacamento` 1: Adam7) com dados (IDAT) que descomprimem em `bytes` zeros,
+ * quantos forem: no tamanho das linhas, uma imagem transparente; muito além, a bomba de descompressão.
+ */
+export function pngComDados(largura: number, altura: number, bytes: number, entrelacamento = 0): Buffer {
+  return Buffer.concat([ASSINATURA_PNG, ihdr(largura, altura, 6, entrelacamento), pedacoPng('IDAT', deflateSync(Buffer.alloc(bytes), { level: 9 })), pedacoPng('IEND')]);
+}
+
+/** O PNG de 120 × 40 com um pedaço privado (que os leitores pulam) para ter exatamente `bytes` bytes. */
+export function pngComTamanho(bytes: number): Buffer {
+  const imagem = pngSintetico(120, 40);
+  const iend = pedacoPng('IEND');
+  const corpo = imagem.subarray(0, imagem.length - iend.length);
+  return Buffer.concat([corpo, pedacoPng('prVt', Buffer.alloc(bytes - imagem.length - 12)), iend]);
+}
+
+/**
+ * O PNG de 120 × 40 com pedaços a mais: `antes` entre o IHDR e o IDAT e `depois` entre o IDAT e o IEND; com
+ * `iend: false`, o arquivo acaba sem o IEND.
+ */
+export function pngComPedacos(o: { antes?: Buffer[]; depois?: Buffer[]; iend?: boolean }): Buffer {
+  const imagem = pngSintetico(120, 40);
+  const fimDoIhdr = ASSINATURA_PNG.length + ihdr(120, 40).length;
+  const iend = pedacoPng('IEND');
+  return Buffer.concat([imagem.subarray(0, fimDoIhdr), ...(o.antes ?? []), imagem.subarray(fimDoIhdr, imagem.length - iend.length), ...(o.depois ?? []), ...(o.iend === false ? [] : [iend])]);
+}
+
+const u32 = (...valores: number[]) =>
+  Buffer.concat(
+    valores.map((v) => {
+      const b = Buffer.alloc(4);
+      b.writeUInt32BE(v);
+      return b;
+    }),
+  );
+
+/**
+ * Um APNG de um quadro: o PNG de 120 × 40 com o acTL (1 quadro), o fcTL de `quadro` × `quadro` pixels (o número na
+ * sequência, a largura, a altura, x e y, o atraso de 1/1 s, o descarte e a mistura) e o fdAT com `dadosDoQuadro` zeros.
+ */
+export function apngSintetico(quadro: number, dadosDoQuadro: number): Buffer {
+  const fcTL = Buffer.concat([u32(0, quadro, quadro, 0, 0), Buffer.from([0, 1, 0, 1, 0, 0])]);
+  const fdAT = Buffer.concat([u32(1), deflateSync(Buffer.alloc(dadosDoQuadro), { level: 9 })]);
+  return pngComPedacos({ depois: [pedacoPng('acTL', u32(1, 0)), pedacoPng('fcTL', fcTL), pedacoPng('fdAT', fdAT)] });
+}
+
+/**
+ * O PNG de 120 × 40 que acaba, sem o IEND, num tEXt sem o byte nulo (que separa a palavra-chave do texto) e com o CRC
+ * sem zeros (o dos pedaços ancilares não é conferido): do começo do texto ao fim do arquivo, nenhum byte nulo.
+ */
+export function pngComTextoSemNulo(): Buffer {
+  const texto = Buffer.from('Comentario'.repeat(4), 'latin1');
+  return Buffer.concat([pngComPedacos({ iend: false }), u32(texto.length), Buffer.from('tEXt', 'latin1'), texto, Buffer.from([0xff, 0xff, 0xff, 0xff])]);
+}
+
+/**
+ * Um JPEG de 1 × 1 cinza (baseline), em bytes fixos: SOI, APP0 (JFIF), a tabela de quantização, o SOF, as duas tabelas
+ * de Huffman de um código só, o SOS, o bloco (DC 0 e o fim do bloco: "00" e o preenchimento) e o EOI. `largura`,
+ * `altura` e `sof` trocam só o cabeçalho (a imagem de outro tamanho não abre num visualizador; o PDF e a conferência só
+ * leem o cabeçalho). `precisao`: os bits por amostra do SOF.
+ */
+export function jpegSintetico(o: { largura?: number; altura?: number; sof?: number; precisao?: number } = {}): Buffer {
+  const { largura = 1, altura = 1, sof = 0xc0, precisao = 8 } = o;
+  const segmento = (marcador: number, dados: number[]) => [0xff, marcador, ((dados.length + 2) >> 8) & 0xff, (dados.length + 2) & 0xff, ...dados];
+  const huffman = (classe: number) => segmento(0xc4, [classe, 1, ...Array<number>(15).fill(0), 0x00]);
+  return Buffer.from([
+    0xff,
+    0xd8,
+    ...segmento(0xe0, [0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]),
+    ...segmento(0xdb, [0x00, ...Array<number>(64).fill(1)]),
+    ...segmento(sof, [precisao, (altura >> 8) & 0xff, altura & 0xff, (largura >> 8) & 0xff, largura & 0xff, 1, 1, 0x11, 0]),
+    ...huffman(0x00),
+    ...huffman(0x10),
+    ...segmento(0xda, [1, 1, 0x00, 0, 63, 0]),
+    0x3f,
+    0xff,
+    0xd9,
+  ]);
+}

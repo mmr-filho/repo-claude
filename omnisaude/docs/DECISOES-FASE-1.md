@@ -69,7 +69,8 @@ para não repetir a pergunta em outra sessão. Escopo e plano em [`FASE-1.md`](F
   `prontuario.ler`), e não só `paciente.ler`, para que não se percorra a população inteira.
 - As chaves de busca do nome social e da mãe são calculadas por gatilho no banco, e valem para qualquer gravação (tela,
   app do ACS, carga da demonstração e migração); o acento sai por substituição de texto, para dar o mesmo resultado em
-  UTF8 e no cluster de testes (SQL_ASCII).
+  UTF8 e no cluster de testes (SQL_ASCII). *Mudou na entrega 7 (abaixo): a `0043_chave_do_nome` tira o acento pela
+  decomposição Unicode, com a regra de `personNameKey`, e exige o banco em UTF8.*
 - Nacionalidade: o código de 3 dígitos da coluna que já existia (010 = brasileira), com "Brasileira" ou "Estrangeira"
   na tela. A etnia (4 dígitos) só é guardada com raça/cor 05, como no BPA e no e-SUS. NIS conferido só pelo tamanho.
   Telefone com DDD que existe, 10 ou 11 dígitos e o celular começando com 9; o 55 e o 0 saem antes de gravar.
@@ -194,9 +195,12 @@ Decisões de execução:
   guarda o valor anterior); e o corte de texto da migração não parte um emoji (`cortarTexto`).
 - A chave do nome com letras fora do português e do espanhol (ś, š, ć) não mudou a 0032 na véspera da publicação: o
   ganho é pequeno para os nomes da região e um erro numa migração travada custa uma migração de correção. Se aparecer
-  caso real, vai numa migração nova.
+  caso real, vai numa migração nova. *Mudou na entrega 7 (abaixo): a migração nova `0043_chave_do_nome` passou a tirar
+  esses acentos, com a regra de `personNameKey`.*
 - Os demais menores ficaram em `PENDENCIAS.md` (Publicação, riscos conhecidos e pendências nossas). O prazo de guarda
-  dos exemplos e da prévia das importações depende do encarregado de dados.
+  dos exemplos e da prévia das importações depende do encarregado de dados. *Mudou na entrega 7 (abaixo): os exemplos
+  escondem o CPF e o CNS e são apagados com o arquivo; o prazo do que fica depois da importação continua com o
+  encarregado de dados.*
 
 ### Entrega 2, Agenda (09/12/2026)
 
@@ -880,3 +884,218 @@ Da segunda correção (reverificação da máscara; um grave e três menores):
 - Os critérios de aceite 1 a 3 do [`FASE-1.md`](FASE-1.md), que estavam como no inventário de 07/12, passaram a dizer o
   que foi entregue e o que falta (o logotipo da UNIRG nos PDFs; os testes automáticos de acessibilidade e em tablet e o
   aviso de erro que some em 7 s; a importação real, que depende do encarregado de dados e do formato da exportação).
+
+### Entrega 7, Pendências da equipe (22/12/2026)
+
+As pendências que dependiam só da equipe (PENDENCIAS 66, 67, 68, 92, 94, 116, 152, 153, 178, 179, 181 e 204), o aviso
+de erro do critério 2 (U1) e a vaga oferecida na lista de espera (U3). Cada grupo teve um desenho e uma crítica; valeu
+o desenho com as correções da crítica, salvo onde a equipe decidiu outra coisa, e cada frente passou depois por uma
+revisão e uma correção. Todas são de impacto baixo (a equipe decide e registra aqui), e cada uma diz o que muda. O
+detalhe fica nos documentos dos módulos ([`PESSOA.md`](PESSOA.md), [`MIGRACAO.md`](MIGRACAO.md),
+[`AGENDA.md`](AGENDA.md), [`ATENDIMENTO.md`](ATENDIMENTO.md) e [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104),
+e o que ficou para depois, em [`PENDENCIAS.md`](PENDENCIAS.md) (entrega 7) e no
+[`BACKLOG-FASE-2.md`](BACKLOG-FASE-2.md).
+
+Banco (migrações):
+
+- Duas migrações novas no banco da instituição, nesta ordem, travadas em `migracoes-publicadas.json` só na publicação.
+  A `0042_pendencias_da_equipe` só cria tabelas: `encounter_events` (o histórico do atendimento, PENDENCIAS-152) e
+  `institution_logo` (PENDENCIAS-116, com `updated_by` anulável, para a equipe poder gravar depois pela plataforma sem
+  migração nova); nada muda nas tabelas que já existem, e nenhuma linha é gravada. A `0043_chave_do_nome`
+  (PENDENCIAS-66) é separada porque o executor para na primeira falha: se ela falhar (pela trava ou pela codificação),
+  a `0042` já entrou, a API nova funciona e a `0043` é tentada de novo na próxima partida; nada no código depende
+  dela. Impacto baixo: na publicação, o log da partida diz se cada instituição aplicou as duas
+  ([`PUBLICACAO.md`](PUBLICACAO.md), "Nova versão").
+- A `0042` não tem lock_timeout, de propósito: a trava da chave estrangeira em `encounters` (SHARE ROW EXCLUSIVE) é
+  curta depois de obtida, mas a espera por ela não tem limite. Se um lote da importação de atendimentos do legado
+  estiver gravando em `encounters` (até 120 s), a `0042` espera, e as gravações novas em `encounters` esperam junto (a
+  leitura segue), em vez de a `0042` falhar e deixar a API nova sem as tabelas. Impacto baixo: só a publicação feita
+  durante uma importação de atendimentos espera, no máximo o tempo do lote.
+- A chave de busca do nome social e do nome da mãe (`omni_chave_nome`) passa a seguir a regra de `personNameKey`, a do
+  nome civil e do termo digitado: a decomposição Unicode (NFD) sem os sinais U+0300 a U+036F, as trocas que o
+  `toUpperCase` do JavaScript faz (ß para SS, as ligaduras, ı e ſ), as maiúsculas e só A-Z e espaço; as 663 letras do
+  teste dão o mesmo resultado nas duas funções. As letras sem decomposição (ł, đ, ø, æ, œ, ð, þ) saem, como no nome
+  civil: a grafia exata acha, e a sem o traço não (transliterá-las nas duas chaves está no backlog). A `0043` recalcula
+  só as linhas cuja chave muda, sem disparar o gatilho da `0032` e sem mudar `updated_at` (459 ms com 30 mil pessoas
+  sintéticas, 300 regravadas; 2,9 s com 300 mil). Muda duas decisões anteriores: a da entrega 1 (o acento por
+  substituição de texto, para o mesmo resultado em UTF8 e SQL_ASCII) e a da publicação das entregas 0 e 1 (a migração
+  nova só se aparecesse caso real). Impacto baixo: a mãe e o nome social com ś, š, ć e afins passam a ser achados como
+  o nome civil.
+- A `0043` exige o banco em UTF8, por causa do `normalize()`: em outra codificação, para com a mensagem, sem mudar
+  nada (a produção e os testes estão em UTF8). Impacto baixo.
+- A trava da `0043`: `patients` em SHARE ROW EXCLUSIVE, com `SET LOCAL lock_timeout = '30s'`. Ninguém grava; quem lê
+  ou só trava linhas (FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE) continua. Cada espera tem limite de 30 s: a espera
+  pela trava, em que a `0043` já segura as gravações novas em `patients`, e, já com a trava, a espera pela linha de uma
+  pessoa cuja chave muda e que outra transação travou (a unificação, a agenda, o atendimento, um lote da importação),
+  em que nenhuma gravação em `patients` anda. Ao desistir, a `0043` não muda nada e volta na próxima partida. A `0043`
+  trava só `patients`, e a `0042` só `encounters`: entre as duas tabelas não há a ordem inversa à da unificação de
+  pessoas. Mas a revisão do banco mostrou que SHARE ROW EXCLUSIVE não barra FOR UPDATE nem FOR SHARE, e que a
+  unificação de uma pessoa cuja chave muda (FOR UPDATE das pessoas e depois UPDATE em `patients`) pode se travar com a
+  `0043` (impasse): o banco desfaz uma das duas, e a `0043` volta na próxima partida, ou a unificação responde 409
+  `OPERACAO_SIMULTANEA` ("Outra operação alterou os mesmos dados ao mesmo tempo") e é tentada de novo. A equipe mantém
+  SHARE ROW EXCLUSIVE. EXCLUSIVE tiraria o impasse, mas, na espera pela trava (até 30 s), seguraria também o FOR SHARE
+  da agenda e a conferência das chaves estrangeiras de quem grava nas tabelas que apontam para `patients`, quase todo o
+  fluxo clínico; com SHARE ROW EXCLUSIVE, só as gravações em `patients` esperam. A instituição criada depois da
+  publicação aplica a `0043` num banco vazio, sem disputa. Impacto baixo.
+
+Importação do legado (PENDENCIAS 67, 68 e 94; [`MIGRACAO.md`](MIGRACAO.md)):
+
+- Os documentos dos exemplos e dos cabeçalhos são escondidos pela forma, sem saber a coluna (`esconderDocumentos`, a
+  regra (a) do desenho, à letra): 11 ou 15 dígitos, com ou sem máscara, e de 9 a 14 dígitos que fecham um CPF válido
+  com os zeros à esquerda viram "•" com os 2 últimos dígitos, e o trecho que junta mais de um valor é conferido por
+  partes. Vale nos exemplos (antes do corte de 60 caracteres), nos cabeçalhos (antes do corte de 200), no mapeamento
+  guardado e na leitura do que foi gravado antes. Erra para o lado seguro: o celular com o DDD fora dos parênteses, o
+  código de 11 ou 15 dígitos e a data com hora ou o telefone que fecham um CPF por acaso (cerca de 1 em 100) também
+  saem escondidos. Os exemplos vêm das 200 primeiras linhas, até 3 distintos e até 10.000 caracteres lidos por coluna,
+  o que limita o custo da máscara no envio. Impacto baixo: só o exemplo muda, e a coluna se reconhece pelos outros.
+- O nome, o nome da mãe e os dados de saúde dos exemplos (o CID, o motivo, a observação) não são escondidos: servem
+  para reconhecer a coluna, só existem durante o mapeamento, só a gestão os vê e cada leitura vai para a trilha. Isso
+  e o prazo de guarda da prévia e das listas da importação aplicada vão para a lista do encarregado de dados
+  (pendência nova). Impacto baixo até a importação real, que espera o encarregado.
+- Os exemplos são apagados (`exemplos: []`) no fim da importação, nos quatro UPDATEs que já apagam o arquivo e a
+  prévia (a expiração, a aplicação, o descarte e o encerramento): o fim da finalidade não depende de prazo. Os das
+  importações terminadas antes da entrega saem na tarefa periódica e na leitura (`exemplosAntigos`); a RECEBIDA ou
+  PREVIA enviada antes guarda os de antes (sem a máscara, cortados em 60 caracteres) até terminar ou expirar, no
+  máximo 7 dias, e a leitura os esconde. Impacto baixo.
+- Toda leitura do detalhe completo vai para a trilha: `migracao.ver_previa` com a prévia nominal, a ação nova
+  `migracao.ver_importacao` sem ela (com a situação) e `migracao.ver_mapeamento` na leitura do mapeamento guardado
+  (no arquivo sem linha de cabeçalho, os cabeçalhos são a primeira pessoa). O acompanhamento da tela (`?acompanhar=1`,
+  a cada 2 s) vem sem os exemplos e sem as listas da aplicação, com "Coluna N" no lugar dos cabeçalhos, e não grava
+  trilha; a lista vem sem as listas da aplicação. Impacto baixo: a trilha ganha uma linha a cada abertura do detalhe.
+- A expiração de 7 dias da importação RECEBIDA ou PREVIA passa a rodar também na tarefa periódica `migracao`, por
+  instituição, no mesmo tick de hora em hora da agenda (o `JobsService`; na Cloudflare, o cron de hora em hora roda
+  `agenda,migracao`), e o erro de uma instituição não para as outras. É a regra já documentada, cumprida sem depender
+  de alguém abrir a tela. O prazo de guarda do que fica depois da importação entra nessa tarefa quando o encarregado
+  de dados decidir; até lá, nada disso é apagado. Impacto baixo.
+- O XLSX passa por um leitor de zip próprio da migração (`leitura/zip.ts`), sem pacote novo: nenhuma parte descompacta
+  muito além do tamanho que declara (a leitura para no primeiro pedaço que passa dele, no máximo 1.032 bytes depois,
+  ou cerca de 1 MB logo depois de um trecho do fluxo sem saída), a soma declarada até 400 MB é conferida antes, e o
+  zip64, o nome em UTF-8 (flag 0x800) e o descritor de dados são aceitos. Desvio do desenho: a folha e as strings
+  compartilhadas saem em pedaços do `Inflate` do `fflate`, e não do zlib, porque o zlib síncrono do Node não
+  descompacta aos pedaços; o zlib com `maxOutputLength` ficou para as partes pequenas. Impacto baixo.
+- A leitura da planilha fecha a amplificação (o achado grave da crítica): toda linha conta, a vazia também, e a folha
+  com mais de 1.048.576 linhas (o máximo do Excel) é recusada, como a linha ou o texto com mais de 8 MB, mais de
+  10.000 folhas e a parte que, passados 8 MB, descompacta mais de 100 vezes o compactado; as células são lidas só até
+  a coluna 200; e as strings compartilhadas, só até a maior que uma célula usa, guardadas num bloco de bytes fora do
+  heap, até 4.194.304 textos e 128 MB (subir o teto só alongaria o tempo com o laço de eventos parado). A recusa é 422
+  `ARQUIVO_RECUSADO`. Como a folha é lida aos pedaços, o defeito no fim dela aparece na prévia, e não no envio. O
+  critério de aceite, medido com o heap de 512 MB: os três casos da crítica são recusados em até 0,41 s, com até 26 MB
+  a mais, e a planilha legítima de 400 mil linhas dá o mesmo resultado de antes, no mesmo tempo (uns 2,2 s). Impacto
+  baixo: o gerador que grava um texto por célula, com mais de 10 colunas de texto, passa do teto, e a mensagem pede
+  salvar de novo como pasta de trabalho do Excel ou separar o arquivo.
+- O leitor de zip comum (`billing/zip.ts`, que a carga da CID-10 usa) descompacta cada entrada só até o tamanho que
+  ela declara (`maxOutputLength`) e aceita um teto opcional da soma declarada. A CID-10 usa 16 MB de soma, e não os
+  100 MB do exemplo da decisão, e conta as quebras de linha de cada planilha antes de virar texto, até 100.000 (o
+  DATASUS tem menos de 15 mil subcategorias). O leitor da malha do território fica para o backlog. Impacto baixo.
+- A reimportação dos agendamentos junta (`||`) em `legacy_data` a data e o motivo do cancelamento da linha: quando a
+  situação muda (com a situação de lá) e também na linha que muda sem mudar a situação (a falta remarcada no legado
+  entre duas importações, num UPDATE por lote), fora do agendamento cancelado, que tem as colunas; a situação de lá só
+  é atualizada quando a situação muda. A data vai em ISO UTC, pela hora local da linha no fuso da instituição; a chave
+  que a linha não traz fica de fora (o `||` nunca apaga o que estava guardado); o agendamento achado só pelo código
+  (sem vínculo) que não muda de situação não recebe; e `updated_at` não muda. O cálculo do hash da linha não mudou. A
+  origem ligada antes que só depois vira remarcada, e o `REMARCADO` gravado antes com o padrão, ficam como pendência
+  nova (a opção (a) do desenho). Impacto baixo.
+
+Relatórios (PENDENCIAS 178, 181, 179 e 116; [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
+
+- O PDF dos relatórios cabe na memória pela folha compactada e pelo teto do peso, e não só pelo teto das linhas. Cada
+  folha pronta vira os bytes já comprimidos, com as chaves fixas das três fontes; foi adotada porque passou no
+  critério da equipe: o heap retido por unidade caiu de uns 2,1 KB para uns 0,03 KB no AG02 do ano, e o texto e o
+  número de folhas não mudaram no AG02, no AG09 e no construtor. Com isso, o `TETO_PESO_PDF` foi recalibrado para o
+  mesmo orçamento de 150 MB: 200.000 (dois terços do orçamento divididos pelo pior caso medido, 0,5 KB por unidade nas
+  folhas só com o cabeçalho do grupo), e não os uns 70.000 da conta sem a compactação. Acima dele, 422
+  `LINHAS_DEMAIS` com o motivo (`peso`, ou `paginas` quando só os grupos passam do teto) e a mensagem que aponta o
+  XLSX e o CSV; o teto de 30.000 linhas continua. Impacto baixo: o AG02 e o AG09 do ano cabem; o construtor com muitas
+  colunas para antes (com 40 colunas, em 4.878 linhas), e o XLSX e o CSV levam tudo.
+- Um PDF por vez no processo inteiro (todas as instituições), tomada no baixar antes de exportar e solta depois do
+  `arquivo()`, com o prazo de 60 s contando a espera; por instituição, continuam 2 relatórios. O desenho cede a vez ao
+  laço de eventos a cada 100 linhas, grupos ou folhas (o motor já esperava o escritor, a condição da decisão), e a
+  maior pausa do AG02 do ano caiu de 2,8 s para 0,1 s. A revisão mostrou que a vez do processo, tomada antes da vaga
+  da instituição, fica presa enquanto o PDF espera a vaga da própria instituição, e que a fila não limita os PDFs por
+  instituição: a equipe manteve a ordem decidida, registrou o risco (sem limite de pedidos nas rotas, quem enche a
+  própria fila e pede um PDF barra os PDFs das outras instituições, até 60 s a cada pedido) e deixou para decidir se a
+  vez passa para depois da vaga e se a fila fica com no máximo 1 PDF por instituição. Impacto baixo: um PDF grande
+  espera o outro (de 12 a 14 s o maior aceito), e o XLSX e o CSV não esperam.
+- A aba Totais do XLSX escreve o grupo sem valor pelo critério do PDF (`textoDasPartes(...).temValor`): "Sem
+  profissional" na coluna do campo do nível, na linha do grupo e nas dos grupos de dentro dele, sem o texto fixo do
+  começo do cabeçalho, e com o código vazio. Impacto baixo.
+- Repetir um relatório fixo pelo histórico traz todos os filtros sem guardar os valores do formulário:
+  `formularioDaExecucao` faz o caminho de volta do `aplicarFormulario` a partir da especificação gravada; o vazio volta
+  vazio, e o campo com máscara volta só com os dígitos. O que a definição de hoje não tem deixa o formulário
+  incompleto, com o aviso, até "Voltar aos padrões"; o escolhido que não está na lista de quem repete aparece como
+  "Item fora da sua lista", com o aviso no próprio campo (na revisão, o aviso saiu do alto do formulário para o campo).
+  A limpeza futura do prazo de guarda de `report_runs` precisa marcar a execução mascarada, que a repetição trata como
+  incompleta. Impacto baixo.
+- O logotipo fica numa tabela de uma linha no banco da instituição (`institution_logo`), e não no `tenants.settings`
+  do mestre, que é lido inteiro a cada resolução do catálogo. A gestão o troca em Administração > Instituição
+  (`parametros.gerir`); a opção só pela plataforma (`PUT` e `DELETE /platform/tenants/:id/logo`, sem tela) foi
+  comparada e descartada: o logotipo é da instituição, e cada troca dependeria da equipe. Por isso o "Quem" da
+  pendência passou a ser a gestão da UNIRG, que envia em Administração > Instituição, com a equipe ajudando se pedirem.
+  O upsert e a trilha (só o resumo, com o sha256) vão na mesma transação, no modelo de `documents.controller.ts`. A aba
+  é carregada sob demanda (`next/dynamic`), para o zod de `@omnisaude/shared/relatorios` não pesar no começo da
+  Administração. Impacto baixo.
+- O arquivo do logotipo é conferido pelo conteúdo: PNG ou JPEG pela assinatura, até 300 KB, até 600 pixels no lado
+  maior (lidos do cabeçalho; a imagem maior é recusada com mensagem, e não reduzida), os dados do PNG no tamanho exato
+  que o cabeçalho declara (contra a bomba de descompressão, que o pdf-lib aceitava e que custava até 1,1 s a cada PDF)
+  e um embed de teste; a falha é 400 `LOGOTIPO_INVALIDO`. Na revisão, a conferência passou a recusar também o que um
+  logotipo não usa e que o leitor de PNG do pdf-lib abre sem limite: a animação (APNG), a paleta acima de 256 cores,
+  um segundo IHDR e o arquivo sem o IEND no fim (com um tEXt sem o byte nulo, o pdf-lib ficava num laço sem fim, que
+  travava o processo inteiro já no envio). A prévia da tela mostra a imagem como o PDF a desenha, sem girar pela
+  orientação do EXIF. Impacto baixo: os PNG de um programa de imagem continuam aceitos.
+- No PDF, o logotipo fica no canto de cima à esquerda de toda página, no maior tamanho que cabe em 110 × 32 pt, sem
+  deformar; só as linhas que começam ao lado dele ficam recuadas (a correção da crítica, que evita cortar os filtros).
+  Os documentos clínicos (a guia, a receita e o atestado) ficam para depois, com a mesma tabela. Impacto baixo.
+
+Atendimento e encaminhamentos (PENDENCIAS 152, 153 e 204; [`ATENDIMENTO.md`](ATENDIMENTO.md)):
+
+- A troca de preceptor fica no histórico do atendimento (`encounter_events`, da `0042`, no molde de
+  `appointment_events` e `referral_events`) como `PRECEPTOR_TROCADO`, com o motivo, na mesma transação do preceptor
+  novo; o banco exige o usuário e um motivo não vazio na troca. O motivo é texto livre: fica na tabela, como
+  `cancel_reason` e `late_entry_reason`, e não vai para a trilha, que guarda os ids e o `eventoId`. O painel traz cada
+  troca (quando, quem trocou, de quem, para quem e o motivo), e o cabeçalho mostra a marca "Preceptor trocado". As
+  trocas de antes da `0042` não são reconstruídas (o motivo nunca foi gravado), e a tabela não vai ao BI (sem GRANT ao
+  `omni_bi`). Impacto baixo.
+- A assinatura com o rodapé é uma opção do `renderDocument` (`assinaturaComORodape`), ligada só na guia de referência:
+  o desenho de hoje fica intacto, e só com a opção se mede o fim e se abre a folha seguinte (a saída mais segura da
+  crítica). O sha256 do conteúdo de cada folha (a receita longa com e sem o campo da assinatura digital, a guia longa
+  sem a opção) prova que os outros documentos não mudam. A opção vale só no documento sem o campo da assinatura
+  digital: ligá-la noutros pede medir também esse campo (backlog). Impacto baixo.
+- No acompanhamento do encaminhamento externo, a emissão é o dia mais antigo entre o registro do encaminhamento
+  (`created_at`) e o início do atendimento de origem (`started_at`); sem atendimento, só o registro. A comparação é
+  pelo dia, no fuso da instituição: no mesmo dia, uma hora anterior à da emissão passa. Vale para a realização (também
+  a informada com a contrarreferência) e para a data marcada, e confere só a data enviada, nunca a já gravada. Na
+  correção, o dia fora dos anos da tela (1900 a 2200) passou a ser recusado também na API, a mensagem passou a dizer
+  "antes do início do atendimento de origem" quando o dia vem dele, e o documento do módulo passou a dizer que o
+  atendimento deixado aberto de um dia anterior não tem limite de dias. Esse caso e o registrado com data passada
+  ainda podem dar dias negativos no construtor (na fonte Encaminhamentos de [`RELATORIOS.md`](RELATORIOS.md) e em
+  [`PENDENCIAS.md`](PENDENCIAS.md)). Impacto baixo.
+
+Telas: os avisos e a lista de espera (U1 e U3; [`AGENDA.md`](AGENDA.md), seção 10 e decisão 41):
+
+- O aviso (`toast`) passou a ser um componente próprio (a opção (a) do desenho): o erro fica até a pessoa fechar (o ×
+  ou o Esc), e o sucesso e a informação ficam 5 s, com pausa sob o ponteiro e o foco. Dois anunciadores ocultos,
+  montados desde a carga: o assertivo para o erro e o educado para o resto, cada aviso falado uma vez, com o tipo
+  antes do texto; no máximo 3 erros à vista (o quarto tira o mais antigo), e a repetição junta num cartão. A crítica
+  via impacto médio no "o erro fica até fechar", porque o texto pode ter nome de paciente e o computador da recepção é
+  compartilhado; a equipe decidiu com a mitigação: os avisos saem na saída, no 401 e na troca de lotação aceita (a
+  recusada os mantém), e, na saída e no 401 com a sessão aberta, a sessão dos avisos termina, e o que uma tela dela
+  ainda pedir depois não entra. Por isso a tela de entrada deixou de mostrar o "Sessão encerrada" depois do 401 (um
+  aviso próprio da tela de entrada está no backlog). Impacto baixo, com a mitigação.
+- Nas camadas modais do Radix (os diálogos, a gaveta do encaminhamento, a do menu, a busca global, o painel de POPs e
+  a troca de lotação), o clique no aviso nunca conta como clique fora (também no cartão que o × acabou de tirar), e o
+  Esc vem em duas etapas: primeiro o aviso que chegou depois da abertura, depois a camada (o de antes fica). A pilha
+  sobe, por uma variável CSS, acima das barras fixas do rodapé (o Gerar atendimentos, a Validação, o construtor, a
+  gaveta do encaminhamento) e do rodapé do diálogo ou da gaveta, quando passaria por cima dele. Ao fechar um aviso, o
+  foco vai ao × do seguinte ou do anterior; sem outro, a quem tinha o foco, se continua habilitado, ou ao conteúdo.
+  Impacto baixo.
+- O item da lista de espera com a vaga oferecida diz o dia, a hora e a agenda; na agenda por ordem de chegada, só o
+  turno, sem o número da ficha, que a marcação não garante (ela dá a menor ficha livre do turno), e o encaixe dito
+  (`encaixe` na `VagaOfertada`). A linha aparece só no `OFERTADO`, e o Agendar com a vaga oferecida já escolhida ficou
+  para depois (backlog). Impacto baixo.
+
+Do orquestrador (testes):
+
+- O teste de desempenho da importação da vigilância (`apps/api/test/vigilancia-importacao-banco.test.ts`) passou a
+  aumentar a espera do pedido (`ImportacaoService.esperaMs = 200_000`, devolvida no fim do arquivo). Com a máquina
+  ocupada por outras suítes, a aplicação das 60 mil linhas passava dos 20 s e a API respondia 202 em vez de 200. O
+  teste mede o heap e o laço de eventos, não a velocidade. Impacto baixo.

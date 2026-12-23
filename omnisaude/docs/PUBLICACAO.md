@@ -196,12 +196,22 @@ configurar o banco; sem os segredos, só o login falha, com uma mensagem dizendo
   (território, endemias, vigilância) só aparecem numa instituição `demo` recriada.
 - **Nova versão:** commit no branch de produção. A Cloudflare refaz as telas e a imagem, troca o container e
   a API aplica as migrações pendentes ao subir. Se a migração de uma instituição falhar, as demais continuam
-  no ar e o erro fica no log do container.
+  no ar e o erro fica no log do container. Cada migração vai numa transação: a que falha não leva junto as
+  anteriores da mesma partida e volta na partida seguinte (uma troca de segredo ou uma versão nova); até lá, a
+  plataforma mostra a versão anterior do banco da instituição.
+- **Publicação da entrega 7 da Fase 1:** confira no log da partida que cada instituição aplicou a
+  `0042_pendencias_da_equipe` e a `0043_chave_do_nome`. A `0043` espera até 30 s pela trava da tabela de pessoas e
+  pode falhar pela espera (55P03) ou por um impasse com a unificação de pessoas (40P01). Nesse caso, a `0042` já
+  entrou e a API funciona: o log diz que a instituição segue na versão anterior, e a próxima partida (uma troca de
+  segredo ou uma versão nova) aplica a `0043`. Depois de conferidas, as duas entram em
+  `packages/database/prisma/migracoes-publicadas.json`. A instituição criada depois aplica as duas num banco vazio.
 - **Troca de segredo:** salve no painel. Na próxima requisição o Worker percebe a mudança e reinicia a API com
   os valores novos.
 - **Jobs:** os Cron Triggers chamam a API a cada 5 minutos (confirmações do WhatsApp, envio à RNDS e
-  vigilância: escalonamento ao plantão, prazo vencido e recuperação do gatilho) e às 09:00 UTC (SIGTAP, que
-  só sincroniza no primeiro dia útil do mês). Isso mantém a instância sempre ligada;
+  vigilância: escalonamento ao plantão, prazo vencido e recuperação do gatilho), de hora em hora (a agenda, que
+  garante e recalcula as vagas dos dias até o horizonte, e, desde a entrega 7 da Fase 1, a migração do legado, que
+  expira a importação recebida ou com a prévia parada há mais de 7 dias) e às 09:00 UTC (SIGTAP, que só sincroniza
+  no primeiro dia útil do mês). Isso mantém a instância sempre ligada;
   conte com o custo de uma instância `basic` em tempo integral, além do PlanetScale e do R2 (preços atuais
   nas páginas de preço de cada produto).
 - **Mais fôlego:** em `wrangler.jsonc`, `instance_type` `"standard-1"` dobra a CPU e quadruplica a memória.
@@ -245,6 +255,9 @@ primeiro gestor (papel Gestor, lotado nela): `unidade` e `gestor` são obrigató
   nasce com a IA, o assistente, a IA dos relatórios, o simulador e o ditado clínico desligados; a plataforma liga depois, em
   `PATCH /omnisaude/api/platform/tenants/<id>` (`{"settings": {"modulos": [...], "ditadoEnabled": true}}`, por
   exemplo).
+- O logotipo dos PDFs dos relatórios não vem na criação: o gestor o envia em Administração > Instituição (PNG ou JPEG,
+  até 300 KB e 600 pixels no lado maior; desde a entrega 7 da Fase 1). Sem ele, o PDF sai como antes, só com o nome da
+  instituição no cabeçalho.
 - A resposta traz `tenantId`, a `unidade`, o `gestor` e a **`senhaProvisoria`, mostrada uma única vez**: ela não fica
   guardada nem vai para trilha nenhuma. Entregue-a ao gestor por um canal seguro; no primeiro acesso ele troca a senha.
 - Repetir a mesma chamada (mesma sigla e mesmo CNPJ) completa uma criação interrompida e, enquanto ninguém entrou,

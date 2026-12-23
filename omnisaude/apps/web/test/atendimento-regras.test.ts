@@ -97,6 +97,7 @@ function painel(extra: Partial<PainelAtendimento> = {}): PainelAtendimento {
     chegadaDesfeitaDe: null,
     dataPassada: null,
     cancelamento: null,
+    trocasDePreceptor: [],
     legado: null,
     registros: [],
     acoes: acoes(),
@@ -196,6 +197,39 @@ describe('rótulos e marcas', () => {
     expect(m[1]!.dica).toBe('Sistema anterior, código AT-77');
     expect(m[2]!.dica).toBe('Do agendamento nº 91');
     expect(r.marcasDoPainel(painel(), quando)).toEqual([]);
+  });
+
+  it('as trocas de preceptor: uma marca "Preceptor trocado" por troca, na ordem e depois das outras, com quando, quem, de quem para quem e o motivo', () => {
+    const quando = (v: string) => `[${v.slice(0, 16)}]`;
+    const m = r.marcasDoPainel(
+      painel({
+        legado: { sistema: 'Sistema anterior', codigo: 'AT-77' },
+        trocasDePreceptor: [
+          {
+            em: '2026-12-12T13:15:00.000Z',
+            por: { id: 'u-acad', nome: 'Ana Estudante' },
+            de: { id: EU, nome: 'Dra. Clara Inventada' },
+            para: { id: 'u-paulo', nome: 'Dr. Paulo Fictício' },
+            motivo: 'A preceptora foi chamada para a sala de urgência',
+          },
+          { em: '2026-12-12T15:40:00.000Z', por: { id: 'u-gestora', nome: 'Gestora Inventada' }, de: null, para: { id: EU, nome: 'Dra. Clara Inventada' }, motivo: 'Volta da preceptora' },
+        ],
+      }),
+      quando,
+    );
+    expect(m.map((x) => [x.rotulo, x.tom])).toEqual([
+      ['Importado do sistema anterior', 'slate'],
+      ['Preceptor trocado', 'slate'],
+      ['Preceptor trocado', 'slate'],
+    ]);
+    expect(m[1]!.dica).toBe('Em [2026-12-12T13:15] por Ana Estudante: de Dra. Clara Inventada para Dr. Paulo Fictício. Motivo: A preceptora foi chamada para a sala de urgência');
+    // Sem o preceptor de antes: "de sem preceptor".
+    expect(m[2]!.dica).toBe('Em [2026-12-12T15:40] por Gestora Inventada: de sem preceptor para Dra. Clara Inventada. Motivo: Volta da preceptora');
+    // Quem trocou sem nome (usuário não achado): a dica sai sem o "por".
+    const semNome = r.marcasDoPainel(painel({ trocasDePreceptor: [{ em: '2026-12-12T13:15:00.000Z', por: { id: 'u-x', nome: '' }, de: null, para: null, motivo: 'Troca' }] }), quando);
+    expect(semNome.map((x) => x.dica)).toEqual(['Em [2026-12-12T13:15]: de sem preceptor para sem preceptor. Motivo: Troca']);
+    // O painel da API anterior (sem o campo, durante a troca de versão) não quebra a tela.
+    expect(r.marcasDoPainel({ ...painel(), trocasDePreceptor: undefined as never }, quando)).toEqual([]);
   });
 
   it('as marcas da linha: registrado depois e aberto de um dia anterior', () => {

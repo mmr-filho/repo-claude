@@ -190,9 +190,10 @@ export interface Marca {
 
 /**
  * As marcas do atendimento no painel: "Registrado depois" (o motivo, quem e quando registrou), "Importado do sistema
- * anterior" e a chegada desfeita do cancelado. `dataHora` formata o instante no fuso da instituição.
+ * anterior", a chegada desfeita do cancelado e uma "Preceptor trocado" por troca, da mais antiga para a mais nova
+ * (quando, quem trocou, de quem para quem e o motivo). `dataHora` formata o instante no fuso da instituição.
  */
-export function marcasDoPainel(p: Pick<PainelAtendimento, 'dataPassada' | 'registradoEm' | 'legado' | 'chegadaDesfeitaDe'>, dataHora: (v: string) => string): Marca[] {
+export function marcasDoPainel(p: Pick<PainelAtendimento, 'dataPassada' | 'registradoEm' | 'legado' | 'chegadaDesfeitaDe' | 'trocasDePreceptor'>, dataHora: (v: string) => string): Marca[] {
   const out: Marca[] = [];
   if (p.dataPassada) {
     const quem = p.dataPassada.registradoPor ? ` por ${p.dataPassada.registradoPor.nome}` : '';
@@ -200,6 +201,12 @@ export function marcasDoPainel(p: Pick<PainelAtendimento, 'dataPassada' | 'regis
   }
   if (p.legado) out.push({ rotulo: 'Importado do sistema anterior', dica: `${p.legado.sistema}, código ${p.legado.codigo}`, tom: 'slate' });
   if (p.chegadaDesfeitaDe) out.push({ rotulo: 'Chegada desfeita', dica: `Do agendamento nº ${p.chegadaDesfeitaDe.codigo}`, tom: 'slate' });
+  const preceptor = (u: { nome: string } | null) => u?.nome || 'sem preceptor';
+  // `?? []`: durante a troca de versão, a tela nova pode ler o painel da API anterior, ainda sem o campo.
+  for (const t of p.trocasDePreceptor ?? []) {
+    const quem = t.por?.nome ? ` por ${t.por.nome}` : '';
+    out.push({ rotulo: 'Preceptor trocado', dica: `Em ${dataHora(t.em)}${quem}: de ${preceptor(t.de)} para ${preceptor(t.para)}. Motivo: ${t.motivo}`, tom: 'slate' });
+  }
   return out;
 }
 

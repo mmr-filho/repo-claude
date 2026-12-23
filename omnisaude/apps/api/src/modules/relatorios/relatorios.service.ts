@@ -59,6 +59,7 @@ import {
 import { AuditService } from '../../core/audit.service';
 import type { RequestContext } from '../../core/context';
 import { DomainError } from '../../core/errors';
+import { lerLogotipo } from '../admin/logotipo';
 import { uuidv7 } from '../migracao/pessoas-banco';
 import { catalogoDoUsuario, chavesDoCatalogo, dataHoraLocal, exigirRota, hojeDe, nomeDoUsuario, nomesDasReferencias, permissoesDe, unidadeDaSessao, ValidacaoRelatorios, type QuemPede } from './acesso';
 import { EscritorCsv } from './exportacao/csv';
@@ -404,7 +405,7 @@ export class RelatoriosService {
     let resumo: ResumoRelatorio;
     let conteudo: Buffer;
     try {
-      const escritor = novoEscritor(formato, await this.dadosDoArquivo(ctx, p, new Date(inicio)));
+      const escritor = novoEscritor(formato, await this.dadosDoArquivo(ctx, p, new Date(inicio), formato));
       [resumo, conteudo] = await this.execucao.vezDoArquivo(formato, prazo, async () => {
         const r = await this.motor.exportar(this.entrada(ctx, p), formato, escritor, prazo);
         return [r, await escritor.arquivo()] as const;
@@ -417,7 +418,9 @@ export class RelatoriosService {
     return { conteudo, nome: nomeArquivoRelatorio(p.titulo, formato, p.hoje), tipo: FORMATOS_EXPORTACAO[formato].tipoConteudo, linhas: resumo.totalLinhas, execucaoId };
   }
 
-  private async dadosDoArquivo(ctx: RequestContext, p: Preparada, geradoEm: Date): Promise<DadosExportacao> {
+  /** O cabeçalho do arquivo; no PDF, também o logotipo da instituição (docs/RELATORIOS.md, decisão 104). */
+  private async dadosDoArquivo(ctx: RequestContext, p: Preparada, geradoEm: Date, formato: FormatoExportacao): Promise<DadosExportacao> {
+    const logotipo = formato === 'pdf' ? await lerLogotipo(ctx.db) : null;
     return {
       instituicao: ctx.tenant.name,
       titulo: p.titulo,
@@ -430,6 +433,7 @@ export class RelatoriosService {
       geradoEm: dataHoraLocal(geradoEm, ctx.tenant.timeZone),
       usuario: await nomeDoUsuario(ctx),
       fixo: p.fixo,
+      logotipo: logotipo && { ...logotipo, aoFalhar: (e) => this.logger.warn(`O PDF do relatório saiu sem o logotipo da instituição (o pdf-lib não o abriu): ${e instanceof Error ? e.message : String(e)}`) },
     };
   }
 

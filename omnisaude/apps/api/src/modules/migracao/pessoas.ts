@@ -638,6 +638,126 @@ export function exibirValor(campo: string, v: string | null): string | null {
   return v;
 }
 
+/**
+ * Trecho de dígitos com ponto, hífen, barra ou espaço entre eles (o documento digitado com máscara ou em grupos). Os 2
+ * dígitos à mostra do documento já escondido (depois de 9 ou mais "•") não começam trecho: escondendo de novo, eles
+ * não se juntam ao número que vem depois.
+ */
+const TRECHO_DE_DIGITOS = /(?<!•{9}\d?)\d[\d.\/\s-]*\d/g;
+/** O CNS nos quatro grupos da carteirinha ("281 0000 0000 1234"), achado dentro do trecho que junta mais valores. */
+const CNS_EM_GRUPOS = /(?<!\d)\d{3}\s\d{4}\s\d{4}\s\d{4}(?!\d)/g;
+/**
+ * O CPF em grupos ("123.456.789-09", "123 456 789 09" e o que perdeu o zero, "12.345.678-90"), achado dentro do trecho
+ * que junta mais valores: a data e o CPF, ou o mapeamento guardado, com "_" no lugar dos separadores.
+ */
+const CPF_EM_GRUPOS = /(?<!\d)\d{1,3}[.\s]\d{3}[.\s]\d{3}[\s-]\d{2}(?!\d)/g;
+/** Dígitos colados num pedaço: o número exportado como decimal ("12345678909.0"), dois CPFs ligados por hífen. */
+const DIGITOS_COLADOS = /\d{11,}/g;
+
+/**
+ * O trecho tem a forma de um CPF ou CNS: 11 ou 15 dígitos; 9 a 10 dígitos que fecham um CPF com os zeros à esquerda
+ * (o CPF que a planilha guardou como número e perdeu o zero, também com a máscara: o importador o lê como CPF); ou 12
+ * a 14 dígitos que são um CPF completado com zeros à esquerda (a largura da coluna no legado). Com ou sem máscara: a
+ * data com hora e o telefone cujos dígitos fecham um CPF por acaso também saem escondidos (só o exemplo muda).
+ */
+function temFormaDeDocumento(trecho: string): boolean {
+  const d = trecho.replace(/\D/g, '');
+  if (d.length === 11 || d.length === 15) return true;
+  if (d.length === 9 || d.length === 10) return isValidCpf(d.padStart(11, '0'));
+  return d.length > 11 && d.length < 15 && /^0+$/.test(d.slice(0, -11)) && isValidCpf(d.slice(-11));
+}
+
+/** O documento como na prévia (exibirValor): "•" no lugar dos dígitos e os 2 últimos; o CPF sem o zero, com 11. */
+function documentoEscondido(trecho: string): string {
+  const d = trecho.replace(/\D/g, '');
+  return `${'•'.repeat(Math.max(d.length, 11) - 2)}${d.slice(-2)}`;
+}
+
+/** O texto escondido se tem a forma de documento; senão, como está. */
+const escondidoSeDocumento = (t: string) => (temFormaDeDocumento(t) ? documentoEscondido(t) : t);
+
+/**
+ * O pedaço entre espaços e barras de um trecho que junta mais valores: o documento inteiro ou, dentro dele, a
+ * sequência de 11 ou mais dígitos colados ("12345678909.0", "12345678909-98765432100").
+ */
+const pedacoEscondido = (p: string) => (temFormaDeDocumento(p) ? documentoEscondido(p) : p.replace(DIGITOS_COLADOS, escondidoSeDocumento));
+
+/**
+ * CPF e CNS escondidos num texto qualquer, pela forma e em qualquer coluna (o exemplo da estrutura, o cabeçalho que
+ * veio da primeira linha de dados no arquivo sem cabeçalho): o resto do texto fica como está. O trecho que junta mais
+ * de um valor (a data e o CPF, dois CPFs) é conferido por partes: o CNS e o CPF em grupos e, depois, cada pedaço entre
+ * espaços e barras. Aplicar de novo não muda o que já saiu escondido.
+ */
+export function esconderDocumentos(v: string): string {
+  return v.replace(TRECHO_DE_DIGITOS, (trecho) =>
+    temFormaDeDocumento(trecho)
+      ? documentoEscondido(trecho)
+      : trecho
+          .replace(CNS_EM_GRUPOS, documentoEscondido)
+          .replace(CPF_EM_GRUPOS, escondidoSeDocumento)
+          .replace(/[^\s/]+/g, pedacoEscondido),
+  );
+}
+
+/** Começo do valor lido para o exemplo: cobre o documento que começa antes do corte e termina depois. */
+const COMECO_DO_EXEMPLO = 1000;
+
+/**
+ * Exemplo de uma coluna na estrutura do arquivo: CPF e CNS escondidos e, depois, o corte em 60 caracteres (escondido
+ * antes do corte, para não sobrar meio documento). Só o começo do valor é lido (a célula pode ter até 8 MB), e o
+ * exemplo sai numa string própria (a concatenação que o `slice` achata, como `propria` em leitura/xlsx.ts): a fatia
+ * seguraria a célula inteira enquanto a estrutura vive.
+ */
+export function exemploDaColuna(v: string): string {
+  const x = valorCurto(esconderDocumentos(cortarTexto(v, COMECO_DO_EXEMPLO)));
+  return x.length < 13 ? x : (' ' + x).slice(1);
+}
+
+/** Linhas do arquivo lidas para os exemplos das colunas. */
+const LINHAS_DE_EXEMPLO = 200;
+/**
+ * Caracteres lidos por coluna para os exemplos: a máscara custa pelo tamanho do valor, e a coluna com o mesmo valor
+ * longo em todas as linhas nunca junta 3 exemplos distintos. O valor curto repetido cabe nas 200 linhas; o de 1.000
+ * caracteres para depois de 10. Medido no pior caso (200 colunas com o mesmo valor de 1.000 caracteres em todas as
+ * linhas): de 0,1 a 0,25 s de máscara no envio, contra 2,6 a 4 s sem o teto.
+ */
+const LEITURA_DOS_EXEMPLOS = 10_000;
+
+/**
+ * Até 3 exemplos distintos de cada coluna, das primeiras 200 linhas, como `exemploDaColuna` os mostra (o repetido é
+ * conferido pelo que aparece), até LEITURA_DOS_EXEMPLOS caracteres lidos na coluna.
+ */
+export function exemplosDasColunas(colunas: number, linhas: Iterable<{ valores: readonly string[] }>): string[][] {
+  const exemplos: string[][] = Array.from({ length: colunas }, () => []);
+  const lidos: number[] = new Array<number>(colunas).fill(0);
+  let n = 0;
+  for (const l of linhas) {
+    l.valores.forEach((v, i) => {
+      if (i >= colunas || exemplos[i]!.length >= 3 || lidos[i]! >= LEITURA_DOS_EXEMPLOS) return;
+      const x = v.trim();
+      if (!x) return;
+      lidos[i] = lidos[i]! + Math.min(x.length, COMECO_DO_EXEMPLO);
+      const mostrado = exemploDaColuna(x);
+      if (!exemplos[i]!.includes(mostrado)) exemplos[i]!.push(mostrado);
+    });
+    if (++n >= LINHAS_DE_EXEMPLO) break;
+  }
+  return exemplos;
+}
+
+/** Teto do cabeçalho: o de verdade é curto, e a célula enorme na linha do cabeçalho seria escondida a cada leitura. */
+const TETO_DO_CABECALHO = 200;
+
+/**
+ * Cabeçalho de uma coluna, na estrutura e no mapeamento guardado: CPF e CNS escondidos (no arquivo sem cabeçalho, a
+ * primeira linha de dados faz as vezes dele) e o corte em 200 caracteres, escondido antes do corte, como o exemplo.
+ * Aplicar de novo não muda nada.
+ */
+export function cabecalhoDaColuna(v: string): string {
+  const x = esconderDocumentos(cortarTexto(v, COMECO_DO_EXEMPLO));
+  return x.length > TETO_DO_CABECALHO ? `${cortarTexto(x, TETO_DO_CABECALHO - 3)}...` : x;
+}
+
 /** Os campos de grupos que mudam juntos: mudar um deles regrava o grupo inteiro. */
 const GRUPOS: string[][] = [
   ['situacao', 'motivo_inativacao'],

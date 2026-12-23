@@ -171,6 +171,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
         <main id="conteudo" tabIndex={-1} className="mx-auto w-full max-w-[1400px] flex-1 p-3 focus:outline-none sm:p-6">
           {children}
+          {/* Com avisos e uma barra no rodapé da página (agenda/hooks.ts, avisosSobreAPagina), o fim da página ganha a
+              altura da pilha: no fim da rolagem, a barra sobe acima dela, e as últimas linhas não ficam sob os avisos. */}
+          <div aria-hidden style={{ height: 'var(--avisos-sobre-a-pagina, 0px)' }} />
         </main>
       </div>
       <Dialog open={switcher} onOpenChange={setSwitcher} title="Trocar unidade ou papel" description="As permissões passam a valer para o novo contexto.">

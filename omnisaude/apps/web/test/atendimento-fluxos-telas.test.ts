@@ -244,7 +244,7 @@ describe('Gerar atendimentos (/atendimentos/gerar)', () => {
     expect(h).toContain('aria-label="Selecionar José Inventado, 07:00"');
     expect(h).toContain('aria-label="Selecionar Ana Exemplo, 07:20"');
     expect(h).toContain('aria-label="Registrar a chegada de José Inventado"');
-    expect(h).toContain('aria-label="Desfazer a chegada de Maria Exemplo"');
+    expect(h).toContain('aria-label="Desfazer chegada de Maria Exemplo"');
     expect(h).toContain('aria-label="Chegada tardia de Lia Teste"');
     // A recepção não lê o prontuário: o número do atendimento sem o link.
     expect(h).toContain('Nº 4321');
@@ -312,6 +312,22 @@ describe('Gerar atendimentos (/atendimentos/gerar)', () => {
     expect(pagina.match(/onFeito=\{\(\) => void recarregarEFocar\(dialogo\.linha\)\}/g)).toHaveLength(2);
     expect(pagina).toContain("void r.reload().then(() => setFoco({ alvo: 'linha', agendamentoId: l.agendamento.id }))");
     expect(pagina).not.toContain('setTimeout(() => tituloDoResultado');
+  });
+
+  it('a chegada indo à API (da linha e do lote): o botão fica ocupado sem desabilitar, e o foco não vai ao corpo da página', () => {
+    const acoes = { chegada: nada, tardia: nada, desfazer: nada };
+    const h = html(createElement(TabelaDoDia, { linhas: LINHAS, selecionados: new Set(), onAlternar: nada, fuso: FUSO, abreAtendimento: false, acoes, chegando: 'ag-1', legenda: 'Agendados de hoje', cabecalho: null }));
+    // Desabilitado, o navegador tirava o foco do botão; na recusa da API, o aviso não o devolvia (ficava no corpo).
+    const ocupado = abertura(h, 'aria-label="Registrar a chegada de José Inventado"');
+    expect(ocupado).toContain('aria-busy="true"');
+    expect(ocupado).toContain('aria-disabled="true"');
+    expect(ocupado).not.toMatch(/\sdisabled=""/);
+    // Só a linha que está indo à API.
+    expect(abertura(h, 'aria-label="Registrar a chegada de Ana Exemplo"')).not.toMatch(/aria-busy|aria-disabled|\sdisabled=""/);
+    // O lote: ocupado enquanto envia; desabilitado só sem ninguém escolhido.
+    const pagina = readFileSync(fileURLToPath(new URL('../src/app/(app)/atendimentos/gerar/page.tsx', import.meta.url)), 'utf8');
+    expect(pagina).toMatch(/<BotaoOcupavel\s+onClick=\{registrar\}\s+ocupado=\{enviando\}\s+disabled=\{!sel\.size\}/);
+    expect(pagina).not.toContain('loading={enviando}');
   });
 
   it('o resultado do lote: um por pessoa, a recusa primeiro, com o aberto que impede e o "Resolver"', () => {
