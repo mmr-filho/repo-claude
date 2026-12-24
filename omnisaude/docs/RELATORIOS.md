@@ -972,16 +972,29 @@ AG09 com 29.808 linhas em 7.452 folhas estourava o heap de 512 MB. Desde a entre
   prendia o processo por uns 0,4 s, e a maior pausa do AG02 do ano caiu de 2,8 s para 0,1 s (no teto do peso, até uns
   0,3 s com a máquina livre e 0,8 s com a suíte da API rodando ao lado).
 - **A conta do teto**: o orçamento de um PDF é de uns 150 MB de heap (o heap da produção é de 512 MB; a API ocupa uns 66
-  MB, e outra carga do processo chega a uns 250 MB, como a importação da vigilância; a carga inteira da SIGTAP, a
-  leitura e a gravação do pior caso aceito, fica em uns 146 MB, medida em apps/api/test/billing-sigtap-memoria.test.ts).
-  A conta supõe uma carga do processo de cada vez, e o processo aceita duas: a conta com as duas e um PDF está na
-  entrega 7 de [PENDENCIAS.md](PENDENCIAS.md). O caso mais caro por unidade são as
-  folhas só com o cabeçalho do grupo: até 0,5 KB por unidade no pico, com o lixo. Dois terços do orçamento (100 MB) ÷
-  0,5 KB = 204.800 → 200.000. Medido num processo filho com `--max-old-space-size=512`: no teto, 11.109 folhas do AG09
-  sem agendados (peso 199.983), pico de 87 a 104 MB (heap e buffers; o maior com a suíte da API rodando ao lado), uns 70
-  MB vivos, de 12 a 14 s e 9,8 MB de arquivo; o AG02 do ano da decisão 66 (6.864 linhas, peso de uns 69.000) com pico de
-  uns 37 MB e uns 2 MB retidos depois do desenho (antes, 144 MB), em 2 s. As linhas custam bem menos que a fórmula supõe
-  (o AG02 com 30.000 linhas, uns 25 MB, menos de 0,1 KB por unidade): a fórmula fica do lado seguro.
+  MB só com os módulos carregados, o valor que as medidas da entrega 7 usaram, e a base cresce com as instituições
+  conectadas: com três, uns 145 MB, medidos na correção 7.1 na API compilada; outra carga do processo chega a uns 250
+  MB, como a importação da vigilância; a carga inteira da SIGTAP, a leitura e a gravação do pior caso aceito, fica em
+  uns 146 MB, medida em apps/api/test/billing-sigtap-memoria.test.ts). As prévias e aplicações do território e das
+  planilhas do CNES também tomam a vez do processo (correção 7.1). No teto aceito, medido na API compilada, com o heap
+  de 512 MB e três instituições conectadas, em heap acima da base e com o lixo: a prévia do CNEFE usa até uns 50 MB e
+  a aplicação dele uns 90 a 100; a prévia das planilhas, até uns 50 MB, também com muitas colunas por linha, e a
+  aplicação de 29.999 linhas válidas, uns 110. Duas delas, de instituições diferentes, ao mesmo tempo (as aplicações
+  das planilhas, de prévias feitas depois da correção 7.1), com os 150 MB do PDF presos no heap e os argumentos que o
+  Prisma guarda de uma aplicação anterior, cabem: o maior pico, com o lixo, ficou em uns 435 MB do limite de 560 do
+  heap (o `--max-old-space-size` mais o espaço dos objetos novos), um terceiro pedido recebeu 409, e o RSS do processo
+  ficou abaixo de uns 840 MB, no container de 1 GiB. A carga da SIGTAP do pior caso aceito junto com a aplicação do
+  CNEFE de outra instituição, também com os 150 MB presos, coube do mesmo jeito: heap até uns 440 MB e RSS até uns 830
+  MB. Para as outras cargas, a conta supõe uma carga do processo de cada vez, com a base de uns 66 MB, e o processo
+  aceita duas; com a base de três instituições (uns 145 MB), uma carga de 250 MB e o PDF já somam uns 545 MB, acima dos
+  512 (os picos medidos ficaram abaixo da soma, mas essa combinação não foi medida). As duas contas estão na entrega 7
+  de [PENDENCIAS.md](PENDENCIAS.md). O caso mais caro por unidade são as folhas só com o cabeçalho do grupo: até 0,5 KB
+  por unidade no pico, com o lixo. Dois terços do orçamento (100 MB) ÷ 0,5 KB = 204.800 → 200.000. Medido num processo
+  filho com `--max-old-space-size=512`: no teto, 11.109 folhas do AG09 sem agendados (peso 199.983), pico de 87 a 104 MB
+  (heap e buffers; o maior com a suíte da API rodando ao lado), uns 70 MB vivos, de 12 a 14 s e 9,8 MB de arquivo; o
+  AG02 do ano da decisão 66 (6.864 linhas, peso de uns 69.000) com pico de uns 37 MB e uns 2 MB retidos depois do
+  desenho (antes, 144 MB), em 2 s. As linhas custam bem menos que a fórmula supõe (o AG02 com 30.000 linhas, uns 25 MB,
+  menos de 0,1 KB por unidade): a fórmula fica do lado seguro.
 - **Até onde vai**: o AG02 até 19.955 linhas com 150 grupos; o construtor com 40 colunas até 4.878 linhas, com 20 até
   9.523, com 6 até 28.571, e com até 5 colunas vale o teto das linhas (30.000); 11.109 folhas só de grupo. O AG02 e o
   AG09 do ano da decisão 66 (pesos de uns 69.000 e uns 50.000) cabem. O teste `relatorios-pdf-memoria.test.ts` mede o

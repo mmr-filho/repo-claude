@@ -253,21 +253,33 @@ export interface EnderecoCnefe {
 }
 
 /**
- * Tetos do CSV do CNEFE. Nos bytes, antes de virar texto: o tamanho (40 MB, o CNEFE de um município de uns 200 mil
- * endereços), cada linha (a do IBGE tem uns 300 caracteres; o CR do fim não conta) e a quantidade de linhas. No
- * cabeçalho, as colunas (o CNEFE 2022 tem 34): as linhas de dados são lidas só até a última coluna dele. A prévia
- * guarda os endereços na memória (baixar essa memória é a correção 7.1). Sem os tetos, a linha de 100 MB (num zip de
- * 98 KB) era montada letra a letra, o arquivo só de quebras de linha (150 MB num zip de uns 150 KB) virava um vetor de
- * 150 milhões de linhas e, só com o teto de linha, 37 mil linhas de 4 KB (140 MB num zip de 529 KB) não cabiam na
- * prévia: os três derrubavam o processo da API, de todas as instituições.
+ * Tetos do CSV do CNEFE, conferidos nos bytes antes de qualquer texto: o tamanho (40 MB, o CNEFE de um município de uns
+ * 200 mil endereços), cada linha (a do IBGE tem uns 300 caracteres; o CR do fim não conta), a quantidade de linhas e os
+ * caracteres de controle, que o CSV do IBGE não tem. No cabeçalho, as colunas (o CNEFE 2022 tem 34): as linhas de dados
+ * são lidas só até a última coluna dele. A leitura vai linha a linha, direto dos bytes (percorrerCnefe), sem o texto
+ * inteiro e sem a lista dos endereços: na memória ficam o conjunto dos códigos já vistos e o endereço da vez. A linha
+ * com nível fora de 0 a 9 ou com código de mais de 40 caracteres fica de fora; o código do município fora dos 7
+ * algarismos e mais de 100 municípios recusam o arquivo. Medido num processo com o heap de 512 MB da produção, no teto
+ * aceito (250 mil linhas curtas com todos os campos, ou 250 mil códigos de 40 caracteres), com o serviço da importação
+ * e um banco falso que guarda as últimas 100 chamadas (territorio-cnefe-leitura.test.ts): a prévia usa até uns 47 MB
+ * acima da base, com o corpo do pedido, e a aplicação até uns 90 MB. Pela rota, com o Prisma de verdade e o banco, a
+ * aplicação usa mais (ver aplicarEnderecos, em importacao.service.ts).
  */
 export const MAX_BYTES_CSV_CNEFE = 40 * 1024 * 1024;
 export const MAX_BYTES_LINHA_CNEFE = 4096;
 export const MAX_LINHAS_CNEFE = 250_000;
 export const MAX_COLUNAS_CNEFE = 100;
+/** Municípios distintos num CSV: o IBGE publica o CNEFE de cada município num arquivo. */
+export const MAX_MUNICIPIOS_CNEFE = 100;
+/** Caracteres do COD_UNICO_ENDERECO: a linha com o código mais longo fica de fora. */
+export const MAX_ID_CNEFE = 40;
 
-function conferirLinhas(dados: Uint8Array) {
-  const bytes = Buffer.from(dados.buffer, dados.byteOffset, dados.byteLength);
+/** Os bytes de controle recusados: de 0x00 a 0x1F, menos o TAB (0x09), o LF (0x0A) e o CR (0x0D), e o 0x7F. */
+const CONTROLE = new Uint8Array(256);
+for (let b = 0; b < 0x20; b++) if (b !== 0x09 && b !== 0x0a && b !== 0x0d) CONTROLE[b] = 1;
+CONTROLE[0x7f] = 1;
+
+function conferirLinhas(bytes: Buffer) {
   if (bytes.length > MAX_BYTES_CSV_CNEFE) throw new ArquivoInvalido(`O CSV passa de ${MAX_BYTES_CSV_CNEFE / 1048576} MB: a prévia lê o CNEFE de um município de até uns 200 mil endereços.`);
   let quebras = 0;
   for (let de = 0, i = bytes.indexOf(0x0a); ; de = i + 1, i = bytes.indexOf(0x0a, de)) {
@@ -276,6 +288,12 @@ function conferirLinhas(dados: Uint8Array) {
       throw new ArquivoInvalido(
         `A linha ${(quebras + 1).toLocaleString('pt-BR')} do CSV passa de ${MAX_BYTES_LINHA_CNEFE.toLocaleString('pt-BR')} bytes: confira se o arquivo é o CSV do CNEFE do município (uma linha por endereço).`,
       );
+    }
+    // Byte a byte: no UTF-8, um byte de controle nunca faz parte de outro caractere.
+    for (let k = de; k < fim; k++) {
+      if (CONTROLE[bytes[k]!]) {
+        throw new ArquivoInvalido(`A linha ${(quebras + 1).toLocaleString('pt-BR')} do CSV tem um caractere de controle: confira se o arquivo é o CSV do CNEFE do município, em UTF-8.`);
+      }
     }
     if (i < 0) break;
     if (++quebras > MAX_LINHAS_CNEFE) throw new ArquivoInvalido(`O CSV passa de ${MAX_LINHAS_CNEFE.toLocaleString('pt-BR')} linhas: a prévia lê o CNEFE de um município de até uns 200 mil endereços.`);
@@ -321,24 +339,57 @@ function campos(linha: string, limite?: number): string[] {
   return out;
 }
 
+/** O CSV do CNEFE conferido, ainda em bytes; `zip` diz qual decodificador a leitura usa (o de sempre em cada caso). */
+export interface CsvCnefe {
+  bytes: Buffer;
+  zip: boolean;
+}
+
 /**
- * CNEFE 2022 por município (CSV do IBGE, ou o zip com o CSV): um endereço por COD_UNICO_ENDERECO, com coordenada e
- * nível de geocodificação (NV_GEO_COORD). Sem morador: o IBGE publica só endereço, espécie e estabelecimento.
+ * Abre o CSV do CNEFE enviado (o CSV do município, ou o zip baixado do IBGE com o CSV) e confere os tetos e os
+ * caracteres de controle, sem virar texto. Do zip vem o primeiro .csv, sem cópia dos bytes descompactados.
  */
-export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: EnderecoCnefe[]; municipios: string[]; ignorados: number } {
-  let texto: string;
+export function abrirCnefe(nomeArquivo: string, dados: Buffer): CsvCnefe {
+  let csv: CsvCnefe;
   if (/\.zip$/i.test(nomeArquivo)) {
     const arquivos = descompactar(dados, /\.csv$/i);
-    const csv = Object.keys(arquivos).find((n) => /\.csv$/i.test(n));
-    if (!csv) throw new ArquivoInvalido('O zip não tem o CSV do CNEFE');
-    conferirLinhas(arquivos[csv]!);
-    texto = new TextDecoder().decode(arquivos[csv]);
-  } else if (/\.csv$/i.test(nomeArquivo)) {
-    conferirLinhas(dados);
-    texto = dados.toString('utf8');
-  } else throw new ArquivoInvalido('Envie o CSV do CNEFE do município (ou o zip baixado do IBGE)');
-  const linhas = texto.replace(/^﻿/, '').split(/\r?\n/);
-  const cab = campos(linhas[0] ?? '').map((c) => c.trim().toUpperCase());
+    const nome = Object.keys(arquivos).find((n) => /\.csv$/i.test(n));
+    if (!nome) throw new ArquivoInvalido('O zip não tem o CSV do CNEFE');
+    const u8 = arquivos[nome]!;
+    csv = { bytes: Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength), zip: true };
+  } else if (/\.csv$/i.test(nomeArquivo)) csv = { bytes: dados, zip: false };
+  else throw new ArquivoInvalido('Envie o CSV do CNEFE do município (ou o zip baixado do IBGE)');
+  conferirLinhas(csv.bytes);
+  return csv;
+}
+
+/**
+ * CNEFE 2022 por município (CSV do IBGE): um endereço por COD_UNICO_ENDERECO, com coordenada e nível de
+ * geocodificação (NV_GEO_COORD), lido linha a linha dos bytes de abrirCnefe. `contagem` recebe as linhas ignoradas
+ * (sem código, sem coordenada, com nível fora de 0 a 9 ou com código de mais de 40 caracteres) e os municípios. Sem
+ * morador: o IBGE publica só endereço, espécie e estabelecimento.
+ */
+export function* percorrerCnefe(csv: CsvCnefe, contagem: { ignorados: number; municipios: Set<string> }): Generator<EnderecoCnefe> {
+  const { bytes, zip } = csv;
+  // A marca do UTF-8 no começo sai como na leitura do texto inteiro: até duas no zip e uma no CSV. A que sobra fica
+  // no primeiro nome do cabeçalho e sai no trim dele, também como antes.
+  let de = 0;
+  for (let marcas = zip ? 2 : 1; marcas > 0 && bytes[de] === 0xef && bytes[de + 1] === 0xbb && bytes[de + 2] === 0xbf; marcas--) de += 3;
+  // Cada linha com o decodificador de antes do mesmo caso. No UTF-8, o LF nunca faz parte de outro caractere: os bytes
+  // inválidos dão os mesmos caracteres de substituição que no texto inteiro.
+  const decodificador = zip ? new TextDecoder('utf-8', { ignoreBOM: true }) : null;
+  let numero = 0;
+  /** A próxima linha, cortada no LF e sem o CR antes dele (como o split(/\r?\n/)), ou null no fim. */
+  const proxima = (): string | null => {
+    if (de > bytes.length) return null;
+    const i = bytes.indexOf(0x0a, de);
+    const fim = i < 0 ? bytes.length : i > de && bytes[i - 1] === 0x0d ? i - 1 : i;
+    const linha = decodificador ? decodificador.decode(bytes.subarray(de, fim)) : bytes.toString('utf8', de, fim);
+    de = i < 0 ? bytes.length + 1 : i + 1;
+    numero++;
+    return linha;
+  };
+  const cab = campos(proxima() ?? '').map((c) => c.trim().toUpperCase());
   if (cab.length > MAX_COLUNAS_CNEFE) throw new ArquivoInvalido(`O cabeçalho do CSV tem ${cab.length.toLocaleString('pt-BR')} colunas: o do CNEFE 2022 tem 34.`);
   const col = (...nomes: string[]) => nomes.map((n) => cab.indexOf(n)).find((i) => i >= 0) ?? -1;
   const ix = {
@@ -362,12 +413,9 @@ export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: Ender
   if (ix.id < 0 || ix.lat < 0 || ix.lng < 0 || ix.nome < 0 || ix.nivel < 0)
     throw new ArquivoInvalido('O CSV não está no layout do CNEFE 2022 (faltam COD_UNICO_ENDERECO, NOM_SEGLOGR, LATITUDE, LONGITUDE ou NV_GEO_COORD)');
   const compl = [1, 2, 3, 4, 5].map((n) => ({ nom: cab.indexOf(`NOM_COMP_ELEM${n}`), val: cab.indexOf(`VAL_COMP_ELEM${n}`) }));
-  const enderecos: EnderecoCnefe[] = [];
   const vistos = new Set<string>();
-  const municipios = new Set<string>();
-  let ignorados = 0;
   const num = (s: string | undefined) => Number((s ?? '').trim().replace(',', '.'));
-  for (const linha of linhas.slice(1)) {
+  for (let linha = proxima(); linha !== null; linha = proxima()) {
     if (!linha.trim()) continue;
     const c = campos(linha, cab.length);
     const v = (i: number) => (i >= 0 ? (c[i] ?? '').trim() : '');
@@ -375,12 +423,15 @@ export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: Ender
     const lat = num(c[ix.lat]);
     const lng = num(c[ix.lng]);
     const nivel = Number(v(ix.nivel));
-    if (!id || !Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || !Number.isInteger(nivel)) {
-      ignorados++;
+    // O nível vazio é 0.
+    if (!id || id.length > MAX_ID_CNEFE || !Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || !Number.isInteger(nivel) || nivel < 0 || nivel > 9) {
+      contagem.ignorados++;
       continue;
     }
     if (vistos.has(id)) continue; // uma linha por espécie no mesmo endereço
-    vistos.add(id);
+    // Uma cópia do código: a fatia prenderia a linha inteira no conjunto.
+    const codigo = Buffer.from(id).toString();
+    vistos.add(codigo);
     const complementos = compl
       .map(({ nom, val }) => [v(nom), v(val)].filter(Boolean).join(' '))
       .filter(Boolean)
@@ -389,9 +440,19 @@ export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: Ender
     const rua = [v(ix.tipo), v(ix.titulo), v(ix.nome)].filter(Boolean).join(' ');
     const sn = /^S\/?N$/i.test(v(ix.mod)) || /^0*$/.test(v(ix.num));
     const mun = v(ix.mun);
-    if (mun) municipios.add(mun);
-    enderecos.push({
-      externalId: id,
+    if (mun) {
+      if (!/^\d{7}$/.test(mun)) {
+        throw new ArquivoInvalido(`A linha ${numero.toLocaleString('pt-BR')} do CSV tem o código do município fora do formato do IBGE (7 algarismos): confira se o arquivo é o CSV do CNEFE.`);
+      }
+      if (!contagem.municipios.has(mun)) {
+        if (contagem.municipios.size >= MAX_MUNICIPIOS_CNEFE) {
+          throw new ArquivoInvalido(`O CSV tem endereços de mais de ${MAX_MUNICIPIOS_CNEFE} municípios: envie o CNEFE do município, como o IBGE publica.`);
+        }
+        contagem.municipios.add(mun);
+      }
+    }
+    yield {
+      externalId: codigo,
       ibgeCode: mun.slice(0, 7),
       sector: v(ix.setor) || null,
       quadra: v(ix.quadra) || null,
@@ -408,7 +469,13 @@ export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: Ender
       longitude: Math.round(lng * 1e6) / 1e6,
       level: nivel,
       species: v(ix.especie) ? Number(v(ix.especie)) : null,
-    });
+    };
   }
-  return { enderecos, municipios: [...municipios], ignorados };
+}
+
+/** Todos os endereços do CSV de uma vez (abrirCnefe e percorrerCnefe), com os municípios e as linhas ignoradas. */
+export function lerCnefe(nomeArquivo: string, dados: Buffer): { enderecos: EnderecoCnefe[]; municipios: string[]; ignorados: number } {
+  const contagem = { ignorados: 0, municipios: new Set<string>() };
+  const enderecos = [...percorrerCnefe(abrirCnefe(nomeArquivo, dados), contagem)];
+  return { enderecos, municipios: [...contagem.municipios], ignorados: contagem.ignorados };
 }

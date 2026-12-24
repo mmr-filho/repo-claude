@@ -1068,8 +1068,10 @@ Carga da SIGTAP (o achado 5 da revisão da leitura do XLSX, PENDENCIAS-68; [`PEN
   `IMPORTACAO_SERVIDOR_OCUPADO` e o ERRO "Não iniciada: …" no histórico. O download tem o teto do envio, 60 MB
   (`SIGTAP_ZIP_MAX_BYTES`, a mesma constante do envio), conferido pelo Content-Length e, sem ele, pedaço a pedaço, em
   até 120 s (502 `SIGTAP_DOWNLOAD` e o ERRO "Download falhou: …"). A SIGTAP não ganhou uma vez só dela no processo: duas
-  cargas da SIGTAP (66 + 2 × 146 MB) e a SIGTAP com a importação da vigilância (66 + 146 + 250 MB) cabem nos 512; o caso
-  que passa (as duas cargas e um PDF no teto ao mesmo tempo) vem de antes e ficou como risco. Impacto baixo.
+  cargas da SIGTAP (66 + 2 × 146 MB) e a SIGTAP com a importação da vigilância (66 + 146 + 250 MB) cabem nos 512 (com a
+  base de 66 MB; com três instituições conectadas, a base de uns 145 MB leva a segunda conta a uns 541 MB: ver a entrega
+  7 de `PENDENCIAS.md`); o caso que passa (as duas cargas e um PDF no teto ao mesmo tempo) vem de antes e ficou como
+  risco. Impacto baixo.
 - O leitor de zip comum (`billing/zip.ts`) ganha a escolha das entradas pelo nome (`select`). Com teto, ele descompacta
   num pedaço só, do tamanho declarado, sem a cópia que dobrava a memória. Antes de descompactar qualquer entrada,
   confere que as entradas lidas não dividem bytes e que o fluxo de cada uma cabe no tamanho declarado (mais 1/8 e 1 KB):
@@ -1094,24 +1096,86 @@ Leitores do CNEFE e do CNES (L1 e L2 da conferência dos leitores; [`TERRITORIO.
 - CNEFE (`territorio/leitor-malha.ts`): o CSV até 40 MB, cada linha até 4.096 bytes e até 250.000 linhas, conferidos nos
   bytes antes de virar texto, e o cabeçalho até 100 colunas; fora disso, 400 `ARQUIVO_INVALIDO`, como os outros defeitos
   do arquivo. Os campos saem de fatias da linha, só até a última coluna do cabeçalho. Os tetos de tamanho e de linhas
-  vêm da prévia, que guarda os endereços na memória: só com o teto de linha, 37 mil linhas de 4 KB (um zip de 529 KB)
-  ainda derrubavam o processo. O município com mais de uns 200 mil endereços passa dos 40 MB e é recusado: ler o CSV
-  aos pedaços fica para depois. Impacto baixo.
+  vinham da prévia, que guardava os endereços na memória até a correção 7.1: só com o teto de linha, 37 mil linhas de 4
+  KB (um zip de 529 KB) ainda derrubavam o processo. O município com mais de uns 200 mil endereços passa dos 40 MB e é
+  recusado: ler o CSV aos pedaços fica para depois. Impacto baixo.
 - CNES (`admin/csv.ts`, as planilhas de profissionais e de equipes): cada registro até 65.536 caracteres e até 50.000
-  linhas com valor (o cabeçalho conta), conferidos antes de montar os valores; fora disso, 422 `PLANILHA_INVALIDA`, com
-  a linha em que o registro começa. Os valores saem de fatias do texto. A planilha maior vai em arquivos menores, como
-  pede a mensagem. Impacto baixo.
+  linhas com valor (o cabeçalho conta; 30.000 desde a correção 7.1), conferidos antes de montar os valores; fora disso,
+  422 `PLANILHA_INVALIDA`, com a linha em que o registro começa. Os valores saem de fatias do texto. A planilha maior
+  vai em arquivos menores, como pede a mensagem. Impacto baixo.
 - Aplicação do CNEFE (`territorio/importacao.service.ts`; achado desta conferência, de antes da entrega 7): a prévia
   aceita o município de uns 200 mil endereços, mas a aplicação gravava com `createMany` em lotes de 2.000, e o Prisma
   guarda os argumentos das 100 últimas chamadas (o caso da SIGTAP). Num processo de teste com o heap de 1 GB, 50 mil
   endereços sintéticos (um zip de 870 KB) prendiam uns 460 MB depois da aplicação; com o heap de 640 MB, o processo
   caía; e 230 mil não terminavam nos 120 s da transação. Agora a gravação é um INSERT por lote com um vetor por coluna,
   como a carga da CID-10, em lotes de até 2.000 endereços e uns 128 mil caracteres (com linhas de 4 KB, uns 16 endereços
-  por lote): ficam menos de 30 MB presos depois. O banco fica igual (campo a campo, e o código já gravado fica de fora,
-  como no `skipDuplicates`). Impacto baixo.
-- O que fica, para a correção 7.1 (em andamento): baixar a memória das prévias do CNEFE e do CNES e da aplicação do
-  CNEFE e fazer as três tomarem a vez do processo, como as importações da vigilância e da migração. O leitor de zip da
-  malha (`unzipSync`, até 150 MB descompactados) continua no backlog. Impacto médio.
+  por lote): ficam menos de 30 MB presos depois (na correção 7.1, lotes de até 250 endereços e uns 16 mil caracteres: a
+  entrada abaixo). O banco fica igual (campo a campo, e o código já gravado fica de fora, como no `skipDuplicates`).
+  Impacto baixo.
+- Feito na correção 7.1 (a entrada abaixo): a prévia e a aplicação do CNEFE leem o arquivo linha a linha, sem a lista
+  dos endereços, as linhas da prévia das planilhas do CNES vão para o armazenamento, e as prévias e aplicações do
+  território e das planilhas tomam a vez do processo, como as importações da vigilância e da migração. O leitor de zip
+  da malha (`unzipSync`, até 150 MB descompactados) continua no backlog. Impacto médio.
+
+Memória das prévias do CNEFE e das planilhas do CNES (correção 7.1; [`TERRITORIO.md`](TERRITORIO.md),
+[`ARQUITETURA.md`](ARQUITETURA.md) e [`RELATORIOS.md`](RELATORIOS.md), "A conta do teto"):
+
+- Decisão do orquestrador: baixar a memória das duas prévias e da aplicação do CNEFE sem baixar os tetos da entrega 7
+  (o das planilhas do CNES podia baixar para 30.000 linhas, se a memória delas no teto passasse do alvo de uns 130 MB
+  de heap acima da base) e sem mudar o que um arquivo legítimo dá, e pôr essas operações na vez do processo
+  (`CargasDoProcesso`, sem mudar os limites: 2 cargas no processo e 1 por instituição), com a memória baixa o bastante
+  para duas delas caberem junto com o orçamento do PDF. Impacto baixo.
+- CNEFE (`territorio/leitor-malha.ts` e `territorio/importacao.service.ts`): a leitura vai linha a linha, direto dos
+  bytes, sem o texto inteiro e sem a lista dos endereços; na memória ficam o conjunto dos códigos já vistos e o
+  endereço da vez. A prévia conta e guarda o arquivo enviado (`<id>.cnefe.zip` ou `<id>.cnefe.csv`, no lugar do JSON
+  dos endereços), e a aplicação relê esse arquivo em duas passadas: a primeira acha os municípios, cuja base é
+  apagada antes de gravar, como antes; a segunda grava em lotes de até 250 endereços e uns 16 mil caracteres (eram
+  2.000 e 128 mil: o Prisma guarda os argumentos das 100 últimas chamadas, e com lotes menores fica menos preso).
+  A leitura linha a linha trouxe quatro regras: o caractere de controle, o código do município fora dos 7 algarismos e
+  mais de 100 municípios recusam o arquivo, e a linha com nível fora de 0 a 9 ou com código de mais de 40 caracteres
+  fica de fora. Em 90 mil arquivos gerados ao acaso (CSV e zip), a leitura nova dá o mesmo que a da entrega 7 acrescida
+  dessas regras, também nas mensagens de recusa; com os CSV públicos do CNEFE 2022 de Gurupi, Araguaína e Palmas (de 44
+  a 149 mil endereços), dá o mesmo resultado, endereço a endereço, sem recusa e sem linha de fora. A prévia gravada
+  antes (os endereços em JSON) recebe 422 `PREVIA_VENCIDA` na aplicação, sem trava e sem a vez; ela venceria em 24 horas
+  de qualquer jeito. Impacto baixo.
+- Histórico do território: a lista deixa de trazer o resumo da prévia, e o resultado vem sem os municípios e os erros
+  (a tela usa só o resto). O resumo da malha, guardado com a prévia, ganhou teto: até 300 propriedades, só as de nome
+  com até 80 caracteres (o limite do mapeamento), exemplos de até 100 caracteres e um aviso para as de fora.
+  Impacto baixo.
+- Planilhas do CNES (`admin/csv.ts` e `admin/cnes.service.ts`): a planilha com caractere de controle (menos TAB, CR e
+  LF) é recusada antes de montar os valores; depois do cabeçalho, só as células das colunas conhecidas viram texto, e
+  a prévia lê a planilha uma linha por vez, sem guardar a tabela; as linhas da prévia vão para o armazenamento
+  (`cnes/<slug>/importacoes/<id>.linhas`), a importação guarda só o marcador, e a resposta sai em bytes, com o mesmo
+  JSON de antes. O teto baixou de 50.000 para 30.000 linhas, a saída que a decisão previa; a planilha maior vai em
+  arquivos menores, como pede a mensagem. A prévia gravada antes, com as linhas na importação, continua aplicável até
+  30.000 linhas, lidas do banco em páginas; acima disso, 422 `PREVIA_VENCIDA`, para separar a planilha e fazer a
+  prévia de novo. Impacto baixo.
+- A vez: as prévias e as aplicações do território (CNEFE, GeoJSON e shapefile) e das planilhas do CNES (profissionais
+  e equipes) tomam a vez no começo do serviço e a soltam no fim, com qualquer resposta. Com mais rotas na vez, o 409
+  `IMPORTACAO_SERVIDOR_OCUPADO` fica mais frequente com uso ao mesmo tempo, e as contas públicas da demonstração podem
+  ocupar uma das duas vagas. Impacto baixo.
+- Descartados: (1) baixar os tetos do CNEFE para 14 MB e 80 mil linhas, que deixavam de fora municípios do Tocantins
+  que a entrega 7 aceitava; (2) guardar a prévia em NDJSON comprimido, um formato novo, com cabeçalho e versão, quando
+  o próprio arquivo enviado já serve de fonte para a aplicação; (3) pesar cada carga pela memória que usa, que mexeria
+  na vigilância, no faturamento e na migração, o que hoje funciona. Impacto baixo.
+- Medido na API compilada (com o heap de 512 MB da produção e três instituições conectadas) e pela rota (a API dos
+  testes, com uns 494 MB livres no heap), no teto aceito: 250 mil endereços curtos com todos os campos, ou com
+  códigos de 40 caracteres, 10.500 linhas perto de 4 KB e 100 municípios; e a planilha de 29.999 linhas,
+  com o nome acentuado, até perto dos 15 MB do corpo, também com muitas colunas por linha. A prévia do CNEFE usa até
+  uns 50 MB de heap acima da base, e a aplicação uns 90 a 100 MB na API compilada (de uns 105 a 147 pela rota, com o
+  lixo), em uns 6 a 12 s, com quase nada preso depois; seis prévias seguidas não sobem a base. A prévia das planilhas
+  usa até uns 50 MB (até uns 60 pela rota), e duas ao mesmo tempo, de instituições diferentes, de uns 75 a 90 pela rota;
+  a aplicação de 29.999 linhas válidas, uns 110 na API compilada (pela rota, com uns 40 a 50 MB vivos, o heap sobe a uns
+  160 a 175 antes da coleta completa), com quase nada preso depois. O histórico com 50 resumos de prévias grandes já
+  gravados responde em menos de 10 KB. Duas dessas operações de instituições diferentes ao mesmo tempo (as aplicações
+  das planilhas, de prévias feitas depois da correção 7.1), com 150 MB presos no lugar do PDF e os argumentos guardados
+  pelo Prisma de uma aplicação anterior, cabem no heap, e um terceiro pedido recebe 409 (a conta em
+  [`RELATORIOS.md`](RELATORIOS.md)). Impacto baixo.
+- O alvo de uns 130 MB de heap acima da base foi conferido na API compilada, que é o que roda na produção: lá, a
+  aplicação do CNEFE no teto aceito fica em uns 90 a 100 MB. Pela rota, ela passa dos 130 MB em parte das medidas (até
+  uns 147, com códigos de 40 caracteres), pelo lixo que o heap maior dos testes demora a recolher; o heap vivo fica
+  abaixo de 30 MB. Baixar mais pediria outro jeito de guardar os códigos já vistos, sem ganho na produção. Impacto
+  baixo.
 
 Relatórios (PENDENCIAS 178, 181, 179 e 116; [`RELATORIOS.md`](RELATORIOS.md), decisões 101 a 104):
 

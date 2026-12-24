@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { appendAudit, type TenantPrisma } from '@omnisaude/database';
 import {
@@ -27,10 +28,31 @@ import {
 import { APP_CONFIG, type AppConfig } from '../../core/config';
 import type { RequestContext } from '../../core/context';
 import { DomainError, forbidden, notFound } from '../../core/errors';
+import { CargasDoProcesso } from '../../core/raw-body';
+import { StorageService } from '../../core/storage.service';
+import { uuidv7 } from '../migracao/pessoas-banco';
 import { AdminService } from './admin.service';
-import { tableFromCsv } from './csv';
+import { MAX_LINHAS_CSV, percorrerTabela } from './csv';
 
 type Tx = TenantPrisma.TransactionClient;
+
+/** O marcador da prévia das planilhas com as linhas no armazenamento (o payload guarda só ele). */
+const FORMATO_LINHAS = 'linhas-v1';
+/** Caracteres de cada pedaço das linhas da prévia, que vira Buffer (fora do heap) assim que fica pronto. */
+const PEDACO_LINHAS = 256 * 1024;
+/**
+ * Valores de cada consulta com IN das planilhas (CPF e INE): o anel do Prisma guarda os argumentos das últimas 100
+ * consultas, e uma lista de 30 mil valores numa consulta só ficaria presa nele depois da prévia.
+ */
+const PEDACO_IN = 1_000;
+/** Linhas de cada página lida do payload das prévias gravadas antes do armazenamento (as linhas no payload). */
+const PAGINA_ANTIGA = 1_000;
+
+/** A resposta da prévia das planilhas em bytes, para a rota devolver sem montar o texto no heap. */
+export interface PreviaEmBytes {
+  corpo: Readable;
+  tamanho: number;
+}
 
 export interface CnesEstablishment {
   cnes: string;
@@ -293,6 +315,48 @@ function openingHoursFromTurno(desc: unknown): string | null {
 
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v).trim() || null);
 
+/** A consulta com IN em pedaços de até PEDACO_IN valores, com os resultados juntos. */
+async function emPedacos<T, R>(valores: readonly T[], consulta: (parte: T[]) => Promise<R[]>): Promise<R[]> {
+  const todos: R[] = [];
+  for (let i = 0; i < valores.length; i += PEDACO_IN) for (const r of await consulta(valores.slice(i, i + PEDACO_IN))) todos.push(r);
+  return todos;
+}
+
+/**
+ * As linhas da prévia das planilhas em bytes: o JSON de cada linha numa linha do arquivo, terminada em vírgula, menos a
+ * última. Cada pedaço de uns PEDACO_LINHAS caracteres vira Buffer (fora do heap) assim que fica pronto: as linhas não
+ * ficam guardadas como objetos nem como texto.
+ */
+class LinhasEmBytes {
+  total = 0;
+  private pedacos: Buffer[] = [];
+  private partes: string[] = [];
+  private caracteres = 0;
+
+  push(row: object) {
+    // O ',\n' também separa um pedaço do outro: vai no começo da linha seguinte.
+    const linha = (this.total++ ? ',\n' : '') + JSON.stringify(row);
+    this.partes.push(linha);
+    this.caracteres += linha.length;
+    if (this.caracteres >= PEDACO_LINHAS) this.fecharPedaco();
+  }
+
+  /** Os bytes de todas as linhas num Buffer só, o mesmo para o armazenamento e para a resposta. */
+  bytes(): Buffer {
+    this.fecharPedaco();
+    const tudo = Buffer.concat(this.pedacos);
+    this.pedacos = [];
+    return tudo;
+  }
+
+  private fecharPedaco() {
+    if (!this.partes.length) return;
+    this.pedacos.push(Buffer.from(this.partes.join(''), 'utf8'));
+    this.partes = [];
+    this.caracteres = 0;
+  }
+}
+
 /**
  * Importação do CNES: estabelecimentos pela API de dados abertos do Ministério da Saúde (prévia com
  * conciliação e aplicação seletiva) e profissionais/equipes por planilha. O que entra sem CPF fica como
@@ -306,6 +370,7 @@ export class CnesService {
   constructor(
     @Inject(APP_CONFIG) config: AppConfig,
     private readonly admin: AdminService,
+    private readonly storage: StorageService,
   ) {
     this.baseUrl = config.CNES_API_URL.replace(/\/$/, '');
   }
@@ -573,21 +638,37 @@ export class CnesService {
 
   // ── Profissionais (planilha) ──
 
-  async previewProfessionals(ctx: RequestContext, csv: string) {
-    const table = tableFromCsv(csv, PROF_COLUMNS);
-    if (!table.found.includes('name') || !table.found.includes('cbo') || !table.found.includes('cnes')) {
-      throw new DomainError('PLANILHA_INVALIDA', 'A planilha precisa das colunas nome, cbo e cnes (baixe o modelo)', HttpStatus.UNPROCESSABLE_ENTITY, { headers: table.headers });
+  /** Prévia da planilha de profissionais, com a vez do processo (`naVez`); as linhas ficam no armazenamento. */
+  previewProfessionals(ctx: RequestContext, csv: string): Promise<PreviaEmBytes> {
+    return this.naVez(ctx, () => this.previaDosProfissionais(ctx, csv));
+  }
+
+  /**
+   * Lê a planilha duas vezes, sem guardar as linhas: a primeira passada confere a planilha e junta os INE e os CPF para
+   * as consultas (em pedaços de PEDACO_IN); a segunda monta cada linha da prévia e a põe direto em bytes.
+   */
+  private async previaDosProfissionais(ctx: RequestContext, csv: string): Promise<PreviaEmBytes> {
+    const inesLidos = new Set<string>();
+    const cpfsLidos = new Set<string>();
+    const { headers, found } = percorrerTabela(csv, PROF_COLUMNS, ({ values }) => {
+      const ine = onlyDigits(values.ine ?? '');
+      if (ine.length === 10) inesLidos.add(ine);
+      const cpf = onlyDigits(values.cpf ?? '');
+      if (cpf.length === 11) cpfsLidos.add(cpf);
+    });
+    if (!found.includes('name') || !found.includes('cbo') || !found.includes('cnes')) {
+      throw new DomainError('PLANILHA_INVALIDA', 'A planilha precisa das colunas nome, cbo e cnes (baixe o modelo)', HttpStatus.UNPROCESSABLE_ENTITY, { headers });
     }
     const units = await ctx.db.unit.findMany({ where: { active: true, external: false }, select: { id: true, cnes: true, name: true } });
     const unitByCnes = new Map(units.map((u) => [u.cnes, u]));
-    const ines = [...new Set(table.rows.map((r) => onlyDigits(r.values.ine ?? '')).filter((v) => v.length === 10))];
-    const teams = await ctx.db.team.findMany({ where: { ine: { in: ines } }, select: { ine: true } });
+    const teams = await emPedacos([...inesLidos], (ines) => ctx.db.team.findMany({ where: { ine: { in: ines } }, select: { ine: true } }));
     const teamIne = new Set(teams.map((t) => t.ine));
-    const cpfs = [...new Set(table.rows.map((r) => onlyDigits(r.values.cpf ?? '')).filter((v) => v.length === 11))];
-    const existingUsers = await ctx.db.user.findMany({ where: { cpf: { in: cpfs } }, select: { cpf: true } });
+    const existingUsers = await emPedacos([...cpfsLidos], (cpfs) => ctx.db.user.findMany({ where: { cpf: { in: cpfs } }, select: { cpf: true } }));
     const existingCpf = new Set(existingUsers.map((u) => u.cpf));
 
-    const rows: ProfessionalRow[] = table.rows.map(({ line, values }) => {
+    const summary = { linhas: 0, acessos: 0, existentes: 0, preCadastro: 0, erros: 0, semEquipe: 0 };
+    const linhas = new LinhasEmBytes();
+    percorrerTabela(csv, PROF_COLUMNS, ({ line, values }) => {
       const errors: string[] = [];
       const name = (values.name ?? '').trim().replace(/\s+/g, ' ');
       if (name.length < 5) errors.push('nome incompleto');
@@ -608,7 +689,7 @@ export class CnesService {
       if (ine && ine.length !== 10) errors.push('INE deve ter 10 dígitos');
       const role = parseRole(values.role) ?? (cbo.length === 6 ? roleFromCbo(cbo) : null);
       const status: ProfessionalRow['status'] = errors.length ? 'erro' : cpf ? (existingCpf.has(cpf) ? 'existente' : 'acesso') : 'pre_cadastro';
-      return {
+      const row: ProfessionalRow = {
         line,
         name,
         cpf,
@@ -627,22 +708,25 @@ export class CnesService {
         status,
         errors,
       };
+      summary.linhas++;
+      if (status === 'acesso') summary.acessos++;
+      else if (status === 'existente') summary.existentes++;
+      else if (status === 'pre_cadastro') summary.preCadastro++;
+      else summary.erros++;
+      if (row.ine && !row.teamFound) summary.semEquipe++;
+      linhas.push(row);
     });
-    const summary = {
-      linhas: rows.length,
-      acessos: rows.filter((r) => r.status === 'acesso').length,
-      existentes: rows.filter((r) => r.status === 'existente').length,
-      preCadastro: rows.filter((r) => r.status === 'pre_cadastro').length,
-      erros: rows.filter((r) => r.status === 'erro').length,
-      semEquipe: rows.filter((r) => r.ine && !r.teamFound).length,
-    };
-    const imp = await ctx.db.cnesImport.create({ data: { kind: 'PROFISSIONAIS', source: 'planilha', summary, payload: { rows } as object, actorId: ctx.session.userId } });
-    return { importId: imp.id, summary, rows, columns: table.found };
+    return this.guardarPrevia(ctx, 'PROFISSIONAIS', summary, linhas, found);
   }
 
-  async applyProfessionals(ctx: RequestContext, importId: string, input: { createAccess: boolean }) {
-    const imp = await this.openImport(ctx, importId, 'PROFISSIONAIS');
-    const { rows } = imp.payload as unknown as { rows: ProfessionalRow[] };
+  /** Aplica a prévia dos profissionais, com a vez do processo tomada antes de abrir a prévia (`naVez`). */
+  applyProfessionals(ctx: RequestContext, importId: string, input: { createAccess: boolean }) {
+    return this.naVez(ctx, () => this.aplicarProfissionais(ctx, importId, input));
+  }
+
+  private async aplicarProfissionais(ctx: RequestContext, importId: string, input: { createAccess: boolean }) {
+    const imp = await this.abrirPreviaDaPlanilha(ctx, importId, 'PROFISSIONAIS');
+    const rows = await this.linhasDaPrevia<ProfessionalRow>(ctx, imp.id);
     const valid = rows.filter((r) => r.status !== 'erro' && r.unitId && r.role);
     if (valid.length === 0) throw new DomainError('NADA_A_IMPORTAR', 'Nenhuma linha válida na planilha', HttpStatus.UNPROCESSABLE_ENTITY);
     const access: { name: string; cpf: string; provisionalPassword: string }[] = [];
@@ -654,7 +738,10 @@ export class CnesService {
     const groups = new Map<string, ProfessionalRow[]>();
     for (const r of valid) {
       const key = r.cpf ? `cpf:${r.cpf}` : `nome:${r.name.toLowerCase()}|${r.cnes}`;
-      groups.set(key, [...(groups.get(key) ?? []), r]);
+      // No grupo que já existe, a linha entra no fim (sem copiar o grupo a cada linha).
+      const grupo = groups.get(key);
+      if (grupo) grupo.push(r);
+      else groups.set(key, [r]);
     }
 
     for (const group of groups.values()) {
@@ -714,16 +801,26 @@ export class CnesService {
 
   // ── Equipes (planilha) ──
 
-  async previewTeams(ctx: RequestContext, csv: string) {
-    const table = tableFromCsv(csv, TEAM_COLUMNS);
-    if (!table.found.includes('ine') || !table.found.includes('cnes')) {
-      throw new DomainError('PLANILHA_INVALIDA', 'A planilha precisa das colunas ine, tipo, nome e cnes (baixe o modelo)', HttpStatus.UNPROCESSABLE_ENTITY, { headers: table.headers });
+  /** Prévia da planilha de equipes, com a vez do processo (`naVez`); as linhas ficam no armazenamento. */
+  previewTeams(ctx: RequestContext, csv: string): Promise<PreviaEmBytes> {
+    return this.naVez(ctx, () => this.previaDasEquipes(ctx, csv));
+  }
+
+  /**
+   * Lê a planilha duas vezes, sem guardar as linhas: a primeira passada só confere; a segunda monta a prévia em bytes.
+   */
+  private async previaDasEquipes(ctx: RequestContext, csv: string): Promise<PreviaEmBytes> {
+    const { headers, found } = percorrerTabela(csv, TEAM_COLUMNS, () => undefined);
+    if (!found.includes('ine') || !found.includes('cnes')) {
+      throw new DomainError('PLANILHA_INVALIDA', 'A planilha precisa das colunas ine, tipo, nome e cnes (baixe o modelo)', HttpStatus.UNPROCESSABLE_ENTITY, { headers });
     }
     const units = await ctx.db.unit.findMany({ where: { active: true, external: false }, select: { id: true, cnes: true, name: true } });
     const unitByCnes = new Map(units.map((u) => [u.cnes, u]));
     const existing = await ctx.db.team.findMany({ select: { ine: true } });
     const existingIne = new Set(existing.map((t) => t.ine));
-    const rows: TeamRow[] = table.rows.map(({ line, values }) => {
+    const summary = { linhas: 0, novas: 0, atualizar: 0, erros: 0 };
+    const linhas = new LinhasEmBytes();
+    percorrerTabela(csv, TEAM_COLUMNS, ({ line, values }) => {
       const errors: string[] = [];
       const ine = onlyDigits(values.ine ?? '').padStart(10, '0');
       if (!/^\d{10}$/.test(ine) || ine === '0000000000') errors.push('INE deve ter 10 dígitos');
@@ -734,7 +831,7 @@ export class CnesService {
       const unit = cnes ? unitByCnes.get(cnes) : undefined;
       if (!unit) errors.push(cnes ? `unidade com CNES ${cnes} não cadastrada` : 'CNES da unidade em branco');
       const name = (values.name ?? '').trim() || (typeCode && unit ? `${TEAM_TYPES[typeCode]!.sigla} ${unit.name}` : '');
-      return {
+      const row: TeamRow = {
         line,
         ine,
         typeCode,
@@ -747,35 +844,48 @@ export class CnesService {
         status: errors.length ? 'erro' : existingIne.has(ine) ? 'atualizar' : 'nova',
         errors,
       };
+      summary.linhas++;
+      if (row.status === 'nova') summary.novas++;
+      else if (row.status === 'atualizar') summary.atualizar++;
+      else summary.erros++;
+      linhas.push(row);
     });
-    const summary = { linhas: rows.length, novas: rows.filter((r) => r.status === 'nova').length, atualizar: rows.filter((r) => r.status === 'atualizar').length, erros: rows.filter((r) => r.status === 'erro').length };
-    const imp = await ctx.db.cnesImport.create({ data: { kind: 'EQUIPES', source: 'planilha', summary, payload: { rows } as object, actorId: ctx.session.userId } });
-    return { importId: imp.id, summary, rows, columns: table.found };
+    return this.guardarPrevia(ctx, 'EQUIPES', summary, linhas, found);
   }
 
-  async applyTeams(ctx: RequestContext, importId: string) {
-    const imp = await this.openImport(ctx, importId, 'EQUIPES');
-    const { rows } = imp.payload as unknown as { rows: TeamRow[] };
+  /** Aplica a prévia das equipes, com a vez do processo tomada antes de abrir a prévia (`naVez`). */
+  applyTeams(ctx: RequestContext, importId: string) {
+    return this.naVez(ctx, () => this.aplicarEquipes(ctx, importId));
+  }
+
+  private async aplicarEquipes(ctx: RequestContext, importId: string) {
+    const imp = await this.abrirPreviaDaPlanilha(ctx, importId, 'EQUIPES');
+    const rows = await this.linhasDaPrevia<TeamRow>(ctx, imp.id);
     const valid = rows.filter((r) => r.status !== 'erro' && r.unitId && r.typeCode);
     if (valid.length === 0) throw new DomainError('NADA_A_IMPORTAR', 'Nenhuma linha válida na planilha', HttpStatus.UNPROCESSABLE_ENTITY);
     const result = { created: [] as string[], updated: [] as string[] };
-    await ctx.db.$transaction(async (tx) => {
-      for (const r of valid) {
-        const data = { name: r.name, typeCode: r.typeCode!, unitId: r.unitId!, area: r.area, active: true, source: 'planilha' };
-        const before = await tx.team.findUnique({ where: { ine: r.ine } });
-        await tx.team.upsert({ where: { ine: r.ine }, create: { ine: r.ine, ...data }, update: data });
-        (before ? result.updated : result.created).push(`${r.ine} ${r.name}`);
-      }
-      // Pré-cadastros que já citavam a equipe passam a integrá-la.
-      const pending = await tx.cnesProfessional.findMany({ where: { status: 'PENDENTE', ine: { in: valid.map((r) => r.ine) } } });
-      for (const p of pending) {
-        const team = await tx.team.findUnique({ where: { ine: p.ine! } });
-        if (!team) continue;
-        const exists = await tx.teamMember.findFirst({ where: { teamId: team.id, stagedId: p.id } });
-        if (!exists) await tx.teamMember.create({ data: { teamId: team.id, stagedId: p.id, cbo: p.cbo } });
-      }
-      await this.close(tx, ctx, imp.id, imp.summary, { criadas: result.created.length, atualizadas: result.updated.length }, 'cnes.equipes', result);
-    });
+    // Duas consultas por linha numa transação só: o prazo é o das cargas grandes, não os 5 s do Prisma (com 30 mil
+    // linhas, a transação passaria do prazo e a aplicação acabaria em 409 OPERACAO_SIMULTANEA).
+    await ctx.db.$transaction(
+      async (tx) => {
+        for (const r of valid) {
+          const data = { name: r.name, typeCode: r.typeCode!, unitId: r.unitId!, area: r.area, active: true, source: 'planilha' };
+          const before = await tx.team.findUnique({ where: { ine: r.ine } });
+          await tx.team.upsert({ where: { ine: r.ine }, create: { ine: r.ine, ...data }, update: data });
+          (before ? result.updated : result.created).push(`${r.ine} ${r.name}`);
+        }
+        // Pré-cadastros que já citavam a equipe passam a integrá-la (os INE sem repetir, em pedaços de PEDACO_IN).
+        const pending = await emPedacos([...new Set(valid.map((r) => r.ine))], (ines) => tx.cnesProfessional.findMany({ where: { status: 'PENDENTE', ine: { in: ines } } }));
+        for (const p of pending) {
+          const team = await tx.team.findUnique({ where: { ine: p.ine! } });
+          if (!team) continue;
+          const exists = await tx.teamMember.findFirst({ where: { teamId: team.id, stagedId: p.id } });
+          if (!exists) await tx.teamMember.create({ data: { teamId: team.id, stagedId: p.id, cbo: p.cbo } });
+        }
+        await this.close(tx, ctx, imp.id, imp.summary, { criadas: result.created.length, atualizadas: result.updated.length }, 'cnes.equipes', result);
+      },
+      { timeout: 120_000 },
+    );
     return result;
   }
 
@@ -966,8 +1076,16 @@ export class CnesService {
     };
   }
 
-  private async openImport(ctx: RequestContext, id: string, kind: 'ESTABELECIMENTOS' | 'PROFISSIONAIS' | 'EQUIPES') {
-    const imp = await ctx.db.cnesImport.findUnique({ where: { id } });
+  private async openImport(ctx: RequestContext, id: string, kind: 'ESTABELECIMENTOS') {
+    return this.conferirAbertura(ctx, await ctx.db.cnesImport.findUnique({ where: { id } }), kind);
+  }
+
+  /** A prévia das planilhas sem o payload (o das prévias gravadas antes do armazenamento tem as linhas). */
+  private async abrirPreviaDaPlanilha(ctx: RequestContext, id: string, kind: 'PROFISSIONAIS' | 'EQUIPES') {
+    return this.conferirAbertura(ctx, await ctx.db.cnesImport.findUnique({ where: { id }, select: { id: true, kind: true, status: true, summary: true } }), kind);
+  }
+
+  private conferirAbertura<T extends { kind: string; status: string }>(ctx: RequestContext, imp: T | null, kind: 'ESTABELECIMENTOS' | 'PROFISSIONAIS' | 'EQUIPES'): T {
     if (!imp || imp.kind !== kind) throw notFound('Prévia de importação');
     if (imp.status !== 'PREVIA') throw new DomainError('IMPORTACAO_FECHADA', 'Esta prévia já foi aplicada ou cancelada; faça uma nova', HttpStatus.CONFLICT);
     const permission = kind === 'ESTABELECIMENTOS' ? 'cadastros.unidades' : 'cadastros.profissionais';
@@ -976,8 +1094,91 @@ export class CnesService {
   }
 
   private async close(tx: Tx, ctx: RequestContext, importId: string, summary: unknown, applied: Record<string, number>, action: string, payload: unknown) {
-    await tx.cnesImport.update({ where: { id: importId }, data: { status: 'APLICADA', appliedAt: new Date(), summary: { ...(summary as object), aplicado: applied } } });
+    // select id: o RETURNING não traz de volta o payload (o das prévias gravadas antes do armazenamento tem as linhas).
+    await tx.cnesImport.update({ where: { id: importId }, data: { status: 'APLICADA', appliedAt: new Date(), summary: { ...(summary as object), aplicado: applied } }, select: { id: true } });
     await appendAudit(tx, { userId: ctx.session.userId, unitId: ctx.session.unitId, role: ctx.session.role, ip: ctx.ip, mfa: ctx.session.mfa, action, entityType: 'CnesImport', entityId: importId, payload });
+  }
+
+  /**
+   * As prévias e as aplicações das planilhas tomam a vez do processo (`CargasDoProcesso`, a mesma das importações da
+   * vigilância e da migração): com outra carga da instituição, ou com o processo no teto, 409
+   * IMPORTACAO_SERVIDOR_OCUPADO antes de começar. A vez é solta no fim, com sucesso ou com erro.
+   */
+  private async naVez<T>(ctx: RequestContext, trabalho: () => Promise<T>): Promise<T> {
+    const soltar = CargasDoProcesso.atual.reservar(ctx.tenant.id);
+    try {
+      return await trabalho();
+    } finally {
+      soltar();
+    }
+  }
+
+  /**
+   * Guarda as linhas da prévia das planilhas no armazenamento (`cnes/<slug>/importacoes/<id>.linhas`): o JSON de cada
+   * linha numa linha do arquivo, terminada em vírgula, menos a última. A importação guarda só o marcador (formato,
+   * chave e total de linhas), e o create não traz nada de volta. A resposta sai em bytes, fora do heap: o mesmo objeto
+   * de antes ({ importId, summary, rows, columns }), com uma quebra de linha entre as linhas, e com os mesmos bytes que
+   * vão para o armazenamento (um Buffer só).
+   */
+  private async guardarPrevia(ctx: RequestContext, kind: 'PROFISSIONAIS' | 'EQUIPES', summary: Record<string, number>, linhas: LinhasEmBytes, columns: string[]): Promise<PreviaEmBytes> {
+    const id = uuidv7();
+    const storageKey = `cnes/${ctx.tenant.slug}/importacoes/${id}.linhas`;
+    const dados = linhas.bytes();
+    await this.storage.put(storageKey, dados, 'application/x-ndjson');
+    await ctx.db.cnesImport.create({
+      data: { id, kind, source: 'planilha', summary, payload: { formato: FORMATO_LINHAS, storageKey, linhas: linhas.total }, actorId: ctx.session.userId },
+      select: { id: true },
+    });
+    const cabeca = Buffer.from(`{"importId":${JSON.stringify(id)},"summary":${JSON.stringify(summary)},"rows":[\n`, 'utf8');
+    const cauda = Buffer.from(`\n],"columns":${JSON.stringify(columns)}}`, 'utf8');
+    return { corpo: Readable.from(dados.length ? [cabeca, dados, cauda] : [cabeca, cauda]), tamanho: cabeca.length + dados.length + cauda.length };
+  }
+
+  /**
+   * As linhas da prévia das planilhas, sem trazer o payload inteiro: o marcador vem do banco. As do armazenamento são
+   * lidas uma a uma (sem a vírgula do fim), conferindo o total guardado no marcador. As das prévias gravadas antes do
+   * armazenamento (as linhas no payload) vêm do banco em páginas de PAGINA_ANTIGA; com mais de MAX_LINHAS_CSV, 422
+   * (a aplicação passaria do teto de memória das planilhas).
+   */
+  private async linhasDaPrevia<R>(ctx: RequestContext, id: string): Promise<R[]> {
+    const incompleta = () => new DomainError('PREVIA_INCOMPLETA', 'As linhas guardadas desta prévia não conferem: faça a prévia de novo.', HttpStatus.UNPROCESSABLE_ENTITY);
+    const [marcador] = await ctx.db.$queryRaw<{ storageKey: string | null; linhas: unknown; antigas: number | null }[]>`
+      SELECT CASE WHEN jsonb_typeof(payload->'storageKey') = 'string' THEN payload->>'storageKey' END AS "storageKey", payload->'linhas' AS linhas,
+        CASE WHEN jsonb_typeof(payload->'rows') = 'array' THEN jsonb_array_length(payload->'rows') END AS antigas
+      FROM cnes_imports WHERE id = ${id}::uuid`;
+    const rows: R[] = [];
+    if (typeof marcador?.storageKey === 'string') {
+      const dados = await this.storage.get(marcador.storageKey);
+      for (let de = 0; de < dados.length; ) {
+        const quebra = dados.indexOf(0x0a, de);
+        const fim = quebra < 0 ? dados.length : quebra;
+        try {
+          rows.push(JSON.parse(dados.toString('utf8', de, dados[fim - 1] === 0x2c ? fim - 1 : fim)) as R);
+        } catch {
+          throw incompleta();
+        }
+        de = fim + 1;
+      }
+      if (rows.length !== marcador.linhas) throw incompleta();
+      return rows;
+    }
+    const antigas = marcador?.antigas;
+    if (typeof antigas !== 'number') throw incompleta();
+    if (antigas > MAX_LINHAS_CSV) {
+      throw new DomainError(
+        'PREVIA_VENCIDA',
+        `A prévia foi feita antes de uma atualização do sistema e tem mais de ${MAX_LINHAS_CSV.toLocaleString('pt-BR')} linhas: separe a planilha em arquivos menores e faça a prévia de novo.`,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+    for (let de = 0; de < antigas; de += PAGINA_ANTIGA) {
+      const pagina = await ctx.db.$queryRaw<{ linha: R }[]>`
+        SELECT r.linha FROM cnes_imports i CROSS JOIN LATERAL jsonb_array_elements(i.payload->'rows') WITH ORDINALITY AS r(linha, n)
+        WHERE i.id = ${id}::uuid AND r.n > ${de} AND r.n <= ${de + PAGINA_ANTIGA} ORDER BY r.n`;
+      for (const p of pagina) rows.push(p.linha);
+    }
+    if (rows.length !== antigas) throw incompleta();
+    return rows;
   }
 }
 

@@ -729,11 +729,19 @@ caracteres (um JSON de 14 MB, dentro do que a rota aceita) também, com o heap d
 do texto, com tetos conferidos antes de montá-los: no CNEFE, o CSV até 40 MB, a linha até 4.096 bytes, até 250.000
 linhas e até 100 colunas no cabeçalho; no CNES, o registro até 65.536 caracteres e até 50.000 linhas. Medido com o heap
 de 512 MB da produção: os dois casos da conferência são recusados em menos de 0,5 s, com menos de 1 MB de heap no CNEFE
-e uns 30 MB no CNES (com o JSON do envio). Baixar a memória das prévias do CNEFE e do CNES e fazer as prévias tomarem a
-vez do processo é a correção 7.1, em andamento. O município com mais de uns 200 mil endereços passa do teto do CNEFE. A
-aplicação do CNEFE, que gravava com o `createMany` e prendia uns 460 MB com 50 mil endereços (o Prisma guarda os
-argumentos das 100 últimas chamadas), passou a gravar um INSERT por lote com um vetor por coluna: 230 mil endereços em
-uns 11 s, e menos de 30 MB presos depois.
+e uns 30 MB no CNES (com o JSON do envio). Na correção 7.1 (24/12/2026), a prévia e a aplicação do CNEFE passaram a ler
+o arquivo linha a linha (a prévia guarda o arquivo enviado, e a aplicação o relê), as linhas da prévia das planilhas do
+CNES foram para o armazenamento, com só as células das colunas conhecidas viradas em texto e o teto baixado para 30.000
+linhas, e as prévias e aplicações do território e das planilhas passaram a tomar a vez do processo, como as importações
+da vigilância e da migração: no teto aceito, medida na API compilada com o heap de 512 MB da produção, cada uma usa até
+uns 110 MB de heap acima da base, e duas delas, de instituições diferentes (as aplicações das planilhas, de prévias
+feitas depois da correção 7.1), cabem junto com o orçamento do PDF ([`DECISOES-FASE-1.md`](DECISOES-FASE-1.md)). Nos CSV
+públicos do CNEFE de Gurupi, Araguaína e Palmas (de 44 a 149 mil endereços), a leitura nova dá o mesmo resultado que a
+da entrega 7; o de Palmas, o maior deles, faz a prévia em menos de 1 s, com uns 35 MB, e a aplicação em uns 6 s, com uns
+80 MB pela rota. O município com mais de uns 200 mil endereços passa do teto do CNEFE. A aplicação do CNEFE, que gravava
+com o `createMany` e prendia uns 460 MB com 50 mil endereços (o Prisma guarda os argumentos das 100 últimas chamadas),
+passou a gravar um INSERT por lote com um vetor por coluna: 230 mil endereços em uns 11 s, e menos de 30 MB presos
+depois.
 
 **Revisões e correções:** cada frente passou por uma revisão adversarial e uma correção. Os quatro graves,
 corrigidos: na leitura do XLSX, o bloco sem compressão (o XLSX gravado com compressão 0) fazia a leitura parar calada
@@ -775,7 +783,7 @@ teste apagados no fim. Na revisão final do conjunto, três revisores (o código
 problemas, todos corrigidos; os dois graves eram o zip de 16 KB da CID-10 e o CSV de 59 MB da importação do legado, que
 derrubavam o processo. Depois, uma verificação adversarial da correção, em quatro partes (os leitores de arquivo, o JPEG
 do logotipo, a máscara do CPF e do CNS e os documentos), achou o que ainda faltava, corrigido e conferido de novo; dos
-leitores, ficam para a correção seguinte a memória da prévia do CNEFE e a vez do processo nas prévias (acima).
+leitores, ficaram para a correção seguinte (a 7.1, acima) a memória da prévia do CNEFE e a vez do processo nas prévias.
 
 **Publicação (23/12/2026):** conferida antes de publicar, das 9h31 às 9h48 de Brasília: tipos sem erro; 3.190 testes em
 279 arquivos (bibliotecas 793, web 1.025, API 1.372), todos passando, e a suíte no navegador inteira (184 testes em 5
@@ -793,15 +801,16 @@ removido; o aviso de sucesso que sai sozinho e o de erro que fica até o ×). A 
 
 **O que falta para fechar a fase:**
 
-- Da equipe: a correção seguinte, que baixa a memória da prévia do CNEFE e põe as prévias na vez do processo; a
-  conferência dos avisos com leitor de tela de verdade (com os dois defeitos já conhecidos: o 409 do Marcar e do
-  Remarcar lido duas vezes e a pilha sob o diálogo modal), o × do aviso que fecha o menu suspenso, o celular (375 px) na
-  suíte no navegador, as incompletas do axe conferidas à mão e o foco depois da recusa na Validação (critério 2);
-  conferir os tetos da carga da SIGTAP com o primeiro pacote real; decidir onde o PDF toma a vez do processo; e os
-  riscos que a entrega 7 deixou ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
+- Da equipe: conferir a leitura do CNEFE com o arquivo da primeira carga real e apagar o que as prévias do território e
+  das planilhas do CNES guardam no armazenamento depois da aplicação; a conferência dos avisos com leitor de tela de
+  verdade (com os dois defeitos já conhecidos: o 409 do Marcar e do Remarcar lido duas vezes e a pilha sob o diálogo
+  modal), o × do aviso que fecha o menu suspenso, o celular (375 px) na suíte no navegador, as incompletas do axe
+  conferidas à mão e o foco depois da recusa na Validação (critério 2); conferir os tetos da carga da SIGTAP com o
+  primeiro pacote real; decidir onde o PDF toma a vez do processo; e os riscos que a entrega 7 deixou
+  ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
 - Da instituição: criar a UNIRG em produção (seção "Entregas 0 e 1"); a gestão enviar o logotipo em Administração >
   Instituição (critério 1); o encarregado de dados, antes de qualquer dado real, decidir o prazo de guarda do que fica
-  depois da importação e se os exemplos escondem também o nome e os dados de saúde, e o formato da exportação do
-  legado, para a importação real (critério 3); conferir os AG com quem usa nas primeiras semanas (critério 4); e, para
-  a IA dos relatórios, a chave, o aval e a avaliação com o modelo de verdade (critério 6). As decisões e os insumos de
-  cada entrega estão em [`PENDENCIAS.md`](PENDENCIAS.md).
+  depois da importação (e das prévias não aplicadas do território e das planilhas) e se os exemplos escondem também o
+  nome e os dados de saúde, e o formato da exportação do legado, para a importação real (critério 3); conferir os AG com
+  quem usa nas primeiras semanas (critério 4); e, para a IA dos relatórios, a chave, o aval e a avaliação com o modelo
+  de verdade (critério 6). As decisões e os insumos de cada entrega estão em [`PENDENCIAS.md`](PENDENCIAS.md).

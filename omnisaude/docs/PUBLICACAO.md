@@ -216,6 +216,15 @@ configurar o banco; sem os segredos, só o login falha, com uma mensagem dizendo
   API funciona: o log diz que a instituição segue na versão anterior, e a próxima partida (uma troca de segredo ou uma
   versão nova) aplica a `0043`. Desde a publicação (23/12/2026), as duas estão em
   `packages/database/prisma/migracoes-publicadas.json`. A instituição criada depois aplica as duas num banco vazio.
+- **Publicação da correção 7.1 (memória das prévias do território e do CNES):** não tem migração. As prévias do CNEFE e
+  das planilhas do CNES feitas a partir dela ficam no armazenamento num formato que a versão anterior não lê (do CNEFE,
+  o arquivo enviado; das planilhas, as linhas da prévia, e na importação delas fica só um marcador). Se a publicação for
+  desfeita (voltar ao commit anterior), a aplicação dessas prévias responde com erro interno (500) e não muda nada (a do
+  CNEFE marca a importação como em aplicação e logo a devolve à prévia, sem tocar na base do município): envie o arquivo
+  de novo e refaça a prévia. No sentido contrário, a prévia do CNEFE feita antes da correção recebe 422 `PREVIA_VENCIDA`
+  e pede o arquivo de novo; a das planilhas do CNES continua aplicável até 30.000 linhas (acima disso, também 422
+  `PREVIA_VENCIDA`, para separar a planilha e refazer a prévia). A planilha nova que passa de 30.000 linhas, contando o
+  cabeçalho, também é recusada (antes, de 50.000), com a mensagem que pede arquivos menores.
 - **Troca de segredo:** salve no painel. Na próxima requisição o Worker percebe a mudança e reinicia a API com
   os valores novos.
 - **Jobs:** os Cron Triggers chamam a API a cada 5 minutos (confirmações do WhatsApp, envio à RNDS e

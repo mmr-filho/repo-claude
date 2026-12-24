@@ -296,13 +296,13 @@ interface Previa {
   fonte?: string;
 }
 
+/** Linha do histórico: sem o resumo da prévia, e o resultado sem municipios e erros, que o modo compacto não mostra. */
 interface Importacao {
   id: string;
   kind: TipoImportacao;
   fileName: string;
   crs: string | null;
   status: string;
-  summary: Record<string, unknown> | null;
   result: Record<string, unknown> | null;
   createdAt: string;
   appliedAt: string | null;

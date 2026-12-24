@@ -1199,8 +1199,9 @@ núcleo hospitalar 100.000.015-03; enfermeiro (UBS Centro e UPA) 100.000.002-80;
   configuração da instituição em cache por até 60 s; o atesto e a tela de parâmetros leem o banco mestre.
 - **Memória do Prisma**: o cliente do Prisma 7 guarda os argumentos das últimas 100 chamadas internas, mesmo sem
   `DEBUG`. A importação e o vínculo automático gravam por SQL próprio para não reter as linhas; o vínculo automático
-  ainda lê os pares por `findMany` com até 5.000 ids por consulta, e as outras cargas grandes (CNES, demonstração)
-  ainda serão medidas.
+  ainda lê os pares por `findMany` com até 5.000 ids por consulta. A aplicação das planilhas do CNES, no teto de
+  29.999 linhas, deixa quase nada preso depois, com as consultas em pedaços (medida na correção 7.1,
+  `docs/ARQUITETURA.md`); a carga da demonstração ainda será medida.
 - **Ocupação de leitos** não é critério de estágio no plano do MS (só aparece nas ações).
 - O código das síndromes do surto vem de fonte secundária: conferir no Sinan Net antes de digitar.
 - As **regras das sugestões de surto** (janelas e número de casos) não têm tela: valem os padrões das configurações.

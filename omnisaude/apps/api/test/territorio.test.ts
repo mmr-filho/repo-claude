@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { setFlagsFromString } from 'node:v8';
+import { GCProfiler, setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { zipSync } from 'fflate';
 import proj4 from 'proj4';
 import { cnsFromBase, completeCpf, distanciaM, metrosPorGrau, type Posicao } from '@omnisaude/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantsService } from '../src/core/database';
+import { CargasDoProcesso, MSG_ENVIO_DO_TENANT, MSG_SERVIDOR_OCUPADO } from '../src/core/raw-body';
+import { StorageService } from '../src/core/storage.service';
 import { lerCnefe } from '../src/modules/territorio/leitor-malha';
 import { pgAvailable, startTestApp, type TestApp } from './harness';
 
 const enabled = await pgAvailable();
+const MiB = 1048576;
 
 // Quarteirões de 80 m x 80 m separados por ruas de 20 m (passo de 100 m), em torno de um ponto de Gurupi/TO.
 const C: Posicao = [-49.0686, -11.7298];
@@ -1046,27 +1049,46 @@ describe.runIf(enabled)('Território georreferenciado (PLT-3)', () => {
     const aplicar = await importar(csv, '1721000_PALMAS.csv');
     setFlagsFromString('--expose-gc');
     const gc = runInNewContext('gc') as () => void;
-    const retidoMB = async (aplicacao: () => Promise<unknown>, esperado: unknown) => {
+    // O heap vivo durante a aplicação (o coletor roda a cada 100 ms enquanto ela grava; o maior heap depois dele, menos
+    // o de antes) e o que fica preso depois dela. A aplicação relê o arquivo guardado, lote a lote: a lista inteira dos
+    // endereços na memória, como na leitura do JSON que a prévia guardava antes, passaria do teto do vivo.
+    const medir = async (aplicacao: () => Promise<unknown>, esperado: unknown) => {
       gc();
       gc();
       const antes = process.memoryUsage().heapUsed;
-      expect(await aplicacao()).toEqual(esperado);
+      let vivo = antes;
+      const coleta = setInterval(() => {
+        gc();
+        vivo = Math.max(vivo, process.memoryUsage().heapUsed);
+      }, 100);
+      try {
+        expect(await aplicacao()).toEqual(esperado);
+      } finally {
+        clearInterval(coleta);
+      }
       gc();
       gc();
-      return (process.memoryUsage().heapUsed - antes) / 1048576;
+      const medida = { vivo: (vivo - antes) / MiB, retido: (process.memoryUsage().heapUsed - antes) / MiB };
+      console.log('[memória da aplicação do CNEFE]', JSON.stringify({ vivo: +medida.vivo.toFixed(1), retido: +medida.retido.toFixed(1) }));
+      return medida;
     };
-    // Com o createMany, os argumentos das chamadas ficavam presos depois da aplicação (uns 320 MB com 30 mil).
-    expect(await retidoMB(aplicar, { enderecos: 30_000, municipios: ['1721000'] })).toBeLessThan(100);
+    // O Prisma guarda os argumentos das últimas 100 chamadas: com os lotes de até 250 endereços ou uns 16 mil
+    // caracteres, o que fica preso depois da aplicação tem teto.
+    const palmas = await medir(aplicar, { enderecos: 30_000, municipios: ['1721000'] });
+    expect(palmas.vivo).toBeLessThan(20);
+    expect(palmas.retido).toBeLessThan(40);
     const gravados = await db.addressPoint.findMany({ where: { ibgeCode: '1721000' }, orderBy: { externalId: 'asc' } });
     expect(gravados.map(so)).toEqual(lidos.sort((a, b) => (a.externalId < b.externalId ? -1 : 1)).map(so));
     expect(gravados.every((g) => g.source === 'CNEFE2022' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab]/.test(g.id))).toBe(true);
     expect(new Set(gravados.map((g) => g.level))).toEqual(new Set([1, 2, 3, 4, 5, 6]));
 
-    // Linhas perto do teto de 4.096 bytes (a rua com 3.700 caracteres, um deles de 3 bytes): o lote para também nos 128
-    // mil caracteres. Com lotes só de 2.000 endereços, esses 4 mil endereços ficavam presos depois da aplicação.
+    // Linhas perto do teto de 4.096 bytes (a rua com 3.700 caracteres, um deles de 3 bytes): o lote para também nos 16
+    // mil caracteres, com poucos endereços em cada um.
     const longas = [cab, ...Array.from({ length: 4000 }, (_, i) => linha(100_000 + i, '1718204', `€ ${'SINTETICA '.repeat(370)}${i}`))].join('\r\n');
     const aplicarLongas = await importar(zipSync({ '1718204_PORTO_NACIONAL.csv': Buffer.from(longas) }), '1718204_PORTO_NACIONAL.zip');
-    expect(await retidoMB(aplicarLongas, { enderecos: 4000, municipios: ['1718204'] })).toBeLessThan(50);
+    const porto = await medir(aplicarLongas, { enderecos: 4000, municipios: ['1718204'] });
+    expect(porto.vivo).toBeLessThan(20);
+    expect(porto.retido).toBeLessThan(40);
     const longa = await db.addressPoint.findFirstOrThrow({ where: { ibgeCode: '1718204', externalId: `9${String(103_999).padStart(14, '0')}` } });
     expect(longa.street).toBe(`RUA DOUTOR € ${'SINTETICA '.repeat(370)}3999`);
     expect(await db.addressPoint.count({ where: { ibgeCode: '1718204' } })).toBe(4000);
@@ -1079,4 +1101,342 @@ describe.runIf(enabled)('Território georreferenciado (PLT-3)', () => {
     expect((await db.addressPoint.findMany({ where: { ibgeCode: '1702109' } })).map((g) => g.externalId)).toEqual([`9${String(30_000).padStart(14, '0')}`]);
     await db.addressPoint.deleteMany({ where: { ibgeCode: { in: ['1721000', '1702109', '1718204'] } } });
   }, 120_000);
+
+  it('histórico: sem o resumo da prévia e com o resultado sem municipios e erros, também com linhas grandes já gravadas', async () => {
+    const quem = (await db.user.findFirstOrThrow({ select: { id: true } })).id;
+    // Linhas grandes montadas direto no banco, uns 68 MB no total: dois resumos de uns 16 MB e dois resultados de uns
+    // 18 MB, quase tudo nos erros, com municipios e erros (as chaves que a lista tira). A quinta, com um resultado que
+    // não é objeto, passa pela projeção sem erro.
+    const comResumo = async (nome: string) =>
+      (
+        await db.$queryRaw<{ id: string }[]>`
+          INSERT INTO territory_imports (id, kind, file_name, status, summary, created_by)
+          VALUES (gen_random_uuid(), 'ENDERECOS', ${nome}, 'PREVIA',
+            jsonb_build_object('total', 110000, 'notas', (SELECT jsonb_agg('Nota sintética ' || lpad(i::text, 6, '0') || repeat('x', 120)) FROM generate_series(1, 110000) i)), ${quem}::uuid)
+          RETURNING id::text AS id`
+      )[0]!.id;
+    const comResultado = async (nome: string) =>
+      (
+        await db.$queryRaw<{ id: string }[]>`
+          INSERT INTO territory_imports (id, kind, file_name, status, summary, result, created_by, applied_by, applied_at)
+          VALUES (gen_random_uuid(), 'QUARTEIROES', ${nome}, 'APLICADA', '{}'::jsonb,
+            jsonb_build_object('criados', 3, 'atualizados', 1, 'totalErros', 120000, 'avisos', jsonb_build_array('Aviso sintético'),
+              'municipios', jsonb_build_array('1709500', '1702109'),
+              'erros', (SELECT jsonb_agg(jsonb_build_object('indice', i, 'motivo', 'Motivo sintético ' || repeat('y', 100))) FROM generate_series(1, 120000) i)),
+            ${quem}::uuid, ${quem}::uuid, now())
+          RETURNING id::text AS id`
+      )[0]!.id;
+    const resumos = [await comResumo('resumo-grande-1.csv'), await comResumo('resumo-grande-2.csv')];
+    const resultados = [await comResultado('resultado-grande-1.geojson'), await comResultado('resultado-grande-2.geojson')];
+    const [comTexto] = await db.$queryRaw<{ id: string }[]>`
+      INSERT INTO territory_imports (id, kind, file_name, status, summary, result, created_by)
+      VALUES (gen_random_uuid(), 'BAIRROS', 'resultado-texto.geojson', 'APLICADA', '{}'::jsonb, to_jsonb('texto sintético'::text), ${quem}::uuid)
+      RETURNING id::text AS id`;
+    const ids = [...resumos, ...resultados, comTexto!.id];
+    const tamanhos = await db.$queryRaw<{ id: string; resumo: number; resultado: number }[]>`
+      SELECT id::text AS id, octet_length(summary::text) AS resumo, coalesce(octet_length(result::text), 0) AS resultado FROM territory_imports WHERE id = ANY(${ids}::uuid[])`;
+    const tamanho = new Map(tamanhos.map((x) => [x.id, x]));
+    for (const id of resumos) expect(tamanho.get(id)!.resumo).toBeGreaterThan(15_000_000);
+    for (const id of resultados) expect(tamanho.get(id)!.resultado).toBeGreaterThan(15_000_000);
+
+    // O pico da lista: o maior heap amostrado a cada 5 ms e logo antes de cada coleta, menos o de antes do pedido. Só o
+    // que a lista mostra sai do banco; ler o resumo ou o resultado inteiro e tirar as chaves no JavaScript passaria do
+    // teto com estas linhas.
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    gc();
+    gc();
+    const antes = process.memoryUsage().heapUsed;
+    let pico = antes;
+    const amostra = setInterval(() => (pico = Math.max(pico, process.memoryUsage().heapUsed)), 5);
+    const coletas = new GCProfiler();
+    coletas.start();
+    const res = await t.http().get('/api/territorio/importacoes').set(auth(gestora));
+    clearInterval(amostra);
+    for (const c of coletas.stop()?.statistics ?? []) pico = Math.max(pico, c.beforeGC.heapStatistics.usedHeapSize);
+    pico = Math.max(pico, process.memoryUsage().heapUsed);
+    console.log('[memória do histórico]', JSON.stringify({ picoMiB: +((pico - antes) / MiB).toFixed(1) }));
+    expect(res.status).toBe(200);
+    expect((pico - antes) / MiB).toBeLessThan(20);
+    expect(Buffer.byteLength(res.text)).toBeLessThan(50 * 1024);
+    const lista = res.body as { id: string; result: unknown }[];
+    // A mesma lista, na mesma ordem (as 50 mais recentes), e cada linha com as mesmas chaves de antes, menos o summary.
+    const ordem = await db.territoryImport.findMany({ orderBy: { createdAt: 'desc' }, take: 50, select: { id: true } });
+    expect(lista.map((h) => h.id)).toEqual(ordem.map((o) => o.id));
+    for (const h of lista) expect(Object.keys(h).sort()).toEqual(['appliedAt', 'createdAt', 'crs', 'fileName', 'id', 'kind', 'result', 'status']);
+    const porId = new Map(lista.map((h) => [h.id, h]));
+    for (const [i, id] of resumos.entries()) expect(porId.get(id)).toMatchObject({ kind: 'ENDERECOS', fileName: `resumo-grande-${i + 1}.csv`, status: 'PREVIA', crs: null, result: null, appliedAt: null });
+    for (const id of resultados) {
+      expect(porId.get(id)).toMatchObject({ kind: 'QUARTEIROES', status: 'APLICADA', appliedAt: expect.any(String) });
+      expect(porId.get(id)!.result).toEqual({ criados: 3, atualizados: 1, totalErros: 120000, avisos: ['Aviso sintético'] });
+    }
+    expect(porId.get(comTexto!.id)!.result).toBe('texto sintético');
+    await db.territoryImport.deleteMany({ where: { id: { in: ids } } });
+  });
+
+  it('resumo da malha com teto: até 300 propriedades com nome de até 80 caracteres, exemplos de até 100 e tipo desconhecido como outro', async () => {
+    const previa = async (fc: unknown) =>
+      (
+        await t
+          .http()
+          .post('/api/territorio/importacoes/previa')
+          .set(auth(gestora))
+          .send({ tipo: 'QUARTEIROES', nomeArquivo: 'teto.geojson', arquivoBase64: b64(JSON.stringify(fc)) })
+          .expect(200)
+      ).body;
+    const guardado = async (id: string) => (await db.territoryImport.findUniqueOrThrow({ where: { id } })).summary;
+    const semSrc = 'Sem sistema de referência declarado: considerado WGS 84/SIRGAS 2000 em graus (padrão do GeoJSON).';
+    const naoPoligono = 'A geometria precisa ser Polygon ou MultiPolygon';
+    const origem = desloca(C, 20_000, 20_000);
+
+    // Arquivo comum, com 5 propriedades: o mesmo resumo de antes do teto, na resposta e no banco.
+    const comum = {
+      type: 'FeatureCollection',
+      features: [
+        { type: 'Feature', properties: { QUADRA: '101', BAIRRO: 'JARDIM SINTETICO', LOCALIDADE: '1', OBS: '  com espaço  ', AREA: 6400 }, geometry: quadrado(origem) },
+        { type: 'Feature', properties: { QUADRA: '102', BAIRRO: 'JARDIM SINTETICO', LOCALIDADE: '1', OBS: '', AREA: null }, geometry: quadrado(desloca(origem, 100, 0)) },
+        { type: 'Feature', properties: { QUADRA: '103' }, geometry: null },
+        { type: 'Feature', properties: { QUADRA: '104' }, geometry: { type: 'Point', coordinates: desloca(origem, 200, 0) } },
+      ],
+    };
+    const resumoComum = {
+      formato: 'GEOJSON',
+      src: 'EPSG:4326',
+      total: 4,
+      validas: 2,
+      invalidas: [
+        { indice: 3, motivo: naoPoligono },
+        { indice: 4, motivo: naoPoligono },
+      ],
+      totalInvalidas: 2,
+      tipos: { Polygon: 2, 'sem geometria': 1, Point: 1 },
+      propriedades: [
+        { nome: 'QUADRA', exemplos: ['101', '102'] },
+        { nome: 'BAIRRO', exemplos: ['JARDIM SINTETICO'] },
+        { nome: 'LOCALIDADE', exemplos: ['1'] },
+        { nome: 'OBS', exemplos: ['com espaço'] },
+        { nome: 'AREA', exemplos: ['6400'] },
+      ],
+      sugestao: { numero: 'QUADRA', nome: 'BAIRRO', localidade: 'LOCALIDADE', bairro: 'BAIRRO' },
+      avisos: [semSrc],
+    };
+    const p1 = await previa(comum);
+    expect(p1).toEqual({ id: expect.any(String), tipo: 'QUARTEIROES', ...resumoComum });
+    expect(await guardado(p1.id)).toEqual(resumoComum);
+
+    // 400 propriedades: uma com nome de 81 caracteres (o mapeamento não aceita), uma de 80, um exemplo de 500
+    // caracteres, outro com um emoji no ponto do corte e, depois das 300 primeiras, a que a sugestão acharia (QUADRA).
+    // A segunda feição tem um tipo de geometria que não existe no GeoJSON.
+    const nome81 = 'L'.repeat(81);
+    const nome80 = 'C'.repeat(80);
+    const propriedades: Record<string, unknown> = { [nome81]: 'longo', [nome80]: 'oitenta', NOME: 'a'.repeat(500), EMOJI: `${'b'.repeat(99)}${'😀'.repeat(200)}` };
+    for (let i = 1; i <= 395; i++) propriedades[`P${String(i).padStart(3, '0')}`] = `valor ${i}`;
+    propriedades.QUADRA = '7';
+    expect(Object.keys(propriedades)).toHaveLength(400);
+    const grande = {
+      type: 'FeatureCollection',
+      features: [
+        { type: 'Feature', properties: propriedades, geometry: quadrado(desloca(origem, 0, 1000)) },
+        { type: 'Feature', properties: { QUADRA: '8' }, geometry: { type: 'Circulo', coordinates: desloca(origem, 0, 1100) } },
+      ],
+    };
+    const p2 = await previa(grande);
+    const lista = p2.propriedades as { nome: string; exemplos: string[] }[];
+    expect(lista.map((p) => p.nome)).toEqual([nome80, 'NOME', 'EMOJI', ...Array.from({ length: 297 }, (_, i) => `P${String(i + 1).padStart(3, '0')}`)]);
+    expect(lista.every((p) => p.nome.length <= 80 && p.exemplos.every((e) => e.length <= 100))).toBe(true);
+    expect(lista.slice(0, 3)).toEqual([
+      { nome: nome80, exemplos: ['oitenta'] },
+      { nome: 'NOME', exemplos: ['a'.repeat(100)] },
+      { nome: 'EMOJI', exemplos: ['b'.repeat(99)] },
+    ]);
+    expect(p2).toMatchObject({ total: 2, validas: 1, totalInvalidas: 1, invalidas: [{ indice: 2, motivo: naoPoligono }], tipos: { Polygon: 1, outro: 1 } });
+    expect(Object.keys(p2.tipos).sort()).toEqual(['Polygon', 'outro']);
+    // A sugestão olha só a lista cortada: o QUADRA, depois do teto, não é sugerido.
+    expect(p2.sugestao).toEqual({ nome: 'NOME' });
+    expect(p2.avisos).toEqual([semSrc, 'Algumas propriedades ficaram fora da lista (mais de 300, ou com nome de mais de 80 caracteres, que o mapeamento não aceita).']);
+    const resumo = { ...p2 };
+    delete resumo.id;
+    delete resumo.tipo;
+    expect(await guardado(p2.id)).toEqual(resumo);
+  });
+
+  /** CSV do CNEFE com endereços inventados: código, município, nível, espécie e latitude dados. */
+  const CAB_CNEFE =
+    'COD_UNICO_ENDERECO;COD_MUNICIPIO;COD_SETOR;NUM_QUADRA;NUM_FACE;CEP;DSC_LOCALIDADE;NOM_TIPO_SEGLOGR;NOM_TITULO_SEGLOGR;NOM_SEGLOGR;NUM_ENDERECO;DSC_MODIFICADOR;NOM_COMP_ELEM1;VAL_COMP_ELEM1;LATITUDE;LONGITUDE;NV_GEO_COORD;COD_ESPECIE';
+  const linhaCnefe = (id: string, mun: string, nivel = '1', especie = '1', lat = '-11.729800') =>
+    [id, mun, `${mun}05000001P`, '012', '003', '77400-000', 'SETOR SINTETICO', 'RUA', '', `SINTETICA ${id}`, '15', '', 'QUADRA', '7', lat, '-49.068600', nivel, especie].join(';');
+  const aplicarImportacao = (id: string, corpo: object = {}) => t.http().post(`/api/territorio/importacoes/${id}/aplicar`).set(auth(gestora)).send(corpo);
+
+  it('prévia do CNEFE: guarda o arquivo enviado (o CSV ou o zip), com o mesmo resumo, e a aplicação relê esse arquivo', async () => {
+    const storage = t.app.get(StorageService);
+    // Dois municípios (o 3550308 tem unidade cadastrada), os níveis de 0 (vazio) a 3, uma linha sem coordenada
+    // (ignorada), um código repetido (uma linha por espécie), uma espécie que não é número e a marca do UTF-8.
+    const csv = Buffer.from(
+      '\ufeff' +
+        [
+          CAB_CNEFE,
+          linhaCnefe('81', '1799901', '1', '1'),
+          linhaCnefe('82', '1799901', '', '2'),
+          linhaCnefe('82', '1799901', '1', '3'),
+          linhaCnefe('83', '3550308', '2', 'X'),
+          linhaCnefe('84', '3550308', '3', '1', ''),
+          linhaCnefe('85', '1799901', '3', '1'),
+        ].join('\r\n') +
+        '\r\n',
+    );
+    const resumo = {
+      total: 4,
+      ignorados: 1,
+      municipios: ['1799901', '3550308'],
+      niveis: { 0: 1, 1: 1, 2: 1, 3: 1 },
+      avisos: ['O arquivo é de município(s) sem unidade cadastrada: 1799901'],
+      fonte: 'IBGE, Censo Demográfico 2022 (CNEFE)',
+    };
+    // O mesmo que a leitura do arquivo inteiro dá (a prévia de antes contava sobre lerCnefe).
+    const lido = lerCnefe('1799901_SINTETICO.csv', csv);
+    expect([lido.enderecos.length, lido.ignorados, lido.municipios]).toEqual([resumo.total, resumo.ignorados, resumo.municipios]);
+    expect(lido.enderecos.map((e) => e.level)).toEqual([1, 0, 2, 3]);
+
+    const zip = Buffer.from(zipSync({ '1799901_SINTETICO.csv': csv }));
+    const previas: Record<string, string> = {};
+    for (const [nome, enviado, extensao] of [
+      ['1799901_SINTETICO.csv', csv, 'csv'],
+      ['1799901_SINTETICO.ZIP', zip, 'zip'],
+    ] as const) {
+      const previa = (
+        await t
+          .http()
+          .post('/api/territorio/importacoes/previa')
+          .set(auth(gestora))
+          .send({ tipo: 'ENDERECOS', nomeArquivo: nome, arquivoBase64: enviado.toString('base64') })
+          .expect(200)
+      ).body;
+      expect(previa).toEqual({ id: expect.any(String), tipo: 'ENDERECOS', ...resumo });
+      const gravada = await db.territoryImport.findUniqueOrThrow({ where: { id: previa.id } });
+      expect(gravada).toMatchObject({ status: 'PREVIA', kind: 'ENDERECOS', fileName: nome, summary: resumo });
+      // O arquivo enviado, byte a byte, com a terminação que diz o leitor.
+      expect(gravada.storageKey).toBe(`territorio/${t.slug}/importacoes/${previa.id}.cnefe.${extensao}`);
+      expect((await storage.get(gravada.storageKey!)).equals(enviado)).toBe(true);
+      previas[extensao] = previa.id;
+    }
+
+    // A aplicação relê o arquivo guardado e grava os valores que a de antes lia do JSON da prévia (a espécie que não é
+    // número fica nula), campo a campo.
+    const campos = ['externalId', 'ibgeCode', 'sector', 'quadra', 'face', 'cep', 'locality', 'street', 'streetKey', 'number', 'complement', 'quadraKey', 'loteKey', 'latitude', 'longitude', 'level', 'species'] as const;
+    const so = (e: Record<(typeof campos)[number], unknown>) => Object.fromEntries(campos.map((k) => [k, e[k]]));
+    const esperados = (JSON.parse(JSON.stringify(lido.enderecos)) as Record<(typeof campos)[number], unknown>[]).map(so);
+    expect(esperados.map((e) => e.species)).toEqual([1, 2, null, 1]);
+    for (const extensao of ['zip', 'csv']) {
+      expect((await aplicarImportacao(previas[extensao]!).expect(200)).body).toEqual({ enderecos: 4, municipios: ['1799901', '3550308'] });
+      const gravados = await db.addressPoint.findMany({ where: { ibgeCode: { in: ['1799901', '3550308'] } }, orderBy: { externalId: 'asc' } });
+      expect(gravados.map(so)).toEqual(esperados);
+      expect(await db.territoryImport.findUniqueOrThrow({ where: { id: previas[extensao]! }, select: { status: true, result: true } })).toEqual({
+        status: 'APLICADA',
+        result: { enderecos: 4, municipios: ['1799901', '3550308'] },
+      });
+    }
+    await db.addressPoint.deleteMany({ where: { ibgeCode: { in: ['1799901', '3550308'] } } });
+  });
+
+  it('prévia do CNEFE gravada antes da leitura linha a linha (os endereços em JSON): a aplicação responde 422 e a prévia fica aberta', async () => {
+    const tenantId = (await t.app.get(TenantsService).resolve(t.slug)).id;
+    const cargas = CargasDoProcesso.atual;
+    const csv = [CAB_CNEFE, linhaCnefe('91', '1799902')].join('\r\n');
+    const previa = (
+      await t
+        .http()
+        .post('/api/territorio/importacoes/previa')
+        .set(auth(gestora))
+        .send({ tipo: 'ENDERECOS', nomeArquivo: '1799902_SINTETICO.csv', arquivoBase64: b64(csv) })
+        .expect(200)
+    ).body;
+    // Como a prévia de antes deixava: a chave .json, com os endereços lidos em JSON.
+    const chaveAntiga = `territorio/${t.slug}/importacoes/${previa.id}.json`;
+    await db.$executeRaw`UPDATE territory_imports SET storage_key = ${chaveAntiga} WHERE id = ${previa.id}::uuid`;
+    await t.app.get(StorageService).put(chaveAntiga, Buffer.from(JSON.stringify(lerCnefe('1799902_SINTETICO.csv', Buffer.from(csv)).enderecos)), 'application/json');
+    expect((await aplicarImportacao(previa.id).expect(422)).body).toMatchObject({
+      code: 'PREVIA_VENCIDA',
+      message: 'A prévia foi feita antes de uma atualização do sistema: envie o arquivo de novo',
+    });
+    // Sem trava e sem a vez: a prévia continua aberta, nada foi gravado e a vez está livre.
+    expect([cargas.total, cargas.porTenant.get(tenantId)]).toEqual([0, undefined]);
+    expect(await db.territoryImport.findUniqueOrThrow({ where: { id: previa.id }, select: { status: true, appliedAt: true, result: true } })).toEqual({ status: 'PREVIA', appliedAt: null, result: null });
+    expect(await db.addressPoint.count({ where: { ibgeCode: '1799902' } })).toBe(0);
+  });
+
+  it('a prévia e a aplicação (do CNEFE e das malhas) tomam a vez do processo e a soltam no fim, com sucesso ou com erro', async () => {
+    const tenantId = (await t.app.get(TenantsService).resolve(t.slug)).id;
+    const cargas = CargasDoProcesso.atual;
+    const livre = () => expect([cargas.total, cargas.porTenant.get(tenantId)]).toEqual([0, undefined]);
+    const previa = (corpo: object) => t.http().post('/api/territorio/importacoes/previa').set(auth(gestora)).send(corpo);
+    const status = async (id: string) => (await db.territoryImport.findUniqueOrThrow({ where: { id }, select: { status: true } })).status;
+    const cnefe = { tipo: 'ENDERECOS', nomeArquivo: '1799903_SINTETICO.csv', arquivoBase64: b64([CAB_CNEFE, linhaCnefe('93', '1799903')].join('\r\n')) };
+    const malha = {
+      tipo: 'LOCALIDADES',
+      nomeArquivo: 'localidade-da-vez.geojson',
+      arquivoBase64: b64(
+        JSON.stringify({
+          type: 'FeatureCollection',
+          features: [{ type: 'Feature', properties: { CODIGO: '9901', NOME: 'Vila Sintética da Vez' }, geometry: { type: 'Point', coordinates: desloca(C, -30_000, 20_000) } }],
+        }),
+      ),
+    };
+    const mapeamento = { mapeamento: { codigo: 'CODIGO', nome: 'NOME' } };
+    const abertaCnefe = (await previa(cnefe).expect(200)).body.id as string;
+    livre();
+    const abertaMalha = (await previa(malha).expect(200)).body.id as string;
+    livre();
+
+    // Com outra carga da instituição (a migração, a SIGTAP, a vigilância ou as planilhas do CNES) e com o processo no
+    // teto (duas cargas de outras instituições): 409, sem ler o arquivo nem aplicar; as prévias continuam abertas.
+    for (const [ocupar, message] of [
+      [() => [cargas.reservar(tenantId)], MSG_ENVIO_DO_TENANT],
+      [() => [cargas.reservar('outra-instituicao-a'), cargas.reservar('outra-instituicao-b')], MSG_SERVIDOR_OCUPADO],
+    ] as const) {
+      const soltar = ocupar();
+      try {
+        for (const corpo of [cnefe, malha]) expect((await previa(corpo).expect(409)).body).toMatchObject({ code: 'IMPORTACAO_SERVIDOR_OCUPADO', message });
+        expect((await aplicarImportacao(abertaCnefe).expect(409)).body).toMatchObject({ code: 'IMPORTACAO_SERVIDOR_OCUPADO', message });
+        expect((await aplicarImportacao(abertaMalha, mapeamento).expect(409)).body).toMatchObject({ code: 'IMPORTACAO_SERVIDOR_OCUPADO', message });
+      } finally {
+        soltar.forEach((s) => s());
+      }
+      livre();
+      expect([await status(abertaCnefe), await status(abertaMalha)]).toEqual(['PREVIA', 'PREVIA']);
+    }
+    expect(await db.addressPoint.count({ where: { ibgeCode: '1799903' } })).toBe(0);
+    expect(await db.locality.findFirst({ where: { code: '9901' } })).toBeNull();
+
+    // Com a vaga solta, as duas passam, e a vez é solta depois do 200 e do 400 (o arquivo é lido dentro da vez).
+    expect((await aplicarImportacao(abertaCnefe).expect(200)).body).toEqual({ enderecos: 1, municipios: ['1799903'] });
+    livre();
+    expect((await aplicarImportacao(abertaMalha, mapeamento).expect(200)).body).toMatchObject({ criadas: 1, atualizadas: 0, totalErros: 0 });
+    livre();
+    expect(await db.locality.findFirst({ where: { code: '9901' }, select: { name: true } })).toEqual({ name: 'Vila Sintética da Vez' });
+    const comControle = { ...cnefe, arquivoBase64: b64([CAB_CNEFE, linhaCnefe('94\x01', '1799903')].join('\r\n')) };
+    expect((await previa(comControle).expect(400)).body).toMatchObject({
+      code: 'ARQUIVO_INVALIDO',
+      message: 'A linha 2 do CSV tem um caractere de controle: confira se o arquivo é o CSV do CNEFE do município, em UTF-8.',
+    });
+    livre();
+    // O arquivo guardado que não passa mais na leitura (trocado no armazenamento): 400, e a prévia continua aberta.
+    const trocada = (await previa(cnefe).expect(200)).body.id as string;
+    livre();
+    const chave = (await db.territoryImport.findUniqueOrThrow({ where: { id: trocada } })).storageKey!;
+    await t.app.get(StorageService).put(chave, Buffer.from([CAB_CNEFE, linhaCnefe('95', '17999')].join('\r\n')), 'text/csv');
+    expect((await aplicarImportacao(trocada).expect(400)).body).toMatchObject({
+      code: 'ARQUIVO_INVALIDO',
+      message: 'A linha 2 do CSV tem o código do município fora do formato do IBGE (7 algarismos): confira se o arquivo é o CSV do CNEFE.',
+    });
+    livre();
+    expect(await db.territoryImport.findUniqueOrThrow({ where: { id: trocada }, select: { status: true, appliedAt: true } })).toEqual({ status: 'PREVIA', appliedAt: null });
+    // Os dois 422 (a importação já aplicada e a prévia de antes da leitura linha a linha) saem antes de o serviço
+    // tomar a vez: aqui, livre() só confere que nada ficou reservado.
+    expect((await aplicarImportacao(abertaCnefe).expect(422)).body.code).toBe('JA_APLICADA');
+    livre();
+    await db.$executeRaw`UPDATE territory_imports SET storage_key = ${`territorio/${t.slug}/importacoes/${trocada}.json`} WHERE id = ${trocada}::uuid`;
+    expect((await aplicarImportacao(trocada).expect(422)).body.code).toBe('PREVIA_VENCIDA');
+    livre();
+    await db.addressPoint.deleteMany({ where: { ibgeCode: '1799903' } });
+  });
 });

@@ -29,13 +29,19 @@ export const MSG_SERVIDOR_OCUPADO = 'O servidor está recebendo ou processando o
 export const MSG_ENVIO_DO_TENANT = 'Outro envio da sua instituição está sendo recebido agora. Tente de novo quando ele terminar.';
 
 /**
- * Arquivos grandes de corpo cru na memória do processo (container de 1 GiB, todos os municípios): o da importação da
+ * Cargas grandes na memória do processo (container de 1 GiB, todos os municípios): o arquivo da importação da
  * vigilância (o corpo sendo lido e, depois, a leitura em segundo plano), o pacote da SIGTAP (o corpo e a carga das
- * tabelas, no envio e na sincronização), a carga da CID-10 e o arquivo da importação do legado (o envio, a prévia e a
- * aplicação). Com o Content-Length, o Buffer do corpo é alocado de uma vez: quem lê reserva a carga antes de ler, e no
- * teto o envio recebe 409 IMPORTACAO_SERVIDOR_OCUPADO sem que o corpo seja lido (o Node descarta o resto, sem
- * juntar). O teto é de `LIMITE` cargas no processo, de qualquer tenant, e `LIMITE_TENANT` por tenant (dois envios
- * lentos do mesmo município não seguram o processo inteiro). O contador é um só para todas essas cargas.
+ * tabelas, no envio e na sincronização), a carga da CID-10, o arquivo da importação do legado (o envio, a prévia e a
+ * aplicação) e as prévias e aplicações do território (CNEFE, GeoJSON e shapefile) e das planilhas do CNES
+ * (profissionais e equipes). Com o Content-Length, o Buffer do corpo cru é alocado de uma vez: quem lê reserva a carga
+ * antes de ler, e no teto o envio recebe 409 IMPORTACAO_SERVIDOR_OCUPADO sem que o corpo seja lido (o Node descarta o
+ * resto, sem juntar). O teto é de `LIMITE` cargas no processo, de qualquer tenant, e `LIMITE_TENANT` por tenant (dois
+ * envios lentos do mesmo município não seguram o processo inteiro). O contador é um só para todas essas cargas: o
+ * território e as planilhas do CNES tomam a vez durante o serviço (`naVez`) e a soltam no fim, com sucesso ou com
+ * erro. Medido na API compilada, com o heap de 512 MB da produção e três instituições conectadas: duas prévias ou
+ * aplicações do território ou das planilhas do CNES no teto aceito (as aplicações das planilhas, de prévias feitas
+ * depois da correção 7.1), de instituições diferentes, cabem junto com o orçamento do PDF (docs/RELATORIOS.md, "A
+ * conta do teto").
  */
 export class CargasDoProcesso {
   static readonly LIMITE = 2;

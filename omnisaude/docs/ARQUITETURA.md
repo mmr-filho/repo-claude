@@ -84,11 +84,20 @@ Este documento explica as decisões de arquitetura e onde cada parte da especifi
   `aplicado.completadas`) e na trilha (`cnes.estabelecimentos`, com `completada`). Sem `completarPendente`, a aplicação
   é a de antes.
 - **Planilhas do CNES** (a prévia dos profissionais e a das equipes, lidas por `modules/admin/csv.ts`): cada registro
-  vai até 65.536 caracteres (a linha, ou as linhas de um valor entre aspas com quebra) e a planilha até 50.000 linhas
+  vai até 65.536 caracteres (a linha, ou as linhas de um valor entre aspas com quebra) e a planilha até 30.000 linhas
   com valor (o cabeçalho conta), conferidos antes de montar os valores; acima disso, 422 `PLANILHA_INVALIDA`, com a
-  linha em que o registro começa. Sem os tetos, um valor entre aspas de 7,4 milhões de caracteres (um JSON de 14 MB,
-  dentro dos 15 MB da rota) derrubava o processo da API, de todas as instituições; o pior caso aceito fica em uns
-  250 MB acima da base (medido pela rota, com o heap de 512 MB da produção).
+  linha em que o registro começa. A planilha com caractere de controle (menos TAB, CR e LF) também é recusada antes,
+  com o número da linha. Depois do cabeçalho, só as células das colunas conhecidas viram texto, e a prévia lê a
+  planilha uma linha por vez. As linhas da prévia vão para o armazenamento (`cnes/<slug>/importacoes/<id>.linhas`; a
+  importação guarda só o marcador), e a resposta sai em bytes, com o mesmo JSON de antes; a prévia gravada antes, com
+  as linhas na importação, continua aplicável até 30.000 linhas, lidas do banco em páginas (acima disso, 422
+  `PREVIA_VENCIDA`, para separar a planilha em arquivos menores e fazer a prévia de novo). A prévia e a aplicação
+  tomam a vez do processo ("Cargas do processo", abaixo). No teto aceito (29.999 linhas, com o nome acentuado, até
+  perto dos 15 MB do corpo, também com muitas colunas por linha), medido na API compilada, com o heap de 512 MB da
+  produção e três instituições conectadas, a prévia usa até uns 50 MB acima da base, e a aplicação de 29.999 linhas
+  válidas uns 110; quase nada fica preso depois. Pela rota, com o heap maior dos testes, a prévia usa até uns 60 MB,
+  duas ao mesmo tempo, de instituições diferentes, de uns 75 a 90, e a aplicação, com uns 40 a 50 MB vivos, deixa o heap
+  subir a uns 160 a 175 antes da coleta completa.
 - **Recuperação do acesso do gestor** (`POST /platform/tenants/:slug/gestores/senha`, com o token da plataforma e
   `{cpf}`): o usuário ativo com papel GESTOR (lotação ativa) e esse CPF recebe uma nova senha provisória (o mesmo
   gerador da criação, troca obrigatória), o bloqueio por senhas erradas é zerado e as sessões abertas dele são
@@ -245,10 +254,12 @@ mesma instância na hora, nas outras em até 60 s (cache do catálogo).
   `Connection: close`, o resto do corpo não é lido e a conexão é derrubada em até 5 s. O webhook do WhatsApp continua
   com o `rawBody` do Nest, para conferir a assinatura (HMAC). O ingress do k8s aceita corpos de até 100 MB.
 - **Cargas do processo** (`CargasDoProcesso`, no mesmo arquivo): um contador só, dividido entre a importação da
-  vigilância, a carga da SIGTAP (o upload e a sincronização, também a da tarefa mensal), a carga da CID-10 e a
-  importação do legado (o envio, a prévia e a aplicação), com no máximo 2 cargas na memória do processo, de qualquer
-  tenant, e 1 por tenant, contando todas. Quem lê reserva a carga antes de ler o corpo (a sincronização da SIGTAP, antes
-  de baixar); no teto, 409 IMPORTACAO_SERVIDOR_OCUPADO sem ler o corpo (o Node descarta o resto), com "O servidor está
+  vigilância, a carga da SIGTAP (o upload e a sincronização, também a da tarefa mensal), a carga da CID-10, a
+  importação do legado (o envio, a prévia e a aplicação) e as prévias e aplicações do território (CNEFE, GeoJSON e
+  shapefile) e das planilhas do CNES (profissionais e equipes), com no máximo 2 cargas na memória do processo, de
+  qualquer tenant, e 1 por tenant, contando todas. Quem lê um arquivo de corpo cru reserva a carga antes de ler o
+  corpo (a sincronização da SIGTAP, antes de baixar); no teto, 409 IMPORTACAO_SERVIDOR_OCUPADO sem ler o corpo (o Node
+  descarta o resto), com "O servidor está
   recebendo ou processando outros envios agora. Tente de novo em instantes." (processo) ou "Outro envio da sua
   instituição está sendo recebido agora. Tente de novo quando ele terminar." (tenant, também quando a outra carga é uma
   sincronização). No `POST /api/billing/sigtap/import`, a ordem é o 413 pelo Content-Length acima de 60 MB e depois a
@@ -264,7 +275,10 @@ mesma instância na hora, nas outras em até 60 s (cache do catálogo).
   sincronização. A gravação lê os pares em lotes de 2.500; no pior caso aceito, a carga inteira fica em uns 146 MB de
   heap acima da base. Na importação da vigilância, a carga fica presa enquanto o arquivo está na memória (o corpo e a
   leitura em segundo plano). Assim, duas cargas do mesmo tenant (a carga da SIGTAP e a importação da vigilância, por
-  exemplo) não correm ao mesmo tempo.
+  exemplo) não correm ao mesmo tempo. O território e as planilhas do CNES tomam a vez durante o serviço e a soltam no
+  fim, com qualquer resposta; duas dessas cargas, de instituições diferentes (as aplicações das planilhas, de prévias
+  feitas depois da correção 7.1), cabem junto com o orçamento do PDF ([`RELATORIOS.md`](RELATORIOS.md), "A conta do
+  teto").
 - **Filtro global de erros** (`apps/api/src/core/errors.ts`): o `DomainError` responde com o status, o código e a
   mensagem dele, e a `HttpException` com o status e a mensagem; o P2002 do Prisma, 409 DUPLICADO "Registro duplicado";
   o P2025, 404 NAO_ENCONTRADO. O impasse (40P01) e a falha de serialização (40001) do Postgres respondem 409

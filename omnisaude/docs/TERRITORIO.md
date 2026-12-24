@@ -87,8 +87,9 @@ elas vão para os geo campos 1 e 2 da ficha de notificação.
 - **Prévia sem efeito**: lê, valida cada feição (anel fechado, sem autointerseção, sem vértice repetido, com área,
   sentido corrigido, furos dentro do contorno; lascas de recorte e furos minúsculos, medidos pela espessura, saem com
   aviso; vértices a menos de 5 cm e nós de poucos centímetros são corrigidos com aviso; gravata e "oito" de verdade
-  recusam a feição) e sugere qual coluna é o número, o nome, a localidade e o bairro. Só "Aplicar" muda o
-  território.
+  recusam a feição) e sugere qual coluna é o número, o nome, a localidade e o bairro. A lista das propriedades para
+  o mapeamento vai até 300, só as de nome com até 80 caracteres (o limite do mapeamento), com exemplos de até 100
+  caracteres; as que ficam de fora geram um aviso na prévia. Só "Aplicar" muda o território.
 - **Aplicação**: localidades por código, bairros por nome ou apelido, quarteirões por localidade (+ bairro, na
   numeração por bairro) + número, este em forma única ("012" é o 12 e "12A" é o 12-A, como no editor); o código da
   localidade também ("0001" é o 1). O bairro do quarteirão vem da coluna, do bairro fixo ou do contorno do bairro;
@@ -100,11 +101,21 @@ elas vão para os geo campos 1 e 2 da ficha de notificação.
 - **CNEFE**: o CSV do município (ou o .zip do IBGE) substitui a base de endereços daquele município. O CSV tem até
   40 MB (o de um município de uns 200 mil endereços), cada linha até 4.096 bytes e o arquivo até 250.000 linhas,
   conferidos antes de virar texto, e o cabeçalho até 100 colunas (o do IBGE tem 34): acima disso, 400
-  `ARQUIVO_INVALIDO` (na linha longa, com o número dela). Sem os tetos, o zip de 98 KB com uma linha de 100 MB, o só
-  com quebras de linha e o de 529 KB com 37 mil linhas de 4 KB derrubavam o processo da API, de todas as instituições.
-  A aplicação grava um INSERT por lote, com um vetor por coluna, em lotes de até 2.000 endereços e uns 128 mil
-  caracteres: com o `createMany`, o Prisma guardava os argumentos das 100 últimas chamadas, e a aplicação de 50 mil
-  endereços prendia uns 460 MB de heap (com 100 mil, passava do heap de 512 MB da produção).
+  `ARQUIVO_INVALIDO` (na linha longa, com o número dela). Também recusam o arquivo, com 400, um caractere de controle
+  (o CSV do IBGE não tem; a tabulação e as quebras de linha passam) e o código do município fora dos 7 algarismos do
+  IBGE, os dois com o número da linha, e endereços de mais de 100 municípios. A linha com o nível de precisão
+  (NV_GEO_COORD) fora de 0 a 9 ou com o código do endereço de mais de 40 caracteres fica de fora e conta nos
+  ignorados, como a linha sem código ou sem coordenada. O arquivo é lido linha a linha, direto dos bytes, sem montar
+  a lista dos endereços: a prévia conta os endereços, os ignorados, os municípios e os níveis e guarda o arquivo
+  enviado (`<id>.cnefe.zip` ou `<id>.cnefe.csv`, no armazenamento); a aplicação relê esse arquivo em duas passadas (a
+  primeira acha os municípios, cuja base é apagada antes de gravar; a segunda grava) e grava um INSERT por lote, com
+  um vetor por coluna, em lotes de até 250 endereços e uns 16 mil caracteres (o Prisma guarda os argumentos das 100
+  últimas chamadas: com lotes pequenos, pouco fica preso). A prévia e a aplicação tomam a vez do processo, como as
+  importações da vigilância e da migração ("Pontos de atenção", abaixo). No teto aceito (250 mil endereços curtos,
+  com todos os campos, ou com códigos de 40 caracteres; 10.500 linhas perto de 4 KB; 100 municípios), a prévia usa
+  até uns 50 MB de heap acima da base, e a aplicação, em uns 6 a 12 s, uns 90 a 100 MB na API compilada, com o heap
+  de 512 MB da produção, e de uns 105 a 147 MB pela rota nos testes (com o heap maior, o lixo demora mais a ser
+  recolhido); quase nada fica preso depois.
 
 ### Editor de quarteirões
 
@@ -174,13 +185,35 @@ auditada.
   shapefile em UTM 22S com .prj reprojetado; recusa sem .prj, SAD69 e metros sem sistema; editor (sobreposição,
   número repetido, contorno cruzado, versão); posição por mapa e GPS; geocodificação pelo CNEFE; mapa de casos
   recusado para médica e ACS; quarteirões do caso; configuração e resumo; aplicação do CNEFE (o que a leitura dá chega
-  ao banco campo a campo, o código já gravado em outro município fica de fora, e o heap preso depois da aplicação fica
-  abaixo de 100 MB com 30 mil endereços e de 50 MB com 4 mil linhas perto de 4 KB: com o `createMany`, eram uns 320 MB
-  com os 30 mil, e com lotes só de 2.000 endereços, uns 96 MB com as linhas longas).
+  ao banco campo a campo, o código já gravado em outro município fica de fora, e, com 30 mil endereços e com 4 mil
+  linhas perto de 4 KB, o heap vivo durante a aplicação fica abaixo de 20 MB e o preso depois, abaixo de 40 MB); a
+  prévia do CNEFE guarda o arquivo enviado (o CSV ou o zip), com o mesmo resumo, e a aplicação relê esse arquivo; a
+  prévia do CNEFE gravada antes da leitura linha a linha (os endereços em JSON) recebe 422 na aplicação e fica aberta; a
+  prévia e a aplicação, do CNEFE e das malhas, tomam a vez do processo e a soltam no fim, com sucesso ou com erro; o
+  histórico vem sem o resumo da prévia, também com linhas grandes já gravadas (menos de 50 KB de resposta e menos de 20
+  MB de heap no pedido); o resumo da malha fica no teto de propriedades e de exemplos.
 - Leitura do CNEFE (`apps/api/test/territorio-cnefe-leitura.test.ts`): o arquivo do IBGE lido como antes (aspas, aspas
-  dobradas, CRLF, marca do UTF-8, linha repetida, zip) e os tetos; num processo com o heap de 512 MB da produção, o zip
-  de 98 KB com uma linha de 100 MB e o só de quebras de linha são recusados com menos de 1 MB de heap e menos de 1 s de
-  CPU (antes, os dois derrubavam o processo), e o CSV no teto de 40 MB cabe no heap, com o JSON da prévia.
+  dobradas, CRLF, marca do UTF-8, linha repetida, zip), os tetos, as recusas novas (caractere de controle, código do
+  município fora dos 7 algarismos, mais de 100 municípios) e as linhas de fora (nível fora de 0 a 9, código de mais de
+  40 caracteres); a leitura linha a linha dá os mesmos valores que a leitura do texto inteiro, nos casos do teste.
+  Num processo com o heap de 512 MB da produção, o zip de 98 KB com uma linha de 100 MB e o só de quebras de linha
+  são recusados abaixo de 64 MB de heap e de 3 s de CPU, como as recusas novas; no teto aceito, a prévia e a
+  aplicação do serviço da importação, com um banco falso que guarda os argumentos das últimas 100 chamadas como o
+  Prisma, ficam abaixo de 64 MB e de 100 MB, com menos de 40 MB presos depois.
+- Leitura do CNEFE contra a da entrega 7 (`apps/api/test/cnefe-leitor-equivalencia.test.ts`): 4 mil CSVs e zips
+  pequenos gerados ao acaso, com semente fixa, dão o mesmo resultado, ou a mesma recusa, no leitor novo e numa cópia
+  do leitor da entrega 7 com as quatro regras novas (`apps/api/test/helpers/cnefe-referencia.ts`); a medida da
+  correção 7.1 comparou 90 mil arquivos assim.
+- Prévias seguidas do CNEFE (`apps/api/test/cnefe-previas-seguidas.test.ts`): seis prévias, pela rota, de um CNEFE
+  inventado no teto de linhas (250 mil endereços, uns 38 MB): cada uma fica abaixo de 100 MB de heap acima do de
+  antes do pedido (uns 40 MB medidos), a vez fica livre, e a base, depois das seis, não sobe mais de 40 MB.
+- Medido pela rota (a API dos testes, com uns 494 MB livres no heap) e na API compilada (com o heap de 512 MB da
+  produção e três instituições conectadas): os números do CNEFE acima, em "Importação"; o histórico com 50 resumos de
+  prévias grandes já gravados responde em menos de 10 KB e com menos de 3 MB de heap (o primeiro pedido depois de
+  reiniciar a API, qualquer que seja, usa uns 20 MB); seis prévias do CNEFE seguidas não sobem a base do heap; e duas
+  prévias ou aplicações do território ou das planilhas do CNES (as aplicações das planilhas, de prévias feitas depois
+  da correção 7.1), de instituições diferentes, cabem junto com o orçamento do PDF, com o terceiro pedido em 409
+  ([`RELATORIOS.md`](RELATORIOS.md), "A conta do teto").
 - Localização em lote (`apps/api/test/territorio-quarteiroes-lote.test.ts`, `vigilancia-mapa-lote.test.ts` e
   `vigilancia-diagrama-quarteiroes.test.ts`): para cada ponto, o lote dá o mesmo quarteirão que a consulta de um ponto
   (dentro, na rua, na divisa, no empate, na malha importada duas vezes e com mais candidatos do que a consulta de um
@@ -201,8 +234,24 @@ auditada.
   primeiros pela área e pelo id: um quarteirão grande que contém o ponto pode ficar de fora. A religação de todos os
   imóveis não tem esse limite e pode divergir só nesse caso.
 - A base do CNEFE tem 2022 como referência: loteamentos novos não estão nela.
-- A prévia do CNEFE guarda os endereços e o JSON da prévia na memória do processo. O município com mais de uns 200 mil
-  endereços passa do teto (ler o CSV aos pedaços fica para depois). A aplicação lê de novo o JSON da prévia e grava por
-  lote. Baixar a memória da prévia e da aplicação e fazer as duas tomarem a vez do processo, como as importações da
-  vigilância e da migração, é a correção 7.1, em andamento.
+- O município com mais de uns 200 mil endereços passa do teto do CSV do CNEFE (40 MB) e é recusado.
+- A prévia e a aplicação do território (CNEFE e malhas) tomam a vez do processo (`CargasDoProcesso`, a mesma das
+  importações da vigilância e da migração e das planilhas do CNES: 2 cargas no processo e 1 por instituição). Com
+  outra carga da mesma instituição no processo, ou com o processo no teto, a resposta é 409
+  `IMPORTACAO_SERVIDOR_OCUPADO` ("Outro envio da sua instituição está sendo recebido agora. Tente de novo quando ele
+  terminar." ou "O servidor está recebendo ou processando outros envios agora. Tente de novo em instantes."), e nada
+  muda (na aplicação, a prévia continua aberta para aplicar depois).
+- A prévia do CNEFE feita antes da correção 7.1 (que guardava os endereços em JSON) não é aplicada: 422
+  `PREVIA_VENCIDA`, "A prévia foi feita antes de uma atualização do sistema: envie o arquivo de novo". A prévia
+  continua aberta e vence em 24 horas, como as outras.
+- A aplicação do CNEFE lê o arquivo dentro da transação, que vai até 5 minutos (abaixo dos 20 depois dos quais a
+  aplicação presa pode ser refeita): no teto aceito, leva uns 6 a 12 s sozinha na máquina de testes e até uns 1,5
+  minuto com outra instituição fazendo prévias, uma atrás da outra, ao mesmo tempo. Na produção, cada consulta ao banco
+  soma a ida e volta da rede: com uns 45 ms (simulados numa medida à parte), as 250 mil linhas curtas levaram uns 140 s,
+  e as 10.500 linhas perto de 4 KB (uns 3 endereços por lote, uns 3.500 INSERTs) levam uns 160 s só nas idas e voltas,
+  pouco mais da metade do prazo; o máximo que os tetos aceitam chega a uns 5.600 INSERTs, uns 250 s só nas idas e
+  voltas, perto dos 5 minutos, e o CSV de Palmas (149 mil endereços), a uns 1.500 INSERTs e uns 70 s. Passando dos 5
+  minutos, a transação é desfeita e a prévia continua aberta. Os CSV públicos do CNEFE 2022 de Gurupi, Araguaína e
+  Palmas passam sem recusa e sem linha de fora, com o mesmo resultado da leitura da entrega 7. O tempo na produção, com
+  menos CPU, e o arquivo baixado na primeira carga real se conferem nela ([`PENDENCIAS.md`](PENDENCIAS.md), entrega 7).
 - O mapa de casos traz até 5.000 notificações por consulta (aviso na tela para encurtar o período).

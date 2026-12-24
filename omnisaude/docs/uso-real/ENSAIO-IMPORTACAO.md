@@ -538,7 +538,9 @@ com a ressalva. A linha recusada fica no "Pendências (CSV)".
 ### 12.1 No computador da equipe do OmniSaúde
 
 Para a equipe técnica, com o repositório, o Node 22 e um Postgres de testes (o mesmo das suítes). Os programas ficam
-fora das suítes e do build:
+fora do build e, menos um teste da API, fora das suítes: `apps/api/test/cnes-planilha-ensaio.test.ts` gera a planilha
+de profissionais com o `gerar.ts` numa pasta temporária e confere que ela passa na prévia e na aplicação (seção 12.2,
+passo 2). Os programas:
 
 - `apps/api/ensaio/gerar.ts`: gera os arquivos fictícios (o conjunto principal, o com problemas e, com `--grande`, o
   arquivo grande).

@@ -1,9 +1,9 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, StreamableFile } from '@nestjs/common';
 import { UNIT_TYPES } from '@omnisaude/shared';
 import { z } from 'zod';
 import { Ctx, RequirePermission, type RequestContext } from '../../core/context';
 import { zv } from '../../core/zod';
-import { CnesService } from './cnes.service';
+import { CnesService, type PreviaEmBytes } from './cnes.service';
 
 const ibgeSchema = z.object({ ibgeCode: z.string().regex(/^\d{6,7}$/, 'Código IBGE com 6 ou 7 dígitos') });
 const csvSchema = z.object({ csv: z.string().min(10).max(10_000_000) });
@@ -23,6 +23,9 @@ const applySchema = z.object({
 });
 const stagedQuery = z.object({ q: z.string().max(80).optional(), unitId: z.string().uuid().optional() });
 
+/** A prévia das planilhas em bytes: o mesmo JSON de antes ({ importId, summary, rows, columns }), fora do heap. */
+const previaJson = (p: PreviaEmBytes) => new StreamableFile(p.corpo, { type: 'application/json; charset=utf-8', length: p.tamanho });
+
 /** Importação do CNES (estabelecimentos pela API do DATASUS; profissionais e equipes por planilha). */
 @Controller('admin/cnes')
 export class CnesController {
@@ -38,15 +41,15 @@ export class CnesController {
   @Post('profissionais/previa')
   @RequirePermission('cadastros.profissionais')
   @HttpCode(200)
-  previewProfessionals(@Ctx() ctx: RequestContext, @Body(zv(csvSchema)) body: z.infer<typeof csvSchema>) {
-    return this.cnes.previewProfessionals(ctx, body.csv);
+  async previewProfessionals(@Ctx() ctx: RequestContext, @Body(zv(csvSchema)) body: z.infer<typeof csvSchema>) {
+    return previaJson(await this.cnes.previewProfessionals(ctx, body.csv));
   }
 
   @Post('equipes/previa')
   @RequirePermission('cadastros.profissionais')
   @HttpCode(200)
-  previewTeams(@Ctx() ctx: RequestContext, @Body(zv(csvSchema)) body: z.infer<typeof csvSchema>) {
-    return this.cnes.previewTeams(ctx, body.csv);
+  async previewTeams(@Ctx() ctx: RequestContext, @Body(zv(csvSchema)) body: z.infer<typeof csvSchema>) {
+    return previaJson(await this.cnes.previewTeams(ctx, body.csv));
   }
 
   /** Aplica uma prévia; a permissão exigida depende do tipo (unidades ou profissionais/equipes). */
